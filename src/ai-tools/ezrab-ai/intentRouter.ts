@@ -414,6 +414,15 @@ const PATTERNS: Pattern[] = [
   // checklist ...") tidak cocok karena tanpa luas/Nm2.
   { intent: 'CREATE_RAB_DIRECT', re: /\brab\b.*\brumah\b.*(?:luas(?:\s+bangunan)?|lb)\s*(?:=|sekitar)?\s*\d+/ },
   { intent: 'CREATE_RAB_DIRECT', re: /\brab\b.*\brumah\b.*\d+\s*m(?:2|²)/ },
+  // English (2026-11-28): "i want to make house type 36", "make the
+  // estimate for a type 45 house" — same DIRECT semantics as the
+  // Indonesian verbs above ("36 sqm" is an AREA, not a type — the R1
+  // area fallback applies, same as "rumah 90 m2").
+  { intent: 'CREATE_RAB_DIRECT', re: /\b(make|create|build|generate|calculate|estimate)\b.*\b(house|home)\b.*\btype\s*\d+/ },
+  { intent: 'CREATE_RAB_DIRECT', re: /\b(make|create|build|generate|calculate|estimate)\b.*\b(house|home)\b.*\d+\s*[x×]\s*\d+/ },
+  { intent: 'CREATE_RAB_DIRECT', re: /\b(make|create|build|generate|calculate|estimate)\b.*\b(house|home)\b.*\d+\s*(m2|m²|sqm|sq\s*m|square\s*meters?)\b/ },
+  { intent: 'CREATE_RAB_DIRECT', re: /\b(rab|estimate)\b.*\b(house|home)\b.*\btype\s*\d+/ },
+  { intent: 'CREATE_RAB_DIRECT', re: /\b(rab|estimate)\b.*\b(house|home)\b.*\d+\s*(m2|m²|sqm|sq\s*m|square\s*meters?)\b/ },
   // Checklist data persiapan RAB (kasus A3): permintaan DOKUMEN/PENGETAHUAN
   // ("Buat checklist data sebelum menyusun RAB rumah…") BUKAN intake
   // pembuatan RAB — pola CREATE_RAB_* di bawah hanya mensyaratkan
@@ -485,11 +494,17 @@ const PATTERNS: Pattern[] = [
   // adalah permintaan estimasi yang sama — sebelumnya UNKNOWN padahal
   // kategori + ukurannya lengkap dan mesin katalog bisa menyusunnya.
   { intent: 'CREATE_RAB_SUMMARY', re: /\b(hitungkan|hitung|estimasikan)\b[^.]{0,30}\b(estimasi|perhitungan|biaya|ongkos|anggaran)\b[^.]{0,60}\b(gudang|kandang|peternakan|jembatan|gedung|kantor|sekolah|kolam renang|warehouse|jalan|drainase|rumah|villa|ruko|masjid|apartemen)\b/ },
+  // English (2026-11-28) — mirrors of the Indonesian SUMMARY patterns above.
+  { intent: 'CREATE_RAB_SUMMARY', re: /\b(make|create|build|generate|calculate|estimate)\b.*\b(rab|estimate)\b.*\b(house|home)\b/ },
+  { intent: 'CREATE_RAB_SUMMARY', re: /\b(make|create|build|generate|calculate|estimate)\b.*\b(rab|estimate)\b.*\b(warehouse|office|villa|apartment|building|road|bridge|drainage|renovation|school|mosque|hotel|factory|workshop)\b/ },
+  { intent: 'CREATE_RAB_SUMMARY', re: /\b(i want|i wanna|i would like|i'd like|want|wanna|need|would like)\b[^.]{0,40}\b(to )?(make|build|create|generate|renovate)\b[^.]{0,60}\b(house|home|building|warehouse|office|villa|apartment|road|bridge|drainage|pool|school|mosque|hotel|factory|workshop)\b/ },
   // "buatkan rab" tanpa objek spesifik -> tanya balik (jangan tumpahkan daftar
   // template). Pola spesifik (rumah/dll) sudah tertangkap di atas; pola umum
   // ini HARUS tetap setelahnya. \brab\b tidak menangkap "rabat beton".
   { intent: 'CREATE_RAB_CLARIFY', re: /\b(buatkan|buatin|bikinkan|bikin|buat|susun|susunkan|generate|mau buat|ingin buat|pengen buat)\b.*\brab\b/ },
   { intent: 'CREATE_RAB_CLARIFY', re: /^\s*rab\s+baru\s*$/ },
+  // English (2026-11-28): bare "make the estimate" (no object) asks back.
+  { intent: 'CREATE_RAB_CLARIFY', re: /\b(make|create|build|generate)\b.*\b(rab|estimate)\b/ },
 
   // Remediasi Batch 1 (2026-10-28): pertanyaan konseptual / metodologi /
   // how-to HARUS sebelum pola SEARCH_AHSP yang rakus — kata "ahsp" di

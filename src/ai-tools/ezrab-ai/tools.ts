@@ -373,11 +373,15 @@ export const EZRAB_AI_TOOLS: EzrabAiToolDef[] = [
           return { t, score };
         }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
         if (scored.length === 0) {
-          // FASE 5A (service.ts): hasil tool DITAMPILKAN APA ADANYA sebagai
-          // jawaban akhir — tidak ada olahan model sesudahnya. Maka output
-          // fallback ini HARUS berbentuk jawaban jadi (tabel draf + pertanyaan
-          // dimensi), BUKAN instruksi untuk model lain. Instruksi internal
-          // yang bocor ke bubble adalah bug, bukan perilaku model.
+          // KONTRAK BARU (keputusan owner 2026-11-28 21:09): output ini
+          // adalah DATA untuk disusun menjadi jawaban — service.ts
+          // menyusun hasil lookup katalog lewat giliran komposisi; bila
+          // komposisi gagal, jawaban diganti fallback jujur, daftar
+          // mentah tidak pernah tampil. Fallback tanpa kecocokan ini
+          // tetap berbentuk jawaban jadi (tabel draf AHSP + pertanyaan
+          // dimensi) karena tabel draf BUKAN daftar katalog: ia jawaban
+          // berbentuk tabel untuk spek tanpa template, dan tetap menjadi
+          // bahan komposisi, bukan tempelan mentah.
           const rawQ = String(args.kata_kunci ?? args.query ?? '').trim();
           // WB-12 (Fast Track 2026-11-24): fallback dirutekan lewat
           // searchChatAhsp (punya gerbang N1/N2 + ambang relevansi),

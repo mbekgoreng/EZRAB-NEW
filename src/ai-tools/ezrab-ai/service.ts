@@ -20,6 +20,8 @@ import { EzrabAiRequest, EzrabAiResponse, EzrabAiToolCall, EzrabAiToolResult } f
 import { aiToolsError } from '../types';
 import { scanToolCalls } from './toolCallParser';
 import { resolveAccountSectionForSend } from './accountContext';
+import { isCatalogListText, catalogDumpFallbackText } from './catalogDumpGuard';
+import { detectChatLanguage } from './chatLanguage';
 /* D-50 (perbaikan verifikasi live 2026-11-16): derivasi saran lanjutan
  * — fungsi murni yang SAMA dengan jalur Copilot (coAssistantService),
  * dipakai ulang tanpa duplikasi logika pemicu. */
@@ -88,6 +90,65 @@ export function stageForToolCall(toolName: string): ExecutionStage {
       return 'identifying-items';
     default:
       return 'running-tools';
+  }
+}
+
+/**
+ * Composition turn untuk output katalog (keputusan owner 2026-11-28
+ * 21:09 — daftar template mentah TIDAK BOLEH menjadi jawaban akhir).
+ *
+ * Arsitektur FASE 5A lama: model memanggil tool → output tool deterministik
+ * MENJADI jawaban (toolReply = outputs.join) — model tidak pernah melihat
+ * hasil tool-nya sendiri, jadi aturan prompt 17 ("tampilkan apa adanya")
+ * adalah satu-satunya perilaku yang mungkin. Kontrak baru: hasil
+ * cari_template_rab adalah DATA yang model SUSUN menjadi jawaban lewat
+ * satu giliran komposisi tambahan (prompt = pertanyaan + riwayat singkat
+ * + output tool + instruksi susun). Bila komposisi gagal/kosong/masih
+ * berbentuk daftar katalog → null (pemanggil memakai fallback
+ * deterministik, bukan daftarnya). Tool LAIN tidak disentuh: output
+ * mereka sudah berbentuk jawaban (total proyek dikutip persis aturan 6a,
+ * hitungan QTO dikutip persis aturan 26, pratinjau propose_* aturan 22)
+ * dan tetap menjadi jawaban langsung seperti sebelumnya.
+ */
+async function composeFromCatalogOutputs(opts: {
+  userText: string;
+  historyText: string;
+  outputs: string[];
+  mode: 'fast' | 'advanced' | undefined;
+  signal: AbortSignal | undefined;
+  emit: (stage: ExecutionStage) => void;
+  language: 'id' | 'en';
+}): Promise<string | null> {
+  const en = opts.language === 'en';
+  const instruction = en
+    ? 'Compose the FINAL answer to the user question from the tool data above, in English. Name AT MOST the single best-matching template (with what it covers) — NEVER paste the numbered template list, NEVER output the raw tool result. If the data cannot answer the question yet, say so briefly and ask for the ONE missing spec (dimensions, floors, or budget). Do not invent tables, volumes, or prices. An item without a price is "price not available", never Rp0.'
+    : 'Susun JAWABAN AKHIR untuk pertanyaan pengguna dari data tool di atas, dalam Bahasa Indonesia. Sebutkan PALING BANYAK satu template yang paling cocok (dengan cakupannya) — JANGAN PERNAH menempel daftar template bernomor, JANGAN PERNAH mengeluarkan hasil tool mentah. Bila data belum bisa menjawab, katakan singkat dan tanyakan SATU spek yang kurang (dimensi, lantai, atau budget). Jangan mengarang tabel, volume, atau harga. Item tanpa harga ditulis "harga belum tersedia", bukan Rp0.';
+  const prompt =
+    `${en ? 'USER QUESTION' : 'PERTANYAAN PENGGUNA'}: "${opts.userText}"\n\n` +
+    (opts.historyText ? `${en ? 'RECENT HISTORY (short)' : 'RIWAYAT SINGKAT'}:\n${opts.historyText}\n\n` : '') +
+    `${en ? 'TOOL DATA FROM EZRAB (answer material — NOT the answer)' : 'DATA DARI TOOL EZRAB (bahan jawaban — BUKAN jawaban)'}:\n${opts.outputs.join('\n\n')}\n\n${instruction}`;
+  try {
+    opts.emit('contacting-model');
+    opts.signal?.throwIfAborted();
+    const res = await aiToolsProviderClient.execute<unknown>({
+      productId: 'EZRAB_AI',
+      mode: opts.mode ?? 'fast',
+      prompt,
+      systemPrompt: EZRAB_AI_SYSTEM_PROMPT,
+      jsonMode: false,
+      temperature: 0.4,
+      maxTokens: 3000,
+      timeoutMs: 90000,
+      idempotencyKey: newIdempotencyKey(),
+      signal: opts.signal,
+    });
+    if (!res.success) return null;
+    const text = (res.content ?? '').trim();
+    if (!text) return null;
+    if (isCatalogListText(text)) return null;
+    return text;
+  } catch {
+    return null;
   }
 }
 
@@ -234,6 +295,12 @@ export class EzrabAiService {
     // FASE 5A fix: when the model calls a tool, the DETERMINISTIC tool output
     // becomes the reply — never leak the raw tool-call JSON to the user, and
     // never let the model replace tool figures with its own arithmetic.
+    // KECUALI hasil cari_template_rab (keputusan owner 2026-11-28 21:09):
+    // daftar template mentah BUKAN jawaban — output itu adalah DATA yang
+    // disusun model menjadi jawaban lewat satu giliran komposisi tambahan
+    // (composeFromCatalogOutputs); bila komposisi gagal → fallback
+    // deterministik, bukan daftarnya. Penjaga bentuk akhir di bawah
+    // menutup jalur lain (model menempel daftar sebagai prosa).
     // F3: extraction is done by scanToolCalls (balanced, key-order agnostic,
     // up to 3 sequential calls). A malformed call is NEVER executed with
     // silently-emptied args — it is reported as not understood instead.
@@ -293,9 +360,36 @@ export class EzrabAiService {
             else otherFailures++;
           }
         }
-        // Deterministic: tool output(s) ARE the answer.
+        // Deterministic: tool output(s) ARE the answer — KECUALI hasil
+        // cari_template_rab: daftar katalog mentah tidak boleh menjadi
+        // jawaban (keputusan owner 2026-11-28 21:09). Output katalog
+        // disusun lewat giliran komposisi; gagal → fallback jujur.
         if (outputs.length > 0) {
-          toolReply = outputs.join('\n\n');
+          const hasCatalogOutput = toolResults.some(
+            (tr) => tr.toolName === 'cari_template_rab' && tr.ok && isCatalogListText(tr.output)
+          );
+          if (hasCatalogOutput) {
+            const msgs = request.messages ?? [];
+            const lastUser = [...msgs].reverse().find((m) => m.role === 'user');
+            const userText = lastUser?.content ?? '';
+            const lang = detectChatLanguage(userText);
+            const historyText = msgs
+              .slice(-4, -1)
+              .map((m) => `${m.role === 'user' ? 'Pengguna' : 'Asisten'}: ${(m.content ?? '').slice(0, 400)}`)
+              .join('\n');
+            const composed = await composeFromCatalogOutputs({
+              userText,
+              historyText,
+              outputs,
+              mode: request.mode,
+              signal: request.signal,
+              emit,
+              language: lang,
+            });
+            toolReply = composed ?? catalogDumpFallbackText(lang);
+          } else {
+            toolReply = outputs.join('\n\n');
+          }
         } else if (projectScopeFailures > 0 && otherFailures === 0) {
           // Semua tool gagal karena tidak ada proyek aktif: JANGAN
           // gagalkan giliran — jawab dengan prosa model bila ada,
@@ -329,7 +423,16 @@ export class EzrabAiService {
       // sekitar invoke) — tidak ada snapshot yang bocor ke request berikut.
     }
 
-    const reply = toolReply ?? fallbackText;
+    let reply = toolReply ?? fallbackText;
+    // Penjaga bentuk akhir (keputusan owner 2026-11-28 21:09): daftar
+    // katalog mentah tidak boleh lolos sebagai jawaban dari jalur mana
+    // pun — termasuk model yang menempel daftar itu sebagai prosa.
+    if (isCatalogListText(reply)) {
+      const lastUser = [...(request.messages ?? [])]
+        .reverse()
+        .find((m) => m.role === 'user');
+      reply = catalogDumpFallbackText(detectChatLanguage(lastUser?.content ?? ''));
+    }
     // F3 guard: an empty/whitespace reply must never become an empty chat
     // bubble that looks like a successful answer.
     if (!reply || reply.trim() === '') {

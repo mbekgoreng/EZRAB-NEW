@@ -31,6 +31,7 @@ import {
 import type { TemplateGenerationResult } from '../../data/buildingTemplates/schema/types';
 import { formatRupiah } from '../../engine/formulaEngine';
 import { assessBudgetFeasibility, formatBudgetFeasibilityLine } from './budgetFeasibility';
+import type { ChatLanguage } from './chatLanguage';
 import {
   resolveProvinceFromLocation,
   resolveRegionIndex,
@@ -500,12 +501,13 @@ function formatTotalComponents(g: {
   overheadPercentage?: number;
   profitPercentage?: number;
   taxPercentage?: number;
-}): string {
+}, language: ChatLanguage = 'id'): string {
   const parts: string[] = [];
   if (g.overheadPercentage) parts.push(`overhead ${g.overheadPercentage}%`);
   if (g.profitPercentage) parts.push(`profit ${g.profitPercentage}%`);
-  if (g.taxPercentage) parts.push(`pajak ${g.taxPercentage}%`);
-  return parts.length > 0 ? ` (termasuk ${parts.join(', ')})` : '';
+  if (g.taxPercentage) parts.push(language === 'en' ? `tax ${g.taxPercentage}%` : `pajak ${g.taxPercentage}%`);
+  if (parts.length === 0) return '';
+  return language === 'en' ? ` (including ${parts.join(', ')})` : ` (termasuk ${parts.join(', ')})`;
 }
 
 /**
@@ -557,7 +559,165 @@ function formatDirectFullAiCompletionLines(s: FullAiCompletionSummary): string[]
  * WBS + total + status kejujuran harga + peringatan. Harga fabricated
  * ditandai " (est.)".
  */
-export function formatDirectRabMessage(r: DirectRabResult): string {
+/** English rendering of the direct-RAB message (2026-11-28). Mirrors
+ *  formatDirectRabMessage: the formatter's OWN strings are translated;
+ *  engine-generated strings (item names, category labels, assumptions,
+ *  warnings — official/template text) stay Indonesian, per
+ *  RESPONSE_LANGUAGE_RULE (technical terms and official names stay). */
+function formatDirectRabMessageEn(r: DirectRabResult): string {
+  const g = r.generation;
+  const lines: string[] = [];
+  const floorWord = (n: number) => (n === 1 ? 'floor' : 'floors');
+  if (r.sourceKind === 'spec') {
+    lines.push(
+      `Sure — here is the initial RAB for **${r.displayLabel} (${r.floors} ${floorWord(r.floors)}, total area ±${r.totalArea} m²)** calculated directly by the EZRAB parametric engine (parametric template basis ${displayTemplateBasisName(r.templateName, r.floors)}), AHSP 2026, ${r.region} price index:`
+    );
+  } else {
+    lines.push(
+      `Sure — here is the initial RAB for **House Type ${r.houseType} (${r.floors} ${floorWord(r.floors)}, total area ±${r.totalArea} m²)** calculated directly from the EZRAB parametric template (${displayTemplateBasisName(r.templateName, r.floors)}), AHSP 2026, ${r.region} price index:`
+    );
+  }
+  lines.push('');
+
+  if (r.provenance.length > 0) {
+    lines.push('**Where the figures come from** — from you vs template/assumption:');
+    for (const pv of r.provenance) {
+      const src = pv.source === 'user' ? 'from you' : pv.source === 'template' ? 'template' : 'assumption';
+      lines.push(`• ${pv.label}: ${pv.value} — ${src}`);
+    }
+    lines.push('');
+  }
+
+  const completion = r.fullAiCompletion;
+  const tableItems = completion ? completion.items : r.calc.items;
+  const aiFilledRows = new Set<object>();
+  if (completion) {
+    completion.items.forEach((it, i) => {
+      const orig = r.calc.items[i];
+      const origPriced =
+        orig != null &&
+        typeof orig.unitPrice === 'number' &&
+        Number.isFinite(orig.unitPrice) &&
+        orig.unitPrice > 0;
+      const nowPriced =
+        typeof it.unitPrice === 'number' && Number.isFinite(it.unitPrice) && it.unitPrice > 0;
+      if (!origPriced && nowPriced) aiFilledRows.add(it);
+    });
+  }
+
+  const groups = new Map<string, typeof tableItems>();
+  for (const it of tableItems) {
+    const key = it.category ?? 'LAINNYA';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(it);
+  }
+
+  const hasPrice = (v: number | null | undefined): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0;
+  const lineTotal = (it: (typeof r.calc.items)[number]): number =>
+    hasPrice(it.unitPrice) && typeof it.totalPrice === 'number' ? it.totalPrice : 0;
+
+  let no = 0;
+  let unpricedRows = 0;
+  for (const [categoryName, groupItems] of groups) {
+    const subtotal = groupItems.reduce((s, it) => s + lineTotal(it), 0);
+    const groupUnpriced = groupItems.filter((it) => !hasPrice(it.unitPrice)).length;
+    lines.push(`**${prettyCategory(categoryName)}**`);
+    lines.push('| No | Description | Volume | Unit | Unit Price | Amount |');
+    lines.push('|---:|---|---:|---|---:|---:|');
+    for (const it of groupItems) {
+      no++;
+      const wi = g.workItems.find(
+        (w) => w.name === it.name && w.wbsCode === it.wbsCode
+      );
+      const fabricated = Boolean(wi?.isPriceFabricated);
+      const priced = hasPrice(it.unitPrice);
+      if (!priced) unpricedRows++;
+      const price = priced
+        ? formatRupiah(it.unitPrice) + (fabricated ? ' (est.)' : '') + (aiFilledRows.has(it) ? ' (est. AI)' : '')
+        : 'Price not available';
+      const total = priced && typeof it.totalPrice === 'number' ? formatRupiah(it.totalPrice) : '—';
+      lines.push(
+        `| ${no} | ${it.name} | ${fmtVol(it.volume)} | ${it.unit} | ${price} | ${total} |`
+      );
+    }
+    lines.push(
+      `Subtotal ${prettyCategory(categoryName)}: **${formatRupiah(subtotal)}**` +
+        (groupUnpriced > 0 ? ` (partial — ${groupUnpriced} items unpriced)` : '')
+    );
+    lines.push('');
+  }
+
+  const fabricatedCount = g.workItems.filter((w) => w.isPriceFabricated).length;
+  const unpricedCount = unpricedRows;
+  const reviewCount = g.workItems.filter((w) => w.requiresReview).length;
+  const totalItems = r.calc.items.length;
+  const pricedRows = totalItems - unpricedRows;
+  const isPartial = unpricedRows > 0 || (g.totalStatus ?? 'INDICATIVE') === 'INCOMPLETE';
+
+  if (completion) {
+    lines.push(
+      `**Total direct cost — Provisional Estimate (AI assumptions): ${formatRupiah(completion.summary.estimatedTotal)}**`
+    );
+    lines.push('');
+    for (const l of formatDirectFullAiCompletionLines(completion.summary)) lines.push(l);
+  } else if (isPartial) {
+    lines.push(
+      `**Total direct cost (PARTIAL — ${pricedRows} of ${totalItems} items priced): ${formatRupiah(g.totalDirectCost)}**`
+    );
+    lines.push('');
+    lines.push(
+      `**PARTIAL RAB Total — NOT FINAL${formatTotalComponents(g, 'en')}: ${formatRupiah(g.totalRabCost)}**`
+    );
+  } else {
+    lines.push(`**Total direct cost: ${formatRupiah(g.totalDirectCost)}**`);
+    lines.push('');
+    lines.push(
+      `**Total RAB${formatTotalComponents(g, 'en')}: ${formatRupiah(g.totalRabCost)}**`
+    );
+  }
+  if (!completion && r.budgetIdr != null) {
+    lines.push(
+      formatBudgetFeasibilityLine(
+        assessBudgetFeasibility({
+          totalPriced: g.totalDirectCost,
+          unpricedCount,
+          budgetCap: r.budgetIdr,
+        }),
+        'en',
+      ),
+    );
+  }
+  lines.push('');
+  lines.push(
+    `Total status: **${g.totalStatus ?? 'INDICATIVE'}** — ${r.calc.items.length} work items from a verified EZRAB template.`
+  );
+  if (fabricatedCount > 0) {
+    lines.push(
+      `• ${fabricatedCount} items marked (est.) = engine benchmark/fallback prices, NOT official AHSP prices — must be verified.`
+    );
+  }
+  if (unpricedCount > 0) {
+    lines.push(`• ${unpricedCount} items have no price yet and are not counted in the total — items show "Price not available"; the total above is PARTIAL, not a final figure.`);
+  }
+  if (reviewCount > 0) {
+    lines.push(`• ${reviewCount} items need review (template assumptions) before being used for a contract.`);
+  }
+  for (const w of r.warnings) lines.push(`• ⚠ ${w}`);
+  if (r.assumptions.length > 0) {
+    lines.push('');
+    lines.push('**Assumptions used** — say so if any differ:');
+    for (const a of r.assumptions) lines.push(`• ${a}`);
+  }
+  lines.push('');
+  lines.push(
+    'This is an initial parametric estimate — not a substitute for a DED. Click **Push to RAB Spreadsheet** to move all these items into your active project RAB, then adjust them there.'
+  );
+  return lines.join('\n');
+}
+
+export function formatDirectRabMessage(r: DirectRabResult, language: ChatLanguage = 'id'): string {
+  if (language === 'en') return formatDirectRabMessageEn(r);
   const g = r.generation;
   const lines: string[] = [];
   if (r.sourceKind === 'spec') {

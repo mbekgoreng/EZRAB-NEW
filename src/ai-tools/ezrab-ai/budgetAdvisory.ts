@@ -38,6 +38,7 @@ import { HouseTypeCatalog } from '../../data/houseTypeCatalog';
 import { extractRabNeeds, parseBudgetMentions, stripLandPhrases, BUDGET_UNIT_FACTORS } from './rabNeeds';
 import type { RabNeeds } from './rabNeeds';
 import { formatRupiah } from './budgetFeasibility';
+import type { ChatLanguage } from './chatLanguage';
 
 /* ------------------------------------------------------------------ */
 /* Deteksi intent advisory (dipakai intentRouter, SEBELUM pola          */
@@ -53,14 +54,15 @@ export interface BudgetAdvisoryDetection {
 }
 
 const ADVISORY_WORD_RE =
-  /\b(sebaiknya|rekomendasi|rekomendasikan|saran|sarankan|mending|enaknya|cocok|disarankan|ideal|bagusnya)\b/i;
-const ADVISORY_ASK_RE = /\b(ukuran|tipe|type|besar|luas)\s+(berapa|mana|apa)\b/i;
+  /\b(sebaiknya|rekomendasi|rekomendasikan|saran|sarankan|mending|enaknya|cocok|disarankan|ideal|bagusnya|recommend|recommendation|advice|advise|best|better|should|suggest|suggestion)\b/i;
+const ADVISORY_ASK_RE =
+  /\b(ukuran|tipe|type|besar|luas)\s+(berapa|mana|apa)\b|\b(what|which)\s+(size|type|big|large)\b|\bhow\s+(big|large)\b/i;
 const ADVISORY_CAN_RE =
-  /\b(bisa|dapat|dpt)\b[^.]{0,50}\b(dibangun|dibuat|didapat|diperoleh|bangun|membangun)\b/i;
-const HOUSE_RE = /\b(rumah|hunian)\b/i;
+  /\b(bisa|dapat|dpt)\b[^.]{0,50}\b(dibangun|dibuat|didapat|diperoleh|bangun|membangun)\b|\b(can|could)\b[^.]{0,50}\b(build|make|get|afford)\b/i;
+const HOUSE_RE = /\b(rumah|hunian|house|home)\b/i;
 /** Ukuran/tipe EKSPLISIT — bila ada, bukan pertanyaan saran. */
 const TYPE_NUM_RE = /\b(type|tipe)\s*[-_]?\s*\d/i;
-const AREA_NUM_RE = /\d+\s*(m2|m²|meter\s+persegi)\b/i;
+const AREA_NUM_RE = /\d+\s*(m2|m²|meter\s+persegi|sqm|sq\s*m|square\s*meters?)\b/i;
 const DIM_RE = /\d+\s*[x×]\s*\d+/;
 /** Penjaga: DED dan "full ai" literal tidak diambil alih cabang ini. */
 const DED_RE = /\b(ded|gambar\s+kerja)\b/i;
@@ -135,12 +137,22 @@ export function clearBudgetAdvisoryContext(): void {
 /** Budget telanjang ("200jt", "kalau 599jt?", "200jt gimana?") — pola
  *  longgar yang HANYA aman di dalam konteks advisory aktif (di luar
  *  konteks, "200jt" bisa berarti apa saja). Satuan "m" (meter) SENGAJA
- *  tidak diterima — "200m" ambigu dengan 200 meter. */
-const BARE_BUDGET_RE = /(\d+(?:[.,]\d+)?)\s*(jt|juta|miliar|milyar|rb|ribu|k)\b/i;
+ *  tidak diterima — "200m" ambigu dengan 200 meter.
+ *  Inggris (2026-11-28): "million"/"billion" + "m" MENEMPEL ("150m" =
+ *  150 juta — bentuk Inggris "150m" adalah uang, BUKAN meter; "150 m"
+ *  BERSPASI tetap meter dan TIDAK diparse; "150m2" tetap luas). */
+const BARE_BUDGET_RE =
+  /(\d+(?:[.,]\d+)?)\s*(jt|juta|miliar|milyar|rb|ribu|k|million|billion)\b|(\d+(?:[.,]\d+)?)m(?![2²\w])/i;
 
 export function parseBareBudgetMention(rawText: string): number | null {
   const m = (rawText ?? '').match(BARE_BUDGET_RE);
   if (!m) return null;
+  // Alternatif kedua ("150m" menempel) tidak membawa grup satuan kata.
+  if (m[3] != null) {
+    const v = parseFloat(m[3].replace(',', '.'));
+    if (!Number.isFinite(v) || v <= 0) return null;
+    return Math.round(v * 1_000_000);
+  }
   const v = parseFloat(m[1].replace(',', '.'));
   if (!Number.isFinite(v) || v <= 0) return null;
   const factor = BUDGET_UNIT_FACTORS[m[2].toLowerCase()] ?? 1;
@@ -157,8 +169,8 @@ export interface BudgetAdvisoryFollowUp {
 
 /** Jenis pekerjaan BARU — follow-up yang mengganti jenis bukan lagi
  *  advisory rumah (mis. "200jt untuk gudang?"). */
-const NEW_KIND_RE = /\b(gudang|jembatan|drainase|jalan|kantor|mall|ruko|kolam|taman|villa|gedung|renovasi|sekolah|masjid|pabrik)\b/i;
-const FICTION_FOLLOWUP_RE = /\b(fiksi|khayalan|khayal|fantasi|dongeng|seandainya|andaikan)\b|\bdi\s+mars\b|\bplanet\b|\bberandai\b/i;
+const NEW_KIND_RE = /\b(gudang|jembatan|drainase|jalan|kantor|mall|ruko|kolam|taman|villa|gedung|renovasi|sekolah|masjid|pabrik|warehouse|bridge|road|office|apartment|hotel|factory|workshop|school|mosque|renovation)\b/i;
+const FICTION_FOLLOWUP_RE = /\b(fiksi|khayalan|khayal|fantasi|dongeng|seandainya|andaikan)\b|\bdi\s+mars\b|\bplanet\b|\bberandai\b|\bfiction\b|\bfantasy\b|\bon\s+mars\b/i;
 
 export function detectBudgetAdvisoryFollowUp(
   rawText: string,
@@ -412,19 +424,28 @@ export function computeBudgetAdvisory(
 /* Format jawaban + tombol pilihan.                                     */
 /* ------------------------------------------------------------------ */
 
-function partialNote(o: AdvisoryOption): string {
+function partialNote(o: AdvisoryOption, language: ChatLanguage = 'id'): string {
   if (o.unpricedCount <= 0) return '';
   const priced = o.itemCount - o.unpricedCount;
+  if (language === 'en') {
+    return (
+      ` (PARTIAL — ${priced} of ${o.itemCount} items priced; ` +
+      `the final total may change once the remaining ${o.unpricedCount} item price(s) come in)`
+    );
+  }
   return (
     ` (PARSIAL — ${priced} dari ${o.itemCount} item berharga; ` +
     `total final dapat berubah sesudah harga ${o.unpricedCount} item sisanya masuk)`
   );
 }
 
-function optionLine(o: AdvisoryOption): string {
+function optionLine(o: AdvisoryOption, language: ChatLanguage = 'id'): string {
   const size = o.viaAreaAdaptation
     ? `${o.areaM2} m² (basis Type ${o.basisType})`
     : `Type ${o.basisType} (${o.areaM2} m²)`;
+  if (language === 'en') {
+    return `House ${size}, ${o.floors} floor${o.floors === 1 ? '' : 's'} — ${formatRupiah(o.totalRabCost)}${partialNote(o, 'en')}`;
+  }
   return `Rumah ${size}, ${o.floors} lantai — ${formatRupiah(o.totalRabCost)}${partialNote(o)}`;
 }
 
@@ -432,7 +453,90 @@ function shortLabel(o: AdvisoryOption): string {
   return o.viaAreaAdaptation ? `Rumah ${o.areaM2} m²` : `Rumah Type ${o.basisType}`;
 }
 
-export function formatBudgetAdvisoryMessage(comp: BudgetAdvisoryComputation): string {
+/** English rendering of the deterministic advisory fallback (2026-11-28).
+ *  Mirrors formatBudgetAdvisoryMessage; item/template names stay
+ *  Indonesian (official names, per RESPONSE_LANGUAGE_RULE). */
+function formatBudgetAdvisoryMessageEn(comp: BudgetAdvisoryComputation): string {
+  const budgetRp = formatRupiah(comp.budgetIdr);
+  if (!comp.cheapest) {
+    return (
+      `With a budget of ${budgetRp}, honestly there is no registered house template for ${comp.floors} floor${comp.floors === 1 ? '' : 's'} ` +
+      `in the EZRAB catalog, so I cannot compute a recommendation from data — and I will not invent the figures. ` +
+      `Compose it manually via RAB & Estimasi, or state 1–2 floors.`
+    );
+  }
+  const primary = comp.primary;
+  if (!primary) {
+    const cheapest = comp.cheapest;
+    const gap = cheapest.totalRabCost - comp.budgetIdr;
+    const smallest = comp.smallestLadder;
+    const lines: string[] = [
+      `With a budget of ${budgetRp}, according to my calculations you cannot yet build a house from the EZRAB catalog.`,
+      '',
+      `The smallest standard type — ${optionLine(cheapest, 'en')} — so you are still short ${formatRupiah(gap)}.`,
+    ];
+    if (smallest) {
+      lines.push(
+        `The smallest house computable from the same template (${smallest.areaM2} m²) totals ` +
+          `${formatRupiah(smallest.totalRabCost)} — still above your budget.`,
+        '',
+        `If the budget can be raised to at least ${formatRupiah(smallest.totalRabCost)}, I can compose the RAB for a ${smallest.areaM2} m² house. ` +
+          `Or compose it manually via RAB & Estimasi.`,
+      );
+    } else {
+      lines.push('', 'If the budget can be raised, I can compute it again. Or compose it manually via RAB & Estimasi.');
+    }
+    return lines.join('\n');
+  }
+  const floorWord = primary.floors === 1 ? 'floor' : 'floors';
+  const lines: string[] = [
+    `With a budget of ${budgetRp}, according to my calculations you can build a house with an area of ${primary.areaM2} m² ` +
+      `and type ${primary.basisType} (${primary.floors} ${floorWord}) — Total RAB ${formatRupiah(primary.totalRabCost)}${partialNote(primary, 'en')}.`,
+  ];
+  if (primary.viaAreaAdaptation && comp.cheapest) {
+    lines.push(
+      `• Basis: the Type ${primary.basisType} template with the plan scaled to ${primary.areaM2} m² — the smallest standard type ` +
+        `(Type ${comp.cheapest.basisType}, ${comp.cheapest.areaM2} m²) totals ${formatRupiah(comp.cheapest.totalRabCost)}, ` +
+        `above the budget by ${formatRupiah(comp.cheapest.totalRabCost - comp.budgetIdr)}, so it is not the main recommendation.`,
+    );
+  }
+  if (primary.costPerM2 != null) {
+    lines.push(`• Cost per m²: ±${formatRupiah(primary.costPerM2)}/m².`);
+  }
+  lines.push(`• Remaining budget: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}.`);
+  const alternatives = comp.fitting.filter((o) => o !== primary).slice(0, 2);
+  if (alternatives.length > 0) {
+    lines.push('', 'Other alternatives that also fit:');
+    for (const alt of alternatives) lines.push(`• ${optionLine(alt, 'en')}`);
+  }
+  const regionNote = primary.regionIsDefault
+    ? `${primary.region} (default — location not stated)`
+    : primary.region;
+  const assumptions: string[] = [];
+  assumptions.push(
+    comp.floorsMentioned
+      ? `${comp.floors} ${floorWord} (as you stated)`
+      : `${comp.floors} ${floorWord} (assumption — not stated; correct me if different)`,
+  );
+  if (primary.bedrooms != null && primary.bathrooms != null) {
+    assumptions.push(
+      `${primary.bedrooms} bedrooms and ${primary.bathrooms} bathrooms follow the template default`,
+    );
+  }
+  assumptions.push('land purchase cost is not included in this RAB');
+  lines.push(
+    '',
+    `Computed from the EZRAB parametric template (${primary.templateName}), AHSP 2026, ${regionNote} price index.`,
+    '',
+    `Assumptions I used (correct me if different): ${assumptions.join('; ')}.`,
+    '',
+    'Which one would you like to continue with? Choose below — I will compose the full RAB.',
+  );
+  return lines.join('\n');
+}
+
+export function formatBudgetAdvisoryMessage(comp: BudgetAdvisoryComputation, language: ChatLanguage = 'id'): string {
+  if (language === 'en') return formatBudgetAdvisoryMessageEn(comp);
   const budgetRp = formatRupiah(comp.budgetIdr);
   // Tanpa kandidat sama sekali (mis. 3 lantai — tidak ada template
   // terdaftar): jujur tidak bisa menghitung, bukan mengarang.
@@ -523,14 +627,104 @@ export function formatBudgetAdvisoryMessage(comp: BudgetAdvisoryComputation): st
 /* menggagalkannya ke fallback deterministik.                             */
 /* ------------------------------------------------------------------ */
 
-function optionDataLine(o: AdvisoryOption): string {
+function optionDataLine(o: AdvisoryOption, language: ChatLanguage = 'id'): string {
   const size = o.viaAreaAdaptation
     ? `${o.areaM2} m² (basis Type ${o.basisType})`
     : `Type ${o.basisType} (${o.areaM2} m²)`;
+  if (language === 'en') {
+    return `- House ${size}, ${o.floors} floor${o.floors === 1 ? '' : 's'} — Total RAB ${formatRupiah(o.totalRabCost)}${partialNote(o, 'en')}`;
+  }
   return `- Rumah ${size}, ${o.floors} lantai — Total RAB ${formatRupiah(o.totalRabCost)}${partialNote(o)}`;
 }
 
-export function buildBudgetAdvisoryFullAiPrompt(comp: BudgetAdvisoryComputation, userText: string): string {
+/** English rendering of the grounded Full AI prompt (2026-11-28).
+ *  Same figures, same rules, composed in English. */
+function buildBudgetAdvisoryFullAiPromptEn(comp: BudgetAdvisoryComputation, userText: string): string {
+  const budgetRp = formatRupiah(comp.budgetIdr);
+  const floorWord = (n: number) => (n === 1 ? 'floor' : 'floors');
+  const lines: string[] = [
+    'You are EZRAB AI, a construction estimating assistant. Answer in English.',
+    '',
+    `USER QUESTION: "${(userText ?? '').trim()}"`,
+    '',
+    'EZRAB COMPUTED DATA — the only source of figures for this answer. Use the figures below EXACTLY, digit for digit. Do NOT invent any other figures, prices, or totals. Do NOT call any tool — all the data you need is ALREADY below; answer DIRECTLY from this data.',
+    '',
+    `User budget: ${budgetRp}`,
+    `Floors: ${comp.floors}`,
+  ];
+  if (!comp.cheapest) {
+    lines.push(
+      `Registered templates: NO house template for ${comp.floors} ${floorWord(comp.floors)} in the EZRAB catalog.`,
+      '',
+      'HOW TO ANSWER: say honestly that no house template is registered for that number of floors, so you cannot compute a recommendation from the data — and do not invent any figures. Suggest composing it manually via RAB & Estimasi, or stating 1–2 floors.',
+    );
+    return lines.join('\n');
+  }
+  const primary = comp.primary;
+  if (!primary) {
+    const cheapest = comp.cheapest;
+    const gap = cheapest.totalRabCost - comp.budgetIdr;
+    lines.push(
+      `Fitting recommendation: NONE — the budget is not enough for a house from the EZRAB catalog.`,
+      `Smallest standard type: ${optionDataLine(cheapest, 'en')}`,
+      `Still short by: ${formatRupiah(gap)}.`,
+    );
+    if (comp.smallestLadder) {
+      lines.push(`Smallest house computable from the same template: ${optionDataLine(comp.smallestLadder, 'en')}`);
+    }
+    lines.push(
+      `Computed from: the EZRAB parametric template (${cheapest.templateName}), AHSP 2026, ${cheapest.regionIsDefault ? `${cheapest.region} (default — location not stated)` : cheapest.region} price index.`,
+      '',
+      'HOW TO ANSWER: say honestly that the budget cannot yet build a house from the EZRAB catalog. State the smallest standard type with its total and the shortfall — all with figures from the data above. If a smallest computable house exists, state its total and the minimum budget needed. Do not force a fitting recommendation. Do not ask for the building area or land size. Close by offering to recompute if the budget is raised, or to compose it manually.',
+    );
+    return lines.join('\n');
+  }
+  lines.push(`Main recommendation: ${optionDataLine(primary, 'en')}`);
+  if (primary.viaAreaAdaptation && comp.cheapest) {
+    lines.push(
+      `Basis of the main recommendation: the Type ${primary.basisType} template with the plan scaled to ${primary.areaM2} m² — the smallest standard type (Type ${comp.cheapest.basisType}, ${comp.cheapest.areaM2} m²) totals ${formatRupiah(comp.cheapest.totalRabCost)}, above the budget by ${formatRupiah(comp.cheapest.totalRabCost - comp.budgetIdr)}, so it is not the main recommendation.`,
+    );
+  }
+  if (primary.costPerM2 != null) {
+    lines.push(`Cost per m² of the main recommendation: ±${formatRupiah(primary.costPerM2)}/m².`);
+  }
+  lines.push(`Remaining budget if using the main recommendation: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}.`);
+  const alternatives = comp.fitting.filter((o) => o !== primary).slice(0, 2);
+  if (alternatives.length > 0) {
+    lines.push('Other alternatives that also fit the budget:');
+    for (const alt of alternatives) lines.push(optionDataLine(alt, 'en'));
+  }
+  const regionNote = primary.regionIsDefault
+    ? `${primary.region} (default — location not stated)`
+    : primary.region;
+  const assumptions: string[] = [];
+  assumptions.push(
+    comp.floorsMentioned
+      ? `${comp.floors} ${floorWord(comp.floors)} (as stated by the user)`
+      : `${comp.floors} ${floorWord(comp.floors)} (assumption — not stated; correct me if different)`,
+  );
+  if (primary.bedrooms != null && primary.bathrooms != null) {
+    assumptions.push(
+      `${primary.bedrooms} bedrooms and ${primary.bathrooms} bathrooms follow the template default`,
+    );
+  }
+  assumptions.push('land purchase cost is not included in this RAB');
+  lines.push(
+    `Computed from: the EZRAB parametric template (${primary.templateName}), AHSP 2026, ${regionNote} price index.`,
+    `Assumptions: ${assumptions.join('; ')}.`,
+    '',
+    'HOW TO ANSWER:',
+    `1. Open with the sentence: "With a budget of ${budgetRp}, according to my calculations you can build a house with an area of ${primary.areaM2} m² and type ${primary.basisType} (${primary.floors} ${floorWord(primary.floors)}) — Total RAB ${formatRupiah(primary.totalRabCost)}${partialNote(primary, 'en')}" — the figures in this sentence MUST match the data above exactly.`,
+    '2. State the cost per m², remaining budget, and fitting alternatives — all with figures from the data above.',
+    '3. State the computation basis and assumptions as in the data.',
+    '4. Close by asking which one to continue with.',
+    '5. Do not add any other figures, prices, or totals beyond the data above. Do not ask for the building area, land size, or number of floors — all are already decided from the data.',
+  );
+  return lines.join('\n');
+}
+
+export function buildBudgetAdvisoryFullAiPrompt(comp: BudgetAdvisoryComputation, userText: string, language: ChatLanguage = 'id'): string {
+  if (language === 'en') return buildBudgetAdvisoryFullAiPromptEn(comp, userText);
   const budgetRp = formatRupiah(comp.budgetIdr);
   const lines: string[] = [
     'Anda adalah AI EZRAB, asisten estimasi konstruksi. Jawab dalam Bahasa Indonesia.',

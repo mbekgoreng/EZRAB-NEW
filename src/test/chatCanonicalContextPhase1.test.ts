@@ -32,7 +32,7 @@ import { aiToolsProviderClient, type AiToolsResult } from '../ai-tools/providerC
 import type { UniversalIntakeContext } from '../ai-tools/ezrab-ai/universalIntake';
 import type { StructuredSpec } from '../ai-tools/ezrab-ai/structuredSpec';
 
-const CANONICAL_SHA256 = '55a6dfc4e38311627f9290e9146191ffd5a2884d0dfdf1594c04ca923b813e47'; // re-baseline 2026-11-20: aturan 32 intent-first RAB (+573 char), versi tetap 2.5.0 (was v2.5.0 229baa34…)
+const CANONICAL_SHA256 = '62e3edbc302313dd3ffecfff204c076f559d56c87e4f467afdf925167dda845d'; // re-baseline 2026-11-28: aturan 17 kontrak baru — hasil tool DATA untuk disusun, daftar katalog mentah dilarang (keputusan owner 21:09), versi tetap 2.5.0 (was 55a6dfc4…)
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 /* ------------------------------------------------------------------ */

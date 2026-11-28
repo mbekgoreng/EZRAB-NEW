@@ -20,6 +20,8 @@
  * mengarang harga. Total parsial tetap dilaporkan sebagai parsial.
  */
 
+import type { ChatLanguage } from './chatLanguage';
+
 export type BudgetVerdict = 'UNDER' | 'OVER' | 'CANNOT_ASSESS' | 'NO_BUDGET';
 
 export interface BudgetFeasibilityInput {
@@ -134,7 +136,32 @@ export function assessBudgetFeasibility(input: BudgetFeasibilityInput): BudgetFe
  * CANNOT_ASSESS dengan alasannya). Inilah penutup CHAT-02 di jalur
  * percakapan: penilaian tidak hilang dari jawaban.
  */
-export function formatBudgetFeasibilityLine(a: BudgetFeasibility): string {
+export function formatBudgetFeasibilityLine(a: BudgetFeasibility, language: ChatLanguage = 'id'): string {
+  if (language === 'en') {
+    const provisionalNote = a.provisional ? ' (TEMPORARY — PARTIAL total, some items unpriced)' : '';
+    // Alasan verdict lahir dalam Bahasa Indonesia di assessBudgetFeasibility;
+    // dua alasan yang dikenal diterjemahkan di sini, sisanya generik.
+    const reasonEn =
+      a.reason == null
+        ? null
+        : a.reason.startsWith('Budget belum disebutkan')
+          ? 'No budget stated yet — feasibility cannot be assessed. State the budget so the total can be compared.'
+          : a.reason.startsWith('Total belum dapat dihitung')
+            ? 'The total cannot be computed yet (no priced items) — feasibility cannot be assessed.'
+            : a.reason;
+    switch (a.verdict) {
+      case 'UNDER':
+        return `• Budget feasibility: estimated total ${formatRupiah(a.totalPriced as number)} vs budget ${formatRupiah(a.budgetCap as number)} — UNDER budget by ${formatRupiah(Math.abs(a.diff ?? 0))}${provisionalNote}.`;
+      case 'OVER':
+        return `• Budget feasibility: estimated total ${formatRupiah(a.totalPriced as number)} vs budget ${formatRupiah(a.budgetCap as number)} — OVER budget by ${formatRupiah(Math.abs(a.diff ?? 0))}${provisionalNote}. The scope needs to shrink or the budget to grow — never trimmed silently.`;
+      case 'CANNOT_ASSESS':
+        return `• Budget feasibility: CANNOT BE ASSESSED — ${reasonEn ?? 'no reason recorded.'}`;
+      case 'NO_BUDGET':
+        return `• Budget feasibility: CANNOT BE ASSESSED — ${reasonEn ?? 'no budget stated.'}`;
+      default:
+        return '• Budget feasibility: cannot be assessed.';
+    }
+  }
   const provisionalNote = a.provisional ? ' (SEMENTARA — total PARSIAL, ada item belum berharga)' : '';
   switch (a.verdict) {
     case 'UNDER':

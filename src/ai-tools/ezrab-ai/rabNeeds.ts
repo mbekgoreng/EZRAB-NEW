@@ -371,6 +371,17 @@ export function parseFloorsMention(text: string): number | null {
     const v = EN_WORD_FLOORS[m[1]];
     if (v != null) push(m.index ?? 0, v);
   }
+  // Inggris (2026-11-28): "2 floors" / "two floors" / "2-floor house".
+  // "2 floor tiles" BUKAN lantai — penjaga kata berikutnya "tile(s)".
+  for (const m of tG.matchAll(/\b(\d+)[- ]floors?\b/g)) {
+    const after = tG.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 8);
+    if (/^\s*tiles?\b/.test(after)) continue;
+    push(m.index ?? 0, parseInt(m[1], 10));
+  }
+  for (const m of tG.matchAll(/\b(one|two|three|four|five)[- ]floors?\b/g)) {
+    const v = EN_WORD_FLOORS[m[1]];
+    if (v != null) push(m.index ?? 0, v);
+  }
   if (candidates.length > 0) {
     candidates.sort((x, y) => x.pos - y.pos);
     return candidates[candidates.length - 1].value;
@@ -532,6 +543,11 @@ export interface BudgetMention {
 export const BUDGET_UNIT_FACTORS: Record<string, number> = {
   miliar: 1_000_000_000, milyar: 1_000_000_000, m: 1_000_000_000,
   jt: 1_000_000, juta: 1_000_000, rb: 1_000, ribu: 1_000, k: 1_000,
+  // Inggris (2026-11-28): "million" = juta, "billion" = miliar. "m"
+  // TETAP miliar (perilaku Indonesia yang dipin) — bentuk Inggris
+  // "150m" ditangani parser telanjang advisory (parseBareBudgetMention),
+  // bukan di sini.
+  million: 1_000_000, billion: 1_000_000_000,
 };
 
 /** Token angka format Indonesia (dipakai bersama parser budget). */
@@ -539,7 +555,7 @@ const BUDGET_NUM_TOKEN = String.raw`\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?|\d
 
 /** Kata kunci budget (gabungan keempat situs lama — lihat header). */
 const BUDGET_KEYWORD_SRC =
-  String.raw`anggaran|budget|dana|biaya|harga|maks(?:imal)?|mentok|total|rp\.?|sekitar|kurang\s+lebih|\buang(?!\s+(?:muka|jalan|saku)(?:nya)?\b)`;
+  String.raw`anggaran|budget|dana|biaya|harga|maks(?:imal)?|mentok|total|rp\.?|sekitar|kurang\s+lebih|money|\buang(?!\s+(?:muka|jalan|saku)(?:nya)?\b)`;
 
 /** Kata sisipan wajar antara kata kunci budget dan angkanya. */
 const BUDGET_FILLER_SRC =
@@ -563,7 +579,7 @@ export function parseBudgetMentions(text: string): BudgetMention[] {
   // Nilai yang dibatalkan pola koreksi "bukan <angka> <satuan?>".
   const cancelled = new Set<number>();
   for (const m of t.matchAll(
-    new RegExp(`\\bbukan\\s+(?:rp\\.?\\s*)?(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|m)?\\b`, 'g'),
+    new RegExp(`\\bbukan\\s+(?:rp\\.?\\s*)?(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|million|billion|m)?\\b`, 'g'),
   )) {
     const v = parseAreaNumber(m[1]);
     if (v != null) cancelled.add(Math.round(v * (BUDGET_UNIT_FACTORS[m[2] ?? ''] ?? 1)));
@@ -597,7 +613,7 @@ export function parseBudgetMentions(text: string): BudgetMention[] {
   };
   // Cabang 1 — kata kunci budget + angka (+ satuan opsional).
   const kwRe = new RegExp(
-    `(?:${BUDGET_KEYWORD_SRC})\\s*${BUDGET_FILLER_SRC}\\s*(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|m)?\\b`,
+    `(?:${BUDGET_KEYWORD_SRC})\\s*${BUDGET_FILLER_SRC}\\s*(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|million|billion|m)?\\b`,
     'g',
   );
   for (const m of t.matchAll(kwRe)) {
@@ -607,7 +623,7 @@ export function parseBudgetMentions(text: string): BudgetMention[] {
   // Cabang 2 — Rp telanjang tanpa kata kunci ("Rp 500.000.000").
   // Hanya bila TIDAK ada kata kunci budget ≤40 karakter sebelumnya
   // (bila ada, cabang 1 yang memilikinya — lihat header).
-  const rpRe = new RegExp(`\\brp\\.?\\s*(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|m)?\\b`, 'g');
+  const rpRe = new RegExp(`\\brp\\.?\\s*(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|million|billion|m)?\\b`, 'g');
   for (const m of t.matchAll(rpRe)) {
     const start = m.index ?? 0;
     if (overlapsAccepted(start, start + m[0].length)) continue;
@@ -628,6 +644,29 @@ export function parseBudgetMentions(text: string): BudgetMention[] {
       original: m[0].trim(),
       index: start,
       hasUnit: m[2] != null,
+    });
+    spans.push([start, start + m[0].length]);
+  }
+  // Cabang 3 — angka telanjang + million/billion (Inggris, 2026-11-28):
+  // "million"/"billion" adalah kata uang yang berdiri sendiri — "i have
+  // 100 million" tidak butuh kata kunci budget. Tanpa satuan, angka
+  // telanjang tetap ditolak (aturan lama); "m" telanjang TIDAK masuk
+  // cabang ini ("150 m" = meter, dan "m" Indonesia = miliar).
+  const bareEnRe = new RegExp(`\\b(${BUDGET_NUM_TOKEN})\\s*(million|billion)\\b`, 'g');
+  for (const m of t.matchAll(bareEnRe)) {
+    const start = m.index ?? 0;
+    if (overlapsAccepted(start, start + m[0].length)) continue;
+    if (precededByUangMuka(start)) continue;
+    const v = parseAreaNumber(m[1]);
+    if (v == null || v <= 0) continue;
+    const amount = Math.round(v * (BUDGET_UNIT_FACTORS[m[2]] ?? 1));
+    if (cancelled.has(amount)) continue;
+    found.push({
+      amount,
+      kind: budgetKindFromWindow(t.slice(Math.max(0, start - 30), start + m[0].length)),
+      original: m[0].trim(),
+      index: start,
+      hasUnit: true,
     });
     spans.push([start, start + m[0].length]);
   }
@@ -1052,9 +1091,9 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
     }
   }
 
-  const kt = t.match(/(\d+)\s*(?:kamar tidur|kt)\b/);
+  const kt = t.match(/(\d+)\s*(?:kamar tidur|kt|bedrooms?)\b/);
   if (kt) n.bedrooms = parseInt(kt[1], 10);
-  const km = tForBathrooms.match(/(\d+)\s*(?:kamar mandi|km)\b/);
+  const km = tForBathrooms.match(/(\d+)\s*(?:kamar mandi|km|bathrooms?|baths?)\b/);
   if (km) n.bathrooms = parseInt(km[1], 10);
   // Urutan TERBALIK label→angka (audit ekstrem 2026-11-08, Kategori F):
   // koreksi percakapan wajar berbunyi "kamar tidur 4", "kamar tidurnya
@@ -1071,12 +1110,14 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
   // WORD_COUNTS yang sama.
   if (!kt) {
     const rev = t.match(/\bkamar\s*tidur(?:nya)?\s*(?:jadi|menjadi|diganti|ubah|=\s*)?\s*(\d+)\b/)
-      ?? t.match(/\bkamar\s*tidur(?:nya)?\s*(?:jadi|menjadi)?\s*\b(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)\b/);
+      ?? t.match(/\bkamar\s*tidur(?:nya)?\s*(?:jadi|menjadi)?\s*\b(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)\b/)
+      ?? t.match(/\bbedrooms?\s*(?:=|:|is)?\s*(\d+)\b/);
     if (rev) n.bedrooms = /^\d+$/.test(rev[1]) ? parseInt(rev[1], 10) : WORD_COUNTS[rev[1]];
   }
   if (!km) {
     const rev = tForBathrooms.match(/\bkamar\s*mandi(?:nya)?\s*(?:jadi|menjadi|diganti|ubah|=\s*)?\s*(\d+)\b/)
-      ?? tForBathrooms.match(/\bkamar\s*mandi(?:nya)?\s*(?:jadi|menjadi)?\s*\b(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)\b/);
+      ?? tForBathrooms.match(/\bkamar\s*mandi(?:nya)?\s*(?:jadi|menjadi)?\s*\b(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)\b/)
+      ?? tForBathrooms.match(/\bbathrooms?\s*(?:=|:|is)?\s*(\d+)\b/);
     if (rev) n.bathrooms = /^\d+$/.test(rev[1]) ? parseInt(rev[1], 10) : WORD_COUNTS[rev[1]];
   }
   // Kata bilangan untuk kamar ("tiga kamar tidur, dua kamar mandi") —
@@ -1133,7 +1174,7 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
 export function looksLikeNeedsAnswer(text: string): boolean {
   const t = text.toLowerCase();
   if (/\b(buka|buatkan|bikin|tampilkan|lihat|cari|hitung total|berapa)\b/.test(t) && !/^\s*\d/.test(t)) return false;
-  return /(\d+\s*lantai|lantai\s*\d+|\d+\s*[x×]\s*\d+|\d+\s*m2|\d+\s*m²|luas\s*\d+|\d+\s*kamar|\d+\s*kt\b|\d+\s*km\b|carport)/.test(t);
+  return /(\d+\s*lantai|lantai\s*\d+|\d+\s*[x×]\s*\d+|\d+\s*m2|\d+\s*m²|luas\s*\d+|\d+\s*kamar|\d+\s*kt\b|\d+\s*km\b|carport|\d+\s*floors?\b|\d+\s*bedrooms?\b|\d+\s*bathrooms?\b)/.test(t);
 }
 
 /** Kolom penting yang belum terisi — untuk pertanyaan "Lengkapi kebutuhan". */

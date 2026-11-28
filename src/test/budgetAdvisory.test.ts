@@ -292,7 +292,7 @@ console.log('== 9 — Follow-up advisory (Option B) ==');
   check('9.1c "1,5 miliar" → Rp1.500.000.000', parseBareBudgetMention('budget 1,5 miliar gimana?') === 1_500_000_000);
   check('9.1d "2 lantai" bukan budget', parseBareBudgetMention('jika 2 lantai?') === null);
   check('9.1e "6x15" bukan budget', parseBareBudgetMention('rumah 6x15') === null);
-  check('9.1f "200m" bukan budget (meter ambigu)', parseBareBudgetMention('jika 200m?') === null);
+  check('9.1f "200m" menempel = budget Rp200.000.000 (diubah 2026-11-28: "150m" = 150 juta — keputusan program Inggris; "200m2"/"6x15" tetap bukan budget, lihat 9.1d/9.1e)', parseBareBudgetMention('jika 200m?') === 200_000_000);
 
   // 9.2 Urutan owner #1: 100jt → "jika saya ada 200jt?" → Type 70.
   executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(OWNER_Q));
@@ -389,6 +389,49 @@ Mau lanjut dengan yang mana? Pilih di bawah — saya susun RAB lengkapnya.`;
   const comp3lt = computeBudgetAdvisory(500_000_000, needsFor('budget 500jt, sebaiknya rumah 3 lantai tipe berapa yang bisa saya bangun?'), 3);
   const prompt3lt = buildBudgetAdvisoryFullAiPrompt(comp3lt, 'budget 500jt, sebaiknya rumah 3 lantai tipe berapa yang bisa saya bangun?');
   check('9.10c prompt 3 lantai jujur "TIDAK ADA template"', prompt3lt.includes('TIDAK ADA template rumah untuk 3 lantai'));
+}
+
+/* ------------------------------------------------------------------ */
+/* 10 — Advisory Inggris: urutan owner dalam Bahasa Inggris             */
+/* ------------------------------------------------------------------ */
+console.log('== 10 — English advisory sequences ==');
+{
+  // 10.1 Bare parser Inggris: "150m" menempel = 150 juta; "150 m"
+  // berjarak = meter; "150m2" = luas.
+  check('10.1a "what about 200 million?" → Rp200.000.000', parseBareBudgetMention('what about 200 million?') === 200_000_000);
+  check('10.1b "what about 150m?" → Rp150.000.000', parseBareBudgetMention('what about 150m?') === 150_000_000);
+  check('10.1c "what about 150 m?" (spaced) bukan budget', parseBareBudgetMention('what about 150 m?') === null);
+  check('10.1d "what about 150m2?" (area) bukan budget', parseBareBudgetMention('what about 150m2?') === null);
+  check('10.1e "2 floors?" bukan budget', parseBareBudgetMention('2 floors?') === null);
+
+  // 10.2 Urutan Inggris #1: 100M → "what about 200 million?" → Type 70.
+  const q100en = 'i have 100 million, what size and type of house can i build?';
+  executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(q100en));
+  check('10.2a router follow-up EN 200M = advisory', routeIntent('what about 200 million?').intent === 'RAB_BUDGET_ADVISORY');
+  const fu200en = detectBudgetAdvisoryFollowUp('what about 200 million?', getLastBudgetAdvisoryContext(null));
+  check('10.2b follow-up EN budget Rp200.000.000, lantai dibawa (1)', fu200en?.budgetIdr === 200_000_000 && fu200en?.floors === 1);
+  const res200en = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('what about 200 million?'));
+  check('10.2c fallback EN 200M: Type 70 Rp183.726.930', res200en.message.includes('70 m²') && res200en.message.includes('Rp183.726.930'));
+  check('10.2d fallback EN 200M berbahasa Inggris', res200en.message.startsWith('With a budget of Rp200.000.000, according to my calculations'));
+  check('10.2e prompt EN 200M memuat angka grounding persis', (res200en.fullAiPrompt ?? '').includes('Rp200.000.000') && (res200en.fullAiPrompt ?? '').includes('Rp183.726.930'));
+  check('10.2f prompt EN 200M menjawab dalam Bahasa Inggris', (res200en.fullAiPrompt ?? '').includes('Answer in English'));
+  check('10.2g prompt EN 200M TIDAK berisi kode katalog', !(res200en.fullAiPrompt ?? '').includes('HOUSE-T36-1FL'));
+  check('10.2h grounding EN 200M: primaryTotal Rp183.726.930', res200en.budgetAdvisory?.primaryTotal === 183_726_930);
+
+  // 10.3 Urutan Inggris #2: 300M → "2 floors?" → Type 90.
+  const q300en = 'i have 300 million, what size and type of house can i build?';
+  executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(q300en));
+  check('10.3a router follow-up EN "2 floors?" = advisory', routeIntent('2 floors?').intent === 'RAB_BUDGET_ADVISORY');
+  const fu2en = detectBudgetAdvisoryFollowUp('2 floors?', getLastBudgetAdvisoryContext(null));
+  check('10.3b follow-up EN lantai 2, budget dibawa (Rp300jt)', fu2en?.floors === 2 && fu2en?.budgetIdr === 300_000_000);
+  const res2lten = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('2 floors?'));
+  check('10.3c fallback EN 2 floors: Type 90 180 m² Rp240.968.114', res2lten.message.includes('180 m²') && res2lten.message.includes('Rp240.968.114'));
+  check('10.3d grounding EN 2 floors: primaryTotal Rp240.968.114', res2lten.budgetAdvisory?.primaryTotal === 240_968_114);
+
+  // 10.4 Diskualifikasi follow-up Inggris (konteks masih aktif).
+  check('10.4a jenis baru ("for a warehouse?") bukan follow-up', detectBudgetAdvisoryFollowUp('what about 200 million for a warehouse?', getLastBudgetAdvisoryContext(null)) === null);
+  check('10.4b tipe eksplisit bukan follow-up', detectBudgetAdvisoryFollowUp('type 70, 200 million?', getLastBudgetAdvisoryContext(null)) === null);
+  clearBudgetAdvisoryContext();
 }
 
 console.log(`\nHASIL: ${passed} lulus, ${failed} gagal (total ${passed + failed})`);

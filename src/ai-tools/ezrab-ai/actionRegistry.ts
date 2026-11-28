@@ -134,6 +134,8 @@ import type { ChatRabCompletionDeps, FullAiCompletionSummary } from './fullAiRab
 import { saveIntakeContext, clearIntakeContext, peekIntakeContext, draftFingerprint } from './draftPersistence';
 import { directPushFingerprint } from './directRabPush';
 import { captureFeedback } from './constructionFeedback';
+import { detectChatLanguage } from './chatLanguage';
+import type { ChatLanguage } from './chatLanguage';
 
 export interface ChatActionContext {
   /** Navigate to a menu id (WorkspaceView.setActiveMenu) */
@@ -2563,7 +2565,7 @@ type BuiltRab = NonNullable<ReturnType<typeof buildDirectRab>>;
  * (ded/clarify/kartu pilihan/ringkasan kebutuhan) tidak pernah sampai
  * ke sini → tidak pernah memicu proyek.
  */
-function directRabTableResult(built: BuiltRab): ActionResult {
+function directRabTableResult(built: BuiltRab, language: ChatLanguage = 'id'): ActionResult {
   let ensuredProjectId: string | undefined;
   const ensurer = getDraftProjectEnsurer();
   if (ensurer) {
@@ -2578,7 +2580,7 @@ function directRabTableResult(built: BuiltRab): ActionResult {
   }
   return {
     ok: true,
-    message: formatDirectRabMessage(built),
+    message: formatDirectRabMessage(built, language),
     actions: [
       { label: 'Push ke Spreadsheet RAB', action: { kind: 'push-rab' } },
       { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi' } },
@@ -5267,7 +5269,9 @@ export function executeIntent(
         return {
           ok: true,
           awaitRabNeeds: true,
-          message: ev.clarification ?? 'Boleh saya tahu luas bangunan atau dimensinya?',
+          message: ev.clarification ?? (detectChatLanguage(raw) === 'en'
+            ? 'Could you tell me the building area or dimensions?'
+            : 'Boleh saya tahu luas bangunan atau dimensinya?'),
         };
       }
       if (ev.templateMatch && (ev.needsCard || (ev.route === 'template' && !flow.built))) {
@@ -5287,7 +5291,7 @@ export function executeIntent(
         setPendingSubtypeNeeds(null);
         return choiceCardResult(pendingChoice, false, ctx.activeProject?.id ?? null, ev.recommendation);
       }
-      if (flow.built) return directRabTableResult(flow.built);
+      if (flow.built) return directRabTableResult(flow.built, detectChatLanguage(raw));
       if (ev.route === 'universal') {
         // FASE 4 (CHAT-05): teks DIRECT non-rumah (termasuk primer
         // non-rumah yang dijaga dari specRab, mis. kolam) ditangani
@@ -5383,8 +5387,9 @@ export function executeIntent(
         ok: true,
         // Fallback deterministik (dipakai view bila Full AI gagal /
         // jawabannya tidak memuat total utama) — BUKAN jawaban utama.
-        message: formatBudgetAdvisoryMessage(comp),
-        fullAiPrompt: buildBudgetAdvisoryFullAiPrompt(comp, rawAdv),
+        // Bahasa mengikuti pesan pengguna (RESPONSE_LANGUAGE_RULE).
+        message: formatBudgetAdvisoryMessage(comp, detectChatLanguage(rawAdv)),
+        fullAiPrompt: buildBudgetAdvisoryFullAiPrompt(comp, rawAdv, detectChatLanguage(rawAdv)),
         actions: buildBudgetAdvisoryActions(comp),
         budgetAdvisory: { primaryTotal: comp.primary?.totalRabCost ?? null, budgetIdr: comp.budgetIdr },
       };
