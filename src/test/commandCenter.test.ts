@@ -28,10 +28,12 @@
  * AI → AI mengerjakan semua DI CHAT AI"): tes 5a diubah SENGAJA — tombol
  * kedua kartu pilihan kini "Pakai AI Full" intent RAB_FULL_AI dengan param
  * teks asal kartu (sebelumnya OPEN_DESIGN_WORKSPACE + prompt desain keluar
- * chat). Case RAB_FULL_AI kini mencoba komposisi deterministik lebih dulu
- * (tabel lengkap + tombol Push ke Spreadsheet RAB); fullAiPrompt (jalur
- * LLM) hanya fallback bila komposisi tidak bisa dibuat. Skenario: describe
- * "Full AI di chat" (S12–S13) di bawah.
+ * chat). Case RAB_FULL_AI mencoba komposisi deterministik lebih dulu
+ * (tabel lengkap + tombol Push ke Spreadsheet RAB); sejak 2026-11-29
+ * (program "LLM as main AI") hasil komposisi itu MEMBAWA fullAiPrompt
+ * (pengantar disusun AI) + appendBlock (tabel) + groundingFigures —
+ * fullAiPrompt fallback LLM murni hanya bila komposisi tidak bisa dibuat.
+ * Skenario: describe "Full AI di chat" (S12–S13) di bawah.
  *
  * CATATAN PERUBAHAN SPESIFIKASI (Gelombang 2, 2026-11-13 — jalur
  * UNIVERSAL menggantikan desain klarifikasi 2026-10-23): desain "tanya
@@ -431,15 +433,19 @@ describe('Klarifikasi subtipe RAB (desain 2026-10-23 DIGANTIKAN jalur universal 
 });
 
 describe('Full AI di chat (permintaan owner 2026-10-23)', () => {
-  it('S12. Fallback luas 75 m²: klik "Pakai AI Full" di kartu pilihan → tabel lengkap + Push (BUKAN prompt LLM)', () => {
+  it('S12. Fallback luas 75 m²: klik "Pakai AI Full" di kartu pilihan → pengantar tersusun AI + tabel lengkap + Push (kontrak baru 2026-11-29)', () => {
     // DIPERBARUI TERBUKA (Gelombang 2, 2026-11-13): kartu pilihan
     // HANYA bertahan untuk basis fallback-luas (teks menyebut luas
     // SAJA, tanpa tipe — directRab areaFallback); permintaan bertipe
     // terdaftar langsung direct sejak 2026-10-27 (lihat 5a). Seed
-    // diganti 'luas bangunan 75 m2' (fallback → Type 70 terdekat);
-    // substansi tes TIDAK berubah: klik Pakai AI Full menyusun
-    // deterministik (tabel + Push, tanpa fullAiPrompt), state push
-    // terisi, kartu terkonsumsi.
+    // diganti 'luas bangunan 75 m2' (fallback → Type 70 terdekat).
+    // DIPERBARUI TERBUKA (2026-11-29, program "LLM as main AI" —
+    // perintah owner "buat total jawab pakai ai aja"): komposisi
+    // deterministik yang BERHASIL kini MEMBAWA fullAiPrompt (pengantar
+    // disusun AI dari angka mesin) + appendBlock (tabel deterministik)
+    // + groundingFigures — pin lama "TIDAK ada fullAiPrompt" mem-pin
+    // kontrak yang sengaja dipensiunkan. Substansi yang DIPERTAHANKAN:
+    // tabel lengkap + Push, state push terisi, kartu terkonsumsi.
     const ctx = { ...mockCtx, rawText: 'buatkan rab rumah luas bangunan 75 m2' } as never;
     const card = executeIntent('CREATE_RAB_DIRECT', undefined, ctx);
     expect(card.awaitRabChoice).toBe(true);
@@ -456,8 +462,14 @@ describe('Full AI di chat (permintaan owner 2026-10-23)', () => {
 
     const res = executeIntent('RAB_FULL_AI', fullAi.action.param, mockCtx as never);
     expect(res.ok).toBe(true);
-    // Komposisi deterministik: TIDAK ada fullAiPrompt (tidak diteruskan ke LLM).
-    expect(res.fullAiPrompt).toBeUndefined();
+    // Kontrak baru 2026-11-29: komposisi deterministik yang BERHASIL
+    // membawa pengantar tersusun AI (fullAiPrompt) + tabel sebagai
+    // appendBlock + groundingFigures — tabel tetap DATA deterministik,
+    // bukan prosa model.
+    expect(res.fullAiPrompt).toBeDefined();
+    expect(res.fullAiPrompt).toContain('Rp191.366.233');
+    expect(res.appendBlock).toContain('| No | Uraian |');
+    expect(res.groundingFigures).toContain(191366233);
     expect(res.message).toContain('| No | Uraian |');
     expect(res.message).toContain('Rumah Type 70');
     expect(res.message).toContain('luas total ±75 m²');

@@ -440,7 +440,13 @@ describe('remediasi D1 — kartu pilihan berlabel + koreksi pra-pilih', () => {
     // Jalur AI Full (kontrak baru 2026-10-23): tombol membawa intent
     // RAB_FULL_AI + param teks mentah; spek terkoreksi mengalir lewat
     // pendingChoice.needs yang dikonsumsi case RAB_FULL_AI — hasil kliknya
-    // adalah tabel terkoreksi (2 lantai, ±75 m²), BUKAN prompt LLM.
+    // adalah tabel terkoreksi (2 lantai, ±75 m²).
+    // DIPERBARUI TERBUKA (2026-11-29, program "LLM as main AI" —
+    // perintah owner "buat total jawab pakai ai aja"): komposisi yang
+    // BERHASIL kini MEMBAWA fullAiPrompt (pengantar disusun AI) +
+    // appendBlock (tabel) + groundingFigures — pin lama "BUKAN prompt
+    // LLM" mem-pin kontrak yang sengaja dipensiunkan; tabel tetap DATA
+    // deterministik, bukan prosa model.
     executeIntent('CREATE_RAB_DIRECT', undefined, ctx);
     const corr2 = continueRabChoice('2 lantai, 3 kamar tidur');
     const ai = corr2.actions![1];
@@ -449,7 +455,12 @@ describe('remediasi D1 — kartu pilihan berlabel + koreksi pra-pilih', () => {
     expect(ai.action.intent).toBe('RAB_FULL_AI');
     expect(ai.action.param).toBe('buatkan rab rumah luas bangunan 75 m2 di Bogor');
     const full = executeIntent('RAB_FULL_AI', ai.action.param, mockCtx as never);
-    expect(full.fullAiPrompt).toBeUndefined();
+    // Kontrak baru 2026-11-29: pengantar tersusun AI + tabel sebagai
+    // appendBlock + groundingFigures (total mesin). Header RAB ('Rumah
+    // Type 70 ...') ada di pesan fallback lengkap, bukan di blok tabel.
+    expect(full.fullAiPrompt).toBeDefined();
+    expect(full.appendBlock).toContain('| No |');
+    expect((full.groundingFigures ?? []).length).toBeGreaterThan(0);
     expect(full.message).toContain('Rumah Type 70 (2 lantai, luas total ±75 m²)');
     expect(full.actions?.some((a) => a.action.kind === 'push-rab')).toBe(true);
     expect(getLastDirectRab()?.floors).toBe(2);

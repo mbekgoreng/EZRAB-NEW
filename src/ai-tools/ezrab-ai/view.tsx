@@ -166,7 +166,8 @@ import {
 import { buildRevealPlan, summarizeReveal, shouldRevealEntry, formatRupiah as formatRevealRupiah, type RevealPlan } from './streamingReveal';
 import './streaming.css';
 import { looksLikeNeedsAnswer, parseFloorsMention } from './rabNeeds';
-import { detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext, replyContainsFigure } from './budgetAdvisory';
+import { detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext } from './budgetAdvisory';
+import { composedReplyPassesGate } from './composedReply';
 import { extractRabIntentSpec } from './rabIntentSpec';
 import { notificationBus } from '../../notifications/notificationBus';
 import { navigateTo, paths, routeForMenu } from '../../routing/routes';
@@ -577,20 +578,23 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
    *  (lewati router lokal) — prompt-nya memang berbentuk perintah RAB yang
    *  akan tertangkap CREATE_RAB_SUMMARY bila dirutekan ulang. */
   const forceAiRef = useRef(false);
-  /** Advisory Full AI (2026-11-28, Option B): payload sekali-pakai
-   *  untuk jawaban tersusun Full AI — tombol Lanjut + pesan fallback
-   *  deterministik + angka grounding (total utama). Disetel cabang
-   *  lokal RAB_BUDGET_ADVISORY, dikonsumsi oleh pengiriman pipeline
-   *  yang sama (forcedAi) saat entry jawaban dibangun — sukses +
-   *  total utama muncul digit-per-digit → tombol menempel; gagal /
-   *  kosong / total tidak muncul → fallback deterministik. Selalu
-   *  dibersihkan bila pengiriman itu disalip/dibatalkan, agar tidak
-   *  pernah bocor ke pengiriman lain. */
-  const pendingAdvisoryFullAiRef = useRef<{
+  /** LLM SEBAGAI PEMBACA (2026-11-29): payload sekali-pakai untuk
+   *  jawaban tersusun (composed) dari registry mana pun — pesan
+   *  fallback deterministik + tombol + angka grounding + blok data
+   *  deterministik (appendBlock: tabel RAB / draf Tahap 1 / blok
+   *  pertanyaan). Disetel cabang lokal yang membawa fullAiPrompt,
+   *  dikonsumsi oleh pengiriman pipeline yang sama (forcedAi) saat
+   *  entry jawaban dibangun — sukses + SEMUA angka grounding muncul
+   *  digit-per-digit + bukan dump katalog → jawaban tersusun +
+   *  appendBlock menempel; gagal / kosong / angka tidak muncul /
+   *  dump katalog → fallback deterministik + tombol yang sama.
+   *  Selalu dibersihkan bila pengiriman itu disalip/dibatalkan,
+   *  agar tidak pernah bocor ke pengiriman lain. */
+  const pendingComposedFullAiRef = useRef<{
     fallbackMessage: string;
     actions: ChatActionButton[];
-    primaryTotal: number | null;
-    budgetIdr: number;
+    figures: number[];
+    appendBlock?: string;
   } | null>(null);
   /** Teks user terakhir yang BENAR-BENAR dikirim ke pipeline AI
    *  (diisi tepat sebelum service.send — bukan pada jawaban lokal
@@ -3164,7 +3168,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (budgetRes) {
         try {
           const acts = budgetRes.actions && budgetRes.actions.length > 0 ? budgetRes.actions : undefined;
-          await postAssistant(budgetRes.message, acts);
+          if (!scheduleComposedReply(budgetRes)) await postAssistant(budgetRes.message, acts);
           if (!budgetRes.awaitBudgetDecision) setAwaitingBudgetDecision(false);
           persistActiveDraft('autosave');
         } finally {
@@ -3185,7 +3189,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         try {
           const res = continueRabChoice(msg, effProject?.id ?? null);
           const acts = res.actions && res.actions.length > 0 ? res.actions : undefined;
-          await postAssistant(res.message, acts);
+          if (!scheduleComposedReply(res)) await postAssistant(res.message, acts);
           if (!res.awaitRabChoice) setAwaitingChoice(false);
         } finally {
           setBusy(false);
@@ -3203,7 +3207,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       const subRes = tryContinueRabSubtype(msg, effProject?.id ?? null);
       if (subRes) {
         const acts = subRes.actions && subRes.actions.length > 0 ? subRes.actions : undefined;
-        await postAssistant(subRes.message, acts);
+        if (!scheduleComposedReply(subRes)) await postAssistant(subRes.message, acts);
         persistActiveDraft('autosave');
         setAwaitingSubtype(false);
         setBusy(false);
@@ -3222,7 +3226,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       const matRes = tryContinueRabMaterial(msg, effProject?.id ?? null);
       if (matRes) {
         const acts = matRes.actions && matRes.actions.length > 0 ? matRes.actions : undefined;
-        await postAssistant(matRes.message, acts);
+        if (!scheduleComposedReply(matRes)) await postAssistant(matRes.message, acts);
         persistActiveDraft('autosave');
         setAwaitingMaterial(matRes.awaitRabMaterial === true);
         setBusy(false);
@@ -3277,7 +3281,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       const ctxRes = (foreignProjectCtx ? null : tryContinueProjectContext(msg, effProject?.id ?? null)) ?? (foreignIntake ? null : tryContinueUniversalContext(msg, effProject?.id ?? null));
       if (ctxRes) {
         const acts = ctxRes.actions && ctxRes.actions.length > 0 ? ctxRes.actions : undefined;
-        await postAssistant(ctxRes.message, acts, ctxRes.questionnaire);
+        if (!scheduleComposedReply(ctxRes)) await postAssistant(ctxRes.message, acts, ctxRes.questionnaire);
         // GATE 1 (5A) — titik commit draft: generate via afirmasi di
         // cabang ini membangun draft di registry; tanpa autosave di sini
         // draft hanya hidup in-memory dan hilang saat reload (cabang
@@ -3313,7 +3317,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         try {
           const res = continueRabNeeds(msg, effProject?.id ?? null);
           const acts = res.actions && res.actions.length > 0 ? res.actions : undefined;
-          await postAssistant(res.message, acts);
+          if (!scheduleComposedReply(res)) await postAssistant(res.message, acts);
         } finally {
           setBusy(false);
         }
@@ -3332,7 +3336,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (fin) {
         try {
           const acts = fin.actions && fin.actions.length > 0 ? fin.actions : undefined;
-          await postAssistant(fin.message, acts);
+          if (!scheduleComposedReply(fin)) await postAssistant(fin.message, acts);
           if (fin.awaitRabNeeds) setAwaitingNeeds(true);
         } finally {
           setBusy(false);
@@ -3343,7 +3347,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         try {
           const res = continueRabNeeds(msg, effProject?.id ?? null);
           const acts = res.actions && res.actions.length > 0 ? res.actions : undefined;
-          await postAssistant(res.message, acts);
+          if (!scheduleComposedReply(res)) await postAssistant(res.message, acts);
           if (res.awaitRabNeeds) setAwaitingNeeds(true);
         } finally {
           setBusy(false);
@@ -3817,46 +3821,13 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           if (res.awaitRabMaterial) setAwaitingMaterial(true);
           if (res.awaitProjectConcept) setAwaitingConcept(true);
           if (res.awaitClarify) setAwaitingClarify(res.awaitClarify);
-          // Full AI prompt dari registry (2026-11-28, Option B — advisory
-          // budget; pola yang sama dengan klik tombol "Full AI"): prompt
-          // grounding dikirim ke pipeline Chat AI, BUKAN ditempel sebagai
-          // jawaban lokal. Resubmit ditunda satu tick agar busy pengiriman
-          // ini sudah bersih (guard busy submit menolak pemanggilan
-          // rekursif langsung); echo=false supaya prompt grounding tidak
-          // muncul sebagai gelembung user (gelembung aslinya — pertanyaan
-          // pengguna — sudah tampil). Untuk advisory, payload sekali-pakai
-          // (tombol Lanjut + fallback + angka grounding) dititipkan ke
-          // ref agar menempel di balon jawaban tersusun nanti; intent
-          // lain yang membawa fullAiPrompt (fallback RAB_FULL_AI teks)
-          // tetap dikirim tanpa payload itu.
-          if (res.fullAiPrompt) {
-            const isAdvisory = routed.intent === 'RAB_BUDGET_ADVISORY';
-            if (isAdvisory) {
-              pendingAdvisoryFullAiRef.current = {
-                fallbackMessage: res.message,
-                actions: res.actions ?? [],
-                primaryTotal: res.budgetAdvisory?.primaryTotal ?? null,
-                budgetIdr: res.budgetAdvisory?.budgetIdr ?? 0,
-              };
-            }
-            forceAiRef.current = true;
-            const fullAiPrompt = res.fullAiPrompt;
-            const fallbackActions = res.actions && res.actions.length > 0 ? res.actions : undefined;
-            setTimeout(() => {
-              if (busyRef.current) {
-                // Seseorang mengirim duluan dalam jeda satu tick —
-                // jangan biarkan payload bocor ke pengiriman lain:
-                // jawab pesan registry sekarang (advisory: fallback
-                // deterministik yang angkanya tetap benar; lainnya:
-                // perilaku lama).
-                pendingAdvisoryFullAiRef.current = null;
-                void postLocalAssistantPaced(res.message, { actions: fallbackActions, kind: 'rab' });
-                return;
-              }
-              void submit(fullAiPrompt, { echo: false });
-            }, 0);
-            return;
-          }
+          // Full AI prompt dari registry (2026-11-28, Option B —
+          // advisory budget; 2026-11-29 digeneralisasi ke SEMUA hasil
+          // registry yang membawa fullAiPrompt): prompt grounding
+          // dikirim ke pipeline Chat AI, BUKAN ditempel sebagai
+          // jawaban lokal — lewat helper bersama scheduleComposedReply
+          // (payload sekali-pakai + resubmit satu tick + echo=false).
+          if (scheduleComposedReply(res)) return;
           // Action buttons — attached to the assistant message
           const entryActions = res.actions && res.actions.length > 0 ? res.actions : undefined;
           const delivered = await postAssistant(reply, entryActions, res.questionnaire, res.planId);
@@ -4072,7 +4043,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // eksplisit dicatat jujur sebagai "Permintaan dibatalkan."
       // (noteCancelledIfNeeded no-op bila status bukan cancelled),
       // eksekusi yang disalip tetap diam seperti sebelumnya.
-      if (!llmExec.isCurrent()) { pendingAdvisoryFullAiRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
+      if (!llmExec.isCurrent()) { pendingComposedFullAiRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
       // S3-C (F1): scope kirim dari record eksekusi (conversationId +
       // projectId ASAL — sudah ada di record, tanpa plumbing baru),
       // di-resolve lewat pemetaan migrasi B5-3 (DEFECT-1). Semua tulis
@@ -4179,34 +4150,39 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (!res.success) {
         res.reply = formatAiFailureMessage(res.reply, (res as any).errorCode ?? null);
       }
-      // Advisory Full AI (2026-11-28, Option B): konsumsi payload
-      // sekali-pakai pengiriman ini (hanya bila pengiriman ini memang
-      // forcedAi — pengiriman biasa tidak pernah menyentuhnya).
-      const advisoryPending = forcedAi ? pendingAdvisoryFullAiRef.current : null;
-      pendingAdvisoryFullAiRef.current = null;
-      let advisoryFallback = false;
-      if (advisoryPending) {
+      // LLM SEBAGAI PEMBACA (2026-11-29): konsumsi payload sekali-pakai
+      // pengiriman ini (hanya bila pengiriman ini memang forcedAi —
+      // pengiriman biasa tidak pernah menyentuhnya).
+      const composedPending = forcedAi ? pendingComposedFullAiRef.current : null;
+      pendingComposedFullAiRef.current = null;
+      let composedFallback = false;
+      if (composedPending) {
         const replyText = res.reply ?? '';
-        // Total utama HARUS muncul digit-per-digit — bila tidak, model
-        // mengarang angka / membalas dump katalog / kosong. Jawaban
-        // yang ditahan gate kualitas (heldReplyNotice) juga jatuh ke
-        // fallback: pesan deterministik itu berbasis data dan lolos
-        // gate dengan sendirinya (teruji di suite).
-        const hasPrimary =
-          advisoryPending.primaryTotal == null ||
-          replyContainsFigure(replyText, advisoryPending.primaryTotal);
-        if (!res.success || !replyText.trim() || !hasPrimary || heldReplyNotice) {
-          res.reply = advisoryPending.fallbackMessage;
+        // SEMUA angka grounding HARUS muncul digit-per-digit — bila
+        // tidak, model mengarang angka / membalas dump katalog /
+        // kosong. Jawaban yang ditahan gate kualitas (heldReplyNotice)
+        // juga jatuh ke fallback: pesan deterministik itu berbasis
+        // data dan lolos gate dengan sendirinya (teruji di suite).
+        // Dump katalog mentah ditangkap juga di sini (lapis kedua
+        // sesudah composition turn di service): tidak pernah tampil.
+        if (!res.success || !composedReplyPassesGate(replyText, composedPending.figures) || heldReplyNotice) {
+          res.reply = composedPending.fallbackMessage;
           heldReplyNotice = null;
-          advisoryFallback = true;
+          composedFallback = true;
+        } else if (composedPending.appendBlock) {
+          // Sukses: blok data deterministik (tabel RAB / draf Tahap 1 /
+          // blok pertanyaan) dilampirkan sesudah prosa tersusun — prosa
+          // itu sendiri diinstruksikan untuk TIDAK menulis ulang blok
+          // tersebut.
+          res.reply = `${replyText}\n\n${composedPending.appendBlock}`;
         }
       }
-      const advisoryActions =
-        advisoryPending && advisoryPending.actions.length > 0 ? advisoryPending.actions : undefined;
+      const composedActions =
+        composedPending && composedPending.actions.length > 0 ? composedPending.actions : undefined;
       const assistantEntry: ChatEntry = {
         role: 'assistant',
         content: res.reply,
-        isError: !res.success && !advisoryFallback,
+        isError: !res.success && !composedFallback,
         fromAi: true,
         model: (res as any).model,
         ts: Date.now(),
@@ -4214,7 +4190,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         planId: newPlans[0]?.id,
         // Tombol Lanjut advisory (angka sama persis dengan jawaban —
         // param tombol mereproduksi total dari mesin).
-        actions: advisoryActions,
+        actions: composedActions,
         // D-50 (16 Nov 2026): saran lanjutan dari service.send —
         // ditempel LANGSUNG ke entry (tanpa salin/serialisasi ulang
         // sebelum render; persistMessage di bawah hanya menyimpan
@@ -4250,14 +4226,14 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // dipin suite F-04 — JANGAN ubah bentuknya) sempat menunjuk id
       // fallback; bersihkan agar retry nanti tidak menggantikan jawaban
       // yang sudah benar.
-      if (replyDisplayed && advisoryFallback) lastAiErrorMessageIdRef.current = null;
+      if (replyDisplayed && composedFallback) lastAiErrorMessageIdRef.current = null;
       for (const extra of newPlans.slice(1)) {
         if (replyDisplayed) setMessages((prev) => [...prev, { role: 'assistant', content: extra.previewText, ts: Date.now(), planId: extra.id }]);
         persistMessageScoped('assistant', extra.previewText, sendScope);
       }
       notificationBus.publish({
-        type: advisoryFallback ? 'success' : heldReplyNotice ? 'error' : res.success ? 'success' : 'error',
-        title: advisoryFallback
+        type: composedFallback ? 'success' : heldReplyNotice ? 'error' : res.success ? 'success' : 'error',
+        title: composedFallback
           ? t('ai.chat.notif_done')
           : heldReplyNotice
             ? 'Jawaban AI ditahan — tidak lolos pemeriksaan kualitas'
@@ -4273,45 +4249,45 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (res.success && newPlans.length > 0) {
         emitExecutionStage(llmExec.record.requestId, 'awaiting-review');
       }
-      endExec(res.success || advisoryFallback ? 'completed' : 'failed', res.success || advisoryFallback ? undefined : (res.reply ?? 'AI gagal menjawab'));
+      endExec(res.success || composedFallback ? 'completed' : 'failed', res.success || composedFallback ? undefined : (res.reply ?? 'AI gagal menjawab'));
     } catch (err: any) {
       // Pembatalan EKSPLISIT pengguna (tombol Berhenti): catat penandanya,
       // bukan diam seperti abort-unmount lama. Error provider tetap
       // menunggu sisa minimum sebelum ditampilkan — dan tidak pernah
       // membuka wizard (cabang ini tidak punya aksi wizard).
       if (isAbortError(err)) {
-        // Pembatalan eksplisit pengguna: payload advisory dibuang —
+        // Pembatalan eksplisit pengguna: payload tersusun dibuang —
         // fallback TIDAK boleh tampil untuk permintaan yang dibatalkan.
-        pendingAdvisoryFullAiRef.current = null;
+        pendingComposedFullAiRef.current = null;
         noteCancelledIfNeeded();
         endExec();
         return;
       }
-      if (!(await gateWait())) { pendingAdvisoryFullAiRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
+      if (!(await gateWait())) { pendingComposedFullAiRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
       // CHAT-08: wajah kegagalan yang sama seperti cabang !success —
-      // pesan error dipertahankan + panduan (tanpa emoji). Advisory
-      // Full AI: provider gagal total → fallback deterministik + tombol
-      // Lanjut (angka tetap benar), bukan pesan error.
-      const advisoryPendingErr = forcedAi ? pendingAdvisoryFullAiRef.current : null;
-      pendingAdvisoryFullAiRef.current = null;
-      const errMsg = advisoryPendingErr
-        ? advisoryPendingErr.fallbackMessage
+      // pesan error dipertahankan + panduan (tanpa emoji). Jawaban
+      // tersusun: provider gagal total → fallback deterministik +
+      // tombol (angka tetap benar), bukan pesan error.
+      const composedPendingErr = forcedAi ? pendingComposedFullAiRef.current : null;
+      pendingComposedFullAiRef.current = null;
+      const errMsg = composedPendingErr
+        ? composedPendingErr.fallbackMessage
         : formatAiFailureMessage(err?.message ?? '', (err as any)?.code ?? (err as any)?.errorCode ?? null);
-      const errActs = advisoryPendingErr && advisoryPendingErr.actions.length > 0 ? advisoryPendingErr.actions : undefined;
+      const errActs = composedPendingErr && composedPendingErr.actions.length > 0 ? composedPendingErr.actions : undefined;
       // S3-C (F1/S3): pesan error milik percakapan ASAL (S3) — tulis ke
       // scope kirim, tampilkan + lacak id-nya hanya bila percakapan
       // asal masih tampil.
       const errScope = resolveSendScope({ conversationId: llmExec.record.conversationId, projectId: llmExec.record.projectId });
       const errDisplayed = isScopeDisplayed(errScope);
-      // Advisory fallback bukan error: tampil sebagai jawaban biasa
-      // (dengan tombol Lanjut) dan TIDAK dilacak sebagai error untuk
+      // Fallback tersusun bukan error: tampil sebagai jawaban biasa
+      // (dengan tombol) dan TIDAK dilacak sebagai error untuk
       // retry — "Coba Lagi" tidak berlaku untuk jawaban yang sudah
       // benar; pengguna cukup bertanya lagi bila mau versi tersusun.
       if (errDisplayed) {
         setMessages((prev) => [...prev, {
           role: 'assistant',
           content: errMsg,
-          isError: !advisoryPendingErr,
+          isError: !composedPendingErr,
           fromAi: true,
           ts: Date.now(),
           actions: errActs,
@@ -4319,14 +4295,14 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       }
       const persistedErrId = persistMessageScoped('assistant', errMsg, errScope);
       // F-6B: lacak id store error ini agar retry dapat menggantikannya.
-      if (errDisplayed && !advisoryPendingErr) lastAiErrorMessageIdRef.current = persistedErrId;
+      if (errDisplayed && !composedPendingErr) lastAiErrorMessageIdRef.current = persistedErrId;
       notificationBus.publish({
-        type: advisoryPendingErr ? 'success' : 'error',
-        title: advisoryPendingErr ? t('ai.chat.notif_done') : t('ai.chat.notif_error'),
+        type: composedPendingErr ? 'success' : 'error',
+        title: composedPendingErr ? t('ai.chat.notif_done') : t('ai.chat.notif_error'),
         message: errMsg.length > 140 ? `${errMsg.slice(0, 140)}…` : errMsg,
         link: 'ezrab-ai',
       });
-      endExec(advisoryPendingErr ? 'completed' : 'failed', advisoryPendingErr ? undefined : errMsg);
+      endExec(composedPendingErr ? 'completed' : 'failed', composedPendingErr ? undefined : errMsg);
     } finally {
       // Jaring pengaman: eksekusi selalu ditutup (idempotent) agar tidak
       // ada record 'generating' yang menggantung sesudah submit selesai.
@@ -4340,6 +4316,42 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // aiCancellationPropagation #5 — dipertahankan di dalam penjaga.
       if (!hasAnyActiveExecution(NON_CHAT_EXECUTION_PREFIXES)) setBusy(false);
     }
+  };
+
+  /* LLM SEBAGAI PEMBACA (2026-11-29) — helper bersama: kirim hasil
+   * registry yang membawa fullAiPrompt ke pipeline Chat AI untuk
+   * disusun, BUKAN ditempel sebagai jawaban lokal. Dipakai cabang
+   * lokal di dalam submit() maupun handler tombol di luar submit().
+   * Mengembalikan true bila prompt dijadwalkan (pemanggil JANGAN
+   * menampilkan res.message sendiri — cukup efek samping state/
+   * persist lalu return); false bila hasil tidak membawa fullAiPrompt
+   * (pemanggil menampilkan res.message seperti biasa).
+   * Resubmit ditunda satu tick agar busy pengiriman ini sudah bersih
+   * (guard busy submit menolak pemanggilan rekursif langsung);
+   * echo=false supaya prompt grounding tidak muncul sebagai gelembung
+   * user. Bila seseorang mengirim duluan dalam jeda itu, payload
+   * dibuang dan balasan deterministik lengkap ditampilkan langsung
+   * (tidak pernah bocor ke pengiriman lain). */
+  const scheduleComposedReply = (res: ActionResult): boolean => {
+    if (!res.fullAiPrompt) return false;
+    pendingComposedFullAiRef.current = {
+      fallbackMessage: res.message,
+      actions: res.actions ?? [],
+      figures: res.groundingFigures ?? [],
+      appendBlock: res.appendBlock,
+    };
+    forceAiRef.current = true;
+    const fullAiPrompt = res.fullAiPrompt;
+    const fallbackActions = res.actions && res.actions.length > 0 ? res.actions : undefined;
+    setTimeout(() => {
+      if (busyRef.current) {
+        pendingComposedFullAiRef.current = null;
+        void postLocalAssistantPaced(res.message, { actions: fallbackActions, kind: 'rab' });
+        return;
+      }
+      void submit(fullAiPrompt, { echo: false });
+    }, 0);
+    return true;
   };
 
   /* D-50 (perbaikan verifikasi live 2026-11-16): klik chip saran
@@ -5725,7 +5737,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
             : 'change-spec';
       const res = answerBudgetDecision(choice);
       if (res) {
-        void postLocalAssistantPaced(res.message, { actions: res.actions && res.actions.length > 0 ? res.actions : undefined, kind: 'local' });
+        if (!scheduleComposedReply(res)) void postLocalAssistantPaced(res.message, { actions: res.actions && res.actions.length > 0 ? res.actions : undefined, kind: 'local' });
         setAwaitingBudgetDecision(res.awaitBudgetDecision === true);
         if (res.ok) persistActiveDraft('autosave', 'autosave');
       } else {
@@ -6084,7 +6096,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         projectTotal: projectSnapshot ? projectSnapshot.totalDirect : projectTotal,
         projectItems: projectSnapshot?.items ?? null,
       });
-      void postLocalAssistantPaced(res.message, { actions: res.actions, kind: 'rab' });
+      if (!scheduleComposedReply(res)) void postLocalAssistantPaced(res.message, { actions: res.actions, kind: 'rab' });
     } else if (btn.action.intent === 'RAB_SUBTYPE_SELECT' || btn.action.intent === 'RAB_PATH_TEMPLATE') {
       // Klarifikasi subtipe (2026-10-23): klik subtipe → kartu jalur;
       // klik "Pakai template" pada kartu jalur → daftar template NYATA
@@ -6115,7 +6127,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         projectTotal: projectSnapshot ? projectSnapshot.totalDirect : projectTotal,
         projectItems: projectSnapshot?.items ?? null,
       });
-      void postLocalAssistantPaced(res.message, { actions: res.actions, kind: 'rab' });
+      if (!scheduleComposedReply(res)) void postLocalAssistantPaced(res.message, { actions: res.actions, kind: 'rab' });
       setAwaitingMaterial(res.awaitRabMaterial === true);
     } else if (btn.action.intent === 'RAB_CONCEPT_SELECT' || btn.action.intent === 'RAB_PROJECT_PREVIEW'
       || btn.action.intent === 'RAB_INTAKE_OPTION' || btn.action.intent === 'RAB_INTAKE_GENERATE') {
@@ -6133,20 +6145,23 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         projectTotal: projectSnapshot ? projectSnapshot.totalDirect : projectTotal,
         projectItems: projectSnapshot?.items ?? null,
       });
-      void postLocalAssistantPaced(res.message, { actions: res.actions, questionnaire: res.questionnaire, kind: 'rab' });
+      if (!scheduleComposedReply(res)) void postLocalAssistantPaced(res.message, { actions: res.actions, questionnaire: res.questionnaire, kind: 'rab' });
       setAwaitingConcept(res.awaitProjectConcept === true);
       // D5: tombol (mis. pratinjau RAB) dapat mengembalikan tanya-balik
       // budget OVER — pesan berikutnya dirutekan ke continueBudgetDecision.
       setAwaitingBudgetDecision(res.awaitBudgetDecision === true);
     } else if (btn.action.intent === 'RAB_FULL_AI') {
-      // Klik "Full AI" pada kartu jalur = persetujuan pengguna. Kontrak baru:
-      // registry lebih dulu mencoba komposisi deterministik dari kebutuhan
-      // terkumpul (tabel RAB lengkap + tombol Push ke Spreadsheet). Bila
-      // komposisi berhasil, registry mengembalikan message+actions TANPA
-      // fullAiPrompt → tampilkan sebagai entry asisten biasa. Bila belum
-      // bisa disusun (fullAiPrompt ada) → perilaku lama persis: prompt
-      // dikirim ke pipeline Chat AI dengan bendera paksa-AI agar tidak
-      // tertangkap router lokal CREATE_RAB_SUMMARY lagi.
+      // Klik "Full AI" pada kartu jalur = persetujuan pengguna. Kontrak
+      // (2026-11-29, LLM SEBAGAI PEMBACA): registry lebih dulu mencoba
+      // komposisi deterministik dari kebutuhan terkumpul (tabel RAB
+      // lengkap + tombol Push ke Spreadsheet) — hasil itu MEMBAWA
+      // fullAiPrompt (pengantar disusun AI) + appendBlock (tabel) +
+      // groundingFigures, dan dijadwalkan lewat helper bersama
+      // scheduleComposedReply (payload sekali-pakai + gerbang angka +
+      // fallback deterministik). Bila komposisi belum bisa dibuat
+      // (fullAiPrompt fallback LLM), helper yang sama mengirim prompt
+      // itu ke pipeline dengan bendera paksa-AI agar tidak tertangkap
+      // router lokal CREATE_RAB_SUMMARY lagi.
       setAwaitingSubtype(false);
       setAwaitingMaterial(false);
       setAwaitingClarify(null);
@@ -6158,9 +6173,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         projectTotal: projectSnapshot ? projectSnapshot.totalDirect : projectTotal,
         projectItems: projectSnapshot?.items ?? null,
       });
-      if (res.fullAiPrompt) {
-        forceAiRef.current = true;
-        void submit(res.fullAiPrompt);
+      if (scheduleComposedReply(res)) {
+        // D5: komposisi Full AI yang OVER mengembalikan tanya-balik
+        // budget — pesan berikutnya dirutekan ke continueBudgetDecision.
+        setAwaitingBudgetDecision(res.awaitBudgetDecision === true);
       } else if (res.message) {
         void postLocalAssistantPaced(res.message, { actions: res.actions, kind: 'rab' });
         // D5: komposisi Full AI yang OVER mengembalikan tanya-balik
@@ -6207,7 +6223,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         projectTotal: projectSnapshot ? projectSnapshot.totalDirect : projectTotal,
         projectItems: projectSnapshot?.items ?? null,
       });
-      void postLocalAssistantPaced(res.message, { kind: 'local' });
+      if (!scheduleComposedReply(res)) void postLocalAssistantPaced(res.message, { kind: 'local' });
       if (res.awaitRabNeeds) setAwaitingNeeds(true);
     } else if (
       btn.action.intent === 'CREATE_PROJECT'

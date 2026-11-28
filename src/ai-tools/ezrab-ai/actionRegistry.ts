@@ -114,7 +114,7 @@ import { extractRabIntentSpec, mergeRabIntentSpec } from './rabIntentSpec';
 import type { RabIntentSpec } from './rabIntentSpec';
 import { buildUniversalDraft, formatUniversalDraftMessage, extractUniversalSpec, getLastUniversalDraft, getLastUniversalDraftProjectId, setLastUniversalDraft, effectiveItems, isPriceValidForTotal, itemKey, computeTotals, overBudgetDecision, formatCostContributorLine, UNIVERSAL_DRAFT_PUSH_SENTENCE, looksLikeUniversalRevision, selectWithinBudgetScope, formatWithinBudgetProposal, snapshotVersion, rebuildWbsAttachment } from './universalRab';
 import type { UniversalDraft, OverBudgetDecision, WithinBudgetProposal } from './universalRab';
-import { formatRupiah } from './budgetFeasibility';
+import { formatRupiah, assessBudgetFeasibility } from './budgetFeasibility';
 import {
   detectBudgetAdvisoryIntent,
   detectBudgetAdvisoryFollowUp,
@@ -136,6 +136,7 @@ import { directPushFingerprint } from './directRabPush';
 import { captureFeedback } from './constructionFeedback';
 import { detectChatLanguage } from './chatLanguage';
 import type { ChatLanguage } from './chatLanguage';
+import { buildComposedReplyPrompt, splitMessageAtFirstTable } from './composedReply';
 
 export interface ChatActionContext {
   /** Navigate to a menu id (WorkspaceView.setActiveMenu) */
@@ -402,6 +403,16 @@ export interface ActionResult {
   awaitClarify?: string;
   /** Prompt Full AI yang disusun dari kebutuhan terkumpul (dijalankan view) */
   fullAiPrompt?: string;
+  /** LLM SEBAGAI PEMBACA (2026-11-29, perintah owner "buat total jawab
+   *  pakai ai aja"): angka uang yang WAJIB muncul digit-per-digit di
+   *  jawaban tersusun — bila ada yang hilang, view memakai `message`
+   *  (fallback deterministik). Hanya angka uang yang diverifikasi
+   *  (lihat replyContainsFigures di composedReply.ts). */
+  groundingFigures?: number[];
+  /** Blok data deterministik yang dilampirkan verbatim SESUDAH prosa
+   *  tersusun (tabel RAB / tabel draft / blok pilihan) — tidak pernah
+   *  disusun ulang oleh model. */
+  appendBlock?: string;
   /** Budget-advisory Full AI (2026-11-28, Option B): angka grounding
    *  untuk pemeriksaan jawaban tersusun di view — total utama harus
    *  muncul digit-per-digit di balasan model, bila tidak fallback
@@ -2216,6 +2227,78 @@ const HOUSE_FLOORS_ACTIONS: ChatActionButton[] = [
   { label: '4+ lantai', action: { kind: 'intent', intent: 'RAB_NEEDS_REFINE', param: 'floors:4' } },
 ];
 
+/** Baris fakta kebutuhan untuk blok DATA EZRAB (prompt tersusun). */
+function rabNeedsDataLines(needs: RabNeeds, budgetIdr: number | null): string[] {
+  const num = (v: number) => v.toLocaleString('id-ID', { maximumFractionDigits: 1 });
+  const lines: string[] = [];
+  if (needs.kindLabel) lines.push(`Jenis pekerjaan: ${needs.kindLabel}`);
+  if (needs.floors) lines.push(`Jumlah lantai: ${needs.floors} lantai`);
+  if (needs.landAreaM2) lines.push(`Luas lahan: ${num(needs.landAreaM2)} m²`);
+  if (needs.buildingArea) lines.push(`Luas bangunan: ${num(needs.buildingArea)} m²`);
+  if (needs.landLength && needs.landWidth) lines.push(`Ukuran tanah: ${num(needs.landLength)} × ${num(needs.landWidth)} m`);
+  if (needs.bedrooms) lines.push(`Kamar tidur: ${needs.bedrooms}`);
+  if (needs.bathrooms) lines.push(`Kamar mandi: ${needs.bathrooms}`);
+  if (needs.carport !== null && needs.carport !== undefined) lines.push(`Carport: ${needs.carport ? 'ada' : 'tidak ada'}`);
+  if (needs.location) lines.push(`Lokasi: ${needs.location}`);
+  if (needs.roofMaterial) lines.push(`Atap: ${needs.roofMaterial}`);
+  if (budgetIdr != null) lines.push(`Anggaran (batas, bukan target): ${formatRupiah(budgetIdr)}`);
+  return lines;
+}
+
+/** Prompt tersusun untuk jawaban ringkasan kebutuhan (gema fakta +
+ *  SATU pertanyaan basis). Fallback deterministik = pesan lama. */
+function buildRabSummaryComposedPrompt(
+  raw: string,
+  needs: RabNeeds,
+  missing: string[],
+  budgetIdr: number | null,
+  askHouseFloors: boolean,
+  language: ChatLanguage,
+): string {
+  const facts = rabNeedsDataLines(needs, budgetIdr);
+  const missingText = missing.length > 0 ? missing.join('; ') : (language === 'en' ? 'none — the data is complete' : 'tidak ada — data sudah cukup');
+  const dataBlock = [
+    ...(facts.length > 0 ? facts : [language === 'en' ? 'No facts stated yet.' : 'Belum ada fakta yang disebut.']),
+    `${language === 'en' ? 'Still missing' : 'Data yang masih kurang'}: ${missingText}`,
+    ...(askHouseFloors
+      ? [language === 'en' ? 'Number of floors: not stated yet (ask; may be skipped — the labelled 1-floor assumption still applies).' : 'Jumlah lantai: belum disebut (tanyakan; boleh dilewati — asumsi 1 lantai yang terlabel tetap berlaku).']
+      : []),
+  ].join('\n');
+  const reading =
+    language === 'en'
+      ? `The user asks for a RAB. Facts already stated: ${facts.length > 0 ? facts.join('; ') : 'none yet'}. Still missing: ${missingText}. What this turn needs: echo the stated facts and ask for exactly ONE missing core basis.`
+      : `Pengguna meminta RAB. Fakta yang sudah disebut: ${facts.length > 0 ? facts.join('; ') : 'belum ada'}. Data yang masih kurang: ${missingText}. Yang dibutuhkan giliran ini: gema fakta yang disebut + tanyakan SATU data inti yang kurang.`;
+  const instructions =
+    language === 'en'
+      ? '1. Echo the facts the user stated (type, size, floors, rooms, location, budget) — only what is in the data.\n2. Ask for exactly ONE missing core basis (the first item in the missing list) — do not ask for data already stated.\n3. If the kind is a house and the number of floors is not stated, ask how many floors (it may be skipped; the labelled 1-floor assumption still applies).\n4. If nothing is missing, say the data is complete and offer to build the draft.\n5. Do not invent any fact.'
+      : '1. Gema fakta yang disebut pengguna (jenis, ukuran, lantai, ruangan, lokasi, anggaran) — hanya yang ada di data.\n2. Tanyakan SATU data inti yang kurang (yang pertama dari daftar) — jangan meminta data yang sudah disebut.\n3. Bila jenisnya rumah dan jumlah lantai belum disebut, tanyakan jumlah lantai (boleh dilewati; asumsi 1 lantai yang terlabel tetap berlaku).\n4. Bila tidak ada yang kurang, katakan data sudah cukup dan tawarkan menyusun draft.\n5. Jangan mengarang fakta.';
+  return buildComposedReplyPrompt({ userText: raw, language, reading, dataBlock, instructions });
+}
+
+/** Prompt tersusun untuk jawaban refinement ("Siap, saya perbarui"). */
+function buildRabRefinementComposedPrompt(
+  raw: string,
+  changes: string[],
+  missing: string[],
+  language: ChatLanguage,
+): string {
+  const changesText = changes.length > 0 ? changes.join('; ') : (language === 'en' ? 'no change from the previous data' : 'tidak ada perubahan dari data sebelumnya');
+  const missingText = missing.length > 0 ? missing.join('; ') : (language === 'en' ? 'none — the data is complete' : 'tidak ada — data sudah cukup');
+  const dataBlock = [
+    `${language === 'en' ? 'Changes captured' : 'Perubahan yang ditangkap'}: ${changesText}`,
+    `${language === 'en' ? 'Still missing' : 'Data yang masih kurang'}: ${missingText}`,
+  ].join('\n');
+  const reading =
+    language === 'en'
+      ? `The user corrected their RAB needs: "${(raw ?? '').trim()}". Changes captured: ${changesText}. Still missing: ${missingText}. What this turn needs: confirm only the changed columns, then ask for the one missing basis if any.`
+      : `Pengguna mengoreksi kebutuhan RAB: "${(raw ?? '').trim()}". Perubahan yang ditangkap: ${changesText}. Data yang masih kurang: ${missingText}. Yang dibutuhkan giliran ini: konfirmasi hanya kolom yang berubah, lalu tanyakan satu data yang kurang bila ada.`;
+  const instructions =
+    language === 'en'
+      ? '1. Confirm the changes briefly — only the changed columns; do not repeat the full summary.\n2. If data is still missing, ask for exactly ONE of them (the first in the list) — do not ask for data already stated.\n3. If the data is complete, say so and offer to build the draft when the user writes "itu aja".\n4. Do not add any figures or facts beyond the data above.'
+      : '1. Konfirmasi perubahan secara singkat — hanya kolom yang berubah; jangan mengulang ringkasan penuh.\n2. Bila ada data yang masih kurang, tanyakan SATU saja (yang pertama dari daftar) — jangan meminta data yang sudah disebut.\n3. Bila data sudah cukup, katakan data sudah cukup dan tawarkan menyusun draft bila pengguna menulis "itu aja".\n4. Jangan menambah angka atau fakta di luar data di atas.';
+  return buildComposedReplyPrompt({ userText: raw, language, reading, dataBlock, instructions });
+}
+
 function rabSummaryResult(raw: string, base?: RabNeeds, projectId?: string | null): ActionResult {
   // Alur ringkasan menggantikan kartu pilihan yang mungkin menggantung.
   pendingChoice = null;
@@ -2290,6 +2373,10 @@ function rabSummaryResult(raw: string, base?: RabNeeds, projectId?: string | nul
     return {
       ok: true,
       message: lines.join('\n'),
+      // LLM SEBAGAI PEMBACA (2026-11-29): konfirmasi perubahan disusun
+      // AI dari data di atas; pesan lama tinggal sebagai fallback.
+      fullAiPrompt: buildRabRefinementComposedPrompt(raw, changes, missing, detectChatLanguage(raw)),
+      groundingFigures: [],
       awaitRabNeeds: missing.length > 0,
       actions: [
         { label: 'Buka Workspace Desain & RAB', action: { kind: 'intent', intent: 'OPEN_DESIGN_WORKSPACE' } },
@@ -2352,6 +2439,11 @@ function rabSummaryResult(raw: string, base?: RabNeeds, projectId?: string | nul
     return {
       ok: true,
       message: summary + budgetLine + floorsQuestion,
+      // LLM SEBAGAI PEMBACA (2026-11-29): gema fakta + SATU pertanyaan
+      // basis disusun AI dari data di atas; pesan lama tinggal sebagai
+      // fallback.
+      fullAiPrompt: buildRabSummaryComposedPrompt(raw, needs, missing, specBudget, askHouseFloors, detectChatLanguage(raw)),
+      groundingFigures: specBudget != null ? [specBudget] : [],
       // Perbaikan overhaul 2026-11-06: ringkasan pertama ikut menyetel
       // status menunggu kelengkapan — sebelumnya flag ini hanya disetel
       // hasil klik tombol "Lengkapi kebutuhan", sehingga jawaban ketikan
@@ -2442,11 +2534,31 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
 
   const hasAreaBasis = Boolean(needs.buildingArea || (needs.landLength && needs.landWidth));
   if (!hasAreaBasis) {
+    const finalizeLang = detectChatLanguage(text);
+    const finalizeMessage =
+      'Siap — sebelum saya susun draft-nya, saya masih butuh satu data inti: luas bangunan atau ukuran tanah/bangunan ' +
+      '(mis. "6x15" atau "luas 120 m2"). Jumlah lantai dan kamar bisa mengikuti asumsi yang saya labeli terbuka.';
+    const finalizeFacts = rabNeedsDataLines(needs, getLastRabIntentSpec()?.budgetIdr ?? null);
     return {
       ok: true,
-      message:
-        'Siap — sebelum saya susun draft-nya, saya masih butuh satu data inti: luas bangunan atau ukuran tanah/bangunan ' +
-        '(mis. "6x15" atau "luas 120 m2"). Jumlah lantai dan kamar bisa mengikuti asumsi yang saya labeli terbuka.',
+      message: finalizeMessage,
+      // LLM SEBAGAI PEMBACA (2026-11-29): pertanyaan basis finalisasi
+      // disusun AI dari spek yang sudah ditangkap; pesan lama fallback.
+      fullAiPrompt: buildComposedReplyPrompt({
+        userText: text,
+        language: finalizeLang,
+        reading: finalizeLang === 'en'
+          ? 'The user asked to finalize the draft, but no area basis (building area or land/building dimensions) has been stated yet. What this turn needs: ask for exactly that one core basis, noting floors and rooms can follow openly labeled assumptions.'
+          : 'Pengguna meminta finalisasi draft, tetapi basis luas (luas bangunan atau ukuran tanah/bangunan) belum disebut. Yang dibutuhkan giliran ini: tanyakan SATU data inti itu, sambil menyebut lantai dan kamar bisa mengikuti asumsi yang dilabeli terbuka.',
+        dataBlock: [
+          ...(finalizeFacts.length > 0 ? finalizeFacts : [finalizeLang === 'en' ? 'No facts stated yet.' : 'Belum ada fakta yang disebut.']),
+          `${finalizeLang === 'en' ? 'Still missing' : 'Data yang masih kurang'}: ${finalizeLang === 'en' ? 'building area or land/building dimensions' : 'luas bangunan atau ukuran tanah/bangunan'}`,
+        ].join('\n'),
+        instructions: finalizeLang === 'en'
+          ? '1. Ask for exactly one core basis: the building area or the land/building dimensions (e.g. "6x15" or "120 m2").\n2. Say floors and room counts can follow openly labeled assumptions.\n3. Do not ask for anything else. Do not invent any fact.'
+          : '1. Tanyakan SATU data inti: luas bangunan atau ukuran tanah/bangunan (mis. "6x15" atau "luas 120 m2").\n2. Katakan jumlah lantai dan kamar bisa mengikuti asumsi yang dilabeli terbuka.\n3. Jangan meminta hal lain. Jangan mengarang fakta.',
+      }),
+      groundingFigures: [],
       awaitRabNeeds: true,
       actions: [
         { label: 'Lengkapi kebutuhan', action: { kind: 'intent', intent: 'RAB_NEEDS_REFINE' } },
@@ -2482,17 +2594,15 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
   if (needs.bedrooms) facts.push(`${needs.bedrooms} kamar tidur`);
   if (needs.bathrooms) facts.push(`${needs.bathrooms} kamar mandi`);
   if (needs.carport) facts.push('carport ada');
-  const table = directRabTableResult(built);
+  const finalizeNote =
+    `Draft RAB rumah tinggal — ${facts.join(' · ')}.\n` +
+    'Status: DRAFT AWAL untuk ditinjau, bukan estimasi final. Item yang masih menunggu spesifikasi teknis atau verifikasi harga ditandai di tabel dan tidak dicampur ke total terverifikasi.';
+  const table = directRabTableResult(built, detectChatLanguage(text), text, finalizeNote);
   return {
-    ok: true,
-    message:
-      `Draft RAB rumah tinggal — ${facts.join(' · ')}.\n` +
-      'Status: DRAFT AWAL untuk ditinjau, bukan estimasi final. Item yang masih menunggu spesifikasi teknis atau verifikasi harga ditandai di tabel dan tidak dicampur ke total terverifikasi.\n\n' +
-      table.message,
-    actions: table.actions,
-    // B5-3 direct: teruskan ikatan proyek dari corong (tanpa ini
-    // pemanggil tidak tahu draft finalisasi sudah dipastikan proyeknya).
-    ...(table.ensuredProjectId ? { ensuredProjectId: table.ensuredProjectId } : {}),
+    // fullAiPrompt + groundingFigures + appendBlock diteruskan dari tabel
+    // (jawaban tersusun membawa catatan finalisasi + tabelnya).
+    ...table,
+    message: `${finalizeNote}\n\n` + table.message,
   };
 }
 
@@ -2565,7 +2675,76 @@ type BuiltRab = NonNullable<ReturnType<typeof buildDirectRab>>;
  * (ded/clarify/kartu pilihan/ringkasan kebutuhan) tidak pernah sampai
  * ke sini → tidak pernah memicu proyek.
  */
-function directRabTableResult(built: BuiltRab, language: ChatLanguage = 'id'): ActionResult {
+/** Prompt tersusun untuk pengantar RAB langsung (2026-11-29, LLM SEBAGAI
+ *  PEMBACA): tabel item dilampirkan verbatim sesudah prosa tersusun —
+ *  model tidak pernah menulis ulang tabel. Fallback deterministik =
+ *  pesan lengkap lama. Mengembalikan null bila pesan tidak memuat tabel
+ *  (pemanggil memakai perilaku deterministik lama). */
+function buildDirectRabComposedPrompt(
+  built: DirectRabResult,
+  language: ChatLanguage,
+  rawText: string,
+  prefixNote?: string,
+): { fullAiPrompt: string; groundingFigures: number[]; appendBlock: string } | null {
+  const full = formatDirectRabMessage(built, language);
+  const split = splitMessageAtFirstTable(full);
+  if (!split.tableBlock) return null;
+  const g = built.generation;
+  const totalItems = built.calc.items.length;
+  const unpricedCount = built.calc.items.filter(
+    (it) => !(typeof it.unitPrice === 'number' && Number.isFinite(it.unitPrice) && it.unitPrice > 0),
+  ).length;
+  const pricedRows = totalItems - unpricedCount;
+  const isPartial = unpricedCount > 0 || (g.totalStatus ?? 'INDICATIVE') === 'INCOMPLETE';
+  const completion = built.fullAiCompletion;
+  const feasibility =
+    built.budgetIdr != null
+      ? assessBudgetFeasibility({ totalPriced: g.totalDirectCost, unpricedCount, budgetCap: built.budgetIdr })
+      : null;
+  const en = language === 'en';
+  const dataLines: string[] = [
+    `RAB: ${built.displayLabel} (${built.floors} lantai, luas total ±${built.totalArea} m²)`,
+    `Template: ${built.templateName} — AHSP 2026, indeks harga ${built.region}${built.regionIsDefault ? ' (default — lokasi tidak disebutkan)' : ''}`,
+    `Total biaya langsung: ${formatRupiah(g.totalDirectCost)}`,
+    `Total RAB${isPartial ? ` (PARSIAL — ${pricedRows} dari ${totalItems} item berharga)` : ''}: ${formatRupiah(g.totalRabCost)}`,
+  ];
+  if (completion) {
+    dataLines.push(`Total biaya langsung sesudah lengkapan AI (Estimasi Sementara, asumsi AI): ${formatRupiah(completion.summary.estimatedTotal)}`);
+  }
+  if (feasibility && built.budgetIdr != null) {
+    dataLines.push(
+      `Budget pengguna: ${formatRupiah(built.budgetIdr)} — verdict: ${feasibility.verdict}${feasibility.provisional ? ' (SEMENTARA — total PARSIAL)' : ''}${feasibility.diff != null ? `, selisih ${formatRupiah(Math.abs(feasibility.diff))} ${feasibility.diff >= 0 ? 'di bawah budget' : 'di atas budget'}` : ''}`,
+    );
+  }
+  dataLines.push(`Status total: ${g.totalStatus ?? 'INDICATIVE'} — ${totalItems} item pekerjaan dari template terverifikasi EZRAB.`);
+  if (built.provenance.length > 0) {
+    dataLines.push(
+      `Asal nilai: ${built.provenance.map((pv) => `${pv.label}: ${pv.value} (${pv.source === 'user' ? 'dari Anda' : pv.source === 'template' ? 'template' : 'asumsi'})`).join('; ')}`,
+    );
+  }
+  if (built.assumptions.length > 0) {
+    dataLines.push(`Asumsi yang dipakai: ${built.assumptions.join('; ')}`);
+  }
+  if (prefixNote) dataLines.push(`Catatan konteks (nyatakan dulu di jawaban): ${prefixNote}`);
+  const reading = en
+    ? `The user asked for a RAB and the engine has computed it from the EZRAB parametric template. What this turn needs: a composed introduction to the RAB — what it is, the totals, the budget verdict, the partial status, and the assumptions. The item table is attached after this answer and must NOT be rewritten.${prefixNote ? ` Context to state first: ${prefixNote}` : ''}`
+    : `Pengguna meminta RAB dan mesin sudah menghitungnya dari template parametrik EZRAB. Yang dibutuhkan giliran ini: pengantar tersusun untuk RAB — apa RAB-nya, totalnya, verdict budget, status PARSIAL, dan asumsinya. Tabel item dilampirkan sesudah jawaban ini dan TIDAK BOLEH ditulis ulang.${prefixNote ? ` Konteks yang dinyatakan dulu: ${prefixNote}` : ''}`;
+  const instructions = en
+    ? '1. Introduce the RAB: what it is (label, floors, total area), the total direct cost and the Total RAB — figures exactly as in the data.\n2. State the budget verdict when a budget is in the data, and the PARTIAL status when items are unpriced.\n3. State the key assumptions briefly.\n4. Do NOT rewrite the item table — it is attached after this answer. Do NOT add any other figures.'
+    : '1. Perkenalkan RAB-nya: apa RAB-nya (label, lantai, luas total), total biaya langsung dan Total RAB — angka persis seperti di data.\n2. Sebutkan verdict budget bila ada budget di data, dan status PARSIAL bila ada item belum berharga.\n3. Sebutkan asumsi penting secara singkat.\n4. JANGAN menulis ulang tabel item — tabel sudah dilampirkan sesudah jawaban ini. Jangan menambah angka lain.';
+  return {
+    fullAiPrompt: buildComposedReplyPrompt({ userText: rawText, language, reading, dataBlock: dataLines.join('\n'), instructions }),
+    groundingFigures: [
+      g.totalRabCost,
+      g.totalDirectCost,
+      ...(completion ? [completion.summary.estimatedTotal] : []),
+      ...(built.budgetIdr != null ? [built.budgetIdr] : []),
+    ],
+    appendBlock: split.tableBlock,
+  };
+}
+
+function directRabTableResult(built: BuiltRab, language: ChatLanguage = 'id', rawText = '', prefixNote?: string): ActionResult {
   let ensuredProjectId: string | undefined;
   const ensurer = getDraftProjectEnsurer();
   if (ensurer) {
@@ -2578,9 +2757,14 @@ function directRabTableResult(built: BuiltRab, language: ChatLanguage = 'id'): A
       /* pengikatan gagal — draft tetap berlaku tanpa ikatan */
     }
   }
+  // LLM SEBAGAI PEMBACA (2026-11-29): pengantar RAB disusun AI dari
+  // data di atas; tabel + total tetap data deterministik (appendBlock).
+  // Bila pesan tidak memuat tabel, perilaku deterministik lama dipakai.
+  const composed = buildDirectRabComposedPrompt(built, language, rawText, prefixNote);
   return {
     ok: true,
     message: formatDirectRabMessage(built, language),
+    ...(composed ? { fullAiPrompt: composed.fullAiPrompt, groundingFigures: composed.groundingFigures, appendBlock: composed.appendBlock } : {}),
     actions: [
       { label: 'Push ke Spreadsheet RAB', action: { kind: 'push-rab' } },
       { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi' } },
@@ -2727,7 +2911,7 @@ export function universalResultFor(raw: string, forcedTemplateId?: string, mater
     // Push; tanyakan balik (kurangi lingkup / tambah budget / ganti
     // spek) dan kunci transfer sampai dijawab. Kalimat Push disaring
     // di dalam `overBudgetAskBack`; renderer murni tidak disentuh.
-    const askBack = overBudgetAskBack(res.draft, formatUniversalDraftMessage(res.draft));
+    const askBack = overBudgetAskBack(res.draft, formatUniversalDraftMessage(res.draft), [], detectChatLanguage(raw), raw);
     if (askBack) {
       return { ...askBack, ...(ensuredProjectId ? { ensuredProjectId } : {}) };
     }
@@ -2995,13 +3179,13 @@ export function continueRabChoice(text: string, projectId?: string | null): Acti
     if (specBuilt) {
       pendingChoice = null;
       setPendingSubtypeNeeds(null);
-      const table = directRabTableResult(specBuilt);
+      const correctionNote =
+        `Koreksi dicatat: ${unsupported.join('; ')} — spesifikasi itu bukan parameter template ${p.match.item.label}, ` +
+        'jadi kartu pilihan tidak lagi berlaku dan RAB dihitung dari spesifikasi Anda:';
+      const table = directRabTableResult(specBuilt, detectChatLanguage(text), text, correctionNote);
       return {
         ...table,
-        message:
-          `Koreksi dicatat: ${unsupported.join('; ')} — spesifikasi itu bukan parameter template ${p.match.item.label}, ` +
-          'jadi kartu pilihan tidak lagi berlaku dan RAB dihitung dari spesifikasi Anda:\n\n' +
-          table.message,
+        message: `${correctionNote}\n\n` + table.message,
       };
     }
     // Build spek gagal — kartu tetap tampil dengan spek terkoreksi.
@@ -5160,14 +5344,33 @@ export function executeIntent(
           const built = buildUniversalDraft(rawClarify);
           if (built.kind === 'needs-spec' && built.missing.some((m) => /objek\/pekerjaan konstruksi/i.test(m))) {
             captureFeedback('unsupported-request', rawClarify, { reason: built.reason });
+            const unsupportedLang = detectChatLanguage(rawClarify);
+            const unsupportedMessage =
+              `Maaf — jenis pekerjaan dalam permintaan ini belum didukung katalog RAB EZRAB. ` +
+              `Anda sudah menyebut ukuran (${statedMeasures.join(', ')}), tetapi tidak ada template katalog untuk pekerjaan ini, ` +
+              `jadi RAB-nya belum dapat saya susun dari template — dan saya tidak akan menebak-nebak itemnya.\n\n` +
+              `Silakan susun manual lewat RAB & Estimasi (RAB kosong, isi item sendiri), atau tulis ulang dengan kata lain ` +
+              `bila maksud Anda pekerjaan yang ada di katalog. Bila Anda punya gambar kerjanya, DED Estimate AI dapat menghitung dari gambar.`;
             return {
               ok: true,
-              message:
-                `Maaf — jenis pekerjaan dalam permintaan ini belum didukung katalog RAB EZRAB. ` +
-                `Anda sudah menyebut ukuran (${statedMeasures.join(', ')}), tetapi tidak ada template katalog untuk pekerjaan ini, ` +
-                `jadi RAB-nya belum dapat saya susun dari template — dan saya tidak akan menebak-nebak itemnya.\n\n` +
-                `Silakan susun manual lewat RAB & Estimasi (RAB kosong, isi item sendiri), atau tulis ulang dengan kata lain ` +
-                `bila maksud Anda pekerjaan yang ada di katalog. Bila Anda punya gambar kerjanya, DED Estimate AI dapat menghitung dari gambar.`,
+              message: unsupportedMessage,
+              // LLM SEBAGAI PEMBACA (2026-11-29): penolakan jujur disusun
+              // AI dari ukuran yang disebut; pesan lama fallback.
+              fullAiPrompt: buildComposedReplyPrompt({
+                userText: rawClarify,
+                language: unsupportedLang,
+                reading: unsupportedLang === 'en'
+                  ? `The user asked for a construction job with physical dimensions stated (${statedMeasures.join(', ')}), but no catalog template covers this job. What this turn needs: an honest "not yet supported" answer — no guessing of items.`
+                  : `Pengguna meminta pekerjaan konstruksi dengan ukuran fisik yang disebut (${statedMeasures.join(', ')}), tetapi tidak ada template katalog untuk pekerjaan itu. Yang dibutuhkan giliran ini: jawaban jujur "belum didukung" — tanpa menebak-nebak item.`,
+                dataBlock: [
+                  `${unsupportedLang === 'en' ? 'Stated dimensions' : 'Ukuran yang disebut'}: ${statedMeasures.join(', ')}`,
+                  `${unsupportedLang === 'en' ? 'Catalog coverage' : 'Cakupan katalog'}: ${unsupportedLang === 'en' ? 'no template for this job' : 'tidak ada template untuk pekerjaan ini'}`,
+                ].join('\n'),
+                instructions: unsupportedLang === 'en'
+                  ? '1. Say honestly that this kind of job is not yet supported by the EZRAB RAB catalog.\n2. Mention the dimensions the user already stated.\n3. Offer composing manually via RAB & Estimasi, or estimating from a drawing via DED Estimate AI.\n4. Do not guess any item, price, or total.'
+                  : '1. Katakan jujur bahwa jenis pekerjaan ini belum didukung katalog RAB EZRAB.\n2. Sebutkan ukuran yang sudah disebut pengguna.\n3. Tawarkan susun manual lewat RAB & Estimasi, atau estimasi dari gambar lewat DED Estimate AI.\n4. Jangan menebak item, harga, atau total apa pun.',
+              }),
+              groundingFigures: [],
               actions: [
                 { label: 'Mulai manual', action: { kind: 'navigate', menu: 'rab-estimasi' } },
                 { label: 'Dari gambar DED', action: { kind: 'navigate', menu: 'ded-ai' } },
@@ -5206,17 +5409,37 @@ export function executeIntent(
         const understood: string[] = [`rumah ${clarifyNeeds.floors} lantai`];
         if (houseStyle) understood.push(`konsep ${houseStyle}`);
         if (clarifySpec.budgetCap != null) understood.push(`anggaran ${fmtRp(clarifySpec.budgetCap)}`);
+        const impliedLang = detectChatLanguage(rawClarify);
+        const impliedMessage =
+          `Bisa — saya bantu buatkan. Saya tangkap permintaannya begini: ${understood.join(', ')}. ` +
+          `Kalau maksudnya bukan rumah tinggal, koreksi saya ya.\n\n` +
+          `Satu data lagi yang saya butuhkan untuk menghitung RAB-nya: berapa luas bangunannya? ` +
+          `Boleh juga luas tanahnya — mis. "tanah 10x15" atau "luas bangunan 120 m2".` +
+          (clarifySpec.budgetCap != null
+            ? `\n\nAnggaran ${fmtRp(clarifySpec.budgetCap)} saya catat sebagai batas: total drafnya nanti saya bandingkan dengan anggaran itu, bukan memangkas lingkup diam-diam.`
+            : '');
         return {
           ok: true,
           awaitRabNeeds: true,
-          message:
-            `Bisa — saya bantu buatkan. Saya tangkap permintaannya begini: ${understood.join(', ')}. ` +
-            `Kalau maksudnya bukan rumah tinggal, koreksi saya ya.\n\n` +
-            `Satu data lagi yang saya butuhkan untuk menghitung RAB-nya: berapa luas bangunannya? ` +
-            `Boleh juga luas tanahnya — mis. "tanah 10x15" atau "luas bangunan 120 m2".` +
-            (clarifySpec.budgetCap != null
-              ? `\n\nAnggaran ${fmtRp(clarifySpec.budgetCap)} saya catat sebagai batas: total drafnya nanti saya bandingkan dengan anggaran itu, bukan memangkas lingkup diam-diam.`
-              : ''),
+          message: impliedMessage,
+          // LLM SEBAGAI PEMBACA (2026-11-29): gema pemahaman + SATU
+          // pertanyaan basis disusun AI; pesan lama fallback.
+          fullAiPrompt: buildComposedReplyPrompt({
+            userText: rawClarify,
+            language: impliedLang,
+            reading: impliedLang === 'en'
+              ? `The user asked for a RAB for an implied house: ${understood.join(', ')}. The building area has not been stated yet. What this turn needs: echo the understanding (openly stated as an interpretation, so the user can correct it) and ask for exactly one basis — the building area.`
+              : `Pengguna meminta RAB rumah tersirat: ${understood.join(', ')}. Luas bangunan belum disebut. Yang dibutuhkan giliran ini: gema pemahaman (dinyatakan terbuka sebagai tafsir, agar pengguna bisa mengoreksi) + tanyakan SATU basis — luas bangunan.`,
+            dataBlock: [
+              `${impliedLang === 'en' ? 'Understood request' : 'Permintaan yang ditangkap'}: ${understood.join(', ')}`,
+              ...(clarifySpec.budgetCap != null ? [`${impliedLang === 'en' ? 'Budget (a cap, not a target)' : 'Anggaran (batas, bukan target)'}: ${fmtRp(clarifySpec.budgetCap)}`] : []),
+              `${impliedLang === 'en' ? 'Still missing' : 'Data yang masih kurang'}: ${impliedLang === 'en' ? 'building area (or land size)' : 'luas bangunan (atau luas tanah)'}`,
+            ].join('\n'),
+            instructions: impliedLang === 'en'
+              ? '1. Echo the understanding (floors, concept, budget) and say openly it is an interpretation — invite correction if it is not a house.\n2. Ask for exactly one basis: the building area (land size is also acceptable).\n3. If a budget is in the data, say it is recorded as a cap, not a scope cut.\n4. Do not ask for anything else. Do not invent any fact.'
+              : '1. Gema pemahaman (lantai, konsep, anggaran) dan nyatakan terbuka bahwa ini tafsir — persilakan koreksi bila maksudnya bukan rumah tinggal.\n2. Tanyakan SATU basis: luas bangunan (luas tanah juga boleh).\n3. Bila ada anggaran di data, katakan anggaran itu dicatat sebagai batas, bukan pemangkas lingkup.\n4. Jangan meminta hal lain. Jangan mengarang fakta.',
+          }),
+          groundingFigures: clarifySpec.budgetCap != null ? [clarifySpec.budgetCap] : [],
         };
       }
       // "buatkan rab" tanpa objek: tanya balik + tombol jalur, JANGAN
@@ -5266,12 +5489,32 @@ export function executeIntent(
         // (bukan mengulang) spek yang sudah disebut.
         setLastRabNeeds(specToRabNeeds(ev.spec), ctx.activeProject?.id ?? null);
         if (raw) lastRabRaw = raw;
+        const clarifyLang = detectChatLanguage(raw);
+        const fallbackClarify = ev.clarification ?? (clarifyLang === 'en'
+          ? 'Could you tell me the building area or dimensions?'
+          : 'Boleh saya tahu luas bangunan atau dimensinya?');
+        const clarifyFacts = rabNeedsDataLines(specToRabNeeds(ev.spec), ev.spec.budgetIdr ?? null);
         return {
           ok: true,
           awaitRabNeeds: true,
-          message: ev.clarification ?? (detectChatLanguage(raw) === 'en'
-            ? 'Could you tell me the building area or dimensions?'
-            : 'Boleh saya tahu luas bangunan atau dimensinya?'),
+          message: fallbackClarify,
+          // LLM SEBAGAI PEMBACA (2026-11-29): pertanyaan basis disusun
+          // AI dari spek yang sudah ditangkap; pesan lama fallback.
+          fullAiPrompt: buildComposedReplyPrompt({
+            userText: raw,
+            language: clarifyLang,
+            reading: clarifyLang === 'en'
+              ? 'The user asked for a RAB, but no measurable basis (building area or dimensions) is in the message or the spec yet. What this turn needs: ask for exactly that one basis, echoing briefly what was already stated.'
+              : 'Pengguna meminta RAB, tetapi basis terukur (luas bangunan atau dimensi) belum ada di pesan maupun spek. Yang dibutuhkan giliran ini: tanyakan SATU basis itu, sambil menggema singkat fakta yang sudah disebut.',
+            dataBlock: [
+              ...(clarifyFacts.length > 0 ? clarifyFacts : [clarifyLang === 'en' ? 'No facts stated yet.' : 'Belum ada fakta yang disebut.']),
+              `${clarifyLang === 'en' ? 'Still missing' : 'Data yang masih kurang'}: ${clarifyLang === 'en' ? 'building area or dimensions' : 'luas bangunan atau dimensi'}`,
+            ].join('\n'),
+            instructions: clarifyLang === 'en'
+              ? '1. Ask for exactly one thing: the building area or its dimensions (e.g. "6x15").\n2. Echo briefly the facts already stated, if any.\n3. Do not ask for anything else. Do not invent any fact.'
+              : '1. Tanyakan SATU hal: luas bangunan atau dimensinya (mis. "6x15").\n2. Gema singkat fakta yang sudah disebut, bila ada.\n3. Jangan meminta hal lain. Jangan mengarang fakta.',
+          }),
+          groundingFigures: ev.spec.budgetIdr != null ? [ev.spec.budgetIdr] : [],
         };
       }
       if (ev.templateMatch && (ev.needsCard || (ev.route === 'template' && !flow.built))) {
@@ -5291,7 +5534,7 @@ export function executeIntent(
         setPendingSubtypeNeeds(null);
         return choiceCardResult(pendingChoice, false, ctx.activeProject?.id ?? null, ev.recommendation);
       }
-      if (flow.built) return directRabTableResult(flow.built, detectChatLanguage(raw));
+      if (flow.built) return directRabTableResult(flow.built, detectChatLanguage(raw), raw);
       if (ev.route === 'universal') {
         // FASE 4 (CHAT-05): teks DIRECT non-rumah (termasuk primer
         // non-rumah yang dijaga dari specRab, mis. kolam) ditangani
@@ -5324,7 +5567,7 @@ export function executeIntent(
       // B5-3 direct: lewat corong yang sama (hasil identik: tabel +
       // tiga tombol yang sama) agar klik "Pakai Template" juga
       // memastikan proyek sementara bila belum ada proyek aktif.
-      return directRabTableResult(built);
+      return directRabTableResult(built, detectChatLanguage(usePending ? p.rawText : rawParam), usePending ? p.rawText : rawParam);
     }
 
     case 'RAB_BUDGET_ADVISORY': {
@@ -5391,6 +5634,15 @@ export function executeIntent(
         message: formatBudgetAdvisoryMessage(comp, detectChatLanguage(rawAdv)),
         fullAiPrompt: buildBudgetAdvisoryFullAiPrompt(comp, rawAdv, detectChatLanguage(rawAdv)),
         actions: buildBudgetAdvisoryActions(comp),
+        // Gerbang angka (2026-11-29): jawaban tersusun WAJIB memuat
+        // budget + total utama (kalimat pembuka wajib memuat keduanya)
+        // digit-per-digit; kasus tanpa rekomendasi yang muat menambah
+        // total termurah + selisihnya (keduanya ada di data prompt).
+        groundingFigures: comp.primary
+          ? [comp.budgetIdr, comp.primary.totalRabCost]
+          : comp.cheapest
+            ? [comp.budgetIdr, comp.cheapest.totalRabCost, comp.cheapest.totalRabCost - comp.budgetIdr]
+            : [comp.budgetIdr],
         budgetAdvisory: { primaryTotal: comp.primary?.totalRabCost ?? null, budgetIdr: comp.budgetIdr },
       };
     }
@@ -5655,12 +5907,13 @@ export function executeIntent(
       // Permintaan owner 2026-10-23: "Full AI" untuk RAB yang BISA disusun
       // dari data EZRAB dijawab dengan komposisi deterministik LANGSUNG di
       // chat — tabel lengkap + tombol Push ke Spreadsheet RAB — bukan
-      // prompt prosa ke LLM. Kontrak view: hasil berkomposisi TIDAK
-      // membawa fullAiPrompt (dirender sebagai jawaban biasa); fallback
-      // membawa fullAiPrompt persis perilaku lama (view mengirimnya ke
-      // pipeline Chat AI dengan gerbang kredit yang sama). LLM hanya
-      // fallback bila komposisi tidak bisa dibuat — mis. pekerjaan infra
-      // (jalan/drainase/jembatan) yang belum punya mesin parametrik.
+      // prompt prosa ke LLM. Kontrak view (2026-11-29, LLM SEBAGAI
+      // PEMBACA): hasil berkomposisi MEMBAWA fullAiPrompt (pengantar
+      // disusun AI) + appendBlock (tabel deterministik) + groundingFigures;
+      // view menyusun pengantar lalu melampirkan tabel; fallback adalah
+      // pesan lengkap deterministik. LLM hanya fallback bila komposisi
+      // tidak bisa dibuat — mis. pekerjaan infra (jalan/drainase/
+      // jembatan) yang belum punya mesin parametrik.
       const rawParam = param ?? '';
 
       // Worker D (hardening 2026-11-26, §4D): anggaran pengguna dari
@@ -5686,7 +5939,7 @@ export function executeIntent(
         const built = buildDirectRab(p.rawText, p.needs, cardBudget);
         if (built) {
           pendingChoice = null;
-          return directRabTableResult(built);
+          return directRabTableResult(built, detectChatLanguage(p.rawText), p.rawText);
         }
       }
 
@@ -5695,7 +5948,7 @@ export function executeIntent(
       // perintah mentah): coba template tipe terdaftar, lalu spek bebas.
       if (rawParam && !isBuiltFullAiPrompt(rawParam)) {
         const built = buildDirectRab(rawParam) ?? buildSpecRab(rawParam);
-        if (built) return directRabTableResult(built);
+        if (built) return directRabTableResult(built, detectChatLanguage(rawParam), rawParam);
       }
 
       // (c) Kebutuhan terakhir berupa rumah: susun teks sintetis minimal
@@ -5715,7 +5968,7 @@ export function executeIntent(
         const built = synthetic
           ? buildDirectRab(synthetic, n, specBudget) ?? buildSpecRab(synthetic, { budgetCap: specBudget })
           : null;
-        if (built) return directRabTableResult(built);
+        if (built) return directRabTableResult(built, detectChatLanguage(ctx.rawText ?? rawParam), ctx.rawText ?? rawParam);
       }
 
       // (d) Kebutuhan terakhir yang bisa dikomposisi katalog universal
@@ -6270,7 +6523,10 @@ function formatOverBudgetQuestionBlock(d: OverBudgetDecision): string {
 function overBudgetAskBack(
   draft: UniversalDraft,
   baseMessage: string,
-  extraActions: ChatActionButton[] = []
+  extraActions: ChatActionButton[] = [],
+  language: ChatLanguage = 'id',
+  userText = '',
+  prefixNote?: string,
 ): ActionResult | null {
   const decision = overBudgetDecision(draft);
   if (!decision) return null;
@@ -6295,10 +6551,40 @@ function overBudgetAskBack(
     .join('\n')
     .trimEnd();
   const proposal = selectWithinBudgetScope(draft);
+  // LLM SEBAGAI PEMBACA (2026-11-29): prosa "anggaran tidak cukup"
+  // disusun AI dari angka engine; draf Tahap 1 + draf lengkap + blok
+  // pertanyaan tetap DATA deterministik yang dilampirkan (appendBlock),
+  // dan pesan lama tetap fallback. Angka-angka kunci digariskan agar
+  // gerbang kualitas view dapat memverifikasi jawaban tersusun.
+  const en = language === 'en';
+  const decisionLines = [
+    `${en ? 'Budget (a maximum, not a target)' : 'Anggaran (batas maksimal, bukan target)'}: ${formatRupiah(decision.cap)}`,
+    `${en ? 'Estimated total of the full draft' : 'Total estimasi draf lengkap'}: ${formatRupiah(decision.total)}`,
+    `${en ? 'Shortfall' : 'Kekurangan'}: ${formatRupiah(decision.over)} (${en ? 'budget covers only' : 'anggaran hanya menutup'} ${decision.coveragePct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%)`,
+    `${en ? 'Largest cost contributors' : 'Kontributor biaya terbesar'}: ${decision.contributors.map(formatCostContributorLine).join('; ')}`,
+  ];
   if (!proposal) {
+    const fallbackNoProposal = `${prefixNote ? `${prefixNote}\n\n` : ''}${base}\n\n${formatOverBudgetQuestionBlock(decision)}`;
     return {
       ok: true,
-      message: `${base}\n\n${formatOverBudgetQuestionBlock(decision)}`,
+      message: fallbackNoProposal,
+      fullAiPrompt: buildComposedReplyPrompt({
+        userText,
+        language,
+        reading: en
+          ? `The draft total (${formatRupiah(decision.total)}) exceeds the user's budget (${formatRupiah(decision.cap)}), and not even the first item fits the budget — no within-budget Phase 1 draft can be composed. What this turn needs: a firm statement that the budget is not enough, plus the three choices.`
+          : `Total draf (${formatRupiah(decision.total)}) melebihi anggaran pengguna (${formatRupiah(decision.cap)}); bahkan item pertama pun tidak muat di anggaran — tidak ada draf Tahap 1 yang bisa disusun. Yang dibutuhkan giliran ini: pernyataan tegas anggaran tidak cukup, plus tiga pilihan.`,
+        dataBlock: [
+          ...(prefixNote ? [`${en ? 'Event' : 'Peristiwa'}: ${prefixNote}`] : []),
+          ...decisionLines,
+          `${en ? 'Phase 1 draft' : 'Draf Tahap 1'}: ${en ? 'cannot be composed — no item fits the budget' : 'tidak dapat disusun — tidak satu pun item muat di anggaran'}`,
+        ].join('\n'),
+        instructions: en
+          ? '1. State firmly that the budget is not enough: total vs budget, coverage, shortfall.\n2. Explain that no Phase 1 draft can be composed within this budget.\n3. Do NOT rewrite the full draft table — it is attached after this answer.\n4. Close with the three choices: accept a Phase 1 draft (not available here), raise the budget, or change the spec.\n5. Do not invent any figure.'
+          : '1. Nyatakan dengan tegas anggaran tidak cukup: total vs budget, coverage, kekurangan.\n2. Jelaskan tidak ada draf Tahap 1 yang bisa disusun dalam anggaran ini.\n3. JANGAN menulis ulang tabel draf lengkap — dilampirkan sesudah jawaban ini.\n4. Tutup dengan tiga pilihan: terima draf Tahap 1 (tidak tersedia di sini), tambah budget, atau ganti spek.\n5. Jangan mengarang angka.',
+      }),
+      groundingFigures: [decision.cap, decision.total, decision.over],
+      appendBlock: `${base}\n\n${formatOverBudgetQuestionBlock(decision)}`,
       actions: [...budgetDecisionActions(), ...extraActions],
       awaitBudgetDecision: true,
     };
@@ -6308,10 +6594,29 @@ function overBudgetAskBack(
     `total kebutuhan ${formatRupiah(decision.total)} — anggaran hanya menutup ` +
     `${decision.coveragePct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}% — ` +
     `masih kurang ${formatRupiah(decision.over)}.`;
+  const fallbackWithProposal =
+    `${prefixNote ? `${prefixNote}\n\n` : ''}${formatWithinBudgetProposal(proposal, decision)}\n\n${insufficiency}\n\n${base}\n\n${formatOverBudgetQuestionBlock(decision)}`;
   return {
     ok: true,
-    message:
-      `${formatWithinBudgetProposal(proposal, decision)}\n\n${insufficiency}\n\n${base}\n\n${formatOverBudgetQuestionBlock(decision)}`,
+    message: fallbackWithProposal,
+    fullAiPrompt: buildComposedReplyPrompt({
+      userText,
+      language,
+      reading: en
+        ? `The draft total (${formatRupiah(decision.total)}) exceeds the user's budget (${formatRupiah(decision.cap)}), but a Phase 1 draft fits the budget: ${proposal.included.length} items, total ${formatRupiah(proposal.includedTotal)}. What this turn needs: a firm statement that the budget is not enough, the Phase 1 draft as the offer, and the three choices.`
+        : `Total draf (${formatRupiah(decision.total)}) melebihi anggaran pengguna (${formatRupiah(decision.cap)}), tetapi ada draf Tahap 1 yang muat di anggaran: ${proposal.included.length} item, total ${formatRupiah(proposal.includedTotal)}. Yang dibutuhkan giliran ini: pernyataan tegas anggaran tidak cukup, draf Tahap 1 sebagai tawaran, dan tiga pilihan.`,
+      dataBlock: [
+        ...(prefixNote ? [`${en ? 'Event' : 'Peristiwa'}: ${prefixNote}`] : []),
+        ...decisionLines,
+        `${en ? 'Phase 1 draft (fits the budget)' : 'Draf Tahap 1 (muat di anggaran)'}: ${proposal.included.length} ${en ? 'items' : 'item'}, ${en ? 'total' : 'total'} ${formatRupiah(proposal.includedTotal)}`,
+        `${en ? 'Not yet budgeted (Phase 2)' : 'Belum teranggarkan (Tahap 2)'}: ${proposal.excluded.length} ${en ? 'items' : 'item'}, ${en ? 'total' : 'total'} ${formatRupiah(proposal.excludedPricedTotal)}`,
+      ].join('\n'),
+      instructions: en
+        ? '1. State firmly that the budget is not enough: total vs budget, coverage, shortfall.\n2. Present the Phase 1 draft (what fits, its total) and what is not yet budgeted.\n3. Do NOT rewrite the Phase 1 table or the full draft table — both are attached after this answer.\n4. Close with the three choices: accept the Phase 1 draft, raise the budget, or change the spec.\n5. Do not invent any figure.'
+        : '1. Nyatakan dengan tegas anggaran tidak cukup: total vs budget, coverage, kekurangan.\n2. Sajikan draf Tahap 1 (apa yang masuk, totalnya) dan apa yang belum teranggarkan.\n3. JANGAN menulis ulang tabel Tahap 1 atau draf lengkap — keduanya dilampirkan sesudah jawaban ini.\n4. Tutup dengan tiga pilihan: terima draf Tahap 1, tambah budget, atau ganti spek.\n5. Jangan mengarang angka.',
+    }),
+    groundingFigures: [decision.cap, decision.total, decision.over, proposal.includedTotal, proposal.excludedPricedTotal],
+    appendBlock: `${formatWithinBudgetProposal(proposal, decision)}\n\n${base}\n\n${formatOverBudgetQuestionBlock(decision)}`,
     actions: [...budgetDecisionActions(), ...extraActions],
     awaitBudgetDecision: true,
   };
@@ -6378,7 +6683,7 @@ function buildCappedDraftFromProposal(
  * Mengembalikan null bila tidak ada proposal yang bisa diterima
  * (pemanggil memakai jalur tanya-detail lama).
  */
-function acceptWithinBudgetProposal(live: UniversalDraft, now: number = Date.now()): ActionResult | null {
+function acceptWithinBudgetProposal(live: UniversalDraft, now: number = Date.now(), language: ChatLanguage = 'id', userText = ''): ActionResult | null {
   const proposal = selectWithinBudgetScope(live);
   // Proposal kosong (tidak satu pun item muat) BUKAN draf Tahap 1 yang
   // bisa diterima — menerima akan menghasilkan draf kosong.
@@ -6397,13 +6702,37 @@ function acceptWithinBudgetProposal(live: UniversalDraft, now: number = Date.now
     proposal.unpricedIncludedCount > 0
       ? ` (parsial — ${proposal.unpricedIncludedCount} item belum berharga; total final dapat berubah sesudah harga masuk)`
       : '';
+  const acceptDecision = overBudgetDecision(live);
+  const acceptMessage =
+    `Terima — draf Tahap 1 sudah final dan bisa ditransfer.\n` +
+    `• Draf Tahap 1: ${proposal.included.length} item, total ${formatRupiah(cappedTotals.estimatedTotal)} — DI BAWAH anggaran ${formatRupiah(proposal.cap)}${unpricedNote}.\n` +
+    `• Tahap 2 (belum teranggarkan): ${proposal.excluded.length} item, total ${formatRupiah(proposal.excludedPricedTotal)} — belum masuk draf ini, bukan dihapus.\n` +
+    `• Draf lengkap (total ${formatRupiah(proposal.fullTotal)}) tersimpan sebagai referensi sesi ini; tidak ada pemangkasan diam-diam — yang dipangkas hanya ${proposal.excluded.length} item Tahap 2 di atas.`;
+  const en = language === 'en';
   return {
     ok: true,
-    message:
-      `Terima — draf Tahap 1 sudah final dan bisa ditransfer.\n` +
-      `• Draf Tahap 1: ${proposal.included.length} item, total ${formatRupiah(cappedTotals.estimatedTotal)} — DI BAWAH anggaran ${formatRupiah(proposal.cap)}${unpricedNote}.\n` +
-      `• Tahap 2 (belum teranggarkan): ${proposal.excluded.length} item, total ${formatRupiah(proposal.excludedPricedTotal)} — belum masuk draf ini, bukan dihapus.\n` +
-      `• Draf lengkap (total ${formatRupiah(proposal.fullTotal)}) tersimpan sebagai referensi sesi ini; tidak ada pemangkasan diam-diam — yang dipangkas hanya ${proposal.excluded.length} item Tahap 2 di atas.`,
+    message: acceptMessage,
+    // LLM SEBAGAI PEMBACA (2026-11-29): konfirmasi penerimaan disusun
+    // AI dari angka proposal; tabel Tahap 1 tetap DATA deterministik
+    // yang dilampirkan (appendBlock); pesan lama fallback.
+    fullAiPrompt: buildComposedReplyPrompt({
+      userText,
+      language,
+      reading: en
+        ? `The user accepted the within-budget Phase 1 draft: ${proposal.included.length} items, total ${formatRupiah(cappedTotals.estimatedTotal)}, under the budget of ${formatRupiah(proposal.cap)}. What this turn needs: confirm the Phase 1 draft is now final and transferable, and state what is not yet budgeted.`
+        : `Pengguna menerima draf Tahap 1 sesuai budget: ${proposal.included.length} item, total ${formatRupiah(cappedTotals.estimatedTotal)}, di bawah anggaran ${formatRupiah(proposal.cap)}. Yang dibutuhkan giliran ini: konfirmasi draf Tahap 1 kini final dan bisa ditransfer, serta sebutkan apa yang belum teranggarkan.`,
+      dataBlock: [
+        `${en ? 'Phase 1 draft (accepted, final)' : 'Draf Tahap 1 (diterima, final)'}: ${proposal.included.length} ${en ? 'items' : 'item'}, ${en ? 'total' : 'total'} ${formatRupiah(cappedTotals.estimatedTotal)}${proposal.unpricedIncludedCount > 0 ? ` (${en ? 'partial' : 'parsial'} — ${proposal.unpricedIncludedCount} ${en ? 'items unpriced' : 'item belum berharga'})` : ''}`,
+        `${en ? 'Budget' : 'Anggaran'}: ${formatRupiah(proposal.cap)}`,
+        `${en ? 'Phase 2 (not yet budgeted)' : 'Tahap 2 (belum teranggarkan)'}: ${proposal.excluded.length} ${en ? 'items' : 'item'}, ${en ? 'total' : 'total'} ${formatRupiah(proposal.excludedPricedTotal)}`,
+        `${en ? 'Full draft (kept as a session reference)' : 'Draf lengkap (tersimpan sebagai referensi sesi)'}: ${formatRupiah(proposal.fullTotal)}`,
+      ].join('\n'),
+      instructions: en
+        ? '1. Confirm the Phase 1 draft is accepted, final, and transferable.\n2. State what is included (item count and total) and what is not yet budgeted (item count and total).\n3. Say the full draft is kept as a session reference — nothing was silently cut.\n4. Do NOT rewrite the Phase 1 table — it is attached after this answer.\n5. Point the user to Push to Spreadsheet.\n6. Do not invent any figure.'
+        : '1. Konfirmasi draf Tahap 1 diterima, final, dan bisa ditransfer.\n2. Sebutkan apa yang masuk (jumlah item + total) dan apa yang belum teranggarkan (jumlah + total).\n3. Katakan draf lengkap tersimpan sebagai referensi sesi — tidak ada pemangkasan diam-diam.\n4. JANGAN menulis ulang tabel Tahap 1 — dilampirkan sesudah jawaban ini.\n5. Arahkan pengguna ke Push ke Spreadsheet.\n6. Jangan mengarang angka.',
+    }),
+    groundingFigures: [proposal.cap, cappedTotals.estimatedTotal, proposal.excludedPricedTotal, proposal.fullTotal],
+    appendBlock: acceptDecision ? formatWithinBudgetProposal(proposal, acceptDecision) : undefined,
     actions: [
       { label: 'Push ke Spreadsheet', action: { kind: 'push-universal' } },
       { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi' } },
@@ -6484,10 +6813,31 @@ export function continueBudgetDecision(text: string, now: number = Date.now()): 
       pendingBudgetDecision = null;
       live.budgetDecisionPending = false;
       setLastUniversalDraft(live, getLastUniversalDraftProjectId() ?? undefined);
+      const underTotal = computeTotals(live).estimatedTotal;
+      const underLang = detectChatLanguage(text);
+      const underMessage =
+        `Siap — anggaran diperbarui ke ${formatRupiah(newCap)}. Total estimasi ${formatRupiah(underTotal)} kini DI BAWAH anggaran — draft sudah final dan bisa ditransfer.`;
       return {
         ok: true,
-        message:
-          `Siap — anggaran diperbarui ke ${formatRupiah(newCap)}. Total estimasi ${formatRupiah(computeTotals(live).estimatedTotal)} kini DI BAWAH anggaran — draft sudah final dan bisa ditransfer.`,
+        message: underMessage,
+        // LLM SEBAGAI PEMBACA (2026-11-29): konfirmasi anggaran baru
+        // disusun AI dari angka engine; pesan lama fallback.
+        fullAiPrompt: buildComposedReplyPrompt({
+          userText: text,
+          language: underLang,
+          reading: underLang === 'en'
+            ? `The user raised the budget to ${formatRupiah(newCap)}; the estimated total (${formatRupiah(underTotal)}) is now UNDER the budget. What this turn needs: confirm the new budget and that the draft is now final and transferable.`
+            : `Pengguna menaikkan anggaran menjadi ${formatRupiah(newCap)}; total estimasi (${formatRupiah(underTotal)}) kini DI BAWAH anggaran. Yang dibutuhkan giliran ini: konfirmasi anggaran baru dan bahwa draf kini final dan bisa ditransfer.`,
+          dataBlock: [
+            `${underLang === 'en' ? 'New budget' : 'Anggaran baru'}: ${formatRupiah(newCap)}`,
+            `${underLang === 'en' ? 'Estimated total' : 'Total estimasi'}: ${formatRupiah(underTotal)}`,
+            `${underLang === 'en' ? 'Status' : 'Status'}: ${underLang === 'en' ? 'under budget — draft final and transferable' : 'di bawah anggaran — draf final dan bisa ditransfer'}`,
+          ].join('\n'),
+          instructions: underLang === 'en'
+            ? '1. Confirm the new budget.\n2. State the estimated total is now under the budget.\n3. Say the draft is final and can be pushed to the spreadsheet.\n4. Do not invent any figure.'
+            : '1. Konfirmasi anggaran baru.\n2. Nyatakan total estimasi kini di bawah anggaran.\n3. Katakan draf sudah final dan bisa ditransfer ke spreadsheet.\n4. Jangan mengarang angka.',
+        }),
+        groundingFigures: [newCap, underTotal],
         actions: [
           { label: 'Push ke Spreadsheet', action: { kind: 'push-universal' } },
           { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi' } },
@@ -6499,14 +6849,25 @@ export function continueBudgetDecision(text: string, now: number = Date.now()): 
     // proposal Tahap 1 untuk cap BARU, dengan urutan yang sama
     // (proposal → anggaran tidak cukup → draf lengkap → pilihan).
     // Helper menyetel ulang slot (sidik + createdAt) + penanda.
-    const askBack = overBudgetAskBack(live, formatUniversalDraftMessage(live));
+    // Catatan pembaruan anggaran diteruskan sebagai prefixNote agar
+    // masuk ke pesan fallback DAN ke konteks prompt tersusun.
+    const askBack = overBudgetAskBack(
+      live,
+      formatUniversalDraftMessage(live),
+      [],
+      detectChatLanguage(text),
+      text,
+      `Anggaran diperbarui ke ${formatRupiah(newCap)}, tetapi total estimasi ${formatRupiah(decision.total)} masih MELEBIHI anggaran sebesar ${formatRupiah(decision.over)}.`,
+    );
     if (askBack) {
       return {
         ok: true,
-        message:
-          `Anggaran diperbarui ke ${formatRupiah(newCap)}, tetapi total estimasi ${formatRupiah(decision.total)} masih MELEBIHI anggaran sebesar ${formatRupiah(decision.over)}.\n\n${askBack.message}`,
+        message: askBack.message,
         actions: askBack.actions,
         awaitBudgetDecision: true,
+        fullAiPrompt: askBack.fullAiPrompt,
+        groundingFigures: askBack.groundingFigures,
+        appendBlock: askBack.appendBlock,
       };
     }
     pendingBudgetDecision = {
@@ -6549,37 +6910,116 @@ export function continueBudgetDecision(text: string, now: number = Date.now()): 
     // menjadi draf aktif yang bisa ditransfer. Bila tidak ada proposal
     // yang bisa diterima (mis. tidak satu pun item muat di anggaran),
     // jatuh ke tanya-detail lama — slot TETAP menunggu.
-    const accepted = acceptWithinBudgetProposal(live, now);
+    const accepted = acceptWithinBudgetProposal(live, now, detectChatLanguage(text), text);
     if (accepted) return accepted;
     pending.answeredChoice = 'reduce-scope';
+    const reduceLang = detectChatLanguage(text);
+    const contributorLines = pending.decision.contributors.map(formatCostContributorLine);
+    const reduceMessage =
+      `Baik — kita kurangi lingkup. Kontributor terbesar saat ini:\n${contributorLines.join('\n')}\n\nTidak ada draf Tahap 1 yang bisa saya susun dalam anggaran ini — sebutkan item/bagian mana yang dikurangi dan seberapa besar (mis. "kurangi pohon peneduh jadi 20" atau "hapus jalur pejalan"). Saya terapkan lewat revisi — tidak ada pemangkasan diam-diam.`;
     return {
       ok: true,
-      message:
-        `Baik — kita kurangi lingkup. Kontributor terbesar saat ini:\n${pending.decision.contributors.map(formatCostContributorLine).join('\n')}\n\nTidak ada draf Tahap 1 yang bisa saya susun dalam anggaran ini — sebutkan item/bagian mana yang dikurangi dan seberapa besar (mis. "kurangi pohon peneduh jadi 20" atau "hapus jalur pejalan"). Saya terapkan lewat revisi — tidak ada pemangkasan diam-diam.`,
+      message: reduceMessage,
+      // LLM SEBAGAI PEMBACA (2026-11-29): ajakan kurangi lingkup
+      // disusun AI dari kontributor terbesar; pesan lama fallback.
+      fullAiPrompt: buildComposedReplyPrompt({
+        userText: text,
+        language: reduceLang,
+        reading: reduceLang === 'en'
+          ? `The user chose to reduce the scope, but no Phase 1 draft can be composed within this budget — not even one item fits. What this turn needs: name the largest cost contributors and ask the user which item or part to reduce and by how much.`
+          : `Pengguna memilih kurangi lingkup, tetapi tidak ada draf Tahap 1 yang bisa disusun dalam anggaran ini — tidak satu pun item muat. Yang dibutuhkan giliran ini: sebutkan kontributor biaya terbesar dan tanyakan item/bagian mana yang dikurangi dan seberapa besar.`,
+        dataBlock: [
+          `${reduceLang === 'en' ? 'Budget' : 'Anggaran'}: ${formatRupiah(pending.decision.cap)}`,
+          `${reduceLang === 'en' ? 'Estimated total' : 'Total estimasi'}: ${formatRupiah(pending.decision.total)}`,
+          `${reduceLang === 'en' ? 'Largest cost contributors' : 'Kontributor biaya terbesar'}:\n${contributorLines.map((l) => `• ${l}`).join('\n')}`,
+          `${reduceLang === 'en' ? 'Phase 1 draft' : 'Draf Tahap 1'}: ${reduceLang === 'en' ? 'cannot be composed — no item fits the budget' : 'tidak dapat disusun — tidak satu pun item muat di anggaran'}`,
+        ].join('\n'),
+        instructions: reduceLang === 'en'
+          ? '1. Say no Phase 1 draft can be composed within this budget.\n2. Name the largest cost contributors.\n3. Ask the user to say which item or part to reduce and by how much, with an example.\n4. Say the reduction is applied via a revision — never silently cut.\n5. Do not invent any figure.'
+          : '1. Katakan tidak ada draf Tahap 1 yang bisa disusun dalam anggaran ini.\n2. Sebutkan kontributor biaya terbesar.\n3. Tanyakan item/bagian mana yang dikurangi dan seberapa besar, dengan contoh.\n4. Katakan pengurangan diterapkan lewat revisi — tidak ada pemangkasan diam-diam.\n5. Jangan mengarang angka.',
+      }),
+      groundingFigures: [pending.decision.cap, pending.decision.total, ...pending.decision.contributors.map((c) => c.amount)],
+      appendBlock: `${reduceLang === 'en' ? 'Largest cost contributors' : 'Kontributor biaya terbesar'}:\n${contributorLines.join('\n')}`,
       awaitBudgetDecision: true,
     };
   }
   if (/\b(tambah|naik)\b/.test(t) || t.includes('budget')) {
     pending.answeredChoice = 'raise-budget';
+    const raiseLang = detectChatLanguage(text);
     return {
       ok: true,
       message: 'Baik — sebutkan anggaran baru Anda (mis. "tambah budget jadi 400 juta").',
+      // LLM SEBAGAI PEMBACA (2026-11-29): pertanyaan anggaran baru
+      // disusun AI; pesan lama fallback.
+      fullAiPrompt: buildComposedReplyPrompt({
+        userText: text,
+        language: raiseLang,
+        reading: raiseLang === 'en'
+          ? `The user chose to raise the budget. What this turn needs: ask for the new budget amount.`
+          : `Pengguna memilih tambah budget. Yang dibutuhkan giliran ini: tanyakan anggaran baru.`,
+        dataBlock: `${raiseLang === 'en' ? 'Current budget' : 'Anggaran saat ini'}: ${formatRupiah(pending.decision.cap)}\n${raiseLang === 'en' ? 'Estimated total' : 'Total estimasi'}: ${formatRupiah(pending.decision.total)}`,
+        instructions: raiseLang === 'en'
+          ? '1. Ask for the new budget amount, with an example.\n2. Do not invent any figure.'
+          : '1. Tanyakan anggaran baru, dengan contoh.\n2. Jangan mengarang angka.',
+      }),
+      groundingFigures: [pending.decision.cap, pending.decision.total],
       awaitBudgetDecision: true,
     };
   }
   if (/\b(ganti|ubah)\b/.test(t) || t.includes('spek') || t.includes('material')) {
     pending.answeredChoice = 'change-spec';
+    const changeLang = detectChatLanguage(text);
+    const changeLines = pending.decision.contributors.map(formatCostContributorLine);
     return {
       ok: true,
       message:
-        `Baik — kita ganti spek/material. Kontributor terbesar saat ini:\n${pending.decision.contributors.map(formatCostContributorLine).join('\n')}\n\nSebutkan spek atau material penggantinya (mis. "ganti pohon peneduh dengan semak" atau "jalur pejalan pakai paving, bukan beton cetak"). Saya terapkan lewat revisi.`,
+        `Baik — kita ganti spek/material. Kontributor terbesar saat ini:\n${changeLines.join('\n')}\n\nSebutkan spek atau material penggantinya (mis. "ganti pohon peneduh dengan semak" atau "jalur pejalan pakai paving, bukan beton cetak"). Saya terapkan lewat revisi.`,
+      // LLM SEBAGAI PEMBACA (2026-11-29): ajakan ganti spek disusun AI
+      // dari kontributor terbesar; pesan lama fallback.
+      fullAiPrompt: buildComposedReplyPrompt({
+        userText: text,
+        language: changeLang,
+        reading: changeLang === 'en'
+          ? `The user chose to change the spec or materials. What this turn needs: name the largest cost contributors and ask for the replacement spec or material.`
+          : `Pengguna memilih ganti spek/material. Yang dibutuhkan giliran ini: sebutkan kontributor biaya terbesar dan tanyakan spek atau material penggantinya.`,
+        dataBlock: [
+          `${changeLang === 'en' ? 'Budget' : 'Anggaran'}: ${formatRupiah(pending.decision.cap)}`,
+          `${changeLang === 'en' ? 'Estimated total' : 'Total estimasi'}: ${formatRupiah(pending.decision.total)}`,
+          `${changeLang === 'en' ? 'Largest cost contributors' : 'Kontributor biaya terbesar'}:\n${changeLines.map((l) => `• ${l}`).join('\n')}`,
+        ].join('\n'),
+        instructions: changeLang === 'en'
+          ? '1. Name the largest cost contributors.\n2. Ask for the replacement spec or material, with an example.\n3. Say the change is applied via a revision.\n4. Do not invent any figure.'
+          : '1. Sebutkan kontributor biaya terbesar.\n2. Tanyakan spek atau material pengganti, dengan contoh.\n3. Katakan perubahan diterapkan lewat revisi.\n4. Jangan mengarang angka.',
+      }),
+      groundingFigures: [pending.decision.cap, pending.decision.total, ...pending.decision.contributors.map((c) => c.amount)],
+      appendBlock: `${changeLang === 'en' ? 'Largest cost contributors' : 'Kontributor biaya terbesar'}:\n${changeLines.join('\n')}`,
       awaitBudgetDecision: true,
     };
   }
   // Tidak dikenali → tanyakan ulang (slot tetap).
+  const reaskLang = detectChatLanguage(text);
   return {
     ok: true,
     message: formatOverBudgetQuestionBlock(pending.decision),
+    // LLM SEBAGAI PEMBACA (2026-11-29): pengantar tanya-ulang disusun
+    // AI; blok pertanyaan tetap DATA deterministik yang dilampirkan.
+    fullAiPrompt: buildComposedReplyPrompt({
+      userText: text,
+      language: reaskLang,
+      reading: reaskLang === 'en'
+        ? `The user's reply was not recognized as one of the three budget choices. What this turn needs: restate the decision question briefly — the full question block is attached after this answer.`
+        : `Balasan pengguna tidak dikenali sebagai salah satu dari tiga pilihan budget. Yang dibutuhkan giliran ini: ulangi pertanyaan keputusan secara singkat — blok pertanyaan lengkap dilampirkan sesudah jawaban ini.`,
+      dataBlock: [
+        `${reaskLang === 'en' ? 'Budget' : 'Anggaran'}: ${formatRupiah(pending.decision.cap)}`,
+        `${reaskLang === 'en' ? 'Estimated total' : 'Total estimasi'}: ${formatRupiah(pending.decision.total)}`,
+        `${reaskLang === 'en' ? 'Shortfall' : 'Kekurangan'}: ${formatRupiah(pending.decision.over)}`,
+      ].join('\n'),
+      instructions: reaskLang === 'en'
+        ? '1. Say briefly that the reply was not recognized as one of the three choices.\n2. Do NOT rewrite the full question block — it is attached after this answer.\n3. Do not invent any figure.'
+        : '1. Katakan singkat bahwa balasan tidak dikenali sebagai salah satu dari tiga pilihan.\n2. JANGAN menulis ulang blok pertanyaan lengkap — dilampirkan sesudah jawaban ini.\n3. Jangan mengarang angka.',
+    }),
+    groundingFigures: [pending.decision.cap, pending.decision.total, pending.decision.over],
+    appendBlock: formatOverBudgetQuestionBlock(pending.decision),
     actions: budgetDecisionActions(),
     awaitBudgetDecision: true,
   };
@@ -6711,10 +7151,13 @@ export function acceptFullAiCompletion(target: 'universal' | 'direct', now: numb
   // D5 (2026-11-26, perintah owner): lengkapan yang diterima ternyata
   // OVER — tanya balik seperti draft baru (tombol "Batalkan lengkapan"
   // tetap tersedia sesudah 3 opsi). Kalimat Push disaring di helper.
+  // Dipicu tombol (tanpa teks pengguna) — userText kanonis aksi tombol.
   const askBack = overBudgetAskBack(
     accepted,
     `${formatUniversalDraftMessage(accepted, { fullAiCompletion: pending.summary })}\n\n${FULL_AI_COMPLETION_NOTICE}`,
-    [{ label: 'Batalkan lengkapan', action: { kind: 'budget-full-ai-undo', target: 'universal' } }]
+    [{ label: 'Batalkan lengkapan', action: { kind: 'budget-full-ai-undo', target: 'universal' } }],
+    'id',
+    'terima lengkapan Full AI',
   );
   if (askBack) return askBack;
   return {
