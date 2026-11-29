@@ -940,6 +940,39 @@ function pickBuildingDims(t: string): { a: number; b: number } | null {
   return null;
 }
 
+/** Kata benda komponen bangunan — luas yang mengikutinya adalah luas
+ *  KOMPONEN itu, bukan luas bangunan ("kolam renang jadi 40m2",
+ *  "dapur 20m2"). Dipakai guard fallback polos extractRabNeeds: match
+ *  dilewati bila ~40 karakter sebelum angka diakhiri frasa ini (+
+ *  opsional "jadi"/"menjadi"). Frasa dua kata didahulukan agar "ruang
+ *  tamu 30m2" tidak lolos lewat "ruang" saja. */
+const COMPONENT_AREA_NOUN_RE =
+  /(?:kolam renang|kamar tidur|kamar mandi|ruang tamu|ruang keluarga|kolam|dapur|kamar|teras|garasi|carport|ruang|toilet|taman|tangga|balkon|gudang|mushola|gazebo|pantry|laundry)\s*(?:jadi|menjadi)?\s*$/;
+
+/** true bila angka pada posisi matchIndex adalah luas komponen
+ *  (bukan luas bangunan) menurut teks sebelumnya. Pengecualian: kata
+ *  yang menamai JENIS bangunan (n.kindLabel — mis. "gudang" pada
+ *  "buatkan rab gudang 500 m2") BUKAN komponen: luas yang mengikutinya
+ *  adalah luas bangunan itu sendiri (tanpa ini, pin rabIntentFirstFlow
+ *  12.16 pecah: vonis anggaran gudang hilang karena buildingArea null).
+ *  Kata jenis lain ("gedung" pada "gedung ... dengan gudang 20m2")
+ *  tidak mengecualikan "gudang" sebagai ruangan. */
+function isComponentAreaMatch(
+  text: string,
+  matchIndex: number,
+  kindWord?: string | null,
+): boolean {
+  const before = text.slice(Math.max(0, matchIndex - 40), matchIndex).toLowerCase();
+  const kw = (kindWord ?? '').toLowerCase().trim();
+  if (kw) {
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${escaped}\\s*(?:jadi|menjadi)?\\s*$`).test(before)) {
+      return false;
+    }
+  }
+  return COMPONENT_AREA_NOUN_RE.test(before);
+}
+
 /** Ekstrak kebutuhan dari satu teks. Tidak menebak kolom yang tak disebut. */
 export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
   const t = ` ${text.toLowerCase().trim().replace(/\s+/g, ' ')} `;
@@ -1072,7 +1105,20 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
     areaLast = { raw: m[1], hasUnit: Boolean(m[2]), index: m.index ?? 0 };
     void areaLast.hasUnit;
   }
-  const area2 = tArea.match(/(\d+(?:[.,]\d+)?)\s*m(?:2|²|eter persegi|\s*persegi)/);
+  // Revisi draft RAB chat (2026-11-29): fallback polos "NNm2" di bawah
+  // sebelumnya menangkap luas KOMPONEN sebagai luas bangunan ("kolam
+  // renang jadi 40m2" → buildingArea 40) — angka itu milik item draft,
+  // bukan bangunan. Match polos yang ~40 karakter sebelumnya diakhiri
+  // kata benda komponen (+ opsional "jadi"/"menjadi") dilewati.
+  const area2Matches = [...tArea.matchAll(/(\d+(?:[.,]\d+)?)\s*m(?:2|²|eter persegi|\s*persegi)/g)];
+  let area2: RegExpMatchArray | null = null;
+  for (let i = area2Matches.length - 1; i >= 0; i--) {
+    const m = area2Matches[i];
+    if (!isComponentAreaMatch(tArea, m.index ?? 0, n.kindLabel)) {
+      area2 = m;
+      break;
+    }
+  }
   if (areaLast) {
     const parsedArea = parseAreaNumber(areaLast.raw);
     // Bentuk tanpa satuan hanya diterima bila kata luas/lb eksplisit
@@ -1084,7 +1130,15 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
   }
   // "500 sqm" (campur Inggris) = 500 m² luas bangunan.
   if (n.buildingArea == null) {
-    const sqm = tArea.match(/(\d+(?:[.,]\d+)?)\s*sqm\b/);
+    const sqmMatches = [...tArea.matchAll(/(\d+(?:[.,]\d+)?)\s*sqm\b/g)];
+    let sqm: RegExpMatchArray | null = null;
+    for (let i = sqmMatches.length - 1; i >= 0; i--) {
+      const m = sqmMatches[i];
+      if (!isComponentAreaMatch(tArea, m.index ?? 0, n.kindLabel)) {
+        sqm = m;
+        break;
+      }
+    }
     if (sqm) {
       const v = parseAreaNumber(sqm[1]);
       if (v != null) n.buildingArea = v;

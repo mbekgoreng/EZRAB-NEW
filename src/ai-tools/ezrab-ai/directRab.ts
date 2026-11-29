@@ -518,16 +518,32 @@ function formatTotalComponents(g: {
  */
 function formatDirectFullAiCompletionLines(s: FullAiCompletionSummary): string[] {
   const lines: string[] = [];
-  lines.push('**Lengkapi dengan Full AI — Estimasi Sementara (asumsi AI)**');
+  const isRevision = s.kind === 'revision';
   lines.push(
-    `• Harga diisi AI untuk ${s.filledPriceCount} dari ${s.totalItems} item` +
-      (s.filledQuantityCount > 0 ? `; kuantitas diisi AI untuk ${s.filledQuantityCount} item` : '') +
-      ` (kualitas ${s.qualityUsed}${s.qualityDefaulted ? ' — asumsi, karena kualitas tidak disebutkan' : ''}). ` +
-      'Baris bertanda (est. AI) adalah estimasi AI, bukan harga AHSP resmi.',
+    isRevision
+      ? '**Revisi draft — Estimasi Sementara (asumsi AI)**'
+      : '**Lengkapi dengan Full AI — Estimasi Sementara (asumsi AI)**',
   );
   lines.push(
-    `• Total di atas mencakup ${formatRupiah(s.assumedTotal)} dari ${s.filledPriceCount} item estimasi AI (asumsi) — bukan total final terverifikasi.`,
+    isRevision
+      ? `• Harga diubah AI untuk ${s.filledPriceCount} dari ${s.totalItems} item` +
+          (s.filledQuantityCount > 0 ? `; kuantitas diubah AI untuk ${s.filledQuantityCount} item` : '') +
+          ` (kualitas ${s.qualityUsed}${s.qualityDefaulted ? ' — tidak disebut dalam revisi ini' : ''}). ` +
+          'Baris bertanda (est. AI)/(est.) adalah estimasi AI, bukan harga AHSP resmi.'
+      : `• Harga diisi AI untuk ${s.filledPriceCount} dari ${s.totalItems} item` +
+          (s.filledQuantityCount > 0 ? `; kuantitas diisi AI untuk ${s.filledQuantityCount} item` : '') +
+          ` (kualitas ${s.qualityUsed}${s.qualityDefaulted ? ' — asumsi, karena kualitas tidak disebutkan' : ''}). ` +
+          'Baris bertanda (est. AI) adalah estimasi AI, bukan harga AHSP resmi.',
   );
+  // Revisi: baris "mencakup RpX dari N item estimasi" hanya bermakna
+  // bila ada harga-asumsi yang diubah (assumedTotal > 0); revisi
+  // kuantitas saja tidak punya angka itu. Jalur completion lama
+  // (isRevision false) tetap mencetak baris ini seperti sebelumnya.
+  if (!isRevision || s.assumedTotal > 0) {
+    lines.push(
+      `• Total di atas mencakup ${formatRupiah(s.assumedTotal)} dari ${s.filledPriceCount} item estimasi AI (asumsi) — bukan total final terverifikasi.`,
+    );
+  }
   lines.push(formatBudgetFeasibilityLine(s.feasibility));
   lines.push(
     '• Total di atas adalah Estimasi Sementara (asumsi AI) — verdict kelayakan berlaku atas total asumsi ini, bukan atas harga resmi.',
@@ -546,7 +562,9 @@ function formatDirectFullAiCompletionLines(s: FullAiCompletionSummary): string[]
   }
   for (const w of s.warnings.slice(0, 3)) lines.push(`• ⚠ ${w}`);
   if (s.filledDetails.length > 0) {
-    lines.push('**Spek material (asumsi AI) per item terisi:**');
+    lines.push(
+      isRevision ? '**Harga yang diubah:**' : '**Spek material (asumsi AI) per item terisi:**',
+    );
     for (const d of s.filledDetails) {
       lines.push(`• ${d.description} — ${d.spec} (dasar: ${d.basis})`);
     }
@@ -559,6 +577,43 @@ function formatDirectFullAiCompletionLines(s: FullAiCompletionSummary): string[]
  * WBS + total + status kejujuran harga + peringatan. Harga fabricated
  * ditandai " (est.)".
  */
+/**
+ * Baris yang harganya DIISI AI: item completion yang aslinya tak
+ * berharga kini berharga. Pencocokan dengan item calc ASLI memakai
+ * wbsCode (stabil saat revisi mengganti nama) lalu nama — BUKAN indeks:
+ * revisi "drop" menggeser indeks sehingga perbandingan indeks salah
+ * menandai baris '(est. AI)'. Jalur completion lama (urutan + panjang
+ * sama) tidak berubah: pencocokan nama/wbsCode menemukan pasangan yang
+ * sama seperti indeks.
+ */
+function collectAiFilledRows(r: DirectRabResult): Set<object> {
+  const filled = new Set<object>();
+  const completion = r.fullAiCompletion;
+  if (!completion) return filled;
+  const usedOrig = new Set<number>();
+  for (const it of completion.items) {
+    let origIdx = -1;
+    if (it.wbsCode) {
+      origIdx = r.calc.items.findIndex((o, i) => !usedOrig.has(i) && o.wbsCode === it.wbsCode);
+    }
+    if (origIdx < 0) {
+      origIdx = r.calc.items.findIndex((o, i) => !usedOrig.has(i) && o.name === it.name);
+    }
+    if (origIdx < 0) continue;
+    usedOrig.add(origIdx);
+    const orig = r.calc.items[origIdx];
+    const origPriced =
+      orig != null &&
+      typeof orig.unitPrice === 'number' &&
+      Number.isFinite(orig.unitPrice) &&
+      orig.unitPrice > 0;
+    const nowPriced =
+      typeof it.unitPrice === 'number' && Number.isFinite(it.unitPrice) && it.unitPrice > 0;
+    if (!origPriced && nowPriced) filled.add(it);
+  }
+  return filled;
+}
+
 /** English rendering of the direct-RAB message (2026-11-28). Mirrors
  *  formatDirectRabMessage: the formatter's OWN strings are translated;
  *  engine-generated strings (item names, category labels, assumptions,
@@ -590,20 +645,7 @@ function formatDirectRabMessageEn(r: DirectRabResult): string {
 
   const completion = r.fullAiCompletion;
   const tableItems = completion ? completion.items : r.calc.items;
-  const aiFilledRows = new Set<object>();
-  if (completion) {
-    completion.items.forEach((it, i) => {
-      const orig = r.calc.items[i];
-      const origPriced =
-        orig != null &&
-        typeof orig.unitPrice === 'number' &&
-        Number.isFinite(orig.unitPrice) &&
-        orig.unitPrice > 0;
-      const nowPriced =
-        typeof it.unitPrice === 'number' && Number.isFinite(it.unitPrice) && it.unitPrice > 0;
-      if (!origPriced && nowPriced) aiFilledRows.add(it);
-    });
-  }
+  const aiFilledRows = collectAiFilledRows(r);
 
   const groups = new Map<string, typeof tableItems>();
   for (const it of tableItems) {
@@ -747,22 +789,11 @@ export function formatDirectRabMessage(r: DirectRabResult, language: ChatLanguag
   // bila ada (calc.items ASLI tidak diubah — lihat fullAiCompletion).
   const completion = r.fullAiCompletion;
   const tableItems = completion ? completion.items : r.calc.items;
-  // Baris terisi AI ditandai '(est. AI)': bandingkan dengan calc asli
-  // (urutan sama) — item yang aslinya tak berharga kini berharga.
-  const aiFilledRows = new Set<object>();
-  if (completion) {
-    completion.items.forEach((it, i) => {
-      const orig = r.calc.items[i];
-      const origPriced =
-        orig != null &&
-        typeof orig.unitPrice === 'number' &&
-        Number.isFinite(orig.unitPrice) &&
-        orig.unitPrice > 0;
-      const nowPriced =
-        typeof it.unitPrice === 'number' && Number.isFinite(it.unitPrice) && it.unitPrice > 0;
-      if (!origPriced && nowPriced) aiFilledRows.add(it);
-    });
-  }
+  // Baris terisi AI ditandai '(est. AI)': bandingkan dengan calc asli —
+  // item yang aslinya tak berharga kini berharga (collectAiFilledRows:
+  // cocok nama/wbsCode, bukan indeks, agar drop revisi tidak salah
+  // menandai baris).
+  const aiFilledRows = collectAiFilledRows(r);
 
   // Kelompokkan dari calc.items (membawa wbsCode lengkap); urutan kategori
   // mengikuti kemunculan pertama, sama seperti categoryGroups engine.

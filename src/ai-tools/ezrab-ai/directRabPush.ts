@@ -190,13 +190,33 @@ export function mapDirectRabPushItems(r: DirectRabResult): DirectRabPushItem[] {
     // formatter — tabel chat dan payload membaca keadaan yang sama).
     const aiFilled =
       !origPriced && done != null && hasValidEnginePrice(done.unitPrice);
-    const price = aiFilled
+    // Revisi draft chat (2026-11-29): completion berkind 'revision'
+    // adalah draft revisi itu sendiri — harga yang DIUBAH revisi pada
+    // item yang SUDAH berharga tidak tertangkap aiFilled di atas
+    // (origPriced true) sehingga push menulis harga engine lama, bukan
+    // harga revisi yang tampil di tabel chat. Bila completion ini
+    // revisi, harga revisi (done) otoritatif: perubahan harga
+    // diperlakukan sebagai isian AI (PRICE_ESTIMATED + EZRAB_ASSUMPTION
+    // + label estimasi). Perubahan kuantitas sudah ditangani logika
+    // delta volume di atas; drop ditangani apply (work item keluar
+    // dari generation revisi). Tanpa kind 'revision' (semua jalur lama)
+    // cabang ini tidak pernah aktif.
+    const isRevisionCompletion = r.fullAiCompletion?.summary.kind === 'revision';
+    const revisionPriceChanged =
+      isRevisionCompletion &&
+      done != null &&
+      hasValidEnginePrice(done.unitPrice) &&
+      (!origPriced || done.unitPrice !== calc?.unitPrice);
+    const aiFilledEffective = aiFilled || revisionPriceChanged;
+    const price = revisionPriceChanged
       ? (done as { unitPrice: number }).unitPrice
-      : origPriced
-        ? (calc as { unitPrice: number }).unitPrice
-        : null;
+      : aiFilled
+        ? (done as { unitPrice: number }).unitPrice
+        : origPriced
+          ? (calc as { unitPrice: number }).unitPrice
+          : null;
     const estimated =
-      aiFilled ||
+      aiFilledEffective ||
       (price != null &&
         (calc?.priceStatus === 'BENCHMARK' || Boolean(w.isPriceFabricated)));
     const claimedStatus: DirectRabPushPriceStatus =
@@ -204,13 +224,13 @@ export function mapDirectRabPushItems(r: DirectRabResult): DirectRabPushItem[] {
     // H-09 — kind klaim: isian AI = EZRAB_ASSUMPTION; harga engine
     // OFFICIAL (RESOLVED non-isian) = OFFICIAL_AHSP; sisanya tanpa
     // kind (S2 menurunkannya sendiri).
-    const claimedKind: DirectRabPushItem['priceSourceKind'] = aiFilled
+    const claimedKind: DirectRabPushItem['priceSourceKind'] = aiFilledEffective
       ? 'EZRAB_ASSUMPTION'
       : claimedStatus === 'PRICE_RESOLVED'
         ? 'OFFICIAL_AHSP'
         : undefined;
     const { priceStatus, verificationStatus } = applyTransferContract(claimedStatus, price, claimedKind);
-    const detail = aiFilled ? fillDetailByDesc.get(w.name) : undefined;
+    const detail = aiFilledEffective ? fillDetailByDesc.get(w.name) : undefined;
     out.push({
       description: formatWorkItemTitle(w.name),
       volume,
@@ -225,7 +245,7 @@ export function mapDirectRabPushItems(r: DirectRabResult): DirectRabPushItem[] {
       ...(claimedKind ? { priceSourceKind: claimedKind } : {}),
       // Isian AI TIDAK PERNAH membawa kind/label resmi — provenance
       // asumsi eksplisit (spek + dasar dari filledDetails bila ada).
-      ...(aiFilled
+      ...(aiFilledEffective
         ? {
             priceSourceLabel: 'Estimasi AI (asumsi)',
             ...(detail

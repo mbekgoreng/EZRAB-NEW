@@ -70,7 +70,7 @@ import { setActiveProjectSnapshot } from './tools';
 import { QuestionnaireCard } from './questionnaireCard';
 import type { QuestionnairePayload } from './questionnaire';
 import type { QuestionnaireAnswerRecord } from './universalIntake';
-import { getLastDirectRab } from './directRab';
+import { getLastDirectRab, setLastDirectRab, type DirectRabResult } from './directRab';
 import { getLastRabIntentSpec, setLastRabIntentSpec } from './rabIntentFlow';
 import { classifyRequest, minDelayFor, statusTextFor, waitForMinimum, waitForRabMinimum, rabMinDelayMs, activityForRequest, isAbortError, type AiActivity } from '../aiResponseTiming';
 import {
@@ -168,6 +168,22 @@ import './streaming.css';
 import { looksLikeNeedsAnswer, parseFloorsMention } from './rabNeeds';
 import { detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext } from './budgetAdvisory';
 import { composedReplyPassesGate } from './composedReply';
+import { detectChatLanguage, type ChatLanguage } from './chatLanguage';
+/* Revisi draft RAB chat yang dikerjakan AI (2026-11-29) — modul murni
+ * chatDraftRevision.ts (BUKAN draftRevision.ts universal). */
+import {
+  looksLikeDraftRevisionRequest,
+  shouldRouteToDraftRevision,
+  buildDraftRevisionPrompt,
+  parseDraftRevisionPlan,
+  applyDraftRevisionPlan,
+  formatDraftRevisionMessage,
+  draftRevisionNoDraftMessage,
+  draftRevisionFallbackMessage,
+  revisionReplyPassesGate,
+  extractRevisionProse,
+  isUsableRevisionProse,
+} from './chatDraftRevision';
 import { extractRabIntentSpec } from './rabIntentSpec';
 import { notificationBus } from '../../notifications/notificationBus';
 import { navigateTo, paths, routeForMenu } from '../../routing/routes';
@@ -595,6 +611,21 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     actions: ChatActionButton[];
     figures: number[];
     appendBlock?: string;
+  } | null>(null);
+  /** Revisi draft RAB chat yang dikerjakan AI (2026-11-29) — payload
+   *  sekali-pakai cerminan pendingComposedFullAiRef: draft yang direvisi
+   *  + pesan fallback deterministik + tombol + bahasa + teks mentah.
+   *  Disetel scheduleDraftRevision, dikonsumsi pengiriman pipeline yang
+   *  sama (forcedAi) — sukses + rencana ter-parse + ≥1 change diterapkan
+   *  → draft revisi nyata (tabel + total baru); gagal / stall / kosong /
+   *  0 applied → fallback deterministik jujur. Selalu dibersihkan di
+   *  semua jalur yang membersihkan composed ref (sukses, error, abort). */
+  const pendingDraftRevisionRef = useRef<{
+    draft: DirectRabResult;
+    fallbackMessage: string;
+    actions: ChatActionButton[];
+    language: ChatLanguage;
+    rawText: string;
   } | null>(null);
   /** Teks user terakhir yang BENAR-BENAR dikirim ke pipeline AI
    *  (diisi tepat sebelum service.send — bukan pada jawaban lokal
@@ -3305,6 +3336,40 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * lewat routeIntent → RAB_BUDGET_ADVISORY di bawah. */
     const isAdvisoryFollowUp = !forcedAi &&
       detectBudgetAdvisoryFollowUp(msg, getLastBudgetAdvisoryContext(effProject?.id ?? null)) != null;
+    /* ---- Revisi draft RAB chat yang dikerjakan AI (2026-11-29) ----
+     * Pesan yang mengubah draft RAB aktif ("kolam renang jadi 40m2",
+     * "ganti item yang super murah") BUKAN jawaban kebutuhan dan BUKAN
+     * perintah baru: tanpa jalur ini ia ditelan continueRabNeeds (hanya
+     * update state + ringkasan) dan model mengarang "saya cek dulu".
+     * Revisi dikerjakan AI dari data draft (rencana perubahan JSON)
+     * lalu diterapkan + dihitung ulang mesin secara deterministik
+     * (chatDraftRevision.ts). Tanpa draft aktif, jawab jujur secara
+     * lokal (tanpa LLM) — KECUALI bila sedang ada sesi kebutuhan aktif
+     * (awaitingNeeds / hasActiveRabNeeds): jawaban berbentuk kebutuhan
+     * ("tambah carport") adalah milik jalur kebutuhan, bukan revisi.
+     * Finalisasi ("oke"/"itu aja") TIDAK PERNAH masuk sini
+     * (looksLike/shouldRoute mengecualikannya) sehingga blok finalisasi
+     * di bawah tetap menang. */
+    if (!forcedAi && looksLikeDraftRevisionRequest(msg) && !getLastDirectRab()) {
+      if (!awaitingNeeds && !hasActiveRabNeeds(effProject?.id ?? null)) {
+        try {
+          await postAssistant(draftRevisionNoDraftMessage(msg, detectChatLanguage(msg)));
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
+      // Sesi kebutuhan aktif + belum ada draft: biarkan blok
+      // awaitingNeeds / refinement di bawah yang memiliki pesan ini.
+    }
+    if (!forcedAi && shouldRouteToDraftRevision(msg, { hasActiveDraft: getLastDirectRab() != null }) && getLastDirectRab()) {
+      try {
+        scheduleDraftRevision(getLastDirectRab() as DirectRabResult, msg, detectChatLanguage(msg));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     /* ---- Chat-to-RAB Fase 2: jawaban atas "Lengkapi kebutuhan" ----
      * Bila chat sedang menunggu kelengkapan dan pesan ini berbentuk jawaban
      * (lantai/dimensi/kamar), gabungkan ke ringkasan — jangan lempar ke AI.
@@ -4043,7 +4108,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // eksplisit dicatat jujur sebagai "Permintaan dibatalkan."
       // (noteCancelledIfNeeded no-op bila status bukan cancelled),
       // eksekusi yang disalip tetap diam seperti sebelumnya.
-      if (!llmExec.isCurrent()) { pendingComposedFullAiRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
+      if (!llmExec.isCurrent()) { pendingComposedFullAiRef.current = null; pendingDraftRevisionRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
       // S3-C (F1): scope kirim dari record eksekusi (conversationId +
       // projectId ASAL — sudah ada di record, tanpa plumbing baru),
       // di-resolve lewat pemetaan migrasi B5-3 (DEFECT-1). Semua tulis
@@ -4179,10 +4244,57 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       }
       const composedActions =
         composedPending && composedPending.actions.length > 0 ? composedPending.actions : undefined;
+      // Revisi draft RAB chat yang dikerjakan AI (2026-11-29): konsumsi
+      // payload sekali-pakai pengiriman ini (hanya bila forcedAi).
+      // Balasan LLM adalah rencana perubahan JSON + prosa pengantar —
+      // keduanya TIDAK PERNAH ditampilkan mentah: rencana di-parse,
+      // diterapkan + dihitung ulang mesin secara deterministik, lalu
+      // pesan hasil deterministik (intro + tabel revisi + total baru)
+      // menggantikan res.reply SEBELUM assistantEntry dibuat (reveal /
+      // persist / kredit berperilaku seperti balasan tersusun biasa).
+      // Gagal / ditahan gate kualitas (heldReplyNotice) / stall / plan
+      // tak ter-parse / 0 change diterapkan → fallback deterministik
+      // jujur + tombol yang sama (bukan pesan error, bukan diam).
+      const revisionPending = forcedAi ? pendingDraftRevisionRef.current : null;
+      pendingDraftRevisionRef.current = null;
+      let revisionFallback = false;
+      let revisionActions: ChatActionButton[] | undefined;
+      if (revisionPending) {
+        const replyText = res.reply ?? '';
+        const plan = parseDraftRevisionPlan(replyText);
+        revisionActions =
+          revisionPending.actions.length > 0 ? revisionPending.actions : undefined;
+        if (!res.success || heldReplyNotice || !revisionReplyPassesGate(replyText, plan)) {
+          res.reply = revisionPending.fallbackMessage;
+          heldReplyNotice = null;
+          revisionFallback = true;
+        } else {
+          const applied = applyDraftRevisionPlan(revisionPending.draft, plan!);
+          if (applied.applied.length === 0) {
+            // Rencana ter-parse tapi tidak satu pun change bisa
+            // diterapkan — fallback dihitung ulang dengan alasan nyata
+            // per item (bukan fallback generik saat schedule).
+            res.reply = draftRevisionFallbackMessage(
+              revisionPending.draft,
+              revisionPending.rawText,
+              revisionPending.language,
+              applied.unapplied,
+            );
+            heldReplyNotice = null;
+            revisionFallback = true;
+          } else {
+            setLastDirectRab(applied.revised);
+            const prose = extractRevisionProse(replyText);
+            const intro = isUsableRevisionProse(prose) ? `${prose}\n\n` : '';
+            res.reply =
+              `${intro}${formatDraftRevisionMessage(applied.revised, applied.applied, applied.unapplied, revisionPending.language)}`;
+          }
+        }
+      }
       const assistantEntry: ChatEntry = {
         role: 'assistant',
         content: res.reply,
-        isError: !res.success && !composedFallback,
+        isError: !res.success && !composedFallback && !revisionFallback,
         fromAi: true,
         model: (res as any).model,
         ts: Date.now(),
@@ -4190,7 +4302,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         planId: newPlans[0]?.id,
         // Tombol Lanjut advisory (angka sama persis dengan jawaban —
         // param tombol mereproduksi total dari mesin).
-        actions: composedActions,
+        actions: composedActions ?? revisionActions,
         // D-50 (16 Nov 2026): saran lanjutan dari service.send —
         // ditempel LANGSUNG ke entry (tanpa salin/serialisasi ulang
         // sebelum render; persistMessage di bawah hanya menyimpan
@@ -4225,15 +4337,15 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // Advisory fallback bukan error: pelacak di atas (literal yang
       // dipin suite F-04 — JANGAN ubah bentuknya) sempat menunjuk id
       // fallback; bersihkan agar retry nanti tidak menggantikan jawaban
-      // yang sudah benar.
-      if (replyDisplayed && composedFallback) lastAiErrorMessageIdRef.current = null;
+      // yang sudah benar. Revisi fallback sama: jawaban sudah benar.
+      if (replyDisplayed && (composedFallback || revisionFallback)) lastAiErrorMessageIdRef.current = null;
       for (const extra of newPlans.slice(1)) {
         if (replyDisplayed) setMessages((prev) => [...prev, { role: 'assistant', content: extra.previewText, ts: Date.now(), planId: extra.id }]);
         persistMessageScoped('assistant', extra.previewText, sendScope);
       }
       notificationBus.publish({
-        type: composedFallback ? 'success' : heldReplyNotice ? 'error' : res.success ? 'success' : 'error',
-        title: composedFallback
+        type: composedFallback || revisionFallback ? 'success' : heldReplyNotice ? 'error' : res.success ? 'success' : 'error',
+        title: composedFallback || revisionFallback
           ? t('ai.chat.notif_done')
           : heldReplyNotice
             ? 'Jawaban AI ditahan — tidak lolos pemeriksaan kualitas'
@@ -4249,7 +4361,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (res.success && newPlans.length > 0) {
         emitExecutionStage(llmExec.record.requestId, 'awaiting-review');
       }
-      endExec(res.success || composedFallback ? 'completed' : 'failed', res.success || composedFallback ? undefined : (res.reply ?? 'AI gagal menjawab'));
+      endExec(res.success || composedFallback || revisionFallback ? 'completed' : 'failed', res.success || composedFallback || revisionFallback ? undefined : (res.reply ?? 'AI gagal menjawab'));
     } catch (err: any) {
       // Pembatalan EKSPLISIT pengguna (tombol Berhenti): catat penandanya,
       // bukan diam seperti abort-unmount lama. Error provider tetap
@@ -4258,22 +4370,33 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (isAbortError(err)) {
         // Pembatalan eksplisit pengguna: payload tersusun dibuang —
         // fallback TIDAK boleh tampil untuk permintaan yang dibatalkan.
+        // (Sama untuk payload revisi draft.)
         pendingComposedFullAiRef.current = null;
+        pendingDraftRevisionRef.current = null;
         noteCancelledIfNeeded();
         endExec();
         return;
       }
-      if (!(await gateWait())) { pendingComposedFullAiRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
+      if (!(await gateWait())) { pendingComposedFullAiRef.current = null; pendingDraftRevisionRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
       // CHAT-08: wajah kegagalan yang sama seperti cabang !success —
       // pesan error dipertahankan + panduan (tanpa emoji). Jawaban
       // tersusun: provider gagal total → fallback deterministik +
-      // tombol (angka tetap benar), bukan pesan error.
+      // tombol (angka tetap benar), bukan pesan error. Revisi draft:
+      // provider gagal total → fallback revisi jujur, bukan pesan error.
       const composedPendingErr = forcedAi ? pendingComposedFullAiRef.current : null;
       pendingComposedFullAiRef.current = null;
+      const revisionPendingErr = forcedAi ? pendingDraftRevisionRef.current : null;
+      pendingDraftRevisionRef.current = null;
       const errMsg = composedPendingErr
         ? composedPendingErr.fallbackMessage
-        : formatAiFailureMessage(err?.message ?? '', (err as any)?.code ?? (err as any)?.errorCode ?? null);
-      const errActs = composedPendingErr && composedPendingErr.actions.length > 0 ? composedPendingErr.actions : undefined;
+        : revisionPendingErr
+          ? revisionPendingErr.fallbackMessage
+          : formatAiFailureMessage(err?.message ?? '', (err as any)?.code ?? (err as any)?.errorCode ?? null);
+      const errActs = composedPendingErr && composedPendingErr.actions.length > 0
+        ? composedPendingErr.actions
+        : revisionPendingErr && revisionPendingErr.actions.length > 0
+          ? revisionPendingErr.actions
+          : undefined;
       // S3-C (F1/S3): pesan error milik percakapan ASAL (S3) — tulis ke
       // scope kirim, tampilkan + lacak id-nya hanya bila percakapan
       // asal masih tampil.
@@ -4287,7 +4410,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         setMessages((prev) => [...prev, {
           role: 'assistant',
           content: errMsg,
-          isError: !composedPendingErr,
+          isError: !composedPendingErr && !revisionPendingErr,
           fromAi: true,
           ts: Date.now(),
           actions: errActs,
@@ -4295,14 +4418,14 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       }
       const persistedErrId = persistMessageScoped('assistant', errMsg, errScope);
       // F-6B: lacak id store error ini agar retry dapat menggantikannya.
-      if (errDisplayed && !composedPendingErr) lastAiErrorMessageIdRef.current = persistedErrId;
+      if (errDisplayed && !composedPendingErr && !revisionPendingErr) lastAiErrorMessageIdRef.current = persistedErrId;
       notificationBus.publish({
-        type: composedPendingErr ? 'success' : 'error',
-        title: composedPendingErr ? t('ai.chat.notif_done') : t('ai.chat.notif_error'),
+        type: composedPendingErr || revisionPendingErr ? 'success' : 'error',
+        title: composedPendingErr || revisionPendingErr ? t('ai.chat.notif_done') : t('ai.chat.notif_error'),
         message: errMsg.length > 140 ? `${errMsg.slice(0, 140)}…` : errMsg,
         link: 'ezrab-ai',
       });
-      endExec(composedPendingErr ? 'completed' : 'failed', composedPendingErr ? undefined : errMsg);
+      endExec(composedPendingErr || revisionPendingErr ? 'completed' : 'failed', composedPendingErr || revisionPendingErr ? undefined : errMsg);
     } finally {
       // Jaring pengaman: eksekusi selalu ditutup (idempotent) agar tidak
       // ada record 'generating' yang menggantung sesudah submit selesai.
@@ -4350,6 +4473,37 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         return;
       }
       void submit(fullAiPrompt, { echo: false });
+    }, 0);
+    return true;
+  };
+
+  /* Revisi draft RAB chat yang dikerjakan AI (2026-11-29) — cerminan
+   * scheduleComposedReply: kirim prompt grounding revisi (draft aktif
+   * sebagai data) ke pipeline Chat AI untuk disusun, BUKAN ditempel
+   * sebagai jawaban lokal. Payload sekali-pakai (draft + fallback
+   * deterministik + tombol) dikonsumsi pengiriman forcedAi yang sama;
+   * bila seseorang mengirim duluan dalam jeda satu tick, payload
+   * dibuang dan fallback jujur ditampilkan langsung (tidak pernah
+   * bocor ke pengiriman lain). Tombol = tombol hasil RAB langsung
+   * (Push ke Spreadsheet RAB + Buka Spreadsheet RAB + Buka Workspace
+   * Desain & RAB). */
+  const scheduleDraftRevision = (draft: DirectRabResult, rawText: string, language: ChatLanguage): boolean => {
+    const prompt = buildDraftRevisionPrompt(draft, rawText, language);
+    const fallbackMessage = draftRevisionFallbackMessage(draft, rawText, language, []);
+    const actions: ChatActionButton[] = [
+      { label: 'Push ke Spreadsheet RAB', action: { kind: 'push-rab' } },
+      { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi' } },
+      { label: 'Buka Workspace Desain & RAB', action: { kind: 'navigate', menu: 'desain-rab' } },
+    ];
+    pendingDraftRevisionRef.current = { draft, fallbackMessage, actions, language, rawText };
+    forceAiRef.current = true;
+    setTimeout(() => {
+      if (busyRef.current) {
+        pendingDraftRevisionRef.current = null;
+        void postLocalAssistantPaced(fallbackMessage, { actions, kind: 'rab' });
+        return;
+      }
+      void submit(prompt, { echo: false });
     }, 0);
     return true;
   };

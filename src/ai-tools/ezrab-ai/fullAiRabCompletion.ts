@@ -1279,6 +1279,15 @@ export interface FullAiCompletionSummary {
     spec: string;
     basis: string;
   }>;
+  /**
+   * Asal ringkasan — default (absen) = completion "Lengkapi dengan Full
+   * AI". 'revision' = ringkasan ini berasal dari REVISI draft chat
+   * (chatDraftRevision.ts): formatter + push mapper memakai kata/label
+   * revisi, bukan "Lengkapi dengan Full AI". Hanya diisi jalur revisi;
+   * jalur completion lama tidak pernah mengisinya sehingga perilakunya
+   * tidak berubah.
+   */
+  kind?: 'completion' | 'revision';
 }
 
 export function buildFullAiCompletionSummary(
