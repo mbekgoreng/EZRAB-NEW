@@ -2534,31 +2534,18 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
 
   const hasAreaBasis = Boolean(needs.buildingArea || (needs.landLength && needs.landWidth));
   if (!hasAreaBasis) {
-    const finalizeLang = detectChatLanguage(text);
+    // Finalisasi LOKAL (pin rabFinalizeFlow:105): cabang ini TIDAK
+    // mengembalikan fullAiPrompt. Finalisasi adalah EKSEKUSI langkah
+    // yang menunggu — pesan deterministik di bawah adalah jawabannya;
+    // tanpa fullAiPrompt, view mem-postingnya langsung tanpa panggilan
+    // LLM (tanpa kredit). Prompt komposisi yang sempat ditambahkan
+    // program LLM-sebagai-AI-utama dicabut di sini (regresi 2026-11-29).
     const finalizeMessage =
       'Siap — sebelum saya susun draft-nya, saya masih butuh satu data inti: luas bangunan atau ukuran tanah/bangunan ' +
       '(mis. "6x15" atau "luas 120 m2"). Jumlah lantai dan kamar bisa mengikuti asumsi yang saya labeli terbuka.';
-    const finalizeFacts = rabNeedsDataLines(needs, getLastRabIntentSpec()?.budgetIdr ?? null);
     return {
       ok: true,
       message: finalizeMessage,
-      // LLM SEBAGAI PEMBACA (2026-11-29): pertanyaan basis finalisasi
-      // disusun AI dari spek yang sudah ditangkap; pesan lama fallback.
-      fullAiPrompt: buildComposedReplyPrompt({
-        userText: text,
-        language: finalizeLang,
-        reading: finalizeLang === 'en'
-          ? 'The user asked to finalize the draft, but no area basis (building area or land/building dimensions) has been stated yet. What this turn needs: ask for exactly that one core basis, noting floors and rooms can follow openly labeled assumptions.'
-          : 'Pengguna meminta finalisasi draft, tetapi basis luas (luas bangunan atau ukuran tanah/bangunan) belum disebut. Yang dibutuhkan giliran ini: tanyakan SATU data inti itu, sambil menyebut lantai dan kamar bisa mengikuti asumsi yang dilabeli terbuka.',
-        dataBlock: [
-          ...(finalizeFacts.length > 0 ? finalizeFacts : [finalizeLang === 'en' ? 'No facts stated yet.' : 'Belum ada fakta yang disebut.']),
-          `${finalizeLang === 'en' ? 'Still missing' : 'Data yang masih kurang'}: ${finalizeLang === 'en' ? 'building area or land/building dimensions' : 'luas bangunan atau ukuran tanah/bangunan'}`,
-        ].join('\n'),
-        instructions: finalizeLang === 'en'
-          ? '1. Ask for exactly one core basis: the building area or the land/building dimensions (e.g. "6x15" or "120 m2").\n2. Say floors and room counts can follow openly labeled assumptions.\n3. Do not ask for anything else. Do not invent any fact.'
-          : '1. Tanyakan SATU data inti: luas bangunan atau ukuran tanah/bangunan (mis. "6x15" atau "luas 120 m2").\n2. Katakan jumlah lantai dan kamar bisa mengikuti asumsi yang dilabeli terbuka.\n3. Jangan meminta hal lain. Jangan mengarang fakta.',
-      }),
-      groundingFigures: [],
       awaitRabNeeds: true,
       actions: [
         { label: 'Lengkapi kebutuhan', action: { kind: 'intent', intent: 'RAB_NEEDS_REFINE' } },
@@ -2598,10 +2585,17 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
     `Draft RAB rumah tinggal — ${facts.join(' · ')}.\n` +
     'Status: DRAFT AWAL untuk ditinjau, bukan estimasi final. Item yang masih menunggu spesifikasi teknis atau verifikasi harga ditandai di tabel dan tidak dicampur ke total terverifikasi.';
   const table = directRabTableResult(built, detectChatLanguage(text), text, finalizeNote);
+  // Finalisasi LOKAL (pin rabFinalizeFlow:105): prompt komposisi,
+  // angka grounding, dan appendBlock dari tabel TIDAK diteruskan.
+  // Finalisasi adalah eksekusi (draft nyata), bukan jawaban yang
+  // disusun AI — pesan deterministik di bawah sudah memuat tabel
+  // lengkap, jadi tidak ada yang hilang. Tanpa fullAiPrompt, view
+  // mem-posting pesan langsung tanpa panggilan LLM (tanpa kredit).
+  // Prompt komposisi yang sempat diteruskan dari tabel dicabut di
+  // sini (regresi 2026-11-29 dari program LLM-sebagai-AI-utama).
+  const { fullAiPrompt: _droppedPrompt, groundingFigures: _droppedFigures, appendBlock: _droppedBlock, ...localTable } = table;
   return {
-    // fullAiPrompt + groundingFigures + appendBlock diteruskan dari tabel
-    // (jawaban tersusun membawa catatan finalisasi + tabelnya).
-    ...table,
+    ...localTable,
     message: `${finalizeNote}\n\n` + table.message,
   };
 }

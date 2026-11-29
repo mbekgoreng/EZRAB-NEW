@@ -111,6 +111,7 @@ check('hasil tetap diberikan (bukan null)', blocked !== null);
 check('TIDAK mengarang draft: tanpa tombol push-rab', !(blocked?.actions ?? []).some((a) => a.action.kind === 'push-rab'));
 check('meminta data inti luas/dimensi', /luas bangunan|ukuran/i.test(blocked?.message ?? ''));
 check('status menunggu kebutuhan disetel', blocked?.awaitRabNeeds === true);
+check('finalisasi tanpa basis luas: tanpa fullAiPrompt (tanpa kredit LLM)', !blocked?.fullAiPrompt);
 
 console.log('== Finalisasi data inti minimal (opsional kosong) ==');
 executeIntent('CREATE_RAB_SUMMARY', undefined, ctxWith('buatkan rab rumah'));
