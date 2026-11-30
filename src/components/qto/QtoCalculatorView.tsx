@@ -1559,18 +1559,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
     return { subs: 0, items: sc.cat.items.length };
   };
 
-  const stepCatArt = (sc: StepCat): string | null => {
-    const calcId = sc.kind === 'mockup' ? sc.cat.illusCalcId : sc.cat.items[0]?.id;
-    return calcId ? getCalculatorIllustration(calcId)?.src ?? null : null;
-  };
-
-  const stepDomainArt = (sd: StepDomain): string | null => {
-    if (sd.kind === 'mockup') return getCalculatorIllustration(sd.domain.illusCalcId)?.src ?? null;
-    const first = stepCatsForDomain(sd).find((c) => c.kind === 'app');
-    const calcId = first && first.kind === 'app' ? first.cat.items[0]?.id : undefined;
-    return calcId ? getCalculatorIllustration(calcId)?.src ?? null : null;
-  };
-
   const goDomains = () => {
     setStepDomain(null);
     setStepCat(null);
@@ -1875,14 +1863,15 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   const stepStyles: Record<string, React.CSSProperties> = {
     secTitle: { fontSize: '17px', fontWeight: 800, color: 'var(--ez-color-text-primary)', margin: '2px 2px 4px', letterSpacing: '-0.01em', fontFamily: "'Plus Jakarta Sans', sans-serif" },
     secSub: { fontSize: '13px', fontWeight: 500, color: 'var(--ez-color-text-muted)', margin: '0 2px 14px' },
+    // Owner 2026-11-29: kartu & baris kalkulator volume TEKS-ONLY —
+    // ilustrasi dihapus (dinilai kurang simple). Ilustrasi diagram di
+    // DALAM kalkulator (Ilustrasi Pekerjaan + calc-simple) tetap ada.
     catCard: { border: '1px solid #EEF1F6', background: 'var(--ez-color-surface)', borderRadius: '16px', padding: 0, overflow: 'hidden', textAlign: 'left', width: '100%', display: 'flex', flexDirection: 'column', cursor: 'pointer', boxShadow: '0 2px 10px rgba(23, 63, 110, 0.08)' },
-    art: { height: '55px', flex: '0 0 55px', display: 'block', background: 'linear-gradient(160deg, #E9EFF7 0%, #F8FAFC 70%)', overflow: 'hidden' },
     meta: { padding: '11px 13px 13px', display: 'block' },
     cardTitle: { margin: 0, fontSize: '15px', fontWeight: 800, lineHeight: 1.25, color: 'var(--ez-color-text-primary)', fontFamily: "'Plus Jakarta Sans', sans-serif" },
     cardDesc: { margin: '4px 0 0', fontSize: '12px', color: 'var(--ez-color-text-muted)', fontWeight: 500, lineHeight: 1.4 },
     countPill: { display: 'inline-block', marginTop: '8px', fontSize: '11px', fontWeight: 800, color: '#1D4ED8', background: '#E3EDFD', padding: '3px 8px', borderRadius: '999px' },
     itemRow: { display: 'flex', alignItems: 'center', gap: '13px', width: '100%', background: 'var(--ez-color-surface)', border: '1px solid #EEF1F6', borderRadius: '16px', padding: '10px 12px', textAlign: 'left', boxShadow: '0 2px 10px rgba(23, 63, 110, 0.08)', cursor: 'pointer' },
-    thumb: { width: '43px', height: '31px', flex: '0 0 43px', borderRadius: '11px', overflow: 'hidden', background: 'linear-gradient(160deg, #E9EFF7 0%, #F8FAFC 70%)', border: '1px solid #EEF1F6', display: 'flex', alignItems: 'center', justifyContent: 'center' },
     unitBadge: { fontSize: '11px', fontWeight: 800, color: '#1D4ED8', background: '#E3EDFD', borderRadius: '7px', padding: '4px 7px', whiteSpace: 'nowrap' },
     subCard: { display: 'flex', alignItems: 'center', gap: '13px', width: '100%', background: 'var(--ez-color-surface)', border: '1px solid #EEF1F6', borderRadius: '16px', padding: '12px', textAlign: 'left', cursor: 'pointer', boxShadow: '0 2px 10px rgba(23, 63, 110, 0.08)' },
     emptyNote: { textAlign: 'center', color: 'var(--ez-color-text-muted)', fontSize: '13.5px', fontWeight: 500, padding: '26px 10px' },
@@ -1891,25 +1880,13 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   // Baris hitungan langkah mockup (dipakai daftar hitungan + hasil pencarian).
   const renderStepItemRow = (opts: {
     key: string;
-    artSrc: string | null;
-    artIcon?: LucideIcon;
     name: string;
     sub: string;
     unit: string;
     onClick: () => void;
   }) => {
-    const ArtIcon = opts.artIcon;
     return (
       <button key={opts.key} type="button" onClick={opts.onClick} style={stepStyles.itemRow}>
-        <span style={stepStyles.thumb}>
-          {opts.artSrc ? (
-            <img src={opts.artSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-          ) : ArtIcon ? (
-            <ArtIcon size={13} color="#1D4ED8" />
-          ) : (
-            <Calculator size={13} color="#1D4ED8" />
-          )}
-        </span>
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: 'block', fontSize: '14px', fontWeight: 800, color: 'var(--ez-color-text-primary)', lineHeight: 1.3, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
             {opts.name}
@@ -2268,9 +2245,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                   <p style={stepStyles.secSub}>EZRAB punya banyak jenis — ketuk satu untuk melihat kategori hitungannya.</p>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                     {stepDomains.map((sd) => {
-                      const DomainIcon = sd.domain.icon;
                       const count = stepDomainCount(sd);
-                      const art = stepDomainArt(sd);
                       return (
                         <button
                           key={sd.kind === 'mockup' ? `mockup-${sd.domain.id}` : `app-${sd.domain.id}`}
@@ -2278,15 +2253,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                           onClick={() => goCats(sd)}
                           style={stepStyles.catCard}
                         >
-                          <span style={stepStyles.art}>
-                            {art ? (
-                              <img src={art} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                            ) : (
-                              <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                                <DomainIcon size={20} color="#1D4ED8" />
-                              </span>
-                            )}
-                          </span>
                           <span style={stepStyles.meta}>
                             <h3 style={stepStyles.cardTitle}>{sd.domain.name}</h3>
                             <p style={stepStyles.cardDesc}>{sd.kind === 'mockup' ? sd.domain.desc : sd.domain.subtitle}</p>
@@ -2312,7 +2278,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                       {mockupHits.map((h) =>
                         renderStepItemRow({
                           key: `mockup-${h.item.id}`,
-                          artSrc: getCalculatorIllustration(h.item.illusCalcId)?.src ?? null,
                           name: h.item.name,
                           sub: `${h.domain.name} · ${h.cat.name} · ${h.sub.name}`,
                           unit: h.item.unit,
@@ -2322,7 +2287,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                       {registryHits.map((it) =>
                         renderStepItemRow({
                           key: `reg-${it.id}`,
-                          artSrc: getCalculatorIllustration(it.id)?.src ?? null,
                           name: it.name,
                           sub: it.categoryName || '',
                           unit: it.primaryUnit || 'm³',
@@ -2348,8 +2312,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                   const key = sc.kind === 'mockup' ? `mockup-${sc.cat.id}` : `app-${sc.cat.id}`;
                   const desc = sc.kind === 'mockup' ? sc.cat.desc : null;
                   const count = stepCatCount(sc);
-                  const art = stepCatArt(sc);
-                  const Icon = sc.kind === 'app' ? sc.cat.icon : null;
                   return (
                     <button
                       key={key}
@@ -2357,15 +2319,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                       onClick={() => (sc.kind === 'mockup' ? goSubs(sc) : goItemsForAppCat(sc))}
                       style={stepStyles.catCard}
                     >
-                      <span style={stepStyles.art}>
-                        {art ? (
-                          <img src={art} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                        ) : Icon ? (
-                          <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                            <Icon size={20} color="#1D4ED8" />
-                          </span>
-                        ) : null}
-                      </span>
                       <span style={stepStyles.meta}>
                         <h3 style={stepStyles.cardTitle}>{sc.cat.name}</h3>
                         {desc ? <p style={stepStyles.cardDesc}>{desc}</p> : null}
@@ -2389,16 +2342,8 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
               </p>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '11px' }}>
                 {stepCat.cat.subs.map((sub) => {
-                  const art = getCalculatorIllustration(sub.illusCalcId)?.src ?? null;
                   return (
                     <button key={sub.id} type="button" onClick={() => openMockupSub(stepCat, sub)} style={stepStyles.subCard}>
-                      <span style={stepStyles.thumb}>
-                        {art ? (
-                          <img src={art} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-                        ) : (
-                          <Calculator size={13} color="#1D4ED8" />
-                        )}
-                      </span>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: 'block', fontSize: '14px', fontWeight: 800, color: 'var(--ez-color-text-primary)', lineHeight: 1.3, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
                           {sub.name}
@@ -2429,7 +2374,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                   ? stepSub.items.map((it) =>
                       renderStepItemRow({
                         key: it.id,
-                        artSrc: getCalculatorIllustration(it.illusCalcId)?.src ?? null,
                         name: it.name,
                         sub: it.fields.map((fld) => fld.label).join(' × '),
                         unit: it.unit,
@@ -2445,7 +2389,6 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                         const spec = getCalculatorById(it.id);
                         return renderStepItemRow({
                           key: it.id,
-                          artSrc: getCalculatorIllustration(it.id)?.src ?? null,
                           name: it.name,
                           sub: it.shortDesc || it.inputPreview || '',
                           unit: spec?.primaryUnit || 'm³',

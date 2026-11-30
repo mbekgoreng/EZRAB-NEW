@@ -36,7 +36,18 @@ export const ExactNavbar: React.FC<ExactNavbarProps> = ({
   onBackToLanding,
 }) => {
   const { t, lang, setLang } = useI18n();
-  const [isScrolled, setIsScrolled] = useState(false);
+  // First paint di halaman berlatar terang (/harga) harus sudah gelap:
+  // dulu isScrolled diinisialisasi false dan baru jadi true di useEffect
+  // sesudah mount — di antara keduanya navbar sempat transparan
+  // (exact-landing.css lazy: background transparent sampai .is-scrolled),
+  // tertangkap di Preview 2026-11-30 (nav /harga bening saat load, gelap
+  // sesudah ±15 dtk). Inisialisasi dari pathname menutup jendela itu:
+  // render pertama sudah membawa .is-scrolled, tanpa menunggu effect.
+  // Landing (/) tidak termasuk LIGHT_TOP_PATHS: steady state transparan
+  // di atas hero gelap tetap terjaga.
+  const [isScrolled, setIsScrolled] = useState(
+    () => typeof window !== 'undefined' && isLightTopPage(window.location.pathname)
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const langRef = useRef<HTMLDivElement>(null);
