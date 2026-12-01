@@ -236,8 +236,8 @@ console.log('== 8 — Hilir: intake + draft, lantai UNKNOWN ==');
   check('8.9 [BATAS] finalisasi: provenance lantai = assumption (bukan user)',
     d?.provenance.some((p) => /lantai/i.test(p.label) && p.source === 'assumption') === true,
     JSON.stringify(d?.provenance.filter((p) => /lantai/i.test(p.label))));
-  check('8.10 [BATAS] finalisasi: total Rp258.384.658 = draft 1 lantai berlabel (bukan angka diam-diam)',
-    d?.calc.totalDirectCost === 258384658, `dapat ${d?.calc.totalDirectCost}`);
+  check('8.10 [BATAS] finalisasi: total Rp268.295.418 = draft 1 lantai berlabel (bukan angka diam-diam)',
+    d?.calc.totalDirectCost === 268295418, `dapat ${d?.calc.totalDirectCost}`);
 
   // 8.11 — Draft universal: lantai null di spek, draft jalan di atas luas.
   const uni = buildUniversalDraft('buatkan rab gudang 10x20, jangan dua lantai');

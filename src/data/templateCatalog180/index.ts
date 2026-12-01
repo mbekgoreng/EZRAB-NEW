@@ -1,9 +1,9 @@
 /**
- * Katalog Template RAB 180 — agregator 128 template resmi baru.
+ * Katalog Template RAB 180 — agregator 130 template resmi baru.
  *
- * Template warisan (52) tetap berada di RabTemplateService.seedOfficialTemplates
+ * Template warisan (53) tetap berada di RabTemplateService.seedOfficialTemplates
  * dan TIDAK diubah. Modul ini hanya menambah definisi baru; service menggabungkan
- * keduanya (id lama tidak pernah ditimpa).
+ * keduanya (id lama tidak pernah ditimpa) — total resmi 53 + 130 = 183.
  */
 import { RabTemplate } from '../../types/rabTemplate';
 import { BUILDING_TEMPLATES_A } from './buildings';

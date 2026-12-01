@@ -349,6 +349,24 @@ export class ParametricVolumeEngine {
       'A.4.1.1.28': { price: 4000000, name: '1 m3 Pembuatan sloof beton bertulang 15/20 K-225 (komposit)', source: 'MARKET_ESTIMATE_2026', unit: 'm3' },
       'A.4.1.1.35': { price: 4500000, name: '1 m3 Pembuatan kolom praktis beton bertulang 15/15 K-225 (komposit)', source: 'MARKET_ESTIMATE_2026', unit: 'm3' },
       'A.4.1.1.36': { price: 4500000, name: '1 m3 Pembuatan ring balok beton bertulang 15/15 K-225 (komposit)', source: 'MARKET_ESTIMATE_2026', unit: 'm3' },
+      // HARGA PASAR MASTER TYPE 36 (keputusan owner 2026-12-01, Pilihan A —
+      // BUKAN harga resmi AHSP 2026). Ketiga kode ini TIDAK ADA di katalog
+      // AHSP resmi 2026 (tidak ada tarif resmi komposit per m³ untuk
+      // balok/pelat/tangga — katalog resmi hanya punya komponen
+      // bekisting/tuang/pembesian), jadi tarifnya ditempel di tabel
+      // benchmark ini mengikuti pola komposit pasar di atas (A.4.1.1.28/
+      // 35/36): resolusi BENCHMARK + isFabricated → picker/chat menandai
+      // "(est.)" + PRICE_ESTIMATED, dan push meneruskannya sebagai
+      // PRICE_ESTIMATED + NEEDS_VERIFICATION (bukan bukti harga resmi —
+      // hasResolvedPriceEvidence menolak PRICE_ESTIMATED).
+      // Sumber: RAB Gedung Pertunjukan (balok/pelat Rp4.478.641/m³, tangga
+      // Rp6.586.763/m³); cek silang RAB Renovasi Rumah 2 Lantai 2023
+      // (rata-rata Rp3.000.000/m³) dan HPS RSUD Soeselo Tegal 2020
+      // (tangga ±Rp6,7 jt/m³, konsisten). Source MARKET_ESTIMATE_2026
+      // sengaja BEDA dari CIPTA_KARYA_2026 agar tak terbaca sebagai resmi.
+      'A.4.1.1.6': { price: 4478641, name: '1 m3 Pembuatan balok lantai / balok induk beton bertulang 20/30 K-225 (komposit)', source: 'MARKET_ESTIMATE_2026', unit: 'm3' },
+      'A.4.1.1.7': { price: 4478641, name: '1 m3 Pembuatan pelat lantai 2 beton bertulang tebal 12 cm (komposit)', source: 'MARKET_ESTIMATE_2026', unit: 'm3' },
+      'A.4.1.1.8': { price: 6586763, name: '1 m3 Pembuatan tangga beton bertulang K-250 (komposit)', source: 'MARKET_ESTIMATE_2026', unit: 'm3' },
       'A.4.4.1.1': { price: 142000, name: '1 m2 Pasang dinding bata ringan hebel t=10cm mortar instan', source: 'CIPTA_KARYA_2026', unit: 'm2' },
       'A.4.4.1.9': { price: 165000, name: '1 m2 Pasang dinding bata merah tebal 1/2 bata 1:5', source: 'CIPTA_KARYA_2026', unit: 'm2' },
       'A.4.4.2.2': { price: 48500, name: '1 m2 Plesteran 1:5 tebal 15 mm', source: 'CIPTA_KARYA_2026', unit: 'm2' },
@@ -364,7 +382,44 @@ export class ParametricVolumeEngine {
       'A.4.7.1.10': { price: 32500, name: '1 m2 Pengecatan tembok interior 3 lapis', source: 'CIPTA_KARYA_2026', unit: 'm2' },
       'A.4.7.1.11': { price: 46000, name: '1 m2 Pengecatan tembok eksterior weathershield', source: 'CIPTA_KARYA_2026', unit: 'm2' },
       'A.4.7.1.1': { price: 28500, name: '1 m2 Pengecatan plafon gypsum', source: 'CIPTA_KARYA_2026', unit: 'm2' },
-      'A.5.1.1.1': { price: 850000, name: '1 Unit Pasang kloset duduk porselen monoblok', source: 'CIPTA_KARYA_2026', unit: 'unit' },
+      // MATERIAL PERINTILAN BATCH 1 (MP-B1, 2026-12-01) — harga pasar
+      // (cek 2026-12-01, Shopee/Tokopedia/Mitra10/Klopmart), BUKAN harga
+      // resmi AHSP 2026. Tarif terpasang = harga material tier STANDAR +
+      // upah pasang AHSP CK 2026 (acpindo.com, sudah termasuk overhead 7%
+      // + profit 8%). Source MARKET_ESTIMATE_2026 sengaja BEDA dari
+      // CIPTA_KARYA_2026 agar tak terbaca sebagai resmi; resolusi
+      // BENCHMARK + isFabricated → picker/chat menandai "(est.)" +
+      // PRICE_ESTIMATED, dan hasResolvedPriceEvidence menolaknya sebagai
+      // bukti harga resmi. Tier lain (ekonomis/menengah/premium) hidup di
+      // database material (MaterialLibraryService + masterMaterials2026.json,
+      // ID MAT-MP-00001..) agar user bisa memilih; template memakai tier
+      // standar di bawah ini. Rincian per merek/model + URL sumber:
+      // ~/workspace/your_files/EZRAB-MATERIAL-PERINTILAN-2026-12-01/LEDGER.md
+      // Kloset duduk standar = TOTO CW633J Rp1.739.465 + upah Rp302.162,50
+      // = Rp2.041.628 (revisi dari Rp850.000 CIPTA_KARYA_2026 — harga lama
+      // di bawah harga material termurah yang terverifikasi). Kloset
+      // jongkok standar = INA C2 Rp350.000 + upah Rp168.337,86 = Rp518.338.
+      // Keran: wastafel TOTO T23B13V7NB Rp351.750 + upah Rp77.923,14;
+      // tembok AmStd TP 0009 Rp305.000 + upah Rp77.923,14; dapur Wasser
+      // TL-140 Rp435.000 + upah Rp77.923,14. Shower set standar = Wasser
+      // ESS-P150 Rp1.798.000 + upah kran Rp77.923,14 (PROXY — upah pasang
+      // shower set AHSP CK 2026 tidak terbaca dari acpindo; koefisiennya
+      // identik dengan kran). Jet shower = TOTO THX20NB Rp289.000 + upah
+      // Rp77.923,14. Kitchen sink = Enchanting E1070 Rp612.000 + upah
+      // Rp61.720,50. Hardware komplit/pintu = grendel Dekkson DB AL805
+      // Rp49.810 + upah Rp30.860,25 + kunci Yale Double Cylinder 60 mm
+      // Rp193.108 + upah kunci tanam Rp97.115,20 + engsel Solid EK
+      // Rp80.000/pasang + upah 2xRp30.860,25 + handle Dekkson LHTR 0017
+      // Rp259.600 (tanpa upah AHSP — tercakup upah kunci tanam) = Rp772.214.
+      'A.5.1.1.1': { price: 2041628, name: '1 Unit Pasang kloset duduk porselen TOTO CW633J (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.2': { price: 518338, name: '1 Unit Pasang kloset jongkok porselen INA C2 (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.6': { price: 429673, name: '1 Unit Pasang keran wastafel TOTO T23B13V7NB (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.7': { price: 382923, name: '1 Unit Pasang keran tembok American Standard TP 0009 (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.8': { price: 512923, name: '1 Unit Pasang keran dapur Wasser TL-140 (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.9': { price: 1875923, name: '1 Unit Pasang shower set Wasser ESS-P150 (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.10': { price: 366923, name: '1 Unit Pasang jet shower TOTO THX20NB (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.11': { price: 673721, name: '1 Unit Pasang kitchen sink stainless Enchanting E1070 (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
+      'A.5.1.1.12': { price: 772214, name: '1 Unit Hardware pintu komplit: grendel + kunci tanam + engsel + handle (terpasang)', source: 'MARKET_ESTIMATE_2026', unit: 'unit' },
       'A.5.1.1.19': { price: 38500, name: '1 m Pipa PVC tipe AW diameter 3/4 inch', source: 'CIPTA_KARYA_2026', unit: 'm' },
       'A.5.1.1.25': { price: 78500, name: '1 m Pipa PVC tipe D diameter 3 inch / 4 inch', source: 'CIPTA_KARYA_2026', unit: 'm' },
       'A.5.1.1.30': { price: 3200000, name: '1 Unit Bio Septic Tank 1000 Liter + Resapan', source: 'CIPTA_KARYA_2026', unit: 'unit' },

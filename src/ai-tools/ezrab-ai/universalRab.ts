@@ -5247,6 +5247,15 @@ export interface TransferPriceInput {
  * (DISETUJUI tidak mengubah estimasi menjadi harga resmi AHSP).
  */
 export function hasResolvedPriceEvidence(it: TransferPriceInput): boolean {
+  // KOORDINATOR FINAL-PHASE (2026-11-30, program template RAB): harga
+  // asumsi AI (PRICE_ESTIMATED) BUKAN bukti harga resmi — walau itemnya
+  // membawa pemetaan AHSP terverifikasi (pemetaan = identitas pekerjaan,
+  // bukan harga). Tanpa penjaga ini, item gudang G7 yang diisi AI
+  // (kind EZRAB_ASSUMPTION, mapping VERIFIED) lolos sebagai "bukti",
+  // melanggar kontrak di atas ("kind EZRAB_ASSUMPTION/UNRESOLVED BUKAN
+  // bukti"). transferPriceStatus tidak terpengaruh: ia hanya memanggil
+  // fungsi ini untuk item PRICE_RESOLVED.
+  if (it.priceStatus === 'PRICE_ESTIMATED') return false;
   if (it.priceSourceKind === 'OFFICIAL_AHSP' || it.priceSourceKind === 'MARKET_REFERENCE') return true;
   if (it.ahspMappingStatus === 'VERIFIED') return true;
   if (it.verificationStatus === 'VERIFIED' && !!it.verificationDate) return true;

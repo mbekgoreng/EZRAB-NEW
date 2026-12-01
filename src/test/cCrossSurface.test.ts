@@ -10,7 +10,7 @@
  * - Finance: FinancialAnalyticsService (D-23, canonical direct cost)
  *
  * Golden totals pinned here: Premium Demo Rp1.089.879.733. The other two
- * goldens keep their existing suites: multi-gedung Rp924.102.500
+ * goldens keep their existing suites: multi-gedung Rp1.266.143.781,90
  * (chatPhase5MultiBuilding, s2ProvenanceTransfer) and DED Rp149.023.200
  * (dedPriceCompletion) — run in the Batch C integration phase.
  */

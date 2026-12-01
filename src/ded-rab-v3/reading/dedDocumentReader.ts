@@ -317,6 +317,47 @@ KEMBALIKAN HANYA OBJEK JSON DENGAN STRUKTUR BERIKUT:
   }
 
   /**
+   * (Jalur C, key-sheet 2026-12-01) Integrasikan lembar TEXT-only ke konteks
+   * TANPA vision call (`readPage`) dan TANPA PNG. Teks native lembar
+   * spesifikasi/RKS/perhitungan tetap sampai ke sintesis (lewat
+   * materialsBrief) dan inventaris (lewat overview lembar di
+   * `context.pages`), sehingga spesifikasi material tidak hilang dari
+   * estimasi hanya karena lembarnya tidak dibaca vision.
+   *
+   * Tidak mengubah perilaku `readPage` / `integratePageIntoContext` —
+   * metode ini hanya dipakai pipeline Jalur C untuk `selection.textOnly`.
+   */
+  public integrateTextOnlyPage(context: DedContextMemory, pageInfo: DedPageInfo): void {
+    pageInfo.readStatus = 'READ';
+    pageInfo.readTimestamp = Date.now();
+    context.pages.set(pageInfo.pageNumber, pageInfo);
+
+    const text = (pageInfo.nativeText || '').replace(/\s+/g, ' ').trim();
+    if (text.length === 0) return;
+
+    // Spesifikasi lengkap (dipotong 2.000 karakter) + ringkasan untuk
+    // materialsBrief sintesis (dipotong 300 karakter agar tidak
+    // menggelembungkan prompt).
+    context.specifications.push({
+      title: pageInfo.drawingTitle || `Halaman ${pageInfo.pageNumber}`,
+      text: text.slice(0, 2000),
+      sourcePages: [pageInfo.pageNumber],
+    });
+    context.materials.push({
+      materialName: pageInfo.drawingTitle || `Spesifikasi Hal ${pageInfo.pageNumber}`,
+      sourcePages: [pageInfo.pageNumber],
+      specification: text.slice(0, 300),
+    });
+
+    // Baris-baris teks sebagai notes (pola yang sama dengan
+    // fallbackParseFromText) agar isi lembar tetap tercatat di konteks.
+    const lines = (pageInfo.nativeText || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      if (line.length > 5) context.notes.push({ text: line, pageNumber: pageInfo.pageNumber });
+    }
+  }
+
+  /**
    * Integrates a page reading result into the central DED_CONTEXT memory.
    */
   public integratePageIntoContext(context: DedContextMemory, pageInfo: DedPageInfo, result: PageReadingResult): void {

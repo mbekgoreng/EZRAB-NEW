@@ -25,6 +25,32 @@ import {
 export class AiEstimateSanityCheck {
 
   /**
+   * (Jalur C, C-03) Normalisasi satuan untuk perbandingan.
+   * Satuan yang mengalir dari pipeline memakai superscript ('m²'/'m³',
+   * bawaan dedWorkInventoryEngine `quantityUnit || 'm²'` + jawaban LLM)
+   * sementara EXPECTED_UNIT_MAP / priceRanges / batas kuantitas memakai
+   * ASCII ('m2'/'m3'). Tanpa normalisasi, dua hal terjadi sekaligus:
+   *  (a) setiap item m²/m³ sah mendapat UNIT_MISMATCH palsu ("m³ tetapi
+   *      biasanya m3" — satuan yang sama), dan
+   *  (b) checkExtremePrices / checkExtremeQuantities TIDAK PERNAH berjalan
+   *      untuk m²/m³ (lookup `priceRanges['m²']` = undefined) — persis
+   *      penjaga yang seharusnya menangkap harga LLM yang dikarang.
+   * 'buah' adalah alias 'bh' yang dipakai GT/nama item (sebelumnya juga
+   * mismatch palsu). Normalisasi hanya dipakai untuk PERBANDINGAN; pesan
+   * tetap menampilkan satuan asli item.
+   */
+  public static normalizeUnitForCheck(unit: string | undefined | null): string {
+    return (unit || '')
+      .toLowerCase()
+      .trim()
+      .replace(/²/g, '2')
+      .replace(/³/g, '3')
+      .replace(/’/g, "'")
+      .replace(/\bbuah\b/g, 'bh')
+      .replace(/\s+/g, '');
+  }
+
+  /**
    * Run all sanity checks on work items.
    * Returns warnings — does NOT auto-correct values.
    */
@@ -63,7 +89,7 @@ export class AiEstimateSanityCheck {
       if (!item.unit) continue;
 
       const workNameLower = item.workName.toLowerCase();
-      const unitLower = item.unit.toLowerCase();
+      const unitLower = AiEstimateSanityCheck.normalizeUnitForCheck(item.unit);
 
       for (const [keyword, expectedUnits] of Object.entries(EXPECTED_UNIT_MAP)) {
         if (workNameLower.includes(keyword)) {
@@ -109,7 +135,7 @@ export class AiEstimateSanityCheck {
     for (const item of items) {
       if (typeof item.estimatedUnitPrice !== 'number' || item.estimatedUnitPrice <= 0) continue;
 
-      const unitLower = item.unit.toLowerCase();
+      const unitLower = AiEstimateSanityCheck.normalizeUnitForCheck(item.unit);
       const range = priceRanges[unitLower];
 
       if (range) {
@@ -146,7 +172,7 @@ export class AiEstimateSanityCheck {
     for (const item of items) {
       if (item.quantity === null) continue;
 
-      const unitLower = item.unit.toLowerCase();
+      const unitLower = AiEstimateSanityCheck.normalizeUnitForCheck(item.unit);
 
       // Extremely small quantities that look like parsing errors
       if (item.quantity > 0 && item.quantity < 0.1 && !['ls', 'set', 'unit', 'bh'].includes(unitLower)) {

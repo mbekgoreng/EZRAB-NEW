@@ -230,13 +230,17 @@ test('harga resmi tersedia: draft jembatan punya verifiedTotal > 0 dan officialC
   assert.ok(t.verifiedTotal > 0);
 });
 
-test('harga non-resmi paving = REFERENSI PASAR (bukan database): marketCount > 0, verifiedTotal = 0, status ESTIMASI', () => {
+test('harga paving campuran resmi + pasar: marketCount > 0, verifiedTotal > 0, status ESTIMASI', () => {
   const d = draftOf('Buatkan RAB jalan paving 300 m2');
   const t = computeTotals(d);
   assert.ok(t.marketCount > 0, 'draft paving mengandung harga referensi pasar dari tabel tersimpan');
-  assert.equal(t.verifiedTotal, 0, 'tidak ada harga pasar yang masuk total terverifikasi');
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+  // PAV-KOMPLEK-6CM (readiness 0% → 80%) — draft paving kini MEMILIKI
+  // harga resmi (verifiedTotal Rp84.253.213, bukan 0); yang tetap
+  // dijaga: harga pasar TIDAK PERNAH masuk total terverifikasi.
+  assert.ok(t.verifiedTotal > 0, 'draft paving kini punya harga resmi (G7)');
   assert.ok(t.estimatedTotal > 0);
-  assert.equal(t.status, 'ESTIMASI', 'draft tanpa item resmi = ESTIMASI, bukan FINAL/RESMI');
+  assert.equal(t.status, 'ESTIMASI', 'draft campuran resmi+pasar = ESTIMASI, bukan FINAL/RESMI');
   // Ember database murni (asumsi/legacy) kosong pada draft ini — ditegaskan,
   // bukan disembunyikan: semua harga non-resmi di sini adalah pasar.
   assert.equal(t.databaseCount, 0);
@@ -260,8 +264,13 @@ test('referensi pasar: item MARKET_REFERENCE dilabeli REFERENSI PASAR, masuk emb
   assert.ok(Math.abs(t.verifiedTotal - verifiedSum) < 1);
 });
 
-test('harga tidak ditemukan: jembatan punya item unpriced, status PARSIAL, "Harga belum tersedia"', () => {
-  const d = draftOf('Buat RAB jembatan beton bentang 12 meter');
+test('harga tidak ditemukan: irigasi taman punya item unpriced, status PARSIAL, "Harga belum tersedia"', () => {
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): fixture dialihkan
+  // dari jembatan ke LAND-IRRIGATION-SYSTEM — G4 menghargai Siar Muai
+  // sehingga jembatan kini 0 unpriced; sprinkler pop-up irigasi taman
+  // SENGAJA tanpa harga (G5: tidak ada kode kanonis + tidak ada harga
+  // arsip) dan tetap menjadi pembawa jalur kejujuran PARSIAL.
+  const d = draftOf('Buatkan RAB sistem irigasi taman kawasan luas 1000 m2');
   const t = computeTotals(d);
   assert.ok(t.unpricedCount >= 1);
   assert.equal(t.status, 'PARSIAL');
@@ -403,7 +412,11 @@ test('preview: jumlah item & total cocok dengan draft; tanpa proyek → "belum a
 });
 
 test('payload mempertahankan satuan, kode, mapping, provenance; unpriced → PRICE_UNRESOLVED tanpa unitPrice', () => {
-  const d = draftOf('Buat RAB jembatan beton bentang 12 meter');
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): fixture dialihkan
+  // dari jembatan (kini 0 unpriced sesudah G4) ke LAND-IRRIGATION-
+  // SYSTEM (sprinkler pop-up tanpa harga, G5) agar jalur unpriced
+  // dalam payload tetap teruji.
+  const d = draftOf('Buatkan RAB sistem irigasi taman kawasan luas 1000 m2');
   const payload = buildPushPayload(d);
   assert.equal(payload.length, effectiveItems(d).length);
   const unpriced = payload.filter((p) => p.priceStatus === 'PRICE_UNRESOLVED');

@@ -12,7 +12,7 @@ import { searchChatAhsp, formatChatAhspResult } from './chatSearch';
 import { searchWithOutcome, formatKnowledgeContext } from './constructionRetrieval';
 import { searchProductWithOutcome, formatProductContext } from './productRetrieval';
 import { toolCalculateQto, toolSearchAvailableCalculators } from './constructionTools';
-import { masterBuildingTemplateRegistry } from '../../data/buildingTemplates/masterTemplateRegistry';
+import { listUnifiedTemplates } from '../../services/rabTemplateCatalogAdapter';
 import { ProjectSnapshot, formatIDR, snapshotAllItems } from './projectContext';
 import {
   getAssistantOperationContext,
@@ -359,19 +359,68 @@ export const EZRAB_AI_TOOLS: EzrabAiToolDef[] = [
   },
   {
     name: 'cari_template_rab',
-    description: 'Mencari template RAB bangunan (rumah tipe 36/45/70, ruko, jalan beton, drainase). Argumen: kata_kunci (wajib).',
+    description: 'Mencari template RAB bangunan di SELURUH katalog EZRAB (183 template resmi: rumah tipe 36–300, ruko, jalan, drainase, jembatan, MEP, gedung, dsb.) + 4 template master-only. Argumen: kata_kunci (wajib). Mengembalikan paling banyak 8 template yang paling cocok sebagai DATA untuk disusun menjadi jawaban — bukan jawaban mentah.',
     invoke: (args) => {
       const q = String(args.kata_kunci ?? args.query ?? '').trim().toLowerCase();
       if (!q) return 'ERROR: kata_kunci wajib diisi.';
       try {
-        const all = masterBuildingTemplateRegistry.getAllTemplates();
+        // G6 (2026-11-30, audit Template RAB §7 butir 6): cari lewat
+        // daftar gabungan listUnifiedTemplates — 187 entri (183 katalog
+        // + 4 master-only). 6 pasangan tumpang tindih sudah digabung
+        // adapter menjadi SATU entri (KNOWN_COUNTERPARTS) dengan katalog
+        // sebagai patokan isi dan master dipertahankan sebagai padanan
+        // (counterpartId) — satu template fisik tidak pernah muncul dua
+        // kali di hasil. Format baris dipertahankan PERSIS seperti
+        // sebelumnya ("N. Nama [KODE] — N item pekerjaan") agar
+        // catalogDumpGuard + komposisi service.ts tetap mengenalinya
+        // sebagai daftar katalog (DATA untuk disusun LLM, bukan jawaban).
+        const all = listUnifiedTemplates();
         const words = q.split(/\s+/).filter((w) => w.length > 1);
-        const scored = all.map((t: any) => {
-          const hay = `${t.name ?? ''} ${t.code ?? ''} ${t.category ?? ''} ${t.description ?? ''}`.toLowerCase();
+        const ranked = all.map((e) => {
+          const cat = e.catalogTemplate;
+          const mas: any = e.masterTemplate;
+          // Haystack: nama + kode + kategori (+ subkategori/deskripsi
+          // katalog). Untuk entri master-only dipakai kode master
+          // (mis. HOUSE-T54-1FL), BUKAN id registry panjang
+          // ('template-house-type-…') — sama seperti perilaku lama.
+          const hay = [
+            e.name ?? '',
+            cat ? (e.id ?? '') : '',
+            cat?.category ?? '',
+            cat?.subcategory ?? '',
+            cat?.description ?? '',
+            mas?.code ?? '',
+            mas?.category ?? '',
+            mas?.description ?? '',
+          ].join(' ').toLowerCase();
           let score = 0;
           for (const w of words) if (hay.includes(w)) score++;
-          return { t, score };
-        }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score).slice(0, 8);
+          return { e, score };
+        }).filter((s) => s.score > 0).sort((a, b) => b.score - a.score);
+        // G6 — dedup lapis tool (di luar 6 pasangan KNOWN_COUNTERPARTS):
+        // 3 tabrakan kode TIDAK didaftar adapter — id katalog sama dengan
+        // kode master (HOUSE-T54-1FL, HOUSE-T60-1FL, HOUSE-T90-2FL) —
+        // sehingga keduanya bisa masuk 8 besar sekaligus (terbukti probe
+        // "rumah tinggal menengah tipe 54": baris master dan baris katalog
+        // dengan kode yang sama dan jumlah item berbeda). Aturan: satu kode
+        // katalog MENANG atas master (patokan isi, audit §7 butir 3);
+        // slot yang menang diisi ulang dari peringkat berikutnya agar
+        // hasil tetap 8 entri. Adapter TIDAK diubah (pin 187 entri
+        // tetap); memasukkan ketiga pasangan ini ke KNOWN_COUNTERPARTS
+        // (187 → 184) adalah keputusan lanjutan — lihat laporan G6.
+        const displayCode = (e: (typeof ranked)[number]['e']): string =>
+          e.catalogTemplate ? e.id : ((e.masterTemplate as any)?.code ?? e.id);
+        const scored: typeof ranked = [];
+        for (const s of ranked) {
+          if (scored.length >= 8) break;
+          const code = displayCode(s.e);
+          const dupIdx = scored.findIndex((p) => displayCode(p.e) === code);
+          if (dupIdx === -1) { scored.push(s); continue; }
+          // Duplikat: katalog menggantikan master di slot yang sama.
+          // (Master duplikat sesudah katalog, atau dua katalog berkode
+          // sama — yang terakhir tidak mungkin, id katalog unik — dibuang.)
+          if (s.e.catalogTemplate && !scored[dupIdx].e.catalogTemplate) scored[dupIdx] = s;
+        }
         if (scored.length === 0) {
           // KONTRAK BARU (keputusan owner 2026-11-28 21:09): output ini
           // adalah DATA untuk disusun menjadi jawaban — service.ts
@@ -431,9 +480,14 @@ export const EZRAB_AI_TOOLS: EzrabAiToolDef[] = [
           );
         }
         return scored.map((s, i) => {
-          const t: any = s.t;
-          const items = Array.isArray(t.workItems) ? t.workItems.length : 0;
-          return `${i + 1}. ${t.name ?? t.id} [${t.code ?? ''}] — ${items} item pekerjaan`;
+          const e = s.e;
+          // Jumlah item: komponen katalog, atau workItems master-only.
+          // Kode tampil: id katalog, atau kode master (mis. HOUSE-T54-1FL).
+          const items = e.catalogTemplate
+            ? (Array.isArray(e.catalogTemplate.components) ? e.catalogTemplate.components.length : 0)
+            : (Array.isArray((e.masterTemplate as any)?.workItems) ? (e.masterTemplate as any).workItems.length : 0);
+          const code = e.catalogTemplate ? e.id : ((e.masterTemplate as any)?.code ?? e.id);
+          return `${i + 1}. ${e.name ?? e.id} [${code}] — ${items} item pekerjaan`;
         }).join('\n');
       } catch (e: any) {
         return 'ERROR: gagal mencari template: ' + (e?.message ?? e);

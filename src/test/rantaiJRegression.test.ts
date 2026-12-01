@@ -1,5 +1,5 @@
 /**
- * rantaiJRegression.test.ts — Pin regresi Rantai J: Rp116.887.891.
+ * rantaiJRegression.test.ts — Pin regresi Rantai J: Rp126.271.601.
  *
  * RANTAI J (keputusan owner 2026-11-24): invarian uang lintas
  * permukaan — total yang SAMA harus muncul di chat = preview =
@@ -10,13 +10,24 @@
  *   (checks J1–J6; J5 spreadsheet + J6 unduhan Excel).
  *
  * Komposisi rantai (JANGAN dikacaukan dengan Skenario A):
- * - Draft chat "buatkan RAB rumah tipe 36 anggaran 120 juta": 25 item,
- *   1 tak berharga (item 22, kloset) → total PARSIAL Rp116.737.891.
- *   Itulah total Skenario A — SKENARIO BERBEDA, bukan selisih.
- * - "Lengkapi dengan Full AI" mengisi kloset @ Rp150.000 (est. AI)
- *   → total Rp116.887.891 = 116.737.891 + 150.000.
+ * - Draft chat "buatkan RAB rumah tipe 36 anggaran 120 juta": 38 item,
+ *   0 tak berharga → total Rp126.271.601 (LENGKAP, bukan PARSIAL).
+ *   Kloset kini berharga benchmark Rp518.338 terpasang (INA C2 +
+ *   upah AHSP CK 2026) — tidak ada lagi isian AI Rp150.000.
+ * - "Lengkapi dengan Full AI" mengisi 0 item (tidak ada yang kosong) →
+ *   total tetap Rp126.271.601 = total draft.
+ * - Verdict vs cap Rp120jt: OVER (melebihi Rp6.271.601) — dulu UNDER.
  * - Preview push, spreadsheet (pasca-Konfirmasi Push), dan ekspor
- *   Excel semuanya membawa Rp116.887.891.
+ *   Excel semuanya membawa Rp126.271.601.
+ *   PEMBARUAN MP-B1 (2026-12-01, material perintilan): pin lama
+ *   Rp118.572.321 PENSIUN — draf 31 -> 38 item (7 item sanitasi +
+ *   hardware baru), kloset terisi benchmark (bukan AI Rp150.000),
+ *   total 118.572.321 -> 126.271.601, verdict UNDER -> OVER.
+ *   Invarian yang dipin TIDAK berubah: satu angka di keempat
+ *   permukaan. Sejarah: G1 (2026-11-30): 25 -> 31 item draft
+ *   (28 item pasca filter volume 0), 1 -> 4 tak berharga, 2 -> 5
+ *   resmi AHSP (3 pipa air), total 116.737.891 -> 118.422.321
+ *   (draft) dan 116.887.891 -> 118.572.321 (rantai).
  *
  * Suite ini mereproduksi keempat permukaan TANPA browser dan TANPA
  * LLM live, lewat jalur kode nyata yang sama dengan yang dipakai
@@ -34,20 +45,22 @@
  * di-stub lewat injeksi deps completeBudgetRabWithFullAi — pola yang
  * sama dengan chatBudgetRabFullAi.test.ts §1. Stub mengembalikan
  * Rp150.000 untuk tier standar, persis nilai yang dikembalikan
- * gateway double B5 untuk item 22 (transcript-J: "spek DOUBLE B5
- * untuk item 22"). Tanpa stub ini total completion tidak dapat
- * direproduksi secara deterministik; stub adalah pengganti double
- * yang terdokumentasi, BUKAN karangan — nilai 150.000 berasal dari
- * transcript B5, bukan dari suite ini.
+ * gateway double B5 untuk item 25 (kloset) (transcript-J: "spek DOUBLE B5
+ * untuk item 22" — nomor item bergeser karena G1 menambah 3 item
+ * struktur sebelum kloset). Sejak MP-B1 (2026-12-01) tidak ada lagi
+ * item tak berharga, jadi stub TIDAK PERNAH terpanggil untuk mengisi
+ * apa pun (filledPriceCount = 0) — stub dipertahankan sebagai
+ * pengaman regresi: bila suatu hari ada item tak berharga lagi,
+ * pengisiannya tetap deterministik Rp150.000 tier standar.
  *
  * CATATAN PEMBULATAN (jujur, bukan toleransi longgar): dua permukaan
  * menjumlah float mentah Σ volume × harga satuan, sehingga membawa
  * pecahan Rp0,50 dari item 14 (2,25 m² × Rp113.962 = Rp256.414,50):
- * preview.estimatedTotal = 116887890.5 dan
- * summarizeStoredItems.pricedTotal = 116887890.5. Keduanya diasersi
- * lewat Math.round (== 116887891) — SAMA dengan yang dirender ke
+ * preview.estimatedTotal = 126271600.5 dan
+ * summarizeStoredItems.pricedTotal = 126271600.5. Keduanya diasersi
+ * lewat Math.round (== 126271601) — SAMA dengan yang dirender ke
  * pengguna (formatIdr membulatkan). Engine kanonis (factory membulatkan
- * amount per item) menghasilkan bilangan bulat persis 116887891 dan
+ * amount per item) menghasilkan bilangan bulat persis 126271601 dan
  * diasersi persis. Tidak ada toleransi ±Rp1/baris yang dipakai di sini.
  *
  * YANG TIDAK DILIPUT SUITE INI (dicatat jujur):
@@ -90,11 +103,15 @@ import {
 } from '../export/fiveSheetPreset';
 import type { Company, Project } from '../types';
 
-/** Total Rantai J (Batch 5 Skenario J, 2026-11-23) — pin literal. */
-export const RANTAI_J_TOTAL = 116_887_891;
-/** Total draft pra-completion (Skenario A) — skenario BERBEDA. */
-export const RANTAI_J_DRAFT_TOTAL = 116_737_891;
-/** Isian double B5 untuk item 22 (kloset), tier standar. */
+/** Total Rantai J (Batch 5 Skenario J, 2026-11-23) — pin literal.
+ *  MP-B1 (2026-12-01): 118.572.321 -> 126.271.601 (draf kini lengkap
+ *  38/38, kloset benchmark Rp518.338, tanpa isian AI). */
+export const RANTAI_J_TOTAL = 126_271_601;
+/** Total draft pra-completion — sejak MP-B1 SAMA dengan rantai
+ *  (tidak ada isian: draf sudah lengkap). */
+export const RANTAI_J_DRAFT_TOTAL = 126_271_601;
+/** Isian double B5 untuk item 22 (kloset), tier standar — HISTORIS
+ *  sejak MP-B1 (tidak lagi terpakai: kloset berharga benchmark). */
 export const RANTAI_J_AI_FILL = 150_000;
 
 let pass = 0;
@@ -206,12 +223,14 @@ async function main(): Promise<void> {
   const r = buildDirectRab('buatkan rab rumah type 36');
   check('1a buildDirectRab T36 menghasilkan hasil', r !== null);
   const direct = r!;
-  eq('1b draft: 25 item', direct.calc.items.length, 25);
+  eq('1b draft: 38 item', direct.calc.items.length, 38);
   const unpriced = direct.calc.items.filter((i) => !(i.unitPrice > 0));
-  eq('1c draft: tepat 1 item tak berharga (kloset)', unpriced.length, 1);
-  check('1d item tak berharga adalah kloset', unpriced[0]?.name.includes('Kloset') === true, unpriced[0]?.name);
+  eq('1c draft: 0 item tak berharga (MP-B1: kloset + 7 item baru berharga benchmark; draf LENGKAP)', unpriced.length, 0);
+  check('1d kloset berharga benchmark Rp518.338 (INA C2 terpasang, bukan 0)',
+    direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice === 518338,
+    direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice?.toString());
   const engineTotal = direct.calc.generationResult.totalDirectCost;
-  eq('1e draft total PARSIAL = Rp116.737.891 (Skenario A, BUKAN Rantai J)', engineTotal, RANTAI_J_DRAFT_TOTAL);
+  eq('1e draft total LENGKAP = Rp126.271.601 (MP-B1; dulu PARSIAL Rp118.422.321)', engineTotal, RANTAI_J_DRAFT_TOTAL);
 
   const result = await completeBudgetRabWithFullAi({
     items: directItemsToAdaptable(direct),
@@ -224,11 +243,11 @@ async function main(): Promise<void> {
     useLineTotals: true,
   });
   check('1f completion tidak gagal', result.failed === false);
-  eq('1g completion: 1 harga terisi', result.filledPriceCount, 1);
+  eq('1g completion: 0 harga terisi (MP-B1: tidak ada yang kosong; stub double tidak terpanggil)', result.filledPriceCount, 0);
   check('1h completion: kualitas standar (default, seperti double B5)', result.qualityUsed === 'standar' && result.qualityDefaulted === true);
-  eq('1i CHAT: total completion = Rp116.887.891 (PIN RANTAI J)', result.totals.estimatedTotal, RANTAI_J_TOTAL);
-  eq('1j CHAT: total = draft + isian Rp150.000', result.totals.estimatedTotal, RANTAI_J_DRAFT_TOTAL + RANTAI_J_AI_FILL);
-  check('1k verdict UNDER vs cap 120jt', result.feasibility.verdict === 'UNDER');
+  eq('1i CHAT: total completion = Rp126.271.601 (PIN RANTAI J, MP-B1)', result.totals.estimatedTotal, RANTAI_J_TOTAL);
+  eq('1j CHAT: total = total draft (tidak ada isian; dulu draft + kloset Rp150.000)', result.totals.estimatedTotal, RANTAI_J_DRAFT_TOTAL);
+  check('1k verdict OVER vs cap 120jt (MP-B1: 126.271.601 > 120.000.000; dulu UNDER)', result.feasibility.verdict === 'OVER');
 
   // Tempel completion ke salinan calc (pola chatBudgetRabFullAi §1) —
   // calc asli TIDAK berubah; formatter + mapper push membaca salinan.
@@ -239,31 +258,31 @@ async function main(): Promise<void> {
   });
   direct.fullAiCompletion = { items: completedItems, summary: buildFullAiCompletionSummary(result, 120_000_000) };
   const chatMsg = formatDirectRabMessage(direct);
-  check('1l pesan chat memuat Rp116.887.891', chatMsg.includes('Rp116.887.891'));
+  check('1l pesan chat memuat Rp126.271.601', chatMsg.includes('Rp126.271.601'));
   check('1m pesan chat menandai isian (est. AI)', chatMsg.includes('(est. AI)'));
   check('1n pesan chat memuat blok Estimasi Sementara', chatMsg.includes('Estimasi Sementara (asumsi AI)'));
-  check('1o pesan chat memuat verdict DI BAWAH anggaran', chatMsg.includes('DI BAWAH anggaran'));
-  check('1p calc asli TIDAK dimutasi (kloset tetap 0)',
-    direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice === 0);
+  check('1o pesan chat memuat verdict MELEBIHI anggaran (MP-B1: dulu DI BAWAH)', chatMsg.includes('MELEBIHI anggaran'));
+  check('1p calc asli TIDAK dimutasi oleh completion (kloset tetap Rp518.338 benchmark)',
+    direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice === 518338);
 
   /* =================================================================
    * §2. PREVIEW — pratinjau push (transcript-J Step 3).
    * ================================================================= */
   console.log('== §2. Preview: buildDirectPushPreview ==');
   const preview = buildDirectPushPreview(direct, new Set());
-  eq('2a preview: 25 item', preview.itemCount, 25);
-  eq('2b preview: 25 baru, 0 duplikat (spreadsheet kosong)', preview.newCount, 25);
-  eq('2c preview: 2 resmi AHSP', preview.resolved, 2);
-  eq('2d preview: 23 estimasi', preview.estimated, 23);
+  eq('2a preview: 35 item (3 volume 0 difilter)', preview.itemCount, 35);
+  eq('2b preview: 35 baru, 0 duplikat (spreadsheet kosong)', preview.newCount, 35);
+  eq('2c preview: 5 resmi AHSP (2 lama + 3 pipa air G1)', preview.resolved, 5);
+  eq('2d preview: 30 estimasi', preview.estimated, 30);
   eq('2e preview: 0 belum berharga', preview.unresolved, 0);
-  eq('2f preview: 1 isian AI', preview.aiFillCount, 1);
+  eq('2f preview: 0 isian AI (MP-B1: tidak ada yang diisi)', preview.aiFillCount, 0);
   check('2g preview: tidak diblokir', preview.blocked === false);
-  // Float mentah 116887890.5 (item 14: 2,25 × 113.962 = 256.414,50) —
+  // Float mentah 126271600.5 (item 14: 2,25 × 113.962 = 256.414,50) —
   // yang dirender ke pengguna dibulatkan (formatIdr). Lihat header.
-  eq('2h PREVIEW: total dibulatkan = Rp116.887.891 (PIN RANTAI J)', Math.round(preview.estimatedTotal), RANTAI_J_TOTAL);
+  eq('2h PREVIEW: total dibulatkan = Rp126.271.601 (PIN RANTAI J)', Math.round(preview.estimatedTotal), RANTAI_J_TOTAL);
   const previewMsg = formatDirectPushPreviewMessage(direct, preview, 'B5 E2E Test');
-  check('2i pesan preview memuat Rp116.887.891', previewMsg.includes('Rp116.887.891'));
-  check('2j pesan preview memuat baris total estimasi', previewMsg.includes('Total estimasi item berharga: Rp116.887.891'));
+  check('2i pesan preview memuat Rp126.271.601', previewMsg.includes('Rp126.271.601'));
+  check('2j pesan preview memuat baris total estimasi', previewMsg.includes('Total estimasi item berharga: Rp126.271.601'));
 
   /* =================================================================
    * §3. SPREADSHEET — payload push → factory → engine kanonis
@@ -271,16 +290,16 @@ async function main(): Promise<void> {
    * ================================================================= */
   console.log('== §3. Spreadsheet: push payload → factory → engine ==');
   const payload = mapDirectRabPushItems(direct);
-  eq('3a payload push: 25 item', payload.length, 25);
+  eq('3a payload push: 35 item (3 volume 0 difilter)', payload.length, 35);
   const records = payload.map((p, i) => createRabItemRecord(p as never, 'PRJ-CHAIN-J', { index: i }));
-  eq('3b factory: 25 record tercipta', records.length, 25);
+  eq('3b factory: 35 record tercipta', records.length, 35);
   const kloset = records.find((x) => x.description.includes('Kloset'));
   check('3c kloset masuk spreadsheet', kloset !== undefined);
-  eq('3d kloset: unitPrice Rp150.000', kloset?.unitPrice, RANTAI_J_AI_FILL);
-  eq('3e kloset: PRICE_ESTIMATED (isian AI, bukan resmi)', kloset?.priceStatus, 'PRICE_ESTIMATED');
-  eq('3f kloset: kind EZRAB_ASSUMPTION', kloset?.priceSourceKind, 'EZRAB_ASSUMPTION');
+  eq('3d kloset: unitPrice Rp518.338 (benchmark INA C2 terpasang; dulu isian AI Rp150.000)', kloset?.unitPrice, 518_338);
+  eq('3e kloset: PRICE_ESTIMATED (benchmark, bukan resmi)', kloset?.priceStatus, 'PRICE_ESTIMATED');
+  eq('3f kloset: kind BUKAN EZRAB_ASSUMPTION (harga benchmark tidak membawa kind isian AI)', kloset?.priceSourceKind, undefined);
   eq('3g kloset: NEEDS_VERIFICATION', kloset?.verificationStatus, 'NEEDS_VERIFICATION');
-  eq('3h kloset: amount Rp150.000', kloset?.amount, RANTAI_J_AI_FILL);
+  eq('3h kloset: amount Rp518.338', kloset?.amount, 518_338);
 
   // Proyek segar (konfigurasi default 0%/0%, PPN nonaktif — sama
   // dengan proyek yang dibuat via UI di Skenario J).
@@ -297,19 +316,19 @@ async function main(): Promise<void> {
   } as unknown as Project;
   const sections = UnifiedProjectEngine.normalizeSections(project, records as never);
   const flat = sections.flatMap((s) => s.items || []);
-  eq('3i normalisasi: 25 item hadir (tidak ada yang hilang)', flat.length, 25);
+  eq('3i normalisasi: 35 item hadir (tidak ada yang hilang)', flat.length, 35);
   const fromSections = UnifiedProjectEngine.computeCostSummaryFromSections(project, sections);
-  eq('3j SPREADSHEET: directCost engine = Rp116.887.891 (PIN RANTAI J)', fromSections.directCost, RANTAI_J_TOTAL);
-  eq('3k SPREADSHEET: grandTotal engine = Rp116.887.891 (PIN RANTAI J)', fromSections.grandTotal, RANTAI_J_TOTAL);
+  eq('3j SPREADSHEET: directCost engine = Rp126.271.601 (PIN RANTAI J)', fromSections.directCost, RANTAI_J_TOTAL);
+  eq('3k SPREADSHEET: grandTotal engine = Rp126.271.601 (PIN RANTAI J)', fromSections.grandTotal, RANTAI_J_TOTAL);
   eq('3l spreadsheet: overhead 0 (default proyek segar)', fromSections.overheadAmount, 0);
   eq('3m spreadsheet: profit 0 (default proyek segar)', fromSections.profitAmount, 0);
   eq('3n spreadsheet: pajak 0 (PPN nonaktif)', fromSections.taxAmount, 0);
   eq('3o spreadsheet: 0 item unresolved', fromSections.unresolvedItems, 0);
   const recalc = UnifiedProjectEngine.recalculateCostSummary(records as never, resolveProjectCostConfig(project));
-  eq('3p SPREADSHEET: recalculateCostSummary grandTotal = Rp116.887.891', recalc.grandTotal, RANTAI_J_TOTAL);
+  eq('3p SPREADSHEET: recalculateCostSummary grandTotal = Rp126.271.601', recalc.grandTotal, RANTAI_J_TOTAL);
   const stored = summarizeStoredItems(records as never);
-  eq('3q spreadsheet: 25 item berharga, 0 belum berharga', `${stored.pricedCount}/${stored.unpricedCount}`, '25/0');
-  eq('3r spreadsheet: pricedTotal dibulatkan = Rp116.887.891 (float .5 — lihat header)',
+  eq('3q spreadsheet: 35 item berharga, 0 belum berharga', `${stored.pricedCount}/${stored.unpricedCount}`, '35/0');
+  eq('3r spreadsheet: pricedTotal dibulatkan = Rp126.271.601 (float .5 — lihat header)',
     Math.round(stored.pricedTotal), RANTAI_J_TOTAL);
 
   /* =================================================================
@@ -328,11 +347,11 @@ async function main(): Promise<void> {
   check('4c sheet ringkasan ada', wsSummary !== undefined);
   const directRow = findRowByLabel(wsSummary, 'Biaya Langsung (Direct Cost)');
   check('4d baris Biaya Langsung ditemukan', directRow > 0);
-  eq('4e EXCEL: Biaya Langsung Sheet 1 = Rp116.887.891 (PIN RANTAI J)',
+  eq('4e EXCEL: Biaya Langsung Sheet 1 = Rp126.271.601 (PIN RANTAI J)',
     directRow > 0 ? cellNumber(wsSummary.getCell(`B${directRow}`)) : null, RANTAI_J_TOTAL);
   const grandRow = findRowByLabel(wsSummary, 'GRAND TOTAL');
   check('4f baris GRAND TOTAL ditemukan', grandRow > 0);
-  eq('4g EXCEL: GRAND TOTAL Sheet 1 (formula live) = Rp116.887.891 (PIN RANTAI J)',
+  eq('4g EXCEL: GRAND TOTAL Sheet 1 (formula live) = Rp126.271.601 (PIN RANTAI J)',
     grandRow > 0 ? cellNumber(wsSummary.getCell(`B${grandRow}`)) : null, RANTAI_J_TOTAL);
   // Sheet 2: grand total dari formula live per baris (jalur hitung
   // kedua di dalam workbook yang sama).
@@ -354,7 +373,7 @@ async function main(): Promise<void> {
       });
     });
   }
-  eq('4h EXCEL: grand total Sheet 2 (formula live) = Rp116.887.891 (PIN RANTAI J)', detailGrand, RANTAI_J_TOTAL);
+  eq('4h EXCEL: grand total Sheet 2 (formula live) = Rp126.271.601 (PIN RANTAI J)', detailGrand, RANTAI_J_TOTAL);
   const statusRow = findRowByLabel(wsSummary, 'Status Total Dokumen');
   eq('4i EXCEL: status total LENGKAP (semua item berharga)',
     statusRow > 0 ? String(wsSummary.getCell(`B${statusRow}`).value ?? '') : '', 'LENGKAP');
@@ -370,7 +389,7 @@ async function main(): Promise<void> {
   check('5a chat == preview', chatTotal === previewTotal, `chat=${chatTotal} preview=${previewTotal}`);
   check('5b chat == spreadsheet', chatTotal === sheetTotal, `chat=${chatTotal} sheet=${sheetTotal}`);
   check('5c chat == Excel', chatTotal === excelTotal, `chat=${chatTotal} excel=${excelTotal}`);
-  check('5d keempat permukaan == Rp116.887.891',
+  check('5d keempat permukaan == Rp126.271.601',
     chatTotal === RANTAI_J_TOTAL && previewTotal === RANTAI_J_TOTAL &&
     sheetTotal === RANTAI_J_TOTAL && excelTotal === RANTAI_J_TOTAL);
 

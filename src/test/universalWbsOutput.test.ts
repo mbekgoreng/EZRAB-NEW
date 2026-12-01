@@ -131,7 +131,10 @@ test('A2: seksi WBS terletak SEBELUM tabel item dan SESUDAH ringkasan alasan', (
 test('A3: draft multi-scope — WBS mencantumkan kedua scope', () => {
   const d = draftOf('Buat RAB pekerjaan drainase dan sanitasi sepanjang 500 meter');
   const msg = formatUniversalDraftMessage(d);
-  assert.ok(msg.includes('Drainase & Saluran: LENGKAP — 4 item'));
+  // RE-BASELINE G7 2026-11-30: SDA-DRAIN-UDITCH dilengkapai 4 → 10 komponen
+  // (PROFESSIONAL 9 item — draft multi-scope ini memakai level PROFESSIONAL);
+  // scope drainase 4 item → 9 item. Scope sanitasi tidak berubah (7 item).
+  assert.ok(msg.includes('Drainase & Saluran: LENGKAP — 9 item'));
   assert.ok(msg.includes('Sanitasi & Air Limbah: LENGKAP — 7 item'));
   assert.ok(msg.includes('**Kelengkapan WBS:** LENGKAP — 2 paket pekerjaan'));
 });
@@ -181,7 +184,8 @@ test('B4: brief multi-scope — disiplin + jumlah paket benar', () => {
   const msg = formatUniversalDraftMessage(d);
   const brief = sectionLines(msg, '**Brief proyek:**');
   assert.ok(brief[1].includes('Drainase & Saluran, Sanitasi & Air Limbah'));
-  assert.ok(brief[4].includes('11 item dalam 2 paket'));
+  // RE-BASELINE G7 2026-11-30: 11 → 16 item (drainase 4 → 9 item, lihat A3).
+  assert.ok(brief[4].includes('16 item dalam 2 paket'));
 });
 
 /* ================= C. Subtotal per scope (G14) ================= */
@@ -191,9 +195,13 @@ test('C1: pesan multi-scope memuat subtotal per cakupan + rekonsiliasi seimbang'
   const d = draftOf('Buat RAB pekerjaan drainase dan sanitasi sepanjang 500 meter');
   const msg = formatUniversalDraftMessage(d);
   assert.ok(msg.includes('**Subtotal per cakupan:**'));
-  assert.ok(msg.includes('Drainase & Saluran: "Saluran Drainase U-Ditch Beton Pracetak" — 4 item — subtotal Rp 373.975.000'));
+  // RE-BASELINE G7 2026-11-30: subtotal drainase 373.975.000 → 680.466.540
+  // (= 2 × total PROFESSIONAL UDITCH default Rp340.233.270 — draft memakai
+  // panjang 500 m; lihat A3). Sanitasi tidak berubah. Rekonsiliasi ikut
+  // bergeser: 912.762.308 → 1.219.253.848.
+  assert.ok(msg.includes('Drainase & Saluran: "Saluran Drainase U-Ditch Beton Pracetak" — 9 item — subtotal Rp 680.466.540'));
   assert.ok(msg.includes('Sanitasi & Air Limbah: "Saluran U-Ditch + Tutup Heavy Duty Jalan Kolektor" — 7 item — subtotal Rp 538.787.308'));
-  assert.ok(msg.includes('• Rekonsiliasi total: Σ cakupan Rp 912.762.308 = total proyek Rp 912.762.308 (selisih Rp 0 — seimbang)'));
+  assert.ok(msg.includes('• Rekonsiliasi total: Σ cakupan Rp 1.219.253.848 = total proyek Rp 1.219.253.848 (selisih Rp 0 — seimbang)'));
 });
 
 test('C2: computeScopeTotals — Σ scope = total proyek, Σ item = item efektif', () => {
@@ -204,7 +212,8 @@ test('C2: computeScopeTotals — Σ scope = total proyek, Σ item = item efektif
   assert.equal(sum, computeTotals(d).estimatedTotal);
   assert.equal(st.reduce((a, s) => a + s.itemCount, 0), effectiveItems(d).length);
   assert.deepEqual(st.map((s) => s.scopeId), ['drainase', 'sanitasi']);
-  assert.deepEqual(st.map((s) => s.totals.estimatedTotal), [373975000, 538787308]);
+  // RE-BASELINE G7 2026-11-30: 373975000 → 680466540 (lihat C1).
+  assert.deepEqual(st.map((s) => s.totals.estimatedTotal), [680466540, 538787308]);
 });
 
 test('C3: draft single-scope TIDAK menampilkan subtotal per cakupan', () => {
@@ -476,7 +485,8 @@ test('G2: volumeSource dibedakan dari basis — USER_DIMENSION → MANUAL, ASSUM
 test('G3: multi-scope — basis per part benar (tanpa tabrakan ID mentah antar-part)', () => {
   const d = draftOf('Buat RAB pekerjaan drainase dan sanitasi sepanjang 500 meter');
   const payload = buildPushPayload(d);
-  assert.equal(payload.length, 11);
+  // RE-BASELINE G7 2026-11-30: 11 → 16 item (drainase 4 → 9 item, lihat A3).
+  assert.equal(payload.length, 16);
   assert.ok(payload.every((p) => p.volumeBasis === 'USER_DIMENSION' || p.volumeBasis === 'ASSUMPTION'));
   assert.ok(payload.every((p) => !!p.calculationFormula), 'semua item multi-scope membawa formula');
   assert.ok(payload.every((p) => !!p.qtoTrace && !!p.sourceComponentId), 'semua item multi-scope membawa trace + komponen');

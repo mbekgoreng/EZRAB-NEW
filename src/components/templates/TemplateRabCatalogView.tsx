@@ -754,7 +754,7 @@ export const TemplateRabCatalogView: React.FC<TemplateRabCatalogViewProps> = ({
             {[
               { id: 'STANDARD', label: 'Standard', tip: 'Pekerjaan Utama' },
               { id: 'PROFESSIONAL', label: 'Professional', tip: 'Utama + Pendukung' },
-              { id: 'COMPREHENSIVE', label: 'Comprehensive', tip: 'Lengkap + Aksesoris' }
+              { id: 'COMPREHENSIVE', label: 'Premium', tip: 'Lengkap + Aksesoris' }
             ].map(lvl => {
               const isSelected = globalDetailLevel === lvl.id;
               return (

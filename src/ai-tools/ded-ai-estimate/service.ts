@@ -802,9 +802,27 @@ export interface DedEvidencePage {
 function sourceNumberSet(pages: ReadonlyArray<DedEvidencePage>): Set<string> {
   const set = new Set<string>();
   for (const p of pages) {
-    for (const n of parseDimensionsString(p.text || '')) set.add(numericKey(n));
+    for (const n of parseDimensionsString(stripElevationReadings(p.text || ''))) set.add(numericKey(n));
   }
   return set;
+}
+
+/**
+ * D-02 (2026-11-30, kandidat A) — Angka elevasi/level BUKAN bukti dimensi.
+ * Di teks CAD, "+3.50" / "Elv.+3.50" / "ELV +3.50" / "±0.00" adalah
+ * ketinggian lantai, bukan panjang elemen; tanpa pengecualian ini, sloof
+ * 3,5 m "terverifikasi" oleh elevasi +3.50 padahal tidak ada dimensi
+ * 3,5 m di gambar (probe4). Hanya pembacaan bertanda elevasi yang
+ * dihapus — angka yang juga muncul di luar konteks elevasi tetap
+ * dihitung sebagai bukti (himpunan nilai, bukan kemunculan tunggal).
+ * Tanda "+" di teks CAD praktis selalu penanda elevasi; rantai dimensi
+ * memakai spasi, bukan "+". Pola negatif ("-0.05") tidak perlu dihapus:
+ * nilainya negatif dan tidak pernah cocok dengan varian masukan positif.
+ */
+const ELEVATION_READING_RE = /(?:elv\.?|elevasi|level|ketinggian)?\s*[+±]\s*\d+(?:[.,]\d+)*/gi;
+
+function stripElevationReadings(text: string): string {
+  return text.replace(ELEVATION_READING_RE, ' ');
 }
 
 /** Varian skala satuan yang wajar untuk satu angka masukan (mm↔cm↔m). */

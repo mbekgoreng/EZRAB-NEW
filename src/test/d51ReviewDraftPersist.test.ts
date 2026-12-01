@@ -188,8 +188,15 @@ async function main(): Promise<void> {
   const view = read('../ai-tools/ezrab-ai/view.tsx');
 
   await test('D-51: review-draft wiring is present (openReviewPanel → persistMessage)', () => {
-    contains(view, "appendLocalAssistant('Belum ada draft RAB aktif untuk ditinjau", 'no-draft review posts the assistant message');
-    contains(view, "persistMessage('assistant', content);", 'appendLocalAssistant persists the message');
+    // Program pacing Chat AI (2026-11-28): balasan lokal kini lewat
+    // postLocalAssistantPaced — helper SATU-SATUNYA untuk balasan
+    // user-visible di luar submit(); ia memanggil appendLocalAssistant
+    // di dalamnya (pin kedua di bawah), jadi pesan tetap tampil +
+    // terpersist seperti sebelumnya, hanya tampilannya di-pacing.
+    contains(view, "postLocalAssistantPaced('Belum ada draft RAB aktif untuk ditinjau", 'no-draft review posts the assistant message (via paced helper)');
+    contains(view, 'appendLocalAssistant(content, opts?.actions, scope ?? undefined);', 'paced helper routes to appendLocalAssistant');
+    contains(view, "persistMessageScoped('assistant', content, scope);", 'appendLocalAssistant persists via the scoped helper');
+    contains(view, 'return persistMessage(role, content);', 'scoped helper delegates to persistMessage (persist chain intact)');
     // DEFECT-1 (B5-3, 2026-11-23): proyek di-resolve live saat persist
     // (storeProjectIdRef), bukan dari closure storeProjectId — pin teks
     // mengikuti perubahan yang disengaja itu.

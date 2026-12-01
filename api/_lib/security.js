@@ -197,6 +197,46 @@ function clampNum(v, min, max, dflt) {
 // pemotongan diam-diam seperti perilaku slice(0, 8000) sebelumnya.
 const MAX_SYSTEM_PROMPT_CHARS = 20000;
 
+// D-03 (audit DED 2026-11-30, diperbaiki 2026-11-30): plafon output-token
+// PER PRODUK. Satu plafon global 8.000 untuk semua pemanggil memotong
+// diam-diam permintaan kedua service DED — 16.000 (FAST) / 24.000
+// (DETAIL, estimasi) / 32.000 (DETAIL, Full AI); lihat
+// ded-ai-estimate/service.ts:1217 dan ded-full-ai/service.ts:661.
+// Model yang dijepit ke 8.000 bisa berhenti rapi dengan JSON valid yang
+// isinya kurang (item hilang diam-diam) sementara split-retry service
+// hanya menangani JSON malformed / 0 item.
+// Plafon per produk memberi DED tepat yang dimintanya dan TIDAK mengubah
+// apa pun untuk pemanggil lain (Chat AI 3.000–4.000, DocAI 4.000,
+// vision ≤8.000 — semuanya di bawah 8.000), jadi permukaan biaya/DoS
+// untuk fitur lain tidak melebar. Kunci plafon = productId yang SAMA
+// dengan yang dipakai routing server (productIdToMode di
+// api/ai/tools/execute.js + api/ai/multi-provider/execute.js) — tidak
+// ada asumsi kepercayaan baru: productId sudah dipercaya untuk memilih
+// rantai, dan pemalsuan productId hanya memindahkan pemanggil ke rantai
+// DED itu sendiri (bukan jalan pintas ke plafon tanpa rantai).
+// max_tokens adalah PLAFON, bukan target: model berhenti di 'stop'
+// begitu JSON lengkap, jadi kenaikan ini tidak memaksa belanja token
+// lebih — hanya mengizinkan penyelesaian bila JSON memang butuh
+// >8.000 token. Split-retry service tetap menjadi penawar bila JSON
+// tetap tidak muat.
+// BATASAN YANG TETAP BERLAKU (di luar file ini, lihat laporan D-03):
+// attempt provider di aiGateway.js tetap dibatasi 55 dtk
+// (ATTEMPT_TIMEOUT_MS) — apakah keluaran 16k/32k muat dalam jendela
+// itu harus diverifikasi live; plafon token saja tidak menjaminnya.
+export const MAX_TOKENS_DEFAULT_CAP = 8000;
+export const DED_MAX_TOKENS = {
+  DED_AI_FAST: 16000,
+  DED_AI_DETAIL: 32000,
+};
+
+export function maxTokensCapForProduct(productId) {
+  const pid = typeof productId === 'string' ? productId : '';
+  // Pencocokan PERSIS (case-sensitive), sejajar productIdToMode yang
+  // memakai === — 'ded_ai_fast' kecil bukan DED dan tetap 8.000.
+  if (Object.prototype.hasOwnProperty.call(DED_MAX_TOKENS, pid)) return DED_MAX_TOKENS[pid];
+  return MAX_TOKENS_DEFAULT_CAP;
+}
+
 export function validateAiInput(body) {
   const errors = [];
   // Sprint 1 (Workstream C): klasifikasi kegagalan validasi agar respons 400
@@ -217,7 +257,11 @@ export function validateAiInput(body) {
   // yang tak dikenal tetap di-clamp ke 'fast' agar tak jadi mode liar.
   const mode = rawMode === 'advanced' || rawMode === 'vision' ? rawMode : 'fast';
   const temperature = clampNum(body.temperature, 0, 1, 0.3);
-  const maxTokens = Math.round(clampNum(body.maxTokens, 100, 8000, 4000));
+  // D-03: plafon mengikuti produk (DED_AI_FAST 16.000, DED_AI_DETAIL
+  // 32.000, lainnya 8.000 — lihat maxTokensCapForProduct di atas).
+  // Semantik lama dipertahankan: jepit diam-diam ke [100, plafon],
+  // default 4.000 bila tak terhingga/hilang, dibulatkan.
+  const maxTokens = Math.round(clampNum(body.maxTokens, 100, maxTokensCapForProduct(body.productId), 4000));
   // systemPrompt: string kosong/hilang/null tetap didukung sebagai ''
   // (perilaku lama). Non-string ditolak eksplisit (INVALID_REQUEST) —
   // koersi String() lama menghasilkan sampah seperti "[object Object]"

@@ -68,6 +68,8 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('dinding', 'Dinding Bata Ringan t=7,5 cm (Antar Ruang Non-Struktural)', G.DINDING, 'm2', 'num_rooms * room_area * 1.15', ['num_rooms', 'room_area'], { code: '3.6.4.1' }),
       comp('dinding-10', 'Dinding Bata Ringan t=10 cm (Antar Unit)', G.DINDING, 'm2', 'num_rooms * room_area * 0.55', ['num_rooms', 'room_area'], { code: '3.6.4.2' }),
       comp('plester', 'Plesteran 1SP:4PP t=15 mm', G.DINDING, 'm2', 'num_rooms * room_area * 3.2', ['num_rooms', 'room_area'], { code: '3.7.4', price: 68500 }),
+      comp('aci', 'Acian Dinding', G.DINDING, 'm2', 'num_rooms * room_area * 3.2', ['num_rooms', 'room_area'], { code: '3.7.8', level: 'PROFESSIONAL' }),
+      comp('plafon', 'Plafon Gypsum 9 mm + Rangka Hollow', G.ATAP, 'm2', 'num_rooms * room_area * 1.14', ['num_rooms', 'room_area'], { code: '3.5.2.1', level: 'PROFESSIONAL' }),
       comp('lantai', 'Lantai Ubin PC 60x60 Kamar & Koridor', G.LANTAI, 'm2', 'num_rooms * room_area * 1.14', ['num_rooms', 'room_area'], { code: '3.9.1.4' }),
       comp('keramik-km', 'Dinding Keramik 20x20 Kamar Mandi', G.DINDING, 'm2', 'num_rooms * 8.5', ['num_rooms'], { code: '3.10.1.4', level: 'PROFESSIONAL' }),
       comp('sanitair', 'Paket Sanitair Ekonomis (Kloset Duduk, Wastafel, Shower)', G.SANITASI, 'unit', 'num_rooms', ['num_rooms'], { price: 4950000, priceNote: 'Referensi paket sanitair kelas budget terpasang.' }),
@@ -76,7 +78,7 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('listrik', 'Instalasi Titik Lampu', G.ELEKTRIKAL, 'titik', 'num_rooms * 4 + num_floors * 8', ['num_rooms', 'num_floors'], { code: '5.3.1.1', level: 'PROFESSIONAL' }),
       comp('toren', 'Roof Tank Fiberglass kap. 4 m³', G.SANITASI, 'unit', 'Math.ceil(num_rooms / 40)', ['num_rooms'], { code: '6.1.1.2', level: 'COMPREHENSIVE' })
     ],
-    assumptions: [...ASUMSI_BANGUNAN, 'Kamar kompak tanpa bathtub; shower only. Lift diasumsikan ada di luar lingkup untuk ≤ 4 lantai (opsional terpisah).'],
+    assumptions: [...ASUMSI_BANGUNAN, 'Kamar kompak tanpa bathtub; shower only. Lift diasumsikan ada di luar lingkup untuk ≤ 4 lantai (opsional terpisah).', 'Plafon & acian ditambah sebagai finishing menengah tingkat Professional (pola tier G2); luas plafon mengikuti luas lantai + koridor.'],
     exclusions: [...EKSKLUSI_BANGUNAN, 'Tidak termasuk furniture, lift, signage neon box, dan peralatan laundry.']
   }),
 
@@ -104,7 +106,7 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('dinding', 'Dinding Bata Ringan t=10 cm', G.DINDING, 'm2', 'building_area * 1.9', ['building_area'], { code: '3.6.4.2' }),
       comp('plester', 'Plesteran 1SP:4PP t=15 mm', G.DINDING, 'm2', 'building_area * 3.8', ['building_area'], { code: '3.7.4', price: 68500 }),
       comp('wp-kolam', 'Waterproofing Semen Base Badan Kolam', G.ATAP, 'm2', 'pool_area * 1.55', ['pool_area'], { code: '3.4.3', level: 'PROFESSIONAL' }),
-      comp('mozaik', 'Finishing Mozaik Kolam Renang', G.LANTAI, 'm2', 'pool_area * 1.5', ['pool_area'], { price: 385000, level: 'PROFESSIONAL', priceNote: 'Referensi mozaik kolam impor terpasang termasuk nat epoxy.' }),
+      comp('mozaik', 'Finishing Mozaik Kolam Renang', G.LANTAI, 'm2', 'pool_area * 1.5', ['pool_area'], { code: '3.9.7.3', level: 'PROFESSIONAL', price: 385000, priceNote: 'Mosaik kolam dipadankan ke keramik artistik 20x20 kanonis 3.9.7.3 (preseden G2 2026-11-30); harga resmi Rp240.417/m² menang atas referensi bila resolver FULL.' }),
       comp('panel-kolam', 'Panel Kontrol Pompa Kolam & Water Treatment', G.MEKANIKAL, 'unit', '1', [], { code: '5.1.2.11', level: 'PROFESSIONAL' }),
       comp('lantai', 'Lantai Ubin Granit 60x60 Ruang Utama', G.LANTAI, 'm2', 'building_area * 0.85', ['building_area'], { code: '3.9.5.3' }),
       comp('deck', 'Deck Kayu Ulin/Bangkirai Area Kolam', G.LANTAI, 'm2', 'deck_area', ['deck_area'], { price: 895000, level: 'COMPREHENSIVE', priceNote: 'Referensi deck kayu keras + struktur balok terpasang.' }),
@@ -114,7 +116,7 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('cat', 'Pengecatan Eksterior Tembok Baru (Weathercoat setara)', G.FINISHING, 'm2', 'building_area * 1.6', ['building_area'], { code: '3.8.10.2', level: 'PROFESSIONAL' }),
       comp('taman', 'Penanaman Rumput & Taman Tropis Sekeliling Villa', G.LANSKAP, 'm2', 'building_area * 0.8', ['building_area'], { price: 118000, level: 'COMPREHENSIVE', optional: true, priceNote: 'Referensi paket softscape tropis termasuk media tanam & tanaman awal.' })
     ],
-    assumptions: [...ASUMSI_BANGUNAN, 'Template dihitung per 1 unit villa; kalikan dengan jumlah unit untuk klaster. Kolam diasumsikan kedalaman 1,4 m dinding beton kedap air.'],
+    assumptions: [...ASUMSI_BANGUNAN, 'Template dihitung per 1 unit villa; kalikan dengan jumlah unit untuk klaster. Kolam diasumsikan kedalaman 1,4 m dinding beton kedap air.', 'Mosaik kolam dipadankan ke keramik artistik 20x20 kanonis 3.9.7.3 (preseden G2); deck kayu & paket sanitair villa TIDAK punya padanan kode kanonis — tetap harga referensi.'],
     exclusions: [...EKSKLUSI_BANGUNAN, 'Tidak termasuk infrastruktur kawasan (jalan, drainase utama, jaringan listrik/air kawasan), furniture, dan peralatan mekanikal kolam di luar panel kontrol (pompa & filter oleh vendor kolam).']
   }),
 
@@ -286,6 +288,8 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('besi', 'Penulangan BjTP dia. < 12 mm', G.STRUKTUR, 'kg', 'floor_area * num_floors * 11', ['floor_area', 'num_floors'], { code: '2.2.1.1.3' }),
       comp('dinding', 'Dinding Bata Ringan t=10 cm', G.DINDING, 'm2', 'floor_area * num_floors * 1.55', ['floor_area', 'num_floors'], { code: '3.6.4.2' }),
       comp('plester', 'Plesteran 1SP:4PP t=15 mm', G.DINDING, 'm2', 'floor_area * num_floors * 3.1', ['floor_area', 'num_floors'], { code: '3.7.4', price: 68500 }),
+      comp('aci', 'Acian Dinding', G.DINDING, 'm2', 'floor_area * num_floors * 3.1', ['floor_area', 'num_floors'], { code: '3.7.8', level: 'PROFESSIONAL' }),
+      comp('plafon', 'Plafon Gypsum 9 mm + Rangka Hollow', G.ATAP, 'm2', 'floor_area * num_floors * 0.9', ['floor_area', 'num_floors'], { code: '3.5.2.1', level: 'PROFESSIONAL' }),
       comp('lantai', 'Lantai Ubin Granit 60x60 Area Klinik', G.LANTAI, 'm2', 'floor_area * num_floors * 0.92', ['floor_area', 'num_floors'], { code: '3.9.5.3' }),
       comp('keramik-basah', 'Dinding Keramik 20x20 Ruang Bersalin & KM', G.DINDING, 'm2', 'num_beds * 6 + 40', ['num_beds'], { code: '3.10.1.4', level: 'PROFESSIONAL' }),
       comp('bak', 'Bak Mandi Pasangan Bata Ruang Nifas', G.SANITASI, 'buah', 'Math.ceil(num_beds / 2)', ['num_beds'], { code: '3.18.5.2', level: 'PROFESSIONAL' }),
@@ -295,7 +299,7 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('listrik', 'Instalasi Titik Lampu Klinik', G.ELEKTRIKAL, 'titik', 'Math.ceil(floor_area * num_floors / 8)', ['floor_area', 'num_floors'], { code: '5.3.1.1', level: 'PROFESSIONAL' }),
       comp('genset', 'Genset Silent 35 kVA Backup Ruang Bersalin', G.ELEKTRIKAL, 'unit', '1', [], { code: '5.1.3.7', level: 'COMPREHENSIVE', optional: true })
     ],
-    assumptions: [...ASUMSI_BANGUNAN, 'Ruang bersalin diasumsikan 2 ruang dengan kamar mandi dalam; ramp akses dihitung 26 m linier.'],
+    assumptions: [...ASUMSI_BANGUNAN, 'Ruang bersalin diasumsikan 2 ruang dengan kamar mandi dalam; ramp akses dihitung 26 m linier.', 'Plafon & acian ditambah sebagai finishing menengah tingkat Professional (pola tier G2); luas plafon mengikuti luas lantai.'],
     exclusions: [...EKSKLUSI_BANGUNAN, 'Tidak termasuk peralatan medis (bed partus, inkubator), ambulans, dan perizinan klinik.']
   }),
 
@@ -504,16 +508,19 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('beton', 'Beton Slab & Struktur fc 15 MPa', G.STRUKTUR, 'm3', 'storage_area * 0.26', ['storage_area'], { code: '2.2.1.4.3', price: 1355000 }),
       comp('besi', 'Penulangan BjTP dia. ≥ 12 mm', G.STRUKTUR, 'kg', 'storage_area * 14', ['storage_area'], { code: '2.2.1.1.4' }),
       comp('baja', 'Struktur Baja Portal (Pabrikasi & Ereksi)', G.STRUKTUR, 'kg', 'storage_area * 27', ['storage_area'], { code: '2.3.1.1', price: 39800 }),
+      comp('bekisting', 'Bekisting Plat Lantai & Struktur (3x Pakai)', G.STRUKTUR, 'm2', 'storage_area * 0.9', ['storage_area'], { code: '2.2.1.3.5', level: 'PROFESSIONAL' }),
       comp('panel-dinding', 'Panel Insulasi PU 100 mm Dinding Cold Room', G.DINDING, 'm2', '(building_length + building_width) * 2 * wall_height', ['building_length', 'building_width', 'wall_height'], { price: 845000, priceNote: 'Referensi panel PU 100 mm food-safe terpasang termasuk flashing & sealant.' }),
       comp('panel-plafon', 'Panel Insulasi PU 100 mm Plafon Cold Room', G.ATAP, 'm2', 'storage_area * 1.02', ['storage_area'], { price: 825000, level: 'PROFESSIONAL' }),
       comp('lantai-insulasi', 'Lantai Beton Insulasi XPS + Vapor Barrier + Heating Wire Grid', G.LANTAI, 'm2', 'storage_area', ['storage_area'], { price: 565000, level: 'PROFESSIONAL', priceNote: 'Referensi paket lantai freezer anti frost-heave terpasang.' }),
       comp('hardener', 'Floor Hardener Permukaan Lantai Simpan', G.LANTAI, 'm2', 'storage_area * 0.98', ['storage_area'], { code: '3.9.9.9' }),
+      comp('floor-drain', 'Floor Drain Stainless Steel Area Simpan & Anteroom', G.SANITASI, 'buah', 'Math.ceil(storage_area / 300)', ['storage_area'], { code: '3.18.6.1', level: 'PROFESSIONAL' }),
       comp('pintu-cold', 'Pintu Sliding Cold Room Insulasi (per Pintu 1,2x2,4 m)', G.KUSEN, 'unit', 'Math.ceil(storage_area / 220)', ['storage_area'], { price: 24500000, level: 'PROFESSIONAL', priceNote: 'Referensi pintu geser cold room + heater frame terpasang.' }),
       comp('dock', 'Dock Leveler & Seal Area Bongkar Muat', G.KHUSUS, 'unit', 'Math.ceil(storage_area / 300)', ['storage_area'], { price: 38500000, level: 'COMPREHENSIVE', optional: true, priceNote: 'Referensi dock leveler hidrolik + dock seal terpasang.' }),
       comp('listrik', 'Instalasi Lampu TLED Dust Proof Ruang Simpan', G.ELEKTRIKAL, 'unit', 'Math.ceil(storage_area / 28)', ['storage_area'], { code: '5.3.1.13', level: 'PROFESSIONAL' }),
+      comp('stopkontak', 'Instalasi Titik Stop Kontak Area Simpan & Anteroom', G.ELEKTRIKAL, 'unit', 'Math.ceil(storage_area / 200)', ['storage_area'], { code: '5.1.5.13', level: 'PROFESSIONAL' }),
       comp('genset', 'Genset Silent 100 kVA Backup Refrigerasi', G.ELEKTRIKAL, 'unit', '1', [], { code: '5.1.3.2', level: 'COMPREHENSIVE', optional: true })
     ],
-    assumptions: [...ASUMSI_BANGUNAN, 'Suhu simpan diasumsikan chiller 0–4°C & freezer −18°C campuran; ketebalan panel 100 mm.'],
+    assumptions: [...ASUMSI_BANGUNAN, 'Suhu simpan diasumsikan chiller 0–4°C & freezer −18°C campuran; ketebalan panel 100 mm.', 'Bekisting dihitung 0,9 m² per m² luas simpan (asumsi tipikal slab + struktur); floor drain 1 per 300 m² dan stop kontak 1 per 200 m² adalah asumsi densitas, bukan hasil gambar MEP.', 'Panel insulasi PU, pintu cold room, lantai insulasi XPS, dan dock leveler TIDAK punya padanan kode AHSP 2026 kanonis — tetap harga referensi (lihat eksklusi). Readiness 71% adalah batas atas jujur template ini tanpa mengarang kode.'],
     exclusions: [...EKSKLUSI_BANGUNAN, 'Tidak termasuk mesin refrigerasi (kompresor, evaporator, kondensor), racking pallet, forklift, dan sistem monitoring suhu.']
   }),
 
@@ -632,13 +639,13 @@ export const BUILDING_TEMPLATES_B: RabTemplate[] = [
       comp('atap', 'Penutup Atap Serat Semen Gelombang', G.ATAP, 'm2', 'house_length * house_width * 1.15', ['house_length', 'house_width'], { code: '3.1.2.1', level: 'PROFESSIONAL' }),
       comp('insulasi', 'Lembaran Insulasi Atap Kandang (Kontrol Suhu)', G.ATAP, 'm2', 'house_length * house_width * 1.15', ['house_length', 'house_width'], { code: '3.2.1', level: 'PROFESSIONAL' }),
       comp('tirai', 'Dinding Tirai Plastik & Panel Ujung Kandang', G.DINDING, 'm2', 'house_length * 2 * 1.6 * num_floors', ['house_length', 'num_floors'], { price: 148000, level: 'PROFESSIONAL', priceNote: 'Referensi tirai kandang + mekanisme winch manual terpasang.' }),
-      comp('lantai-kerja', 'Lantai Kerja Beton Mutu Rendah Area Servis', G.LANTAI, 'm2', 'house_length * 3', ['house_length'], { price: 265000, priceNote: 'Referensi rabat beton t=8 cm area servis & gudang pakan.' }),
+      comp('lantai-kerja', 'Lantai Kerja Beton Mutu Rendah f\'c 7,5 MPa t=8 cm Area Servis', G.LANTAI, 'm3', 'house_length * 3 * 0.08', ['house_length'], { code: '2.2.1.4.1', priceNote: 'Volume dikonversi dari luas (t=8 cm) agar memakai satuan kanonis m³; kode 2.2.1.4.1 beton f\'c 7,5 MPa FULL Rp928.002/m³.' }),
       comp('listrik', 'Instalasi Titik Lampu Kandang (LED Kuning)', G.ELEKTRIKAL, 'titik', 'house_length * num_floors * 0.8', ['house_length', 'num_floors'], { code: '5.3.1.1', level: 'PROFESSIONAL' }),
       comp('panel', 'Panel Kontrol Kandang (Ventilasi & Penerangan)', G.ELEKTRIKAL, 'unit', 'num_floors', ['num_floors'], { price: 18500000, level: 'COMPREHENSIVE', priceNote: 'Referensi panel kontrol kandang semi-otomatis terpasang; controller iklim oleh vendor.' }),
       comp('genset', 'Genset Silent 75 kVA Backup Kandang (Kritis Ventilasi)', G.ELEKTRIKAL, 'unit', '1', [], { code: '5.1.3.1', level: 'COMPREHENSIVE', optional: true }),
       comp('sumur', 'Pengeboran Sumur Bor Air Tanah Dangkal (Sumber Air Kandang)', G.SANITASI, 'm1', '36', [], { code: 'A.3.08.1a.1', price: 685000, level: 'COMPREHENSIVE', priceNote: 'Komposisi resolver PARTIAL & item kanonis hanya pengeboran — fallback referensi paket sumur bor + casing per meter.' })
     ],
-    assumptions: [...ASUMSI_BANGUNAN, 'Kandang postal 2 lantai diasumsikan struktur kolom beton + slab; peralatan iklim (fan, cooling pad, heater) oleh vendor kandang.'],
+    assumptions: [...ASUMSI_BANGUNAN, 'Kandang postal 2 lantai diasumsikan struktur kolom beton + slab; peralatan iklim (fan, cooling pad, heater) oleh vendor kandang.', 'Lantai kerja area servis diasumsikan rabat beton f\'c 7,5 MPa tebal 8 cm; volume m³ = luas × 0,08 (konversi satuan ke kanonis 2.2.1.4.1).', 'Tirai kandang & panel kontrol kandang TIDAK punya padanan kode AHSP 2026 kanonis — tetap harga referensi.'],
     exclusions: [...EKSKLUSI_BANGUNAN, 'Tidak termasuk peralatan kandang (feeder/drinker line, fan, cooling pad, controller), silo pakan, dan instalasi gas pemanas.']
   }),
 ];

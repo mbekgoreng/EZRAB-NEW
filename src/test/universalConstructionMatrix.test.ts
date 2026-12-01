@@ -290,8 +290,9 @@ async function main(): Promise<void> {
     if (direct) {
       const engineTotal = direct.calc.generationResult.totalDirectCost;
       const unpriced = direct.calc.items.filter((i) => !(i.unitPrice > 0));
-      check('13.1e 25 item parametrik', direct.calc.items.length === 25, direct.calc.items.length);
-      check('13.1f tepat 1 item tak berharga (kloset)', unpriced.length === 1 && unpriced[0].name.includes('Kloset'), unpriced.map((u) => u.name));
+      check('13.1e 38 item parametrik', direct.calc.items.length === 38, direct.calc.items.length);
+      check('13.1f 0 item tak berharga (MP-B1: kloset berharga benchmark Rp518.338; dulu 1 kloset)',
+        unpriced.length === 0 && direct.calc.items.some((i) => i.name.includes('Kloset') && i.unitPrice === 518338), unpriced.map((u) => u.name));
       check('13.1g total engine > 0', engineTotal > 0, engineTotal);
       // Completion Full AI — execute di-STUB (tanpa provider).
       const stub = makeStub();
@@ -306,15 +307,15 @@ async function main(): Promise<void> {
         useLineTotals: true,
       });
       check('13.1h completion tidak gagal', result.failed === false);
-      check('13.1i 1 harga terisi (kloset)', result.filledPriceCount === 1, result.filledPriceCount);
+      check('13.1i 0 harga terisi (MP-B1: tidak ada yang kosong; dulu 1 kloset)', result.filledPriceCount === 0, result.filledPriceCount);
       const expectedTotal = engineTotal + unpriced.reduce((s, it) => s + it.volume * 150_000, 0);
       check('13.1j total recomputed = engine + isian stub', result.totals.estimatedTotal === expectedTotal, {
         got: result.totals.estimatedTotal, want: expectedTotal,
       });
-      check('13.1k verdict UNDER vs cap 120jt', result.feasibility.verdict === 'UNDER', result.feasibility.verdict);
+      check('13.1k verdict OVER vs cap 120jt (MP-B1: dulu UNDER)', result.feasibility.verdict === 'OVER', result.feasibility.verdict);
       check('13.1l kualitas default standar (tanpa downgrade)', result.qualityUsed === 'standar' && result.qualityDowngradedFrom == null);
-      check('13.1m stub execute dipanggil (1 harga, 0 kuantitas — semua volume terisi)',
-        stub.calls.filter((c) => c.kind === 'price').length === 1 && stub.calls.filter((c) => c.kind === 'quantity').length === 0,
+      check('13.1m stub execute TIDAK dipanggil (MP-B1: 0 harga, 0 kuantitas — tidak ada yang diisi)',
+        stub.calls.filter((c) => c.kind === 'price').length === 0 && stub.calls.filter((c) => c.kind === 'quantity').length === 0,
         stub.calls);
       // Pesan: blok completion + verdict + caveat asumsi tampil.
       const completedItems = direct.calc.items.map((it, idx) => {
@@ -325,10 +326,10 @@ async function main(): Promise<void> {
       direct.fullAiCompletion = { items: completedItems, summary: buildFullAiCompletionSummary(result, 120_000_000) };
       const msg = formatDirectRabMessage(direct);
       check('13.1n blok completion tampil (Estimasi Sementara, asumsi AI)', msg.includes('Lengkapi dengan Full AI — Estimasi Sementara (asumsi AI)'));
-      check('13.1o verdict DI BAWAH tampil', msg.includes('DI BAWAH anggaran'));
+      check('13.1o verdict MELEBIHI tampil (MP-B1: dulu DI BAWAH)', msg.includes('MELEBIHI anggaran'));
       check('13.1p caveat asumsi tampil', msg.includes('verdict kelayakan berlaku atas total asumsi ini, bukan atas harga resmi'));
       check('13.1q item terisi ditandai (est. AI)', msg.includes('(est. AI)'));
-      check('13.1r calc.items asli TIDAK dimutasi (kloset tetap 0)', direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice === 0);
+      check('13.1r calc.items asli TIDAK dimutasi (kloset tetap Rp518.338 benchmark)', direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice === 518338);
     }
   }
 
@@ -352,8 +353,8 @@ async function main(): Promise<void> {
       ruko?.parts[0]?.template.id === 'BLD-SHOWROOM-AUTO', ruko?.parts[0]?.template.id);
     check('13.2e klasifikasi kantor = kantor', classifyUniversal('buatkan RAB gedung kantor 3 lantai luas 300 m2').primary?.id === 'kantor');
     const kantor = draftOf('buatkan RAB gedung kantor 3 lantai luas 300 m2');
-    check('13.2f kantor → draft BLD-OFFICE-MULTI, 11 item',
-      kantor !== null && kantor.parts[0]?.template.id === 'BLD-OFFICE-MULTI' && effectiveItems(kantor).length === 11,
+    check('13.2f kantor → draft BLD-OFFICE-MULTI, 27 item',
+      kantor !== null && kantor.parts[0]?.template.id === 'BLD-OFFICE-MULTI' && effectiveItems(kantor).length === 27,
       kantor?.parts.map((p) => p.template.id));
     check('13.2g kantor → luas 300 m² terbaca di spek', kantor?.spec.areaM2 === 300, kantor?.spec.areaM2);
     check('13.2h kantor → total > 0', kantor !== null && draftTotal(kantor) > 0);
@@ -368,7 +369,11 @@ async function main(): Promise<void> {
     const d = draftOf('buatkan RAB gudang 10 x 20 m');
     check('13.3b gudang → draft BLD-IND-WAREHOUSE', d !== null && d.parts[0]?.template.id === 'BLD-IND-WAREHOUSE', d?.parts.map((p) => p.template.id));
     check('13.3c luas 10 x 20 = 200 m² terbaca', d?.spec.areaM2 === 200, d?.spec.areaM2);
-    check('13.3d gudang → 4 item, total > 0', d !== null && effectiveItems(d).length === 4 && draftTotal(d) > 0,
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30, program template
+    // RAB): G7 melengkapi BLD-IND-WAREHOUSE 4 → 43 komponen — draft
+    // 200 m² kini 30 item PRO (31 − kanstin yang dikeluarkan gerbang
+    // relevansi), total Rp428.663.967.
+    check('13.3d gudang → 30 item, total > 0', d !== null && effectiveItems(d).length === 30 && draftTotal(d) > 0,
       d ? { items: effectiveItems(d).length, total: draftTotal(d) } : null);
     check('13.3e scope engine = gedung (industri)', detectScopes('buatkan RAB gudang 10 x 20 m').map((s) => s.id).join() === 'gedung');
   }
@@ -380,7 +385,10 @@ async function main(): Promise<void> {
   {
     check('13.4a klasifikasi = jalan-beton', classifyUniversal(JALAN_TEXT).primary?.id === 'jalan-beton');
     const d = draftOf(JALAN_TEXT);
-    check('13.4b jalan → draft 8 item', d !== null && effectiveItems(d).length === 8, d ? effectiveItems(d).length : null);
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+    // INFRA-ROAD-RIGID 11 → 20 komponen (PRO 13 item) — draft jalan
+    // kini 13 item (dulu 8).
+    check('13.4b jalan → draft 13 item', d !== null && effectiveItems(d).length === 13, d ? effectiveItems(d).length : null);
     check('13.4c panjang 1 km = 1000 m terbaca', d?.spec.lengthM === 1000, d?.spec.lengthM);
     check('13.4d lebar 6 m terbaca', d?.spec.widthM === 6, d?.spec.widthM);
     check('13.4e jalan → total > 0', d !== null && draftTotal(d) > 0, d ? draftTotal(d) : null);
@@ -423,8 +431,11 @@ async function main(): Promise<void> {
     // Dengan bentang → draft, tetapi PARSIAL (jujur, bukan klaim penuh).
     const full = draftOf('buatkan RAB jembatan beton bentang 12 m lebar 7 m');
     check('13.5j jembatan bentang 12 m → draft BRG-GIRDER-20M', full !== null && full.parts[0]?.template.id === 'BRG-GIRDER-20M');
-    check('13.5k draft jembatan PARSIAL (1 item belum berharga — bukan klaim penuh)',
-      full !== null && computeTotals(full).status === 'PARSIAL' && computeTotals(full).unpricedCount === 1,
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G4 menghargai
+    // Siar Muai (G.166) — draft jembatan kini ESTIMASI 0 unpriced
+    // (dulu PARSIAL 1 unpriced), total Rp278.253.730.
+    check('13.5k draft jembatan ESTIMASI (0 item belum berharga — semua berharga)',
+      full !== null && computeTotals(full).status === 'ESTIMASI' && computeTotals(full).unpricedCount === 0,
       full ? computeTotals(full) : null);
     // Intake: sesudah bentang dijawab, pertanyaan berikutnya = lebar.
     resetFlow();
@@ -446,7 +457,9 @@ async function main(): Promise<void> {
     check('13.6b irigasi → draft SDA-IRRIGATION-STONE', d !== null && d.parts[0]?.template.id === 'SDA-IRRIGATION-STONE', d?.parts.map((p) => p.template.id));
     check('13.6c panjang 500 m terbaca', d?.spec.lengthM === 500, d?.spec.lengthM);
     check('13.6d lebar 2 m terbaca', d?.spec.widthM === 2, d?.spec.widthM);
-    check('13.6e irigasi → 3 item, total > 0', d !== null && effectiveItems(d).length === 3 && draftTotal(d) > 0);
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+    // SDA-IRRIGATION-STONE 3 → 11 komponen (PRO 9 item, 9 RESMI).
+    check('13.6e irigasi → 9 item, total > 0', d !== null && effectiveItems(d).length === 9 && draftTotal(d) > 0);
     // RE-BASELINE BATCH 2 (§5.3, 2026-11-23): pin observasi lama
     // ("part irigasi tercatat di scope drainase") adalah KEBOJORAN
     // yang diperbaiki Batch 2 — "saluran" di dalam frasa "saluran
@@ -471,7 +484,10 @@ async function main(): Promise<void> {
     const d = draftOf('buatkan RAB drainase U-ditch panjang 300 m');
     check('13.7b drainase → draft SDA-DRAIN-UDITCH', d !== null && d.parts[0]?.template.id === 'SDA-DRAIN-UDITCH', d?.parts.map((p) => p.template.id));
     check('13.7c panjang 300 m terbaca', d?.spec.lengthM === 300, d?.spec.lengthM);
-    check('13.7d drainase → 4 item, total > 0', d !== null && effectiveItems(d).length === 4 && draftTotal(d) > 0);
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+    // SDA-DRAIN-UDITCH 4 → 10 komponen (PRO 9 item, 6 RESMI + 3
+    // REFERENSI) — draft 300 m kini 9 item (dulu 4).
+    check('13.7d drainase → 9 item, total > 0', d !== null && effectiveItems(d).length === 9 && draftTotal(d) > 0);
     check('13.7e scope engine = drainase', detectScopes('buatkan RAB drainase U-ditch panjang 300 m').map((s) => s.id).join() === 'drainase');
   }
 
@@ -679,11 +695,11 @@ async function main(): Promise<void> {
       const priced = direct.calc.items.filter((i) => i.unitPrice > 0);
       const unpriced = direct.calc.items.filter((i) => !(i.unitPrice > 0));
       const pricedSum = priced.reduce((s, it) => s + it.volume * it.unitPrice, 0);
-      check('13.14b total engine = jumlah item BERHARGA saja (kloset tak berharga dikecualikan)',
+      check('13.14b total engine = jumlah semua item (MP-B1: 0 tak berharga; dulu kloset tak berharga dikecualikan)',
         Math.abs(pricedSum - engineTotal) < 1, { pricedSum, engineTotal });
       check('13.14c item tak berharga TIDAK valid untuk total', !isPriceValidForTotal({ priceStatus: 'PRICE_UNRESOLVED', unitPrice: null }));
       check('13.14d item berharga valid untuk total', isPriceValidForTotal({ priceStatus: 'PRICE_OK', unitPrice: 150_000 }));
-      check('13.14e total parsial > 0 (bukan Rp0 valid)', engineTotal > 0 && unpriced.length === 1);
+      check('13.14e total LENGKAP > 0 (MP-B1: 0 tak berharga; dulu total parsial dengan 1 kloset)', engineTotal > 0 && unpriced.length === 0);
     }
     // Universal: kosongkan 2 harga pada draft jalan nyata.
     const d = draftOf(JALAN_TEXT);
@@ -694,7 +710,12 @@ async function main(): Promise<void> {
       // RECONSTRUCTION) — "Galian Perbaikan" adalah item rekonstruksi
       // yang tidak ada di RIGID; diganti "Kanstin Beton" (item RIGID
       // yang berharga) agar tetap tepat 2 harga yang dikosongkan.
-      const nulled = nullPricesWhere(d, (it) => it.description.includes('Perkerasan Beton') || it.description.includes('Kanstin Beton'));
+      // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 menamai
+      // ulang item itu 'Pemasangan Kerb Beton Pracetak … (Kanstin)'
+      // — pencocokan 'Kanstin Beton' tidak lagi kena; pakai 'Kerb
+      // Beton' (satu-satunya item kerb di RIGID). Maksud tes tetap:
+      // tepat 2 harga dikosongkan pada draft jalan nyata.
+      const nulled = nullPricesWhere(d, (it) => it.description.includes('Perkerasan Beton') || it.description.includes('Kerb Beton'));
       check('13.14g 2 harga dikosongkan (simulasi database tak punya harga)', nulled === 2, nulled);
       const t = computeTotals(d);
       check('13.14h status menjadi PARSIAL', t.status === 'PARSIAL', t.status);
@@ -920,10 +941,13 @@ async function main(): Promise<void> {
       check('13.20i versi naik (v1 → v2), template sama (tanpa proyek/draft baru)',
         d.version === vBefore + 1 && d.parts[0]?.template.id === 'INFRA-ROAD-RIGID',
         { version: d.version, template: d.parts[0]?.template.id });
-      check('13.20j jumlah item tetap 8 (tanpa item duplikat)', effectiveItems(d).length === 8, effectiveItems(d).length);
+      // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): draft jalan
+      // RIGID kini 13 item PRO (dulu 8) — revisi lebar tidak menambah
+      // item; jumlah tetap 13, tanpa duplikat kunci.
+      check('13.20j jumlah item tetap 13 (tanpa item duplikat)', effectiveItems(d).length === 13, effectiveItems(d).length);
       check('13.20k total dihitung ulang naik (lebar 6→8 m)', draftTotal(d) > totalBefore, { before: totalBefore, after: draftTotal(d) });
-      check('13.20l revisi yang sama kedua kali → item tetap 8, tanpa duplikat kunci',
-        (() => { reviseUniversalDraft(d, 'lebar menjadi 8 m'); return effectiveItems(d).length === 8 && dupKeys(d).length === 0; })());
+      check('13.20l revisi yang sama kedua kali → item tetap 13, tanpa duplikat kunci',
+        (() => { reviseUniversalDraft(d, 'lebar menjadi 8 m'); return effectiveItems(d).length === 13 && dupKeys(d).length === 0; })());
     }
     // PIN DOKUMENTASI — batas revisi: satuan km TIDAK diterima regex
     // revisi dimensi ("panjang menjadi 2 km" → null, draft tak berubah).
@@ -941,19 +965,22 @@ async function main(): Promise<void> {
     const d = draftOf(JALAN_TEXT);
     check('13.21a draft jalan tersedia', d !== null);
     if (d) {
+      // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): draft jalan
+      // RIGID kini 13 item PRO (dulu 8) — alur tambah/tolak tetap
+      // sama, hanya basisnya bergeser: 13→14→15.
       const r1 = reviseUniversalDraft(d, 'tambahkan marka jalan');
-      check('13.21b tambah "marka jalan" pertama → berhasil, item 8→9',
-        r1?.ok === true && effectiveItems(d).length === 9, { ok: r1?.ok, items: effectiveItems(d).length });
+      check('13.21b tambah "marka jalan" pertama → berhasil, item 13→14',
+        r1?.ok === true && effectiveItems(d).length === 14, { ok: r1?.ok, items: effectiveItems(d).length });
       const r2 = reviseUniversalDraft(d, 'tambahkan marka jalan');
       check('13.21c tambah "marka jalan" kedua → DITOLAK (sudah ada — tidak digandakan)',
         r2?.ok === false && r2?.changed === false && (r2?.message ?? '').includes('sudah ada di draft — tidak digandakan'),
         r2?.message.slice(0, 120));
-      check('13.21d item tetap 9 sesudah perintah ganda', effectiveItems(d).length === 9, effectiveItems(d).length);
+      check('13.21d item tetap 14 sesudah perintah ganda', effectiveItems(d).length === 14, effectiveItems(d).length);
       check('13.21e tanpa duplikat kunci item sesudah perintah ganda', dupKeys(d).length === 0, dupKeys(d));
       const t1 = reviseUniversalDraft(d, 'tambahkan trotoar');
       const t2 = reviseUniversalDraft(d, 'tambahkan trotoar');
       check('13.21f pola yang sama untuk "trotoar" (tambah 1x, tolak ke-2)',
-        t1?.ok === true && t2?.ok === false && effectiveItems(d).length === 10,
+        t1?.ok === true && t2?.ok === false && effectiveItems(d).length === 15,
         { t1: t1?.ok, t2: t2?.ok, items: effectiveItems(d).length });
     }
     // Build ganda deterministik: state global tidak mengakumulasi item.
@@ -966,8 +993,8 @@ async function main(): Promise<void> {
     const d3 = draftOf(JALAN_TEXT);
     if (d3) {
       const bad = reviseUniversalDraft(d3, 'tambahkan rambu lalu lintas');
-      check('13.21i tambah item tak dikenal → gagal jujur, item tetap 8',
-        bad?.ok === false && effectiveItems(d3).length === 8, bad?.message.slice(0, 100));
+      check('13.21i tambah item tak dikenal → gagal jujur, item tetap 13',
+        bad?.ok === false && effectiveItems(d3).length === 13, bad?.message.slice(0, 100));
     }
   }
 
@@ -983,7 +1010,7 @@ async function main(): Promise<void> {
       const preview = buildDirectPushPreview(direct, new Set<string>());
       const previewMsg = formatDirectPushPreviewMessage(direct, preview, 'Rumah Demo');
       check('13.22b pratinjau push memuat judul + hitungan item',
-        previewMsg.includes('Preview push') && preview.itemCount === 25, { itemCount: preview.itemCount });
+        previewMsg.includes('Preview push') && preview.itemCount === 35, { itemCount: preview.itemCount });
       const noBinding = checkDirectPushApprovalBinding(null, direct, 'p1');
       check('13.22c tanpa binding → NO_BINDING (tidak boleh menulis)',
         !noBinding.ok && noBinding.reason === 'NO_BINDING', noBinding);

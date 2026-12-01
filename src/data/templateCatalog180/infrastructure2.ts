@@ -59,13 +59,15 @@ export const INFRA_TEMPLATES_B: RabTemplate[] = [
       num('num_inspection', 'Jumlah Bak Inspeksi', 6, { min: 1, max: 60, group: 'specifications' })
     ],
     components: [
+      comp('prep', 'Pembersihan & Pengupasan Jalur Drainase', G.PERSIAPAN, 'm2', 'drain_length * 1.2', ['drain_length'], { code: 'C.37' }),
       comp('galian', 'Galian Parit Drainase Tanah Biasa', G.TANAH, 'm3', 'drain_length * drain_depth * 0.55', ['drain_length', 'drain_depth'], { code: '1.2.1.1.2' }),
       comp('geotekstil', 'Geotekstil Tipis Manual Pembungkus Parit', G.PONDASI, 'm2', 'drain_length * (drain_depth * 2 + 0.8)', ['drain_length', 'drain_depth'], { code: '1.5.1' }),
       comp('agregat', 'Agregat Bersih 2/3 Isian Parit Resapan', G.DRAINASE, 'm3', 'drain_length * drain_depth * 0.42', ['drain_length', 'drain_depth'], { price: 385000, priceNote: 'Referensi batu pecah bersih terhampar tanpa pemadatan.' }),
       comp('pipa', 'Pipa HDPE Perforasi DN 4" Dasar Parit', G.DRAINASE, 'm', 'drain_length', ['drain_length'], { code: '9.3.1.2', level: 'PROFESSIONAL', priceNote: 'Item kanonis pipa HDPE polos dipakai sebagai padanan; versi perforasi diverifikasi saat pengadaan.' }),
       comp('tutup-tanah', 'Urugan Tanah Kembali & Perataan Permukaan', G.TANAH, 'm3', 'drain_length * 0.18', ['drain_length'], { code: '1.3.1.1', level: 'PROFESSIONAL' }),
       comp('bak', 'Bak Kontrol Pas. Bata 45x45 (Inspeksi)', G.DRAINASE, 'buah', 'num_inspection', ['num_inspection'], { code: '6.3.2', level: 'PROFESSIONAL' }),
-      comp('rumput', 'Penanaman Rumput Penutup Jalur Drainase', G.LANSKAP, 'm2', 'drain_length * 0.7', ['drain_length'], { price: 38500, level: 'COMPREHENSIVE', priceNote: 'Referensi rumput gajah mini + media tanam.' })
+      comp('rumput', 'Penanaman Rumput Penutup Jalur Drainase', G.LANSKAP, 'm2', 'drain_length * 0.7', ['drain_length'], { code: '4.1.6.2', price: 38500, level: 'COMPREHENSIVE', priceNote: 'Kode kanonis 4.1.6.2 (Penanaman Rumput Gajah Mini, FULL Rp42.471/m²); harga referensi dipakai bila komposisi tidak FULL.' }),
+      comp('outfall', 'Beton Kepala Outfall ke Saluran Penerima fc 15 MPa', G.STRUKTUR, 'm3', '4', [], { code: '2.2.1.4.3', price: 1355000, level: 'COMPREHENSIVE' })
     ],
     assumptions: ASUMSI_INFRA,
     exclusions: EKSKLUSI_INFRA
@@ -244,7 +246,7 @@ export const INFRA_TEMPLATES_B: RabTemplate[] = [
       comp('strand', 'Kabel Prategang (Prestressed) Tambahan & Stressing Akhir', G.STRUKTUR, 'kg', 'span_length * bridge_width * 2.2', ['span_length', 'bridge_width'], { code: '2.5.1', price: 93863, level: 'COMPREHENSIVE', priceNote: 'Komposisi resolver PARTIAL — fallback diselaraskan komposisi kanonis kabel prategang.' }),
       comp('lantai', 'Beton Lantai Kendaraan & Trotoar fc 15 MPa', G.STRUKTUR, 'm3', 'span_length * bridge_width * 0.22', ['span_length', 'bridge_width'], { code: '2.2.1.4.3', price: 1355000 }),
       comp('bearing', 'Landasan Elastomerik (Bearing Pad) per Titik Tumpu', G.KHUSUS, 'unit', 'Math.ceil(bridge_width / 1.6) * 2', ['bridge_width'], { price: 1250000, level: 'PROFESSIONAL', priceNote: 'Referensi elastomeric bearing pad terpasang (item kanonis G.188 satuan deskriptif, tidak lolos unit-gate).' }),
-      comp('joint', 'Sambungan Siar Muai Asphaltic Plug lebar 15 cm', G.KHUSUS, 'm1', 'bridge_width * 2', ['bridge_width'], { code: 'G.166', level: 'PROFESSIONAL' }),
+      comp('joint', 'Sambungan Siar Muai Asphaltic Plug lebar 15 cm', G.KHUSUS, 'm1', 'bridge_width * 2', ['bridge_width'], { code: 'G.166', price: 1165937, level: 'PROFESSIONAL', priceNote: 'Harga diselaraskan item kanonis G.166 (FULL Rp1.165.937/m); satuan kanonis Meter Panjang tidak lolos unit-gate sehingga diperlakukan referensi terverifikasi-sumber.' }),
       comp('railing', 'Railing & Handrail Jembatan (Railing Tangga setara)', G.FINISHING, 'm1', 'span_length * 2', ['span_length'], { code: '3.13.5', level: 'COMPREHENSIVE' }),
       comp('oprit', 'Perkerasan Beton Oprit fc 25 Semi Mekanis', G.PERKERASAN, 'm3', 'bridge_width * 7.5', ['bridge_width'], { code: '7.2.2.1', level: 'COMPREHENSIVE' }),
       comp('cat', 'Pengecatan Baja Galvanis Railing & Drainase Jembatan', G.FINISHING, 'm2', 'span_length * 1.4', ['span_length'], { code: '3.8.14', level: 'COMPREHENSIVE', optional: true })
@@ -268,7 +270,7 @@ export const INFRA_TEMPLATES_B: RabTemplate[] = [
     ],
     components: [
       comp('prep', 'Pembersihan & Pengupasan Alur Lintasan', G.PERSIAPAN, 'm2', 'crossing_length * num_cells * cell_size * 1.8', ['crossing_length', 'num_cells', 'cell_size'], { code: 'A.1.01.a.1' }),
-      comp('alih-alur', 'Pengalihan Alur Sementara & Kistdam (Paket Tanah)', G.TANAH, 'm3', 'crossing_length * 3.2', ['crossing_length'], { price: 145000 }),
+      comp('alih-alur', 'Pengalihan Alur Sementara & Kistdam (Paket Tanah)', G.TANAH, 'm3', 'crossing_length * 3.2', ['crossing_length'], { price: 145000, priceNote: 'Referensi kistdam tanah + karung termasuk pembongkaran kembali. Kode kanonis A.1.04.2 hanya mencakup kerangka kayu kistdam (tanpa isi karung/pasir & pengeringan) sehingga paket ini tetap referensi.' }),
       comp('galian', 'Galian Tanah Berbatu Dasar Box', G.TANAH, 'm3', 'crossing_length * num_cells * cell_size * 0.85', ['crossing_length', 'num_cells', 'cell_size'], { code: '1.2.3.1.1' }),
       comp('lantai-kerja', 'Beton Mutu Rendah fc 7,5 Lantai Kerja', G.STRUKTUR, 'm3', 'crossing_length * num_cells * cell_size * 0.1', ['crossing_length', 'num_cells', 'cell_size'], { code: '2.2.1.4.1', price: 928002 }),
       comp('box', 'Box Culvert 80x80 (Padanan Pracetak) — Disesuaikan Ukuran Sel', G.DRAINASE, 'm1', 'crossing_length * num_cells * (cell_size / 0.8) * 0.5', ['crossing_length', 'num_cells', 'cell_size'], { code: '8.3.1.4', price: 3615744, priceNote: 'Komposisi resolver PARTIAL — volume disesuaikan proporsional terhadap sel acuan 80 cm; konfirmasi harga pracetak ukuran besar ke pabrikan.' }),
@@ -308,7 +310,7 @@ export const INFRA_TEMPLATES_B: RabTemplate[] = [
       comp('cat-sap', 'Pengecatan Baja Galvanis Semprot 3 Lapis', G.FINISHING, 'm2', 'steel_weight * 21', ['steel_weight'], { code: '3.8.14', level: 'PROFESSIONAL' }),
       comp('lantai', 'Beton Lantai Kendaraan Komposit fc 15 MPa', G.STRUKTUR, 'm3', 'span_length * bridge_width * 0.2', ['span_length', 'bridge_width'], { code: '2.2.1.4.3', price: 1355000 }),
       comp('bearing', 'Bearing Pad Elastomerik per Titik', G.KHUSUS, 'unit', '8', [], { price: 1250000, level: 'PROFESSIONAL' }),
-      comp('joint', 'Sambungan Siar Muai Asphaltic Plug lebar 30 cm', G.KHUSUS, 'm1', 'bridge_width * 2', ['bridge_width'], { code: 'G.167', level: 'PROFESSIONAL' }),
+      comp('joint', 'Sambungan Siar Muai Asphaltic Plug lebar 30 cm', G.KHUSUS, 'm1', 'bridge_width * 2', ['bridge_width'], { code: 'G.167', price: 1255335, level: 'PROFESSIONAL', priceNote: 'Harga diselaraskan item kanonis G.167 (FULL Rp1.255.335/m); satuan kanonis Meter Panjang tidak lolos unit-gate sehingga diperlakukan referensi terverifikasi-sumber.' }),
       comp('trotoar', 'Beton Trotoar & Kerb Jembatan (Tuang Beton Kolom setara)', G.STRUKTUR, 'm3', 'span_length * 0.42', ['span_length'], { code: '2.4.3.3', price: 68915, level: 'COMPREHENSIVE', priceNote: 'Item kanonis penuangan beton pracetak dipakai sebagai padanan pekerjaan tuang trotoar; material beton dihitung pada komponen lantai.' }),
       comp('railing', 'Railing Jembatan & Handrail', G.FINISHING, 'm1', 'span_length * 2', ['span_length'], { code: '3.13.5', level: 'COMPREHENSIVE' })
     ],
@@ -396,7 +398,7 @@ export const INFRA_TEMPLATES_B: RabTemplate[] = [
       comp('besi', 'Penulangan Abutment Sementara', G.STRUKTUR, 'kg', '780', [], { code: '2.2.1.1.4', level: 'PROFESSIONAL' }),
       comp('sewa-panel', 'Sewa Panel Bailey + Transom + Deck (per m Bentang per Bulan)', G.KHUSUS, 'm1', 'span_length * num_lanes * duration_months', ['span_length', 'num_lanes', 'duration_months'], { price: 685000, priceNote: 'Referensi tarif sewa panel Bailey kawasan (sangat tergantung ketersediaan stok BPBD/pemda & jarak angkut).' }),
       comp('ereksi', 'Perakitan & Peluncuran Panel (Pekerjaan Baja Pelat Semi Mekanis setara)', G.STRUKTUR, 'kg', 'span_length * num_lanes * 285', ['span_length', 'num_lanes'], { code: '2.3.1.4', level: 'PROFESSIONAL' }),
-      comp('oprit-agregat', 'Lapis Pondasi Agregat Oprit Sementara t=20 cm', G.PERKERASAN, 'm3', 'span_length * 1.7', ['span_length'], { price: 385000, level: 'PROFESSIONAL' }),
+      comp('oprit-agregat', 'Lapis Pondasi Agregat Oprit Sementara t=20 cm', G.PERKERASAN, 'm3', 'span_length * 1.7', ['span_length'], { price: 385000, level: 'PROFESSIONAL', priceNote: 'Referensi LPB terhampar & padat. Kode kanonis E.3 (Kelas B) tidak lolos gerbang resolver resmi sehingga tetap referensi.' }),
       comp('bongkar-panel', 'Pembongkaran & Pengembalian Panel (Akhir Masa)', G.BONGKAR, 'm1', 'span_length * num_lanes', ['span_length', 'num_lanes'], { price: 425000, level: 'COMPREHENSIVE', priceNote: 'Referensi biaya demobilisasi panel termasuk angkut balik regional.' }),
       comp('rambu', 'Marka & Rambu Pengalihan Sementara (Paket)', G.KHUSUS, 'unit', '2', [], { price: 4500000, level: 'COMPREHENSIVE', optional: true, priceNote: 'Referensi paket rambu & barikade sementara dua sisi.' })
     ],
@@ -421,7 +423,7 @@ export const INFRA_TEMPLATES_B: RabTemplate[] = [
     components: [
       comp('bongkar-joint', 'Pembongkaran Joint & Beton Rusak Sekitarnya (Bongkar Beton setara)', G.BONGKAR, 'm3', 'num_joints * bridge_width * 0.09', ['num_joints', 'bridge_width'], { code: 'G.204' }),
       comp('joint-baru', 'Sambungan Siar Muai Finger Plate lebar 60 mm', G.KHUSUS, 'm1', 'num_joints * bridge_width * 0.45', ['num_joints', 'bridge_width'], { price: 31156, priceNote: 'Harga diselaraskan item kanonis G.177 (finger plate); volume memakai panjang efektif garis joint per jalur roda.' }),
-      comp('joint-plug', 'Sambungan Asphaltic Plug lebar 40 cm (Garis Sisa)', G.KHUSUS, 'm1', 'num_joints * bridge_width * 0.55', ['num_joints', 'bridge_width'], { code: 'G.168', level: 'PROFESSIONAL' }),
+      comp('joint-plug', 'Sambungan Asphaltic Plug lebar 40 cm (Garis Sisa)', G.KHUSUS, 'm1', 'num_joints * bridge_width * 0.55', ['num_joints', 'bridge_width'], { code: 'G.168', price: 1314934, level: 'PROFESSIONAL', priceNote: 'Harga diselaraskan item kanonis G.168 (FULL Rp1.314.934/m); satuan kanonis Meter Panjang tidak lolos unit-gate sehingga diperlakukan referensi terverifikasi-sumber.' }),
       comp('beton-perbaikan', 'Beton Perbaikan Kepala Pilar & Dudukan fc 15 MPa', G.STRUKTUR, 'm3', 'num_bearings * 0.32', ['num_bearings'], { code: '2.2.1.4.3', price: 1355000 }),
       comp('bearing', 'Penggantian Bearing Pad Elastomerik (termasuk Jacking Sementara)', G.KHUSUS, 'unit', 'num_bearings', ['num_bearings'], { price: 2850000, level: 'PROFESSIONAL', priceNote: 'Referensi paket ganti bearing termasuk hydraulic jacking & monitoring lendutan.' }),
       comp('bersih-pilar', 'Pembersihan Pilar Jembatan Tinggi ≤ 5 m (per m Tinggi)', G.PERSIAPAN, 'm', 'pier_height', ['pier_height'], { code: 'J.60', condition: 'pier_height > 0', priceNote: 'Item kanonis pemeliharaan jembatan Bina Marga (J.60).' }),

@@ -19,6 +19,11 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { reconcileProjectSummaries } from '../lib/demoSeed';
 import type { Project, ProjectCostSummary } from '../types';
+import { dictionaries } from '../i18n/dictionaries';
+// Teks empty-state jujur kini tinggal di kamus i18n (program i18n
+// 2026-11-27): UnifiedSettingsView merujuk kunci `settings.pbiaya_*`,
+// kamus memegang teks. Kunci kabel + nilai kamus `id`.
+const idSettings = (dictionaries as unknown as { id: { settings: Record<string, string> } }).id.settings;
 
 let failures = 0;
 let passes = 0;
@@ -48,8 +53,10 @@ test('D-79: no Rp450.000.000 literal remains in UnifiedSettingsView', () => {
     .replace(/(^|\s)\/\/.*$/gm, '$1');
   ok(!src.includes('450000000'), 'the 450000000 fixture literal must be gone');
   ok(!src.includes('disetujui direksi'), 'the false "disetujui direksi" caption must be gone');
-  ok(src.includes('Belum ditetapkan'), 'honest empty state is shown');
-  ok(src.includes('Belum ada pagu anggaran'), 'honest empty-state caption is shown');
+  ok(src.includes("t('settings.pbiaya_belum')"), 'empty state must wire the pbiaya_belum key');
+  ok(idSettings.pbiaya_belum === 'Belum ditetapkan', 'honest empty state is shown (kamus id)');
+  ok(src.includes("t('settings.pbiaya_belum_desc')"), 'empty-state caption must wire the pbiaya_belum_desc key');
+  ok(idSettings.pbiaya_belum_desc.includes('Belum ada pagu anggaran'), 'honest empty-state caption is shown (kamus id)');
 });
 
 // --- NEW-11 fixtures ----------------------------------------------------------

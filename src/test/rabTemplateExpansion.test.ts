@@ -51,21 +51,33 @@ async function runUniversalTemplateRabTests() {
   // Tidak ada item/volume/rumus lain yang berubah (jumlah item tetap
   // 26/28; sum(amount) == totalEstimate di semua tipe). Bila harga
   // c-plester berubah lagi, pin-pin ini WAJIB direbase ulang.
+  // TOTAL + ITEM DIREBASE 2026-11-30 (Kelompok G2, audit template RAB
+  // 2026-11-30 §3.2/§5.3): daftar rumah 32 → 60 komponen (instalasi air
+  // perpipaan, urugan kembali, aanstamping, lantai kerja, dekomposisi
+  // beton→tulangan+bekisting, finishing menengah + MEP dasar,
+  // aksen premium + pekerjaan luar) + pemetaan 48/60 kode ke AHSP 2026
+  // kanonis (readiness 3% → 80%). Harga baked komponen lama TIDAK
+  // diubah; pergerakan total berasal dari (a) 22 item baru dan (b) harga
+  // resmi DHSP yang kini menang atas harga referensi pada komponen
+  // terpetakan (mis. granit 295.000 → 179.792; titik lampu 185.000 →
+  // 354.750; bowplank 42.000 → 171.528). Jumlah item PRO: 1 lantai
+  // 26 → 47; 2 lantai 28 → 50. Pin baru dibuktikan dari engine
+  // (probe G2 2026-11-30, generateRabFromTemplate default PRO).
   const houseTypes = [
-    { id: 'HOUSE-T36-1FL', area: 36, floors: 1, expectedTotal: 119627986, expectedItems: 26 },
-    { id: 'HOUSE-T36-2FL', area: 36, floors: 2, expectedTotal: 148950986, expectedItems: 28 },
-    { id: 'HOUSE-T45-1FL', area: 45, floors: 1, expectedTotal: 146463592, expectedItems: 26 },
-    { id: 'HOUSE-T54-1FL', area: 54, floors: 1, expectedTotal: 174017858, expectedItems: 26 },
-    { id: 'HOUSE-T60-1FL', area: 60, floors: 1, expectedTotal: 195079136, expectedItems: 26 },
-    { id: 'HOUSE-T70-1FL', area: 70, floors: 1, expectedTotal: 224686212, expectedItems: 26 },
-    { id: 'HOUSE-T90-2FL', area: 90, floors: 2, expectedTotal: 331028364, expectedItems: 28 },
-    { id: 'HOUSE-T100-2FL', area: 100, floors: 2, expectedTotal: 367692960, expectedItems: 28 },
-    { id: 'HOUSE-T120-2FL', area: 120, floors: 2, expectedTotal: 434040392, expectedItems: 28 },
-    { id: 'HOUSE-T150-2FL', area: 150, floors: 2, expectedTotal: 538458020, expectedItems: 28 },
-    { id: 'HOUSE-T180-2FL', area: 180, floors: 2, expectedTotal: 637940068, expectedItems: 28 },
-    { id: 'HOUSE-T200-2FL', area: 200, floors: 2, expectedTotal: 707923860, expectedItems: 28 },
-    { id: 'HOUSE-T250-2FL', area: 250, floors: 2, expectedTotal: 875111900, expectedItems: 28 },
-    { id: 'HOUSE-T300-2FL', area: 300, floors: 2, expectedTotal: 1044317640, expectedItems: 28 }
+    { id: 'HOUSE-T36-1FL', area: 36, floors: 1, expectedTotal: 175913966, expectedItems: 47 },
+    { id: 'HOUSE-T36-2FL', area: 36, floors: 2, expectedTotal: 214001623, expectedItems: 50 },
+    { id: 'HOUSE-T45-1FL', area: 45, floors: 1, expectedTotal: 212853021, expectedItems: 47 },
+    { id: 'HOUSE-T54-1FL', area: 54, floors: 1, expectedTotal: 250013965, expectedItems: 47 },
+    { id: 'HOUSE-T60-1FL', area: 60, floors: 1, expectedTotal: 283108715, expectedItems: 47 },
+    { id: 'HOUSE-T70-1FL', area: 70, floors: 1, expectedTotal: 323582770, expectedItems: 47 },
+    { id: 'HOUSE-T90-2FL', area: 90, floors: 2, expectedTotal: 459192065, expectedItems: 50 },
+    { id: 'HOUSE-T100-2FL', area: 100, floors: 2, expectedTotal: 512980626, expectedItems: 50 },
+    { id: 'HOUSE-T120-2FL', area: 120, floors: 2, expectedTotal: 601977820, expectedItems: 50 },
+    { id: 'HOUSE-T150-2FL', area: 150, floors: 2, expectedTotal: 746028951, expectedItems: 50 },
+    { id: 'HOUSE-T180-2FL', area: 180, floors: 2, expectedTotal: 879089656, expectedItems: 50 },
+    { id: 'HOUSE-T200-2FL', area: 200, floors: 2, expectedTotal: 977291624, expectedItems: 50 },
+    { id: 'HOUSE-T250-2FL', area: 250, floors: 2, expectedTotal: 1200071896, expectedItems: 50 },
+    { id: 'HOUSE-T300-2FL', area: 300, floors: 2, expectedTotal: 1430080392, expectedItems: 50 }
   ];
 
   for (const ht of houseTypes) {
@@ -357,7 +369,14 @@ async function runUniversalTemplateRabTests() {
   const traceRigid = roadResult.traceability.find(t => t.description.includes('Perkerasan Beton Semen'));
   assert.ok(traceRigid, 'Trace for rigid concrete must exist');
   assert.strictEqual(traceRigid.volume, 1200);
-  assert.strictEqual(traceRigid.ahspCode, 'BM.7.1.1');
+  // RE-BASELINE G7 2026-11-30: kode legacy 'BM.7.1.1' TIDAK ada di AHSP 2026
+  // kanonis — G7 memetakan ulang item ini ke kode kanonis '7.2.2.2'
+  // (perkerasan beton Sc 3,8 MPa / Fc 30 jalan kolektor, komposisi FULL,
+  // HSP Rp2.737.936/m3). Karena kode kanonisnya kini benar-benar ada dan
+  // komposisinya FULL, priceSource yang jujur berubah dari REFERENCE_PRICE
+  // menjadi OFFICIAL_AHSP (komentar lama di bawah ini mendokumentasikan
+  // keadaan sebelum remap: BM.7.1.1 tidak ditemukan di katalog kanonis).
+  assert.strictEqual(traceRigid.ahspCode, '7.2.2.2');
   // KOREKSI Katalog 180 (Fase F — integritas harga): ekspektasi lama
   // 'OFFICIAL_AHSP' mengkodekan perilaku yang tidak jujur — label resmi hanya
   // karena komponen memiliki ahspCode, padahal kode BM.7.1.1 TIDAK ada di
@@ -365,7 +384,9 @@ async function runUniversalTemplateRabTests() {
   // di sana; lihat docs/audit/TEMPLATE_CATALOG_180_REPORT.md). Harga seed
   // legacy adalah harga REFERENSI dan sekarang dilabeli dengan jujur.
   // Asersi volume, kode, dan seluruh total pada suite ini TIDAK berubah.
-  assert.strictEqual(traceRigid.priceSource, 'REFERENCE_PRICE');
+  // RE-BASELINE G7 2026-11-30: priceSource kini OFFICIAL_AHSP — lihat
+  // komentar re-baseline di atas (remap BM.7.1.1 -> 7.2.2.2, komposisi FULL).
+  assert.strictEqual(traceRigid.priceSource, 'OFFICIAL_AHSP');
   console.log(`  ✓ PASSED: Traceability verified: Item "${traceRigid.description}" -> ${traceRigid.volume} ${traceRigid.unit} | AHSP ${traceRigid.ahspCode} | Price Source: ${traceRigid.priceSource}`);
 
   // -------------------------------------------------------------------------

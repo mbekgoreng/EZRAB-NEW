@@ -18,9 +18,23 @@
  *    membawa DATA verbatim (tabel RAB, draf Tahap 1, blok pertanyaan)
  *    membawa appendBlock.
  *  - Prompt grounding memuat PERSIS angka mesin (digit-per-digit):
- *    T36 Rp116.737.891; 100jt → 26 m² Rp98.438.199; 200jt → Type 70
- *    Rp183.726.930; 300jt 2 lantai → Type 90 Rp240.968.114; villa
- *    50jt → Tahap 1 Rp5.525.000 dari total Rp1.319.572.020.
+ *    T36 Rp126.271.601; 100jt → 22 m² Rp98.892.934; 200jt → Type 60
+ *    Rp179.419.158; 300jt 2 lantai → Type 36 (2FL) Rp199.704.911;
+ *    villa 50jt → Tahap 1 Rp47.501.176 dari total Rp2.550.132.381.
+ *    PEMBARUAN G2 (2026-12-01, harga pasar master): 300jt 2 lantai
+ *    Type 90 Rp255.242.404 -> Type 36 (2FL) Rp187.509.637 (Type 90
+ *    2FL kini Rp335.261.228, di atas Rp300jt).
+ *    PEMBARUAN MP-B1 (2026-12-01, material perintilan): 31 -> 38 item;
+ *    primary 100jt 26 m² -> 22 m²; primary 200jt Type 70 -> Type 60;
+ *    T36 (2FL) Rp187.509.637 -> Rp199.704.911; total villa
+ *    Rp2.546.244.612 -> Rp2.550.132.381 (+3.887.769 = 3 shower ×
+ *    Rp1.295.923); Tahap 1 tetap Rp47.501.176.
+ *    PEMBARUAN G1 (2026-11-30): 4 angka master di atas bergerak
+ *    (25 -> 31 item). PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30):
+ *    angka villa §6 di-re-baseline (total 1.319.572.020 →
+ *    2.546.244.612; Tahap 1 5.525.000 → 47.501.176) — draf villa
+ *    kini tersusun dari part katalog lengkap (G2/G5/G7), bukan lagi
+ *    template lump 10 item.
  *  - Gerbang kualitas (composedReplyPassesGate, dipakai view): jawaban
  *    tersusun LOLOS hanya bila tidak kosong + SEMUA angka grounding
  *    muncul digit-per-digit + BUKAN dump katalog; gagal → fallback
@@ -107,14 +121,14 @@ console.log('== 1 — Advisory ID (100jt) ==');
   check('1.2 execute ok', res.ok === true);
   check('1.3 membawa fullAiPrompt (disusun AI)', typeof res.fullAiPrompt === 'string' && res.fullAiPrompt.length > 0);
   check('1.4 prompt memuat PEMAHAMAN (langkah baca terlihat)', (res.fullAiPrompt ?? '').includes('PEMAHAMAN'));
-  check('1.5 prompt memuat angka mesin digit-per-digit (100jt + 26 m² Rp98.438.199)',
-    replyContainsFigures(res.fullAiPrompt ?? '', [100000000, 98438199]),
+  check('1.5 prompt memuat angka mesin digit-per-digit (100jt + 22 m² Rp98.892.934)',
+    replyContainsFigures(res.fullAiPrompt ?? '', [100000000, 98892934]),
     (res.fullAiPrompt ?? '').slice(0, 200));
-  check('1.6 groundingFigures memuat 100000000 + 98438199',
-    figs(res).includes(100000000) && figs(res).includes(98438199), JSON.stringify(figs(res)));
+  check('1.6 groundingFigures memuat 100000000 + 98892934',
+    figs(res).includes(100000000) && figs(res).includes(98892934), JSON.stringify(figs(res)));
   check('1.7 fallback deterministik memuat angka yang sama (tidak pernah diam)',
-    res.message.includes('Rp98.438.199') && res.message.includes('26 m'), res.message.slice(0, 160));
-  check('1.8 tombol Lanjut ada', hasAction(res, 'Lanjut: Rumah 26 m² — Rp98.438.199'), JSON.stringify((res.actions ?? []).map((a) => a.label)));
+    res.message.includes('Rp98.892.934') && res.message.includes('22 m'), res.message.slice(0, 160));
+  check('1.8 tombol Lanjut ada', hasAction(res, 'Lanjut: Rumah 22 m² — Rp98.892.934'), JSON.stringify((res.actions ?? []).map((a) => a.label)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -130,16 +144,16 @@ console.log('== 2 — Advisory EN (100 million) ==');
   check('2.3 membawa fullAiPrompt', typeof res.fullAiPrompt === 'string' && res.fullAiPrompt.length > 0);
   check('2.4 prompt Inggris (USER QUESTION + UNDERSTANDING)',
     (res.fullAiPrompt ?? '').includes('USER QUESTION') && (res.fullAiPrompt ?? '').includes('UNDERSTANDING'));
-  check('2.5 prompt memuat angka mesin digit-per-digit (100jt + 26 m² Rp98.438.199)',
-    replyContainsFigures(res.fullAiPrompt ?? '', [100000000, 98438199]));
-  check('2.6 groundingFigures memuat 100000000 + 98438199',
-    figs(res).includes(100000000) && figs(res).includes(98438199), JSON.stringify(figs(res)));
+  check('2.5 prompt memuat angka mesin digit-per-digit (100jt + 22 m² Rp98.892.934)',
+    replyContainsFigures(res.fullAiPrompt ?? '', [100000000, 98892934]));
+  check('2.6 groundingFigures memuat 100000000 + 98892934',
+    figs(res).includes(100000000) && figs(res).includes(98892934), JSON.stringify(figs(res)));
   check('2.7 fallback Inggris memuat angka yang sama',
-    res.message.includes('98,438,199') || res.message.includes('98.438.199'), res.message.slice(0, 160));
+    res.message.includes('98,892,934') || res.message.includes('98.892.934'), res.message.slice(0, 160));
 }
 
 /* ------------------------------------------------------------------ */
-/* 3 — Direct RAB ID, tipe disebut: Type 36 Rp116.737.891             */
+/* 3 — Direct RAB ID, tipe disebut: Type 36 Rp126.271.601 (MP-B1)       */
 /* ------------------------------------------------------------------ */
 console.log('== 3 — Direct RAB ID (type 36) ==');
 {
@@ -149,13 +163,13 @@ console.log('== 3 — Direct RAB ID (type 36) ==');
   const res = executeIntent('CREATE_RAB_DIRECT', q, ctxFor(q));
   check('3.2 execute ok', res.ok === true);
   check('3.3 membawa fullAiPrompt (pengantar disusun AI)', typeof res.fullAiPrompt === 'string' && res.fullAiPrompt.length > 0);
-  check('3.4 prompt memuat total mesin digit-per-digit Rp116.737.891',
-    replyContainsFigures(res.fullAiPrompt ?? '', [116737891]));
-  check('3.5 groundingFigures memuat 116737891', figs(res).includes(116737891), JSON.stringify(figs(res)));
+  check('3.4 prompt memuat total mesin digit-per-digit Rp126.271.601',
+    replyContainsFigures(res.fullAiPrompt ?? '', [126271601]));
+  check('3.5 groundingFigures memuat 126271601', figs(res).includes(126271601), JSON.stringify(figs(res)));
   check('3.6 appendBlock = tabel deterministik (| No | + total)',
-    (res.appendBlock ?? '').includes('| No |') && (res.appendBlock ?? '').includes('116.737.891'));
+    (res.appendBlock ?? '').includes('| No |') && (res.appendBlock ?? '').includes('126.271.601'));
   check('3.7 fallback lengkap: message memuat tabel + total (bukan prosa saja)',
-    res.message.includes('| No |') && res.message.includes('116.737.891'));
+    res.message.includes('| No |') && res.message.includes('126.271.601'));
   check('3.8 BUKAN dump katalog', !isCatalogListText(res.message));
   check('3.9 draf direct tersimpan (getLastDirectRab)', getLastDirectRab() != null);
 }
@@ -172,9 +186,9 @@ console.log('== 4 — Direct RAB EN (owner message) ==');
   check('4.2 execute ok', res.ok === true);
   check('4.3 membawa fullAiPrompt', typeof res.fullAiPrompt === 'string' && res.fullAiPrompt.length > 0);
   check('4.4 prompt Inggris', (res.fullAiPrompt ?? '').includes('USER QUESTION'));
-  check('4.5 prompt memuat total mesin digit-per-digit Rp116.737.891',
-    replyContainsFigures(res.fullAiPrompt ?? '', [116737891]));
-  check('4.6 groundingFigures memuat 116737891', figs(res).includes(116737891), JSON.stringify(figs(res)));
+  check('4.5 prompt memuat total mesin digit-per-digit Rp126.271.601',
+    replyContainsFigures(res.fullAiPrompt ?? '', [126271601]));
+  check('4.6 groundingFigures memuat 126271601', figs(res).includes(126271601), JSON.stringify(figs(res)));
   check('4.7 appendBlock = tabel deterministik', (res.appendBlock ?? '').includes('| No |'));
   check('4.8 BUKAN dump katalog', !isCatalogListText(res.message));
 }
@@ -203,7 +217,15 @@ console.log('== 5 — Echo-first (spek disebut) ==');
 }
 
 /* ------------------------------------------------------------------ */
-/* 6 — Budget-max: villa 50jt → Tahap 1 Rp5.525.000 (prompt + blok)    */
+/* 6 — Budget-max: villa 50jt → Tahap 1 Rp47.501.176 (prompt + blok)   */
+/* PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30, program template    */
+/* RAB): draf villa 500 m² kini tersusun dari part katalog (G2/G5/G7: */
+/* rumah + akustik + townhouse) — total 1.319.572.020 → 2.546.244.612; */
+/* Tahap 1 5.525.000 → 47.501.176 (satu item termurah kini jauh lebih  */
+/* besar karena template lengkap). Angka-angka ini PIN perilaku        */
+/* budget-max, bukan golden global.                                   */
+/* MP-B1 (2026-12-01): total villa 2.546.244.612 → 2.550.132.381       */
+/* (+3.887.769 = 3 shower × Rp1.295.923); Tahap 1 tetap 47.501.176.   */
 /* ------------------------------------------------------------------ */
 console.log('== 6 — Budget-max (villa 50jt) ==');
 {
@@ -211,14 +233,14 @@ console.log('== 6 — Budget-max (villa 50jt) ==');
   const live = executeIntent('CREATE_RAB_SUMMARY', undefined, ctxFor('Budget saya Rp50jt, buatkan RAB villa 2 lantai 500 m² full finishing mewah'));
   check('6.1 ask-back muncul (awaitBudgetDecision)', (live as { awaitBudgetDecision?: boolean }).awaitBudgetDecision === true);
   check('6.2 membawa fullAiPrompt (prosa "tidak cukup" disusun AI)', typeof live.fullAiPrompt === 'string' && live.fullAiPrompt.length > 0);
-  check('6.3 prompt memuat angka mesin digit-per-digit (cap 50jt, total Rp1.319.572.020, Tahap 1 Rp5.525.000)',
-    replyContainsFigures(live.fullAiPrompt ?? '', [50000000, 1319572020, 5525000]),
+  check('6.3 prompt memuat angka mesin digit-per-digit (cap 50jt, total Rp2.550.132.381, Tahap 1 Rp47.501.176)',
+    replyContainsFigures(live.fullAiPrompt ?? '', [50000000, 2550132381, 47501176]),
     (live.fullAiPrompt ?? '').slice(0, 300));
   check('6.4 groundingFigures memuat cap + total + Tahap 1',
-    figs(live).includes(50000000) && figs(live).includes(1319572020) && figs(live).includes(5525000),
+    figs(live).includes(50000000) && figs(live).includes(2550132381.0599995) && figs(live).includes(47501176.32),
     JSON.stringify(figs(live)));
   check('6.5 appendBlock memuat draf Tahap 1 + draf lengkap + pilihan',
-    (live.appendBlock ?? '').includes('Tahap 1') && (live.appendBlock ?? '').includes('Rp1.319.572.020') &&
+    (live.appendBlock ?? '').includes('Tahap 1') && (live.appendBlock ?? '').includes('Rp2.550.132.381') &&
     (live.appendBlock ?? '').includes('perlu keputusan Anda'), (live.appendBlock ?? '').slice(0, 200));
   check('6.6 fallback lengkap: message memuat Tahap 1 + "tidak cukup" + pilihan',
     live.message.includes('Tahap 1') && live.message.includes('tidak cukup untuk membangun proyek ini sampai selesai') &&
@@ -228,15 +250,16 @@ console.log('== 6 — Budget-max (villa 50jt) ==');
   const accepted = answerBudgetDecision('reduce-scope');
   check('6.8 terima Tahap 1: ok + membawa fullAiPrompt',
     accepted != null && accepted.ok === true && typeof accepted.fullAiPrompt === 'string' && accepted.fullAiPrompt.length > 0);
-  check('6.9 prompt penerimaan memuat angka Tahap 1 digit-per-digit (cap 50jt, Tahap 1 Rp5.525.000, lengkap Rp1.319.572.020)',
-    replyContainsFigures(accepted?.fullAiPrompt ?? '', [50000000, 5525000, 1319572020]));
+  check('6.9 prompt penerimaan memuat angka Tahap 1 digit-per-digit (cap 50jt, Tahap 1 Rp47.501.176, lengkap Rp2.550.132.381)',
+    replyContainsFigures(accepted?.fullAiPrompt ?? '', [50000000, 47501176, 2550132381]));
   check('6.10 fallback penerimaan memuat Tahap 1 final + total',
-    (accepted?.message ?? '').includes('draf Tahap 1 sudah final') && (accepted?.message ?? '').includes('Rp5.525.000'));
+    (accepted?.message ?? '').includes('draf Tahap 1 sudah final') && (accepted?.message ?? '').includes('Rp47.501.176'));
   check('6.11 appendBlock penerimaan = tabel Tahap 1', (accepted?.appendBlock ?? '').includes('Tahap 1'));
 }
 
 /* ------------------------------------------------------------------ */
-/* 7 — Follow-up advisory: 200jt → Type 70; 300jt 2 lantai → Type 90  */
+/* 7 — Follow-up advisory: 200jt → Type 60; 300jt 2 lantai → Type 36 (2FL, G2)  */
+/* MP-B1 (2026-12-01): primary 200jt Type 70 -> Type 60 Rp179.419.158. */
 /* ------------------------------------------------------------------ */
 console.log('== 7 — Follow-up advisory ==');
 {
@@ -247,9 +270,9 @@ console.log('== 7 — Follow-up advisory ==');
   const res200 = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika saya ada 200jt?'));
   check('7.2 follow-up 200jt: ok + fullAiPrompt',
     res200.ok === true && typeof res200.fullAiPrompt === 'string' && res200.fullAiPrompt.length > 0);
-  check('7.3 prompt 200jt memuat Type 70 Rp183.726.930 digit-per-digit',
-    replyContainsFigures(res200.fullAiPrompt ?? '', [200000000, 183726930]));
-  check('7.4 groundingFigures 200jt memuat 183726930', figs(res200).includes(183726930), JSON.stringify(figs(res200)));
+  check('7.3 prompt 200jt memuat Type 60 Rp179.419.158 digit-per-digit',
+    replyContainsFigures(res200.fullAiPrompt ?? '', [200000000, 179419158]));
+  check('7.4 groundingFigures 200jt memuat 179419158', figs(res200).includes(179419158), JSON.stringify(figs(res200)));
 }
 {
   reset();
@@ -258,9 +281,9 @@ console.log('== 7 — Follow-up advisory ==');
   const res2lt = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika 2 lantai?'));
   check('7.5 follow-up 2 lantai: ok + fullAiPrompt',
     res2lt.ok === true && typeof res2lt.fullAiPrompt === 'string' && res2lt.fullAiPrompt.length > 0);
-  check('7.6 prompt 2 lantai memuat Type 90 Rp240.968.114 digit-per-digit',
-    replyContainsFigures(res2lt.fullAiPrompt ?? '', [240968114]));
-  check('7.7 groundingFigures 2 lantai memuat 240968114', figs(res2lt).includes(240968114), JSON.stringify(figs(res2lt)));
+  check('7.6 prompt 2 lantai memuat Type 36 (2FL) Rp199.704.911 digit-per-digit',
+    replyContainsFigures(res2lt.fullAiPrompt ?? '', [199704911]));
+  check('7.7 groundingFigures 2 lantai memuat 199704911', figs(res2lt).includes(199704911), JSON.stringify(figs(res2lt)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -273,8 +296,8 @@ console.log('== 8 — RAB_FULL_AI (tombol) ==');
   check('8.1 execute ok', res.ok === true);
   check('8.2 membawa fullAiPrompt (pengantar disusun AI — kontrak baru 2026-11-29)',
     typeof res.fullAiPrompt === 'string' && res.fullAiPrompt.length > 0);
-  check('8.3 prompt memuat total mesin digit-per-digit Rp116.737.891',
-    replyContainsFigures(res.fullAiPrompt ?? '', [116737891]));
+  check('8.3 prompt memuat total mesin digit-per-digit Rp126.271.601',
+    replyContainsFigures(res.fullAiPrompt ?? '', [126271601]));
   check('8.4 appendBlock = tabel deterministik', (res.appendBlock ?? '').includes('| No |'));
   check('8.5 fallback lengkap (message = tabel)', res.message.includes('| No |'));
 }
@@ -321,7 +344,7 @@ console.log('== 10 — Fallback (never silence) ==');
   const q = 'Buatkan RAB rumah type 36';
   const res = executeIntent('CREATE_RAB_DIRECT', q, ctxFor(q));
   check('10.1 hasil tersusun selalu membawa fallback non-kosong',
-    res.message.trim().length > 0 && res.message.includes('116.737.891'));
+    res.message.trim().length > 0 && res.message.includes('126.271.601'));
   check('10.2 LLM gagal (null) → fallback deterministik (tabel utuh)',
     deliverComposed(res, null) === res.message && deliverComposed(res, null).includes('| No |'));
   check('10.3 LLM kosong ("") → fallback deterministik',
@@ -331,16 +354,16 @@ console.log('== 10 — Fallback (never silence) ==');
   check('10.5 LLM dump katalog → fallback deterministik',
     deliverComposed(res, '1. Rumah Tinggal Sederhana Tipe 36 (1 Lantai) [HOUSE-T36-1FL] — 25 item pekerjaan\n2. Rumah Tinggal Tipe 45 (1 Lantai) [HOUSE-T45-1FL] — 25 item pekerjaan\n3. Rumah Tinggal Tipe 54 (1 Lantai) [HOUSE-T54-1FL] — 25 item pekerjaan') === res.message);
   check('10.6 LLM benar → prosa tersusun + tabel dilampirkan (appendBlock)',
-    deliverComposed(res, 'Berikut RAB rumah Type 36 dengan total Rp116.737.891.').includes('| No |') &&
-    deliverComposed(res, 'Berikut RAB rumah Type 36 dengan total Rp116.737.891.').startsWith('Berikut RAB rumah Type 36'));
+    deliverComposed(res, 'Berikut RAB rumah Type 36 dengan total Rp126.271.601.').includes('| No |') &&
+    deliverComposed(res, 'Berikut RAB rumah Type 36 dengan total Rp126.271.601.').startsWith('Berikut RAB rumah Type 36'));
   // Advisory: fallback-nya juga lengkap.
   reset();
   const qA = 'saya ada budget 100jt ingin membuat rumah, sebaiknya rumah dengan ukuran berapa dan tipe berapa yang bisa saya bangun?';
   const resA = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(qA));
   check('10.7 advisory: LLM gagal → fallback deterministik (angka benar)',
-    deliverComposed(resA, null).includes('Rp98.438.199'));
+    deliverComposed(resA, null).includes('Rp98.892.934'));
   check('10.8 advisory: LLM benar → prosa tersusun dipakai',
-    deliverComposed(resA, 'Dengan budget Rp100.000.000, Anda bisa membangun rumah 26 m² dengan total Rp98.438.199.').includes('26 m²'));
+    deliverComposed(resA, 'Dengan budget Rp100.000.000, Anda bisa membangun rumah 22 m² dengan total Rp98.892.934.').includes('22 m²'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -354,7 +377,7 @@ console.log('== 11 — splitMessageAtFirstTable ==');
   const split = splitMessageAtFirstTable(res.message);
   check('11.1 tableBlock ditemukan', split.tableBlock != null);
   check('11.2 tableBlock memuat header tabel + total',
-    (split.tableBlock ?? '').includes('| No |') && (split.tableBlock ?? '').includes('116.737.891'));
+    (split.tableBlock ?? '').includes('| No |') && (split.tableBlock ?? '').includes('126.271.601'));
   check('11.3 head tidak memuat tabel', !split.head.includes('| No |'));
   check('11.4 pesan tanpa tabel → tableBlock null',
     splitMessageAtFirstTable('Siap — tidak ada perubahan.').tableBlock === null);

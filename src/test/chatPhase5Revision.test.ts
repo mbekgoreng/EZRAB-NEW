@@ -13,7 +13,10 @@
  * Contoh kanonis multi-gedung (dipakai suite + E2E, sama dengan Gate 2):
  *   Gedung A 3 lantai 15 x 10 m (= 150 m²) + Gedung B 2 lantai
  *   12 x 8 m (= 96 m²) + jalan akses sepanjang 50 m (shared works).
- * Total proyek: Rp 924.102.500.
+ * Total proyek: Rp1.266.143.781,90 (A Rp595.020.292,24 + B Rp378.569.822,06
+ * + jalan Rp292.553.667,60). RE-BASELINE 2026-11-30 (keputusan owner 17:33
+ * "Terima golden baru Rp1.266.143.781,90"): golden lama Rp924.102.500
+ * mengkode template OFFICE/WAREHOUSE yang belum lengkap.
  *
  * Klasifikasi per ID: VERIFIED PASS / VERIFIED FAIL / PARTIAL /
  * BLOCKED / NOT RUN (lihat laporan gate3-revision-immutable.md).
@@ -160,7 +163,7 @@ async function main(): Promise<void> {
     const aBefore = canon(partFor(draft, 'gedung-a'));
     const sharedBefore = canon(draft.parts.find((p) => p.sectionKind === 'shared-works'));
     const p1 = previewOf(draft, pid, 'gedung B jadi 3 lantai');
-    assert(p1.before.estimatedTotal === 924102500, `before total=${p1.before.estimatedTotal}`);
+    assert(p1.before.estimatedTotal === 1266143781.9039998, `before total=${p1.before.estimatedTotal}`);
     assert(p1.affectedBuildings.length === 1 && p1.affectedBuildings[0] === 'Gedung B', `affected=${JSON.stringify(p1.affectedBuildings)}`);
     assert(p1.unchangedSections.includes('Gedung A'), `unchanged=${JSON.stringify(p1.unchangedSections)}`);
     assert(p1.reconciled, 'pratinjau tidak terekonsiliasi');
@@ -171,9 +174,11 @@ async function main(): Promise<void> {
     eq(canon(partFor(active, 'gedung-a')), aBefore, 'part Gedung A berubah padahal hanya B yang direvisi');
     eq(canon(active.parts.find((p) => p.sectionKind === 'shared-works')), sharedBefore, 'part shared works berubah');
     assert(partFor(active, 'gedung-b')?.evaluatedParams?.num_floors === 3, 'Gedung B bukan 3 lantai');
-    assert(sectionTotal(active, 'gedung-a') === 461492500, `subtotal A=${sectionTotal(active, 'gedung-a')}`);
+    assert(sectionTotal(active, 'gedung-a') === 595020292.24, `subtotal A=${sectionTotal(active, 'gedung-a')}`);
     const rec = rab.reconcileMultiBuildingTotals(active);
-    assert(rec.balanced && rec.diffRp === 0, `rekonsiliasi sesudah aktivasi: diff=${rec.diffRp}`);
+    // Debu float sub-sen dari harga AHSP desimal (toleransi sama dengan
+    // 5B-05/5B-14; dulu semua harga template bulat sehingga eksak berlaku).
+    assert(rec.balanced && Math.abs(rec.diffRp) < 0.01, `rekonsiliasi sesudah aktivasi: diff=${rec.diffRp}`);
   });
 
   /* ============ 5C-03 — revisi gagal mempertahankan versi aktif ============ */
@@ -439,7 +444,7 @@ async function main(): Promise<void> {
     assert(histMsg.includes('v1') && histMsg.includes('v2'), 'pesan riwayat tidak memuat v1+v2');
     assert(histMsg.includes('AKTIF'), 'pesan riwayat tidak menandai versi aktif');
     const cmp = rev.compareStoredVersions(pid, 1, 2);
-    assert(cmp.includes('924.102.500') || cmp.includes('Rp 924'), `perbandingan tidak memuat total v1: ${cmp.slice(0, 200)}`);
+    assert(cmp.includes('1.266.143.782') || cmp.includes('Rp 1.266'), `perbandingan tidak memuat total v1: ${cmp.slice(0, 200)}`);
     assert(cmp.includes('Gedung B') && cmp.includes('BERUBAH'), 'perbandingan tidak menandai Gedung B berubah');
     assert(cmp.includes('Gedung A') && cmp.includes('tidak berubah'), 'perbandingan tidak menandai Gedung A utuh');
     const cmpMissing = rev.compareStoredVersions(pid, 1, 9);

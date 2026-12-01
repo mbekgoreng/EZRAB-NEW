@@ -110,21 +110,27 @@ async function main(): Promise<void> {
     mkBuilding('gedung-b', 'Gedung B', 1, 15, 8, 'Gedung B gudang 8 x 15 m, atap spandek'),
   ];
 
-  await check('G2B-1.01 dua gudang: part atap DITEKAN (total Rp430.480.000, seimbang)', () => {
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30, program template
+  // RAB): G7 melengkapi BLD-IND-WAREHOUSE 4 → 43 komponen — total dua
+  // gudang 430.480.000 → 708.212.828 (A 200 m² Rp428.663.967, B 120 m²
+  // Rp279.548.860). Penekanan atap + peringatan TIDAK berubah.
+  await check('G2B-1.01 dua gudang: part atap DITEKAN (total Rp708.212.828, seimbang)', () => {
     const d = draftOf(WAREHOUSE_TEXT, undefined, { buildings: warehouseBuildings });
     eq(d.parts.filter((p) => p.scope.id === 'atap').length, 0, 'tidak ada part atap terpisah');
     eq(d.parts.length, 2, 'tepat 2 part gedung');
     const rec = rab.reconcileMultiBuildingTotals(d);
-    eqRp(rec.projectTotal.estimatedTotal, 430480000, 'total proyek dua gudang');
+    eqRp(rec.projectTotal.estimatedTotal, 708212827.85, 'total proyek dua gudang');
     assert(rec.balanced, 'rekonsiliasi seimbang');
     // Atribusi per gedung (subtotal seksi).
     const secs = rec.sections.filter((s) => s.kind === 'building');
     eq(secs.length, 2, '2 seksi gedung');
-    eqRp(secs.find((s) => s.key === 'gedung-a')!.totals.estimatedTotal, 269050000, 'Gedung A Rp269.050.000');
-    eqRp(secs.find((s) => s.key === 'gedung-b')!.totals.estimatedTotal, 161430000, 'Gedung B Rp161.430.000');
+    eqRp(secs.find((s) => s.key === 'gedung-a')!.totals.estimatedTotal, 428663967.48, 'Gedung A Rp428.663.967');
+    eqRp(secs.find((s) => s.key === 'gedung-b')!.totals.estimatedTotal, 279548860.37, 'Gedung B Rp279.548.860');
     // Peringatan penekanan menyebut komponen penutup tiap gedung.
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 menulis
+    // spandek 0,35 mm → 0,40 mm agar cocok kode kanonis 3.1.3.8.
     assert(
-      d.warnings.some((w) => w.includes('tidak dibangun terpisah') && w.includes('Gedung A: "Penutup Atap & Dinding Cladding Spandek Zincalume 0.35 mm"')),
+      d.warnings.some((w) => w.includes('tidak dibangun terpisah') && w.includes('Gedung A: "Penutup Atap & Dinding Cladding Spandek Zincalume 0,40 mm"')),
       'peringatan penekanan menyebut komponen Gedung A',
     );
     // Galvalum disebut untuk A tetapi tidak ditawarkan template gudang
@@ -157,9 +163,12 @@ async function main(): Promise<void> {
     // Total lama = total baru (dihitung ulang di sini) + part yang
     // dihapus; pekerjaan atap gedung sendiri (cladding spandek) sudah
     // ada di kedua total sehingga bukan bagian delta.
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): total baru naik
+    // (G7 gudang lengkap) — total lama 544.794.410 → 822.527.238;
+    // nilai part atap yang dihapus TETAP Rp114.314.410.
     const newDraft = draftOf(WAREHOUSE_TEXT, undefined, { buildings: warehouseBuildings });
     const newTotal = rab.reconcileMultiBuildingTotals(newDraft).projectTotal.estimatedTotal;
-    eqRp(newTotal + partSubtotal(roofPart!), 544794410, 'total lama kontrafaktual Rp544.794.410');
+    eqRp(newTotal + partSubtotal(roofPart!), 822527237.85, 'total lama kontrafaktual Rp822.527.238');
   });
 
   await check('G2B-1.03 campuran gudang + kantor: part atap DIPERTAHANKAN + peringatan atribusi', () => {
@@ -176,8 +185,10 @@ async function main(): Promise<void> {
     const atapParts = d.parts.filter((p) => p.scope.id === 'atap');
     eq(atapParts.length, 1, 'part atap proyek tetap dibangun (kasus campuran)');
     eq(atapParts[0].sectionKind, 'project', 'part atap di tingkat proyek');
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): total campuran
+    // 756.423.078 → 1.006.086.867 (G7: gudang + kantor lengkap).
     const rec = rab.reconcileMultiBuildingTotals(d);
-    eqRp(rec.projectTotal.estimatedTotal, 756423077.76, 'total campuran');
+    eqRp(rec.projectTotal.estimatedTotal, 1006086867.3040001, 'total campuran');
     assert(rec.balanced, 'rekonsiliasi seimbang');
     assert(
       d.warnings.some((w) => w.includes('tetap dibangun di tingkat proyek') && w.includes('Gedung A sudah tercakup') && w.includes('Gedung B belum')),
@@ -209,14 +220,18 @@ async function main(): Promise<void> {
     );
   });
 
-  await check('G2B-1.05 dua gedung kantor + atap genteng: TIDAK ditekan (total Rp902.860.001,76)', () => {
+  await check('G2B-1.05 dua gedung kantor + atap genteng: TIDAK ditekan (total Rp1.126.437.616,06)', () => {
     // BLD-OFFICE-MULTI hanya mendeklarasikan atap lewat komponen
     // COMPREHENSIVE-opsional yang tidak pernah ter-generate di
     // PROFESSIONAL — level-aware: TIDAK tercakup, part atap tetap ada.
+    // (G7 2026-11-30 menegaskan: tidak ada kata "atap" di komponen
+    // STANDARD/PROFESSIONAL kantor.)
     const d = draftOf('buatkan RAB Gedung A 3 lantai 15 x 10 m + Gedung B 2 lantai 12 x 8 m, atap genteng');
     eq(d.parts.filter((p) => p.scope.id === 'atap').length, 1, 'part atap tetap dibangun');
     const rec = rab.reconcileMultiBuildingTotals(d);
-    eqRp(rec.projectTotal.estimatedTotal, 902860001.76, 'total kantor + atap');
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): total kantor +
+    // atap 902.860.002 → 1.126.437.616 (G7 kantor lengkap).
+    eqRp(rec.projectTotal.estimatedTotal, 1126437616.0640001, 'total kantor + atap');
     assert(rec.balanced, 'rekonsiliasi seimbang');
     assert(
       d.warnings.some((w) => w.includes('dihitung sekali di tingkat proyek')),
@@ -224,12 +239,17 @@ async function main(): Promise<void> {
     );
   });
 
-  await check('G2B-1.06 contoh kanonis Gate 2 TIDAK BERUBAH: Rp924.102.500', () => {
+  // RE-BASELINE 2026-11-30 (keputusan owner 17:33 "Terima golden baru
+  // Rp1.266.143.781,90"): total kanonis 924.102.500 → 1.266.143.781,90.
+  // Pergerakan ini konsekuensi langsung dari G7 (OFFICE PRO 1.653.820.000
+  // → 2.224.232.631 + WAREHOUSE lengkap) — golden lama mengkode template
+  // yang belum lengkap.
+  await check('G2B-1.06 contoh kanonis Gate 2 TIDAK BERUBAH: Rp1.266.143.781,90', () => {
     // Teks kanonis tidak memuat cakupan atap — §17.3 tidak mengubahnya.
     const d = draftOf('Buatkan RAB Gedung A 3 lantai 15 x 10 m + Gedung B 2 lantai 12 x 8 m, plus jalan akses sepanjang 50 m');
     eq(d.parts.filter((p) => p.scope.id === 'atap').length, 0, 'kanonis tanpa part atap');
     const rec = rab.reconcileMultiBuildingTotals(d);
-    eqRp(rec.projectTotal.estimatedTotal, 924102500, 'total kanonis');
+    eqRp(rec.projectTotal.estimatedTotal, 1266143781.90, 'total kanonis');
     assert(rec.balanced, 'rekonsiliasi seimbang');
   });
 
@@ -307,9 +327,11 @@ async function main(): Promise<void> {
     assert(!d.warnings.some((w) => w.includes('tidak ditawarkan')), 'tanpa klaim material tidak ditawarkan');
   });
 
-  await check('C1-3 kantor single-building + atap genteng: total Rp614.340.001,76', () => {
+  await check('C1-3 kantor single-building + atap genteng: total Rp747.867.794', () => {
     const d = draftOf('buatkan RAB gedung kantor 3 lantai 15 x 10 m, atap genteng');
-    eqRp(rab.computeTotals(d).estimatedTotal, 614340001.76, 'total kantor + atap (biaya langsung)');
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): total kantor +
+    // atap 614.340.002 → 747.867.794 (G7 kantor lengkap).
+    eqRp(rab.computeTotals(d).estimatedTotal, 747867794, 'total kantor + atap (biaya langsung)');
   });
 
   await check('C1-4 gudang single-building + atap spandek: TETAP ditekan (cakupan PROFESSIONAL nyata)', () => {
@@ -445,11 +467,12 @@ async function main(): Promise<void> {
       const r = buildDirectRab(text);
       assert(r, `buildDirectRab tersusun: ${text}`);
       eq(r!.totalArea, totalArea, `${text}: luas total`);
-      eq(r!.calc.items.length, 25, `${text}: 25 item`);
+      // MP-B1 (2026-12-01): 31 -> 38 item (7 perintilan baru).
+      eq(r!.calc.items.length, 38, `${text}: 38 item`);
     }
   });
 
-  await check('G2B-3.03 profil harga = T45 (24 ber-harga: 22 benchmark + 2 official; kloset jujur kosong)', () => {
+  await check('G2B-3.03 profil harga = T45 (38 ber-harga: 33 benchmark + 5 official; 0 jujur kosong)', () => {
     for (const id of [
       'template-house-type-54-single-floor',
       'template-house-type-60-single-floor',
@@ -457,17 +480,28 @@ async function main(): Promise<void> {
     ]) {
       const tpl = masterBuildingTemplateRegistry.getTemplateById(id)!;
       const map = resolveTemplatePickerPricing(tpl);
-      eq(map.size, 25, `${id}: 25 item`);
+      eq(map.size, 38, `${id}: 38 item`);
       for (const p of map.values()) eq(p.engineOk, true, `${id}: engineOk`);
       const priced = [...map.values()].filter((p) => p.unitPrice != null);
-      eq(priced.length, 24, `${id}: 24 ber-harga`);
-      eq(priced.filter((p) => p.priceKind === 'BENCHMARK').length, 22, `${id}: 22 benchmark`);
-      eq(priced.filter((p) => p.priceKind === 'OFFICIAL').length, 2, `${id}: 2 official`);
+      eq(priced.length, 38, `${id}: 38 ber-harga`);
+      eq(priced.filter((p) => p.priceKind === 'BENCHMARK').length, 33, `${id}: 33 benchmark`);
+      eq(priced.filter((p) => p.priceKind === 'OFFICIAL').length, 5, `${id}: 5 official`);
+      // G2 (2026-12-01): 3 struktur lantai 2 kini berharga pasar
+      // BENCHMARK — bukan OFFICIAL; hanya kloset yang jujur kosong.
+      // MP-B1 (2026-12-01): kloset jongkok + 7 perintilan baru juga
+      // BENCHMARK — tidak ada lagi item jujur kosong.
+      const byCode = new Map(
+        tpl.workItems.map((w) => [w.defaultAhspCode, map.get(w.stableId)]),
+      );
+      for (const code of ['A.4.1.1.6', 'A.4.1.1.7', 'A.4.1.1.8']) {
+        eq(byCode.get(code)?.priceKind, 'BENCHMARK', `${id}: ${code} BENCHMARK (bukan OFFICIAL)`);
+        eq(byCode.get(code)?.priceStatus, 'PRICE_ESTIMATED', `${id}: ${code} PRICE_ESTIMATED`);
+      }
       const unpriced = tpl.workItems
         .filter((w) => map.get(w.stableId)?.unitPrice == null)
         .map((w) => w.defaultAhspCode)
         .sort();
-      eq(unpriced, ['A.5.1.1.2'], `${id}: hanya kloset ambigu yang jujur kosong`);
+      eq(unpriced, [], `${id}: tidak ada lagi item jujur kosong (MP-B1)`);
     }
   });
 

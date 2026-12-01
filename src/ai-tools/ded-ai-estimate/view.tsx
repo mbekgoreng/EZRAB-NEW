@@ -1282,6 +1282,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
         onSaveDraft={handleSaveFullAiDraft}
         draftSaved={draftSaved}
         onSendToChat={handleFullAiSendToChat}
+        onOpenSpreadsheet={handleOpenSpreadsheet}
         onBack={goInputScreen}
         embedded
       />

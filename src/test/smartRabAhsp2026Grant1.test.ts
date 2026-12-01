@@ -11,12 +11,21 @@
  *  2. Item di luar §1 TIDAK berubah: sloof `c-sloof` tetap A.4.1.1.2 /
  *     Rp 4.200.000 dan tetap REFERENCE (bukan resmi) — Grant 2/3 belum
  *     disetujui, jadi tidak boleh ikut terpetakan atau terhapus.
+ *     [DIREVISI G2 2026-11-30 — lihat grup 3 baru di bawah: Grant 2/3
+ *     kini dilaksanakan Kelompok G2 (audit template RAB 2026-11-30
+ *     §3.2/§5.3): sloof dipetakan ke beton kanonis 2.2.1.4.5 (f'c 20)
+ *     dengan tulangan/bekisting sebagai item sendiri; harga baked
+ *     Rp 4.200.000 TETAP sebagai fallback referensi.]
  *  3. Kloset duduk `c-kloset` SENGAJA belum dipetakan (blocked, tercatat di
  *     laporan Grant 1): kode 3.18.3.1 di katalog kanonis bersatuan "buah"
  *     (komponen bersatuan "unit" → unit-gate gagal) dan komposisi resolver
  *     PARTIAL 4/6 — memaksakan kode hanya akan mengganti status menjadi
  *     UNIT_MISMATCH tanpa harga resmi. Tes ini mengunci keadaan itu agar
  *     tidak ada yang memetakannya diam-diam.
+ *     [DIREVISI G2 2026-11-30 — lihat grup 4 baru: satuan komponen diubah
+ *     ke "buah" sehingga unit-gate lolos; komposisi 3.18.3.1 terverifikasi
+ *     FULL (6/6) pada probe G2, harga DHSP Rp 2.015.640. Klaim PARTIAL
+ *     4/6 di laporan Grant 1 tidak terulang pada data kanonis saat ini.]
  *
  * Jalankan: npx --yes tsx src/test/smartRabAhsp2026Grant1.test.ts
  */
@@ -87,27 +96,38 @@ group('2. Generate: plesteran menjadi OFFICIAL_AHSP Rp 56.784/m2 (persis draf)',
   assert.strictEqual(item.unitPrice, 56784);
 });
 
-group('3. Sloof (Grant 2/3) TIDAK berubah: tetap A.4.1.1.2 / Rp 4.200.000 REFERENCE', () => {
+group('3. Sloof (G2 2026-11-30) dipetakan ke beton kanonis 2.2.1.4.5 f\'c 20 + tulangan/bekisting terpisah', () => {
   const s = comp('c-sloof');
-  assert.strictEqual(s.ahspCode, 'A.4.1.1.2');
+  assert.strictEqual(s.ahspCode, '2.2.1.4.5');
+  // Harga baked TIDAK diubah (tetap fallback referensi bila resolver gagal).
   assert.strictEqual(s.unitPrice, 4200000);
   const item = itemByDescription(s.name);
-  assert.strictEqual(item.ahspCode, 'A.4.1.1.2');
-  assert.strictEqual(item.unitPrice, 4200000);
-  assert.notStrictEqual(item.priceSourceKind, 'OFFICIAL_AHSP');
+  assert.strictEqual(item.ahspCode, '2.2.1.4.5');
+  assert.strictEqual(item.priceSourceKind, 'OFFICIAL_AHSP');
+  assert.strictEqual(item.ahspMappingStatus, 'VERIFIED');
+  assert.strictEqual(item.unitPrice, 1325155);
+  // Dekomposisi G2: tulangan + bekisting kini item sendiri, bukan lagi
+  // terselubung di harga all-in sloof.
+  assert.ok(comp('c-tulangan-1fl') && comp('c-bek-balok'), 'tulangan & bekisting harus ada sebagai komponen sendiri');
 });
 
-group('4. Kloset duduk BELUM dipetakan (blocked: unit-gate + komposisi PARTIAL)', () => {
+group('4. Kloset duduk dipetakan (G2): 3.18.3.1, satuan buah — unit-gate lolos, komposisi FULL', () => {
   const k = comp('c-kloset');
-  assert.strictEqual(k.ahspCode, 'A.5.1.1.1');
+  assert.strictEqual(k.ahspCode, '3.18.3.1');
+  assert.strictEqual(k.unit, 'buah');
   assert.strictEqual(k.unitPrice, 2450000);
   const item = itemByDescription(k.name);
-  assert.notStrictEqual(item.priceSourceKind, 'OFFICIAL_AHSP');
+  assert.strictEqual(item.ahspCode, '3.18.3.1');
+  assert.strictEqual(item.priceSourceKind, 'OFFICIAL_AHSP');
+  assert.strictEqual(item.ahspMappingStatus, 'VERIFIED');
+  assert.strictEqual(item.unitPrice, 2015640);
 });
 
-group('5. Kesiapan pemetaan: c-plester terhitung terverifikasi', () => {
+group('5. Kesiapan pemetaan G2: 48/60 komponen rumah terverifikasi (80%)', () => {
   const readiness = svc.getTemplateMappingReadiness(house);
-  assert.ok(readiness.verifiedCodeCount >= 1, 'minimal c-plester terverifikasi');
+  assert.strictEqual(readiness.totalComponents, 60, 'daftar rumah kini 60 komponen');
+  assert.strictEqual(readiness.verifiedCodeCount, 48, '48 kode terverifikasi kanonis + satuan cocok');
+  assert.strictEqual(readiness.readinessPercent, 80);
 });
 
 console.log('----------------------------------------------------------------');

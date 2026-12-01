@@ -5,6 +5,7 @@
  */
 
 export * from './types';
+export * from './keySheetSelection';
 export * from './aiEstimateCalculator';
 export * from './aiEstimateSanityCheck';
 export * from './quantitySanityGate';

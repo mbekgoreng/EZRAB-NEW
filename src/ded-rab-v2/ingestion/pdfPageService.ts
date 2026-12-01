@@ -66,6 +66,232 @@ export class PdfPageService {
   }
 
   /**
+   * (Jalur C, key-sheet 2026-12-01 — C-10, jalur khusus Jalur C)
+   * Ekstraksi TEKS-ONLY: judul + klasifikasi + teks native per halaman,
+   * TANPA me-render PNG. Dipakai pipeline Jalur C untuk menjalankan
+   * `selectKeySheets` DAHULU, lalu me-render PNG hanya untuk halaman
+   * VISION via `renderPageImages`.
+   *
+   * `extractPages` (di atas) TIDAK diubah: pemanggil lain
+   * (documentIngestionService, fullAiDedRabPipeline) tetap mendapat
+   * perilaku lamanya (render semua halaman). Metode ini mengembalikan
+   * DocumentPage dengan `imageDataUrl: ''` dan `imageByteSize: 0` —
+   * pemanggil WAJIB memanggil `renderPageImages` untuk halaman yang
+   * akan dibaca vision sebelum memakai `imageDataUrl`.
+   */
+  public async extractPagesTextOnly(
+    documentId: string,
+    buffer: ArrayBuffer | Uint8Array | Buffer | string,
+    fileName: string,
+    maxPages?: number
+  ): Promise<DocumentPage[]> {
+    const bytes = this.toUint8Array(buffer);
+    if (bytes.length === 0) {
+      throw new Error('PDF_RENDER_ERROR: Berkas PDF kosong (0 byte).');
+    }
+    try {
+      const { pdf } = await this.openPdfDocument(bytes);
+      const totalPdfPages = pdf.numPages;
+      if (totalPdfPages === 0) {
+        throw new Error('PDF_RENDER_ERROR: PDF tidak memiliki halaman.');
+      }
+      const numPages = maxPages ? Math.min(maxPages, totalPdfPages) : totalPdfPages;
+      const renderScale = 1.5;
+      const pages: DocumentPage[] = [];
+      for (let p = 1; p <= numPages; p++) {
+        const page = await pdf.getPage(p);
+        // Dimensi dihitung dari viewport (tanpa render) agar width/height
+        // konsisten dengan yang dihasilkan extractPages.
+        const viewport = page.getViewport({ scale: renderScale });
+        const width = Math.floor(viewport.width);
+        const height = Math.floor(viewport.height);
+        let nativeText = '';
+        try {
+          const textContent = await page.getTextContent();
+          nativeText = textContent.items
+            .map((item: any) => item.str || '')
+            .filter(Boolean)
+            .join('\n')
+            .trim();
+        } catch {
+          nativeText = '';
+        }
+        const drawingType = this.heuristicClassifyPage(fileName, p, nativeText);
+        pages.push({
+          id: `${documentId}-p${p}`,
+          documentId,
+          pageNumber: p,
+          width,
+          height,
+          imageDataUrl: '',
+          imageMimeType: 'image/png',
+          renderScale,
+          renderDurationMs: 0,
+          imageByteSize: 0,
+          base64Length: 0,
+          nonEmptyPixelCheck: nativeText.length > 5,
+          nativeText,
+          drawingType,
+          drawingTitle: this.extractDrawingTitle(nativeText, p),
+          scale: this.extractScale(nativeText) || '1:100',
+          scaleVerified: Boolean(this.extractScale(nativeText)),
+          status: 'RENDERED',
+        });
+      }
+      return pages;
+    } catch (err: any) {
+      if (err instanceof Error && err.message.startsWith('PDF_RENDER_ERROR')) throw err;
+      console.error('[PdfPageService] Text-only extraction error:', err.message);
+      throw new Error(`PDF_RENDER_ERROR: ${err.message}`);
+    }
+  }
+
+  /**
+   * (Jalur C, key-sheet 2026-12-01 — C-10, pasangan extractPagesTextOnly)
+   * Me-render PNG HANYA untuk nomor halaman yang diminta, dengan memutasi
+   * entri DocumentPage yang cocok (imageDataUrl, imageByteSize,
+   * base64Length, renderDurationMs, nonEmptyPixelCheck, width/height).
+   * Halaman lain dibiarkan tanpa gambar. Membuka ulang PDF dari `buffer`
+   * (teks tidak diekstrak ulang — hanya render).
+   */
+  public async renderPageImages(
+    buffer: ArrayBuffer | Uint8Array | Buffer | string,
+    pages: DocumentPage[],
+    pageNumbers: number[]
+  ): Promise<void> {
+    const bytes = this.toUint8Array(buffer);
+    if (bytes.length === 0) {
+      throw new Error('PDF_RENDER_ERROR: Berkas PDF kosong (0 byte).');
+    }
+    const wanted = new Set(pageNumbers);
+    if (wanted.size === 0) return;
+    const byNumber = new Map(pages.filter((p) => wanted.has(p.pageNumber)).map((p) => [p.pageNumber, p]));
+    if (byNumber.size === 0) return;
+    try {
+      const { pdf, isBrowser, canvasMod } = await this.openPdfDocument(bytes);
+      const renderScale = 1.5;
+      for (const pageNumber of [...byNumber.keys()].sort((a, b) => a - b)) {
+        const target = byNumber.get(pageNumber)!;
+        const page = await pdf.getPage(pageNumber);
+        const viewport = page.getViewport({ scale: renderScale });
+        const width = Math.floor(viewport.width);
+        const height = Math.floor(viewport.height);
+        const renderStart = Date.now();
+        let dataUrl: string;
+        let nonEmptyPixelCheck = true;
+        if (isBrowser) {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            throw new Error(`PDF_RENDER_ERROR: Konteks 2D canvas tidak tersedia pada halaman ${pageNumber}`);
+          }
+          await (page.render({ canvasContext: ctx, viewport, canvas } as any) as any).promise;
+          dataUrl = canvas.toDataURL('image/png', 0.92);
+          try {
+            nonEmptyPixelCheck = this.sampleNonEmptyPixels(
+              () => ctx.getImageData(Math.floor(width / 4), Math.floor(height / 4), Math.min(200, width - Math.floor(width / 4)), Math.min(200, height - Math.floor(height / 4))),
+              width,
+              height,
+              target.nativeText || '',
+              dataUrl.length,
+            );
+          } catch {
+            nonEmptyPixelCheck = true;
+          }
+        } else {
+          const canvas = canvasMod.createCanvas(width, height);
+          const ctx = canvas.getContext('2d');
+          await (page.render({ canvasContext: ctx, viewport } as any) as any).promise;
+          dataUrl = canvas.toDataURL('image/png');
+          try {
+            nonEmptyPixelCheck = this.sampleNonEmptyPixels(
+              () => ctx.getImageData(Math.floor(width / 4), Math.floor(height / 4), Math.min(200, width - Math.floor(width / 4)), Math.min(200, height - Math.floor(height / 4))),
+              width,
+              height,
+              target.nativeText || '',
+              dataUrl.length,
+            );
+          } catch {
+            nonEmptyPixelCheck = true;
+          }
+        }
+        const renderDurationMs = Date.now() - renderStart;
+        const base64Length = dataUrl.length;
+        target.width = width;
+        target.height = height;
+        target.imageDataUrl = dataUrl;
+        target.imageMimeType = 'image/png';
+        target.renderScale = renderScale;
+        target.renderDurationMs = renderDurationMs;
+        target.imageByteSize = Math.round((base64Length - 22) * 0.75);
+        target.base64Length = base64Length;
+        target.nonEmptyPixelCheck = nonEmptyPixelCheck;
+        target.status = 'RENDERED';
+      }
+    } catch (err: any) {
+      if (err instanceof Error && err.message.startsWith('PDF_RENDER_ERROR')) throw err;
+      console.error('[PdfPageService] Deferred render error:', err.message);
+      throw new Error(`PDF_RENDER_ERROR: ${err.message}`);
+    }
+  }
+
+  /**
+   * Membuka dokumen PDF (sekali pakai, untuk metode text-only / deferred
+   * render). Di browser memakai loader bersama `loadPdfjs` (worker legacy
+   * yang benar); di Node memakai build legacy pdfjs-dist + polyfill canvas
+   * yang sama seperti `renderPagesInNode`.
+   */
+  private async openPdfDocument(
+    bytes: Uint8Array
+  ): Promise<{ pdf: any; isBrowser: boolean; canvasMod: any | null }> {
+    const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
+    if (isBrowser) {
+      const { loadPdfjs } = await import('../../lib/pdfjsSetup');
+      const pdfjs = await loadPdfjs();
+      const cleanUint8 = new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      const loadingTask = pdfjs.getDocument({ data: cleanUint8, useSystemFonts: true } as any);
+      const pdf = await loadingTask.promise;
+      return { pdf, isBrowser: true, canvasMod: null };
+    }
+    const canvasModName = '@napi-rs/canvas';
+    const canvasMod = await import(/* @vite-ignore */ canvasModName);
+    (globalThis as any).Path2D = canvasMod.Path2D;
+    (globalThis as any).ImageData = canvasMod.ImageData;
+    (globalThis as any).Image = canvasMod.Image;
+    (globalThis as any).DOMMatrix = canvasMod.DOMMatrix;
+    if (!(Math as any).sumPrecise) {
+      (Math as any).sumPrecise = (arr: number[]) => arr.reduce((a, b) => a + b, 0);
+    }
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const cleanUint8 = new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    const loadingTask = pdfjs.getDocument({ data: cleanUint8, useSystemFonts: true } as any);
+    const pdf = await loadingTask.promise;
+    return { pdf, isBrowser: false, canvasMod };
+  }
+
+  /** Cek piksel non-putih pada sampel seperempat halaman (sama seperti
+   * logika di renderPagesInBrowser/renderPagesInNode). */
+  private sampleNonEmptyPixels(
+    getSample: () => { data: Uint8ClampedArray | number[] },
+    _width: number,
+    _height: number,
+    nativeText: string,
+    base64Length: number
+  ): boolean {
+    const imgData = getSample();
+    let nonWhitePixels = 0;
+    for (let i = 0; i < imgData.data.length; i += 4) {
+      const r = imgData.data[i];
+      const g = imgData.data[i + 1];
+      const b = imgData.data[i + 2];
+      if (r < 250 || g < 250 || b < 250) nonWhitePixels++;
+    }
+    return nonWhitePixels > 0 || nativeText.length > 5 || base64Length > 1000;
+  }
+
+  /**
    * Browser implementation using pdfjs-dist and HTML5 Canvas.
    */
   private async renderPagesInBrowser(

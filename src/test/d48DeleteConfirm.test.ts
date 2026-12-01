@@ -18,6 +18,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { dictionaries } from '../i18n/dictionaries';
+// Label dialog kini tinggal di kamus i18n (program i18n 2026-11-27):
+// view merujuk kunci `common.*`, kamus memegang teks. Kunci kabel +
+// nilai kamus `id`.
+const idCommon = (dictionaries as unknown as { id: { common: Record<string, string> } }).id.common;
 
 let failures = 0;
 let passes = 0;
@@ -77,14 +82,16 @@ async function main(): Promise<void> {
     ok(dStart > -1, 'dialog exists');
     const dialog = view.slice(dStart, view.indexOf('Panel Tentang/version', dStart));
     contains(dialog, 'const id = pendingDeleteConv.id; setPendingDeleteConv(null); deleteHistoryItem(id);', 'confirm deletes the pending id and closes');
-    ok(/>\s*Hapus\s*</.test(dialog), 'confirm button labelled Hapus');
+    contains(dialog, "{t('common.hapus')}", 'confirm button memakai kunci hapus');
+    ok(idCommon.hapus === 'Hapus', 'confirm button labelled Hapus (kamus id)');
   });
 
   await test('D-48: dialog cancel closes WITHOUT deleting (conversation preserved)', () => {
     const dStart = view.indexOf('{pendingDeleteConv && (');
     const dialog = view.slice(dStart, view.indexOf('Panel Tentang/version', dStart));
-    contains(dialog, 'onClick={() => setPendingDeleteConv(null)}>Batal</button>', 'cancel only closes the dialog');
-    const cancelIdx = dialog.indexOf('setPendingDeleteConv(null)}>Batal');
+    contains(dialog, 'onClick={() => setPendingDeleteConv(null)}>{t(\'common.batal\')}</button>', 'cancel only closes the dialog');
+    ok(idCommon.batal === 'Batal', 'cancel button labelled Batal (kamus id)');
+    const cancelIdx = dialog.indexOf("setPendingDeleteConv(null)}>{t('common.batal')");
     const cancelWindow = dialog.slice(Math.max(0, cancelIdx - 150), cancelIdx);
     notContains(cancelWindow, 'deleteHistoryItem', 'cancel path must not call the mutation');
   });
@@ -100,10 +107,19 @@ async function main(): Promise<void> {
   });
 
   await test('D-48: memory delete button is untouched (separate concern)', () => {
-    // The second ezhist-del (memory panel) still deletes memories
-    // directly — D-48 is about CONVERSATIONS only; do not conflate.
-    contains(view, 'title="Hapus memori"', 'memory delete button still present');
-    contains(view, 'deleteMemory(m.memoryId,', 'memory delete path unchanged');
+    // Mockup Chat AI v2 (owner-ACC "7 mockup dulu", 2026-11-27, LEDGER
+    // §2.2) MENGHAPUS panel "Memori tersimpan" dari UI — menu ⋯ + dialog
+    // + state + efek + impor terkait — dengan sengaja. Yang TIDAK
+    // dihapus: logika memori di balik layar (ekstraksi/retrieval tetap
+    // jalan). Cek ini mengikuti keadaan v1 yang didokumentasikan itu:
+    // tidak ada tombol hapus-memori di UI (jangan dibangkitkan diam-diam),
+    // dan mesin memorinya tetap utuh.
+    notContains(view, 'title="Hapus memori"', 'memory panel UI is gone by design (mockup v2)');
+    notContains(view, 'deleteMemory(', 'view no longer calls the memory delete (panel removed)');
+    const memorySrc = read('../ai-tools/ezrab-ai/memory.ts');
+    contains(memorySrc, 'export function deleteMemory(', 'memory delete function still exists (machinery intact)');
+    contains(view, 'extractSpecMemories(', 'memory extraction still wired');
+    contains(view, 'retrieveMemories(', 'memory retrieval still wired');
   });
 
   // --- Store-level: delete preserves unrelated conversations ---------------

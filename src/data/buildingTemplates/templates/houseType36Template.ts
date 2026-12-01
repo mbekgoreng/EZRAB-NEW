@@ -628,9 +628,17 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
       },
     ],
     defaultAhspCode: 'A.4.1.1.35',
-    quantityRule: (_params, assumptions) => {
-      // 12 titik kolom pada rumah tipe 36 (sudut luar + pertemuan partisi dalam)
-      const jumlahTitik = 12;
+    quantityRule: (params, assumptions) => {
+      // G1 (2026-11-30): jumlah titik kolom DISKALAKAN dari panjang dinding
+      // (dulu konstanta 12 — blocker FORMULA_UNVERIFIED S6): satu titik
+      // kolom praktis per ±3 m panjang dinding (sudut luar + pertemuan
+      // partisi dalam), minimum 4 titik sudut. Tipe 36 tetap 12 titik
+      // (panjang dinding 36 m / 3) sehingga total tipe 36 tidak bergerak
+      // oleh penskalaan ini.
+      const w = Number(params.buildingWidth || 6);
+      const l = Number(params.buildingLength || 6);
+      const totalPanjangDinding = (2 * (w + l)) + (1.5 * w) + (0.5 * l);
+      const jumlahTitik = Math.max(4, Math.round(totalPanjangDinding / 3));
       const tinggiKolom = Number(assumptions.wall_height?.value || 3.5);
       const size = Number(assumptions.kolom_size?.value || 0.15);
       const vol = jumlahTitik * (size * size * tinggiKolom);
@@ -638,11 +646,10 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
       return {
         quantity: Math.round(vol * 100) / 100,
         unit: 'm³',
-        formula: 'Jumlah Titik Kolom (12) × (0.15m × 0.15m × Tinggi Dinding)',
-        formulaInputs: { jumlahTitik, size, tinggiKolom },
+        formula: `Jumlah Titik Kolom (${jumlahTitik}) × (${size}m × ${size}m × Tinggi Dinding)`,
+        formulaInputs: { jumlahTitik, size, tinggiKolom, totalPanjangDinding },
         assumptionsUsed: [
-          'Jumlah titik kolom praktis 12 titik untuk denah tipe 36.',
-          'PARAMETER TETAP TEMPLATE (belum diskalakan): jumlah titik kolom 12 TIDAK diturunkan dari ukuran denah atau jumlah pertemuan dinding bangunan pengguna. Formula penskalaan yang terbukti belum tersedia (blocker FORMULA_UNVERIFIED S6).',
+          `Jumlah titik kolom praktis ${jumlahTitik} titik — satu titik per ±3 m panjang dinding (${totalPanjangDinding} m: keliling luar + partisi dalam), minimum 4 titik sudut.`,
         ],
         status: 'calculated',
         confidence: 0.94,
@@ -652,7 +659,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
         calculationTrace: [
           {
             step: 'Hitung Volume Total Kolom Praktis',
-            formulaString: '12 * (${size} * ${size} * ${tinggiKolom})',
+            formulaString: '${jumlahTitik} * (${size} * ${size} * ${tinggiKolom})',
             substitutedValues: { jumlahTitik, size, tinggiKolom },
             result: vol,
             unit: 'm³',
@@ -703,6 +710,187 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
             step: 'Hitung Volume Beton Ring Balok',
             formulaString: '${totalPanjang} * ${size} * ${size}',
             substitutedValues: { totalPanjang, size },
+            result: vol,
+            unit: 'm³',
+          },
+        ],
+      };
+    },
+  },
+
+  // ===========================================================================
+  // 04. PEKERJAAN STRUKTUR BETON BERTULANG — LANTAI 2 (G1 2026-11-30)
+  // Tiga item ini HILANG dari daftar bersama (temuan audit §3.1): pelat
+  // lantai 2, balok lantai, dan tangga. Ketiganya hanya berlaku pada rumah
+  // ≥2 lantai — pada 1 lantai volumenya 0 (item tetap tercantum agar daftar
+  // bersama konsisten di ke-8 template; engine tidak punya mekanisme
+  // eksklusi kondisional per template, sama seperti patokan katalog yang
+  // mengunci kedua item ini di balik condition num_floors >= 2).
+  // Harga: kode A.4.1.1.6/7/8 adalah kode patokan katalog — TIDAK ada tarif
+  // resmi di katalog AHSP resmi 2026 (katalog resmi hanya punya komponen
+  // bekisting/tuang pelat/balok/tangga, bukan analisis komposit per m³-nya).
+  // HARGA PASAR (keputusan owner 2026-12-01, Pilihan A — MARKET_REFERENCE,
+  // BUKAN harga resmi AHSP): balok Rp4.478.641/m³, pelat Rp4.478.641/m³,
+  // tangga Rp6.586.763/m³, ditempel di tabel benchmark engine
+  // (AHSP_BENCHMARK_RATES, source MARKET_ESTIMATE_2026) sehingga engine
+  // meresolusi ketiganya sebagai BENCHMARK/isFabricated — tampil "(est.)"
+  // di chat/picker, BUKAN sebagai harga resmi. Sumber: RAB Gedung
+  // Pertunjukan (balok/pelat Rp4.478.641, tangga Rp6.586.763); cek silang
+  // RAB Renovasi Rumah 2 Lantai 2023 (rata-rata Rp3.000.000/m³) dan HPS
+  // RSUD Soeselo Tegal 2020 (tangga ±Rp6,7 jt/m³, konsisten).
+  // ===========================================================================
+  {
+    stableId: 't36-struktur-04',
+    wbsCode: '04.04',
+    name: 'Beton Balok Lantai / Balok Induk 20/30 cm Bertulang K-225',
+    category: '04_STRUKTUR_BETON',
+    unit: 'm³',
+    requiredInputs: ['buildingWidth', 'buildingLength', 'floorCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.4.1.1.6',
+        name: 'Beton balok gantung / ringbalk bertulang',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'm³',
+        matchScore: 96,
+        matchRationale: 'Kode patokan katalog untuk balok gantung; item ini mencakup balok induk lantai 2 (ring balok atap sudah item 04.03 tersendiri). Harga PASAR Rp4.478.641/m³ (MARKET_REFERENCE — keputusan owner 2026-12-01, Pilihan A; sumber RAB Gedung Pertunjukan; BUKAN harga resmi AHSP).',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.4.1.1.6',
+    quantityRule: (params, assumptions) => {
+      const floors = Number(params.floorCount || 1);
+      const w = Number(params.buildingWidth || 6);
+      const l = Number(params.buildingLength || 6);
+      const totalPanjangBalok = (2 * (w + l)) + (1.5 * w) + (0.5 * l);
+      const bw = Number(assumptions.balok_lantai_width?.value || 0.20);
+      const bh = Number(assumptions.balok_lantai_height?.value || 0.30);
+      const vol = floors >= 2 ? totalPanjangBalok * bw * bh : 0;
+      return {
+        quantity: Math.round(vol * 100) / 100,
+        unit: 'm³',
+        formula: 'Panjang Balok Lantai × Lebar Balok × Tinggi Balok (0 bila 1 lantai)',
+        formulaInputs: { totalPanjangBalok, width: bw, height: bh, floorCount: floors },
+        assumptionsUsed: [
+          'Balok lantai / balok induk hanya ada pada rumah ≥2 lantai (penumpu pelat lantai 2) — pada 1 lantai volume 0.',
+          `Penampang balok ${bw}×${bh} m dari asumsi balok_lantai template (ruko 20/40 cm, rumah 2 lantai 20/30 cm); fallback 20/30 cm bila template tidak mendeklarasikannya.`,
+          'Panjang balok mengikuti pola sloof/ring balok (keliling luar + partisi dalam).',
+        ],
+        status: 'calculated',
+        confidence: floors >= 2 ? 0.92 : 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Hitung Volume Beton Balok Lantai',
+            formulaString: floors >= 2 ? '${totalPanjangBalok} * ${bw} * ${bh}' : '0 (rumah 1 lantai: tanpa balok lantai)',
+            substitutedValues: { totalPanjangBalok, bw, bh, floors },
+            result: vol,
+            unit: 'm³',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-struktur-05',
+    wbsCode: '04.05',
+    name: 'Pelat Lantai 2 Beton Bertulang Tebal 12 cm',
+    category: '04_STRUKTUR_BETON',
+    unit: 'm³',
+    requiredInputs: ['buildingArea', 'floorCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.4.1.1.7',
+        name: 'Pelat Lantai Beton Bertulang Bondek t=12 cm',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'm³',
+        matchScore: 96,
+        matchRationale: 'Kode patokan katalog untuk pelat lantai Bondek t=12 cm; tebal sesuai asumsi slab_thickness template. Harga PASAR Rp4.478.641/m³ (MARKET_REFERENCE — keputusan owner 2026-12-01, Pilihan A; sumber RAB Gedung Pertunjukan; BUKAN harga resmi AHSP).',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.4.1.1.7',
+    quantityRule: (params, assumptions) => {
+      const floors = Number(params.floorCount || 1);
+      const area = Number(params.buildingArea || 36);
+      const tebal = Number(assumptions.slab_thickness?.value || 0.12);
+      // Luas pelat = porsi lantai atas dari luas total (tiap lantai dianggap
+      // seluas tapak yang sama; patokan katalog memakai faktor 0,45 dari luas
+      // total — nilai ini seorde dan parametrik terhadap jumlah lantai).
+      const luasPelat = floors >= 2 ? (area * (floors - 1)) / floors : 0;
+      const vol = Math.round(luasPelat * tebal * 100) / 100;
+      return {
+        quantity: vol,
+        unit: 'm³',
+        formula: 'Luas Bangunan × ((Lantai − 1) / Lantai) × Tebal Pelat 0,12 m',
+        formulaInputs: { buildingArea: area, floorCount: floors, luasPelat, tebalPelat: tebal },
+        assumptionsUsed: [
+          'Luas pelat = porsi lantai atas dari luas total; lubang tangga tidak dikurangkan (sama seperti patokan katalog).',
+          `Tebal pelat ${tebal} m dari asumsi slab_thickness template (fallback 0,12 m SNI 2847).`,
+          'Tidak ada pelat lantai 2 pada rumah 1 lantai — volume 0.',
+        ],
+        status: 'calculated',
+        confidence: floors >= 2 ? 0.94 : 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Hitung Volume Pelat Lantai 2',
+            formulaString: floors >= 2 ? '(${area} * ${floors - 1} / ${floors}) * ${tebal}' : '0 (rumah 1 lantai: tanpa pelat lantai 2)',
+            substitutedValues: { area, floors, luasPelat, tebal },
+            result: vol,
+            unit: 'm³',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-struktur-06',
+    wbsCode: '04.06',
+    name: 'Beton Tangga Bertulang K-250 (1 Unit Tangga Antar Lantai)',
+    category: '04_STRUKTUR_BETON',
+    unit: 'm³',
+    requiredInputs: ['floorCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.4.1.1.8',
+        name: 'Beton Tangga Bertulang K-250',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'm³',
+        matchScore: 97,
+        matchRationale: 'Kode patokan katalog untuk beton tangga bertulang K-250. Harga PASAR Rp6.586.763/m³ (MARKET_REFERENCE — keputusan owner 2026-12-01, Pilihan A; sumber RAB Gedung Pertunjukan; BUKAN harga resmi AHSP).',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.4.1.1.8',
+    quantityRule: (params) => {
+      const floors = Number(params.floorCount || 1);
+      const jumlahTangga = Math.max(0, floors - 1);
+      const volPerTangga = 2.5;
+      const vol = Math.round(jumlahTangga * volPerTangga * 100) / 100;
+      return {
+        quantity: vol,
+        unit: 'm³',
+        formula: '(Jumlah Lantai − 1) × 2,5 m³ per Unit Tangga',
+        formulaInputs: { floorCount: floors, jumlahTangga, volPerTangga },
+        assumptionsUsed: [
+          'Volume tipikal 1 unit tangga beton bertulang 2,5 m³ mengikuti patokan katalog (1 flight + bordes, lebar ±1 m) — belum diturunkan dari tinggi lantai karena template tidak punya parameter anak tangga.',
+          'Tidak ada tangga pada rumah 1 lantai — volume 0.',
+        ],
+        status: 'calculated',
+        confidence: floors >= 2 ? 0.90 : 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Hitung Volume Beton Tangga',
+            formulaString: floors >= 2 ? '(${floors} - 1) * 2.5' : '0 (rumah 1 lantai: tanpa tangga)',
+            substitutedValues: { floors, jumlahTangga, volPerTangga },
             result: vol,
             unit: 'm³',
           },
@@ -1256,7 +1444,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     name: 'Kusen Pintu dan Jendela Aluminium 4 Inch (Powder Coating)',
     category: '10_KUSEN_PINTU_JENDELA',
     unit: 'm\'',
-    requiredInputs: [],
+    requiredInputs: ['bedroomCount', 'bathroomCount'],
     ahspCandidates: [
       {
         ahspCode: 'A.4.6.1.1',
@@ -1269,17 +1457,28 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
       },
     ],
     defaultAhspCode: 'A.4.6.1.1',
-    quantityRule: () => {
-      // 1 Pintu Utama (5.5m'), 2 Pintu Kamar (2 x 5.2m' = 10.4m'), 1 Pintu KM (4.8m'), 4 Jendela (4 x 4.2m' = 16.8m') -> Total ~37.5 m'
-      const totalPanjangKusen = 37.5;
+    quantityRule: (params) => {
+      // G1 (2026-11-30): panjang kusen DISKALAKAN dari jadwal bukaan
+      // (dulu konstanta 37,5 m' — blocker FORMULA_UNVERIFIED S6). Keliling
+      // kusen per bukaan dipertahankan dari jadwal tipe 36: pintu utama
+      // 5,5 m', pintu kamar 5,2 m', pintu KM 4,8 m', jendela 4,2 m';
+      // jumlah jendela = 2 ruang umum + 1 per kamar tidur. Tipe 36 default
+      // (2 kamar, 1 KM) tetap 37,5 m'.
+      const bedrooms = Number(params.bedroomCount || 2);
+      const bathrooms = Number(params.bathroomCount || 1);
+      const jumlahJendela = 2 + bedrooms;
+      const pintuUtama = 5.5;
+      const pintuKamar = bedrooms * 5.2;
+      const pintuKM = bathrooms * 4.8;
+      const jendela = jumlahJendela * 4.2;
+      const totalPanjangKusen = Math.round((pintuUtama + pintuKamar + pintuKM + jendela) * 100) / 100;
       return {
         quantity: totalPanjangKusen,
         unit: 'm\'',
-        formula: 'Total Panjang Keliling Kusen Seluruh Pintu & Jendela (37.5 m\')',
-        formulaInputs: { pintuUtama: 5.5, pintuKamar: 10.4, pintuKM: 4.8, jendela: 16.8 },
+        formula: 'Pintu Utama 5,5 + (Kamar × 5,2) + (KM × 4,8) + (Jendela × 4,2)',
+        formulaInputs: { pintuUtama, bedroomCount: bedrooms, pintuKamar, bathroomCount: bathrooms, pintuKM, jumlahJendela, jendela },
         assumptionsUsed: [
-          'Pintu Utama (1 unit), Pintu Kamar (2 unit), Pintu KM (1 unit), Jendela (4 unit).',
-          'PARAMETER TETAP TEMPLATE (belum diskalakan): total panjang kusen 37,5 m\' adalah jadwal bukaan tetap tipe 36 — TIDAK diturunkan dari dimensi bangunan atau jumlah bukaan aktual pengguna. Formula penskalaan yang terbukti belum tersedia (blocker FORMULA_UNVERIFIED S6).',
+          `Jadwal bukaan: 1 pintu utama, ${bedrooms} pintu kamar, ${bathrooms} pintu KM, ${jumlahJendela} jendela (2 ruang umum + 1 per kamar tidur).`,
         ],
         status: 'calculated',
         confidence: 0.92,
@@ -1289,8 +1488,8 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
         calculationTrace: [
           {
             step: 'Hitung Total Panjang Kusen Aluminium',
-            formulaString: '5.5 + 10.4 + 4.8 + 16.8',
-            substitutedValues: { total: totalPanjangKusen },
+            formulaString: '5.5 + (bedrooms × 5.2) + (bathrooms × 4.8) + (jumlahJendela × 4.2)',
+            substitutedValues: { bedrooms, bathrooms, jumlahJendela, total: totalPanjangKusen },
             result: totalPanjangKusen,
             unit: 'm\'',
           },
@@ -1342,6 +1541,61 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
             formulaString: '1 + ${bedrooms}',
             substitutedValues: { bedrooms },
             result: totalPintuKayu,
+            unit: 'unit',
+          },
+        ],
+      };
+    },
+  },
+
+  {
+    stableId: 't36-kusen-03',
+    wbsCode: '10.03',
+    // MP-B1 (2026-12-01): hardware pintu komplit per daun pintu — grendel
+    // Dekkson DB AL805 + kunci tanam Yale Double Cylinder 60 mm + engsel
+    // Solid EK ball bearing (1 pasang) + handle Dekkson LHTR 0017.
+    // Harga PASAR Rp772.214/pintu terpasang (MARKET_REFERENCE, BUKAN harga
+    // resmi AHSP): material Rp582.518 + upah pasang AHSP CK 2026
+    // Rp189.696 (grendel Rp30.860,25 + kunci tanam biasa Rp97.115,20 +
+    // engsel 2 buah Rp61.720,50; upah handle tercakup upah kunci tanam).
+    // Tier lain (Kenmaster/Yale/Paloma) hidup di database material.
+    name: 'Hardware Pintu Komplit: Grendel + Kunci Tanam + Engsel + Handle (Standar)',
+    category: '10_KUSEN_PINTU_JENDELA',
+    unit: 'unit',
+    requiredInputs: ['bedroomCount', 'bathroomCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.5.1.1.12',
+        name: 'Pemasangan 1 unit hardware pintu komplit',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'unit',
+        matchScore: 98,
+        matchRationale: 'Hardware komplit per daun pintu (grendel + kunci tanam + engsel + handle). Harga PASAR Rp772.214/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP).',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.5.1.1.12',
+    quantityRule: (params) => {
+      const bedrooms = Number(params.bedroomCount || 2);
+      const bathrooms = Number(params.bathroomCount || 1);
+      const totalPintu = 1 + bedrooms + bathrooms; // 1 Utama + Kamar + KM
+      return {
+        quantity: totalPintu,
+        unit: 'unit',
+        formula: '1 Pintu Utama + Kamar Tidur + Kamar Mandi',
+        formulaInputs: { pintuUtama: 1, bedroomCount: bedrooms, bathroomCount: bathrooms },
+        assumptionsUsed: ['1 set hardware komplit per daun pintu (utama + kamar + KM). Daun pintu KM (PVC) ikut dihitung.'],
+        status: 'calculated',
+        confidence: 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Hitung Jumlah Set Hardware Pintu',
+            formulaString: '1 + ${bedrooms} + ${bathrooms}',
+            substitutedValues: { bedrooms, bathrooms },
+            result: totalPintu,
             unit: 'unit',
           },
         ],
@@ -1472,7 +1726,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
         source: 'CIPTA_KARYA_2026',
         unit: 'unit',
         matchScore: 98,
-        matchRationale: 'Kloset standar perumahan sederhana.',
+        matchRationale: 'Kloset standar perumahan sederhana. Harga PASAR Rp518.338/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP): kloset jongkok INA C2 Rp350.000 + upah pasang AHSP CK 2026 Rp168.337,86. Tier lain (Volk Rp145rb s.d. TOTO CE9 set Rp2.590.000, kloset duduk s.d. smart toilet) hidup di database material; kloset duduk standar TOTO CW633J Rp2.041.628 terpasang tersedia sebagai pilihan tier.',
         isRecommended: true,
       },
     ],
@@ -1553,6 +1807,446 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
   },
 
   // ===========================================================================
+  // 12. PEKERJAAN SANITASI & PLUMBING — PERINTILAN (MP-B1 2026-12-01)
+  // Enam item ini HILANG dari daftar bersama (temuan program perintilan):
+  // template rumah hanya punya kloset + septic tank, tanpa keran, shower,
+  // maupun kitchen sink. Keenamnya memakai kode patokan A.5.1.1.6–.11 yang
+  // TIDAK ADA di katalog AHSP resmi 2026 (katalog resmi hanya punya kode
+  // 3.18.x labor-only / komposit parsial) — harganya ditempel di tabel
+  // benchmark engine (AHSP_BENCHMARK_RATES, source MARKET_ESTIMATE_2026)
+  // sebagai HARGA PASAR tier STANDAR (cek 2026-12-01, Shopee/Tokopedia/
+  // Mitra10/Klopmart) + upah pasang AHSP CK 2026. Engine meresolusi
+  // sebagai BENCHMARK/isFabricated — tampil "(est.)" di chat/picker,
+  // BUKAN sebagai harga resmi. Tier lain (ekonomis/menengah/premium)
+  // hidup di database material (MAT-MP-00001..). Upah shower set memakai
+  // upah kran sebagai PROXY (upah shower set AHSP CK 2026 tidak terbaca
+  // dari acpindo; koefisiennya identik dengan kran) — lihat LEDGER.
+  // ===========================================================================
+  {
+    stableId: 't36-sanitasi-03',
+    wbsCode: '12.03',
+    name: 'Pemasangan Keran Wastafel TOTO T23B13V7NB (Standar)',
+    category: '12_SANITASI',
+    unit: 'unit',
+    requiredInputs: ['bathroomCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.5.1.1.6',
+        name: 'Pemasangan 1 unit keran wastafel',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'unit',
+        matchScore: 98,
+        matchRationale: 'Keran wastafel per kamar mandi. Harga PASAR Rp429.673/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP): TOTO T23B13V7NB Rp351.750 + upah pasang AHSP CK 2026 Rp77.923,14.',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.5.1.1.6',
+    quantityRule: (params) => {
+      const count = Number(params.bathroomCount || 1);
+      return {
+        quantity: count,
+        unit: 'unit',
+        formula: 'Jumlah Kamar Mandi',
+        formulaInputs: { bathroomCount: count },
+        assumptionsUsed: ['1 keran wastafel per kamar mandi.'],
+        status: 'calculated',
+        confidence: 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Jumlah Keran Wastafel',
+            formulaString: '${count}',
+            substitutedValues: { count },
+            result: count,
+            unit: 'unit',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-sanitasi-04',
+    wbsCode: '12.04',
+    name: 'Pemasangan Keran Tembok American Standard TP 0009 (Standar)',
+    category: '12_SANITASI',
+    unit: 'unit',
+    requiredInputs: ['bathroomCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.5.1.1.7',
+        name: 'Pemasangan 1 unit keran tembok',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'unit',
+        matchScore: 98,
+        matchRationale: 'Keran tembok per kamar mandi. Harga PASAR Rp382.923/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP): American Standard TP 0009 Rp305.000 + upah pasang AHSP CK 2026 Rp77.923,14.',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.5.1.1.7',
+    quantityRule: (params) => {
+      const count = Number(params.bathroomCount || 1);
+      return {
+        quantity: count,
+        unit: 'unit',
+        formula: 'Jumlah Kamar Mandi',
+        formulaInputs: { bathroomCount: count },
+        assumptionsUsed: ['1 keran tembok per kamar mandi.'],
+        status: 'calculated',
+        confidence: 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Jumlah Keran Tembok',
+            formulaString: '${count}',
+            substitutedValues: { count },
+            result: count,
+            unit: 'unit',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-sanitasi-05',
+    wbsCode: '12.05',
+    name: 'Pemasangan Keran Dapur Wasser TL-140 (Standar)',
+    category: '12_SANITASI',
+    unit: 'unit',
+    requiredInputs: [],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.5.1.1.8',
+        name: 'Pemasangan 1 unit keran dapur',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'unit',
+        matchScore: 98,
+        matchRationale: 'Keran dapur angsa meja per dapur. Harga PASAR Rp512.923/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP): Wasser TL-140 Rp435.000 + upah pasang AHSP CK 2026 Rp77.923,14.',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.5.1.1.8',
+    quantityRule: () => {
+      return {
+        quantity: 1,
+        unit: 'unit',
+        formula: '1 Unit per Dapur',
+        formulaInputs: {},
+        assumptionsUsed: ['1 keran dapur per rumah (1 dapur).'],
+        status: 'calculated',
+        confidence: 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Jumlah Keran Dapur',
+            formulaString: '1',
+            substitutedValues: {},
+            result: 1,
+            unit: 'unit',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-sanitasi-06',
+    wbsCode: '12.06',
+    name: 'Pemasangan Shower Set Wasser ESS-P150 (Standar)',
+    category: '12_SANITASI',
+    unit: 'unit',
+    requiredInputs: ['bathroomCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.5.1.1.9',
+        name: 'Pemasangan 1 unit shower set',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'unit',
+        matchScore: 98,
+        matchRationale: 'Shower set tiang per kamar mandi. Harga PASAR Rp1.875.923/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP): Wasser ESS-P150 Rp1.798.000 + upah pasang AHSP CK 2026 Rp77.923,14 (PROXY upah kran — upah shower set tidak terbaca dari acpindo; lihat LEDGER).',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.5.1.1.9',
+    quantityRule: (params) => {
+      const count = Number(params.bathroomCount || 1);
+      return {
+        quantity: count,
+        unit: 'unit',
+        formula: 'Jumlah Kamar Mandi',
+        formulaInputs: { bathroomCount: count },
+        assumptionsUsed: ['1 shower set per kamar mandi.'],
+        status: 'calculated',
+        confidence: 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Jumlah Shower Set',
+            formulaString: '${count}',
+            substitutedValues: { count },
+            result: count,
+            unit: 'unit',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-sanitasi-07',
+    wbsCode: '12.07',
+    name: 'Pemasangan Jet Shower / Bidet Spray TOTO THX20NB (Standar)',
+    category: '12_SANITASI',
+    unit: 'unit',
+    requiredInputs: ['bathroomCount'],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.5.1.1.10',
+        name: 'Pemasangan 1 unit jet shower / bidet spray',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'unit',
+        matchScore: 98,
+        matchRationale: 'Jet shower bidet spray per kamar mandi. Harga PASAR Rp366.923/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP): TOTO THX20NB Rp289.000 + upah pasang AHSP CK 2026 Rp77.923,14 (PROXY upah kran).',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.5.1.1.10',
+    quantityRule: (params) => {
+      const count = Number(params.bathroomCount || 1);
+      return {
+        quantity: count,
+        unit: 'unit',
+        formula: 'Jumlah Kamar Mandi',
+        formulaInputs: { bathroomCount: count },
+        assumptionsUsed: ['1 jet shower per kamar mandi.'],
+        status: 'calculated',
+        confidence: 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Jumlah Jet Shower',
+            formulaString: '${count}',
+            substitutedValues: { count },
+            result: count,
+            unit: 'unit',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-sanitasi-08',
+    wbsCode: '12.08',
+    name: 'Pemasangan Kitchen Sink Stainless Enchanting E1070 (Standar)',
+    category: '12_SANITASI',
+    unit: 'unit',
+    requiredInputs: [],
+    ahspCandidates: [
+      {
+        ahspCode: 'A.5.1.1.11',
+        name: 'Pemasangan 1 unit kitchen sink stainless 1 lubang',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'unit',
+        matchScore: 98,
+        matchRationale: 'Kitchen sink stainless 1 lubang per dapur. Harga PASAR Rp673.721/unit terpasang (MP-B1 2026-12-01, MARKET_REFERENCE — BUKAN harga resmi AHSP): Enchanting E1070 SS 304 Rp612.000 + upah pasang AHSP CK 2026 Rp61.720,50.',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: 'A.5.1.1.11',
+    quantityRule: () => {
+      return {
+        quantity: 1,
+        unit: 'unit',
+        formula: '1 Unit per Dapur',
+        formulaInputs: {},
+        assumptionsUsed: ['1 kitchen sink per rumah (1 dapur).'],
+        status: 'calculated',
+        confidence: 1.0,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Jumlah Kitchen Sink',
+            formulaString: '1',
+            substitutedValues: {},
+            result: 1,
+            unit: 'unit',
+          },
+        ],
+      };
+    },
+  },
+
+  // ===========================================================================
+  // 13. PEKERJAAN INSTALASI AIR (G1 2026-11-30)
+  // Kategori ini SELURUHNYA hilang dari daftar bersama (temuan audit §3.1):
+  // sanitasi hanya punya kloset + septic tank, tanpa perpipaan. Ketiga item
+  // ini memakai kode AHSP 2026 kanonis NUMERIK yang harganya RESMI (OFFICIAL,
+  // dari HSD) — diverifikasi lewat resolveUnitPrice engine sebelum ditulis:
+  // 5.5.4.12 Rp31.750/m', 6.4.1.22 Rp104.900/m', 6.4.1.19 Rp45.480/m'.
+  // Jumlah kamar mandi dibaca dari parameter bathroomCount; bila template
+  // tidak mendeklarasikannya (ruko), dipakai jumlah ruang basah (isWetArea)
+  // dari daftar ruang template. Menambah ketiga item ini juga mematikan
+  // catatan keterbatasan cakupan S5 yang selama ini ditempel engine karena
+  // kategori 13 kosong.
+  // ===========================================================================
+  {
+    stableId: 't36-air-01',
+    wbsCode: '13.01',
+    name: 'Instalasi Pipa Air Bersih PVC AW DN 3/4" + Fitting',
+    category: '13_INSTALASI_AIR',
+    unit: 'm\'',
+    requiredInputs: ['bathroomCount', 'floorCount'],
+    ahspCandidates: [
+      {
+        ahspCode: '5.5.4.12',
+        name: 'Pemasangan 1 m\' pipa PVC AW, DN. 3/4" (20 mm) + Isolasi',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'm\'',
+        matchScore: 98,
+        matchRationale: 'Pipa distribusi air bersih resmi AHSP 2026 (OFFICIAL, harga HSD).',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: '5.5.4.12',
+    quantityRule: (params, _assumptions, spaces) => {
+      const wetCount = (spaces ?? []).filter((s) => s.isWetArea).length;
+      const kmCount = params.bathroomCount != null ? Number(params.bathroomCount) : (wetCount || 1);
+      const floors = Number(params.floorCount || 1);
+      const panjang = 6 + (9 * kmCount) + (9 * Math.max(0, floors - 1));
+      return {
+        quantity: Math.round(panjang * 100) / 100,
+        unit: 'm\'',
+        formula: '6 m Sambungan Meter + (9 m × KM) + (9 m × (Lantai − 1) Riser)',
+        formulaInputs: { sambunganMeter: 6, bathroomCount: kmCount, floorCount: floors, panjang },
+        assumptionsUsed: [
+          '6 m sambungan meter air → bangunan; 9 m per kamar mandi (cabang dapur + KM + fitting); 9 m riser/distribusi per lantai tambahan.',
+        ],
+        status: 'calculated',
+        confidence: 0.90,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Hitung Panjang Pipa Air Bersih',
+            formulaString: '6 + (9 * ${kmCount}) + (9 * (${floors} - 1))',
+            substitutedValues: { kmCount, floors },
+            result: panjang,
+            unit: 'm\'',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-air-02',
+    wbsCode: '13.02',
+    name: 'Instalasi Pipa Air Kotor / Buangan PVC D DN 4" ke Septic Tank',
+    category: '13_INSTALASI_AIR',
+    unit: 'm\'',
+    requiredInputs: ['bathroomCount', 'floorCount'],
+    ahspCandidates: [
+      {
+        ahspCode: '6.4.1.22',
+        name: 'Pemasangan 1 m pipa PVC D, DN. 4" (100 mm)',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'm\'',
+        matchScore: 98,
+        matchRationale: 'Pipa buangan/soil stack resmi AHSP 2026 (OFFICIAL, harga HSD); DN 4" adalah diameter soil pipe rumah tinggal.',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: '6.4.1.22',
+    quantityRule: (params, _assumptions, spaces) => {
+      const wetCount = (spaces ?? []).filter((s) => s.isWetArea).length;
+      const kmCount = params.bathroomCount != null ? Number(params.bathroomCount) : (wetCount || 1);
+      const floors = Number(params.floorCount || 1);
+      const panjang = 4 + (6 * kmCount) + (4 * Math.max(0, floors - 1));
+      return {
+        quantity: Math.round(panjang * 100) / 100,
+        unit: 'm\'',
+        formula: '4 m KM → Septic + (6 m × KM) + (4 m × (Lantai − 1) Soil Stack)',
+        formulaInputs: { keSeptic: 4, bathroomCount: kmCount, floorCount: floors, panjang },
+        assumptionsUsed: [
+          '4 m saluran KM → septic tank; 6 m per kamar mandi (cabang buangan + fitting); 4 m soil stack per lantai tambahan.',
+        ],
+        status: 'calculated',
+        confidence: 0.90,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Hitung Panjang Pipa Air Kotor',
+            formulaString: '4 + (6 * ${kmCount}) + (4 * (${floors} - 1))',
+            substitutedValues: { kmCount, floors },
+            result: panjang,
+            unit: 'm\'',
+          },
+        ],
+      };
+    },
+  },
+  {
+    stableId: 't36-air-03',
+    wbsCode: '13.03',
+    name: 'Instalasi Pipa Ventilasi (Vent) PVC D DN 2" ke Atap',
+    category: '13_INSTALASI_AIR',
+    unit: 'm\'',
+    requiredInputs: ['bathroomCount', 'floorCount'],
+    ahspCandidates: [
+      {
+        ahspCode: '6.4.1.19',
+        name: 'Pemasangan 1 m pipa PVC D, DN. 2" (50 mm)',
+        source: 'CIPTA_KARYA_2026',
+        unit: 'm\'',
+        matchScore: 97,
+        matchRationale: 'Pipa vent memakai tarif pipa PVC D DN 2" kanonis (OFFICIAL, harga HSD) — tidak ada analisis AHSP khusus "pipa vent" di katalog 2026; DN 2" adalah ukuran vent standar rumah tinggal.',
+        isRecommended: true,
+      },
+    ],
+    defaultAhspCode: '6.4.1.19',
+    quantityRule: (params, _assumptions, spaces) => {
+      const wetCount = (spaces ?? []).filter((s) => s.isWetArea).length;
+      const kmCount = params.bathroomCount != null ? Number(params.bathroomCount) : (wetCount || 1);
+      const floors = Number(params.floorCount || 1);
+      const panjang = (3.5 * kmCount) + (3.5 * Math.max(0, floors - 1));
+      return {
+        quantity: Math.round(panjang * 100) / 100,
+        unit: 'm\'',
+        formula: '(3,5 m × KM) + (3,5 m × (Lantai − 1) Vent Riser)',
+        formulaInputs: { bathroomCount: kmCount, floorCount: floors, panjang },
+        assumptionsUsed: [
+          '3,5 m pipa vent per KM (naik menembus atap ± tinggi satu lantai); 3,5 m vent riser per lantai tambahan.',
+        ],
+        status: 'calculated',
+        confidence: 0.90,
+        requiresReview: false,
+        warnings: [],
+        errors: [],
+        calculationTrace: [
+          {
+            step: 'Hitung Panjang Pipa Vent',
+            formulaString: '(3.5 * ${kmCount}) + (3.5 * (${floors} - 1))',
+            substitutedValues: { kmCount, floors },
+            result: panjang,
+            unit: 'm\'',
+          },
+        ],
+      };
+    },
+  },
+
+  // ===========================================================================
   // 14. PEKERJAAN INSTALASI LISTRIK
   // ===========================================================================
   {
@@ -1574,17 +2268,23 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
       },
     ],
     defaultAhspCode: 'A.6.1.1.1',
-    quantityRule: () => {
-      // 2 Teras & Carport, 1 Ruang Tamu, 2 Kamar Tidur, 1 KM, 1 Dapur, 1 Belakang = 8 Titik
-      const titikLampu = 8;
+    quantityRule: (params, _assumptions, spaces) => {
+      // G1 (2026-11-30): titik lampu DISKALAKAN dari jumlah ruang (dulu
+      // konstanta 8 — blocker FORMULA_UNVERIFIED S6): 1 titik per ruang
+      // dalam daftar ruang template + 2 titik luar (carport & halaman
+      // belakang; teras depan sudah termasuk sebagai ruang). Tipe 36
+      // (6 ruang) tetap 8 titik.
+      const ruangCount = (spaces ?? []).length > 0
+        ? (spaces ?? []).length
+        : (Number(params.bedroomCount || 2) + Number(params.bathroomCount || 1) + 3);
+      const titikLampu = ruangCount + 2;
       return {
         quantity: titikLampu,
         unit: 'titik',
-        formula: 'Total Titik Lampu Standar Rumah Tipe 36 (8 Titik)',
-        formulaInputs: { titikLampu },
+        formula: 'Jumlah Ruang Template + 2 Titik Luar (Carport & Belakang)',
+        formulaInputs: { ruangCount, titikLuar: 2, titikLampu },
         assumptionsUsed: [
-          '8 titik lampu mencakup seluruh ruangan dan teras depan/belakang.',
-          'PARAMETER TETAP TEMPLATE (belum diskalakan): jumlah titik lampu 8 adalah jadwal titik tetap tipe 36 — TIDAK diturunkan dari jumlah ruang atau luas bangunan pengguna. Formula penskalaan yang terbukti belum tersedia (blocker FORMULA_UNVERIFIED S6).',
+          `1 titik lampu per ruang (${ruangCount} ruang) + 2 titik luar (carport & halaman belakang).`,
         ],
         status: 'calculated',
         confidence: 0.95,
@@ -1594,8 +2294,8 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
         calculationTrace: [
           {
             step: 'Hitung Jumlah Titik Lampu',
-            formulaString: '8',
-            substitutedValues: {},
+            formulaString: 'ruangCount + 2',
+            substitutedValues: { ruangCount, titikLampu },
             result: titikLampu,
             unit: 'titik',
           },
@@ -1609,7 +2309,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     name: 'Pemasangan Titik Stop Kontak & Saklar Kabel NYM 3x2.5 mm²',
     category: '14_INSTALASI_LISTRIK',
     unit: 'titik',
-    requiredInputs: [],
+    requiredInputs: ['bedroomCount', 'bathroomCount'],
     ahspCandidates: [
       {
         ahspCode: 'A.6.1.1.2',
@@ -1622,16 +2322,21 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
       },
     ],
     defaultAhspCode: 'A.6.1.1.2',
-    quantityRule: () => {
-      const titikDaya = 6;
+    quantityRule: (params) => {
+      // G1 (2026-11-30): titik stop kontak DISKALAKAN (dulu konstanta 6 —
+      // blocker FORMULA_UNVERIFIED S6): 3 titik dasar (ruang keluarga/tamu
+      // 2 + dapur 1, termasuk pompa air) + 1 titik per kamar tidur + 1 titik
+      // per kamar mandi. Tipe 36 (2 kamar, 1 KM) tetap 6 titik.
+      const bedrooms = Number(params.bedroomCount || 2);
+      const bathrooms = Number(params.bathroomCount || 1);
+      const titikDaya = 3 + bedrooms + bathrooms;
       return {
         quantity: titikDaya,
         unit: 'titik',
-        formula: 'Total Titik Stop Kontak Standar (6 Titik)',
-        formulaInputs: { titikDaya },
+        formula: '3 Titik Dasar (Ruang Keluarga 2 + Dapur 1) + Kamar Tidur + Kamar Mandi',
+        formulaInputs: { titikDasar: 3, bedroomCount: bedrooms, bathroomCount: bathrooms, titikDaya },
         assumptionsUsed: [
-          'Stop kontak di ruang tamu (2), kamar tidur (2), dapur (1), pompa air (1).',
-          'PARAMETER TETAP TEMPLATE (belum diskalakan): jumlah titik stop kontak 6 adalah jadwal titik tetap tipe 36 — TIDAK diturunkan dari jumlah ruang atau luas bangunan pengguna. Formula penskalaan yang terbukti belum tersedia (blocker FORMULA_UNVERIFIED S6).',
+          'Stop kontak: ruang keluarga/tamu 2, dapur 1 (termasuk pompa air), tiap kamar tidur 1, tiap kamar mandi 1.',
         ],
         status: 'calculated',
         confidence: 0.95,
@@ -1641,8 +2346,8 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
         calculationTrace: [
           {
             step: 'Hitung Jumlah Titik Stop Kontak',
-            formulaString: '6',
-            substitutedValues: {},
+            formulaString: '3 + bedrooms + bathrooms',
+            substitutedValues: { bedrooms, bathrooms, titikDaya },
             result: titikDaya,
             unit: 'titik',
           },
@@ -1685,7 +2390,7 @@ export const HOUSE_TYPE_36_SINGLE_FLOOR_TEMPLATE: MasterBuildingTemplate = {
     'Template ini adalah estimasi awal parametrik berbasis standar geometri tipikal.',
     'Kondisi tanah lunak, lereng curam, atau struktur gempa khusus memerlukan analisis DED oleh tenaga ahli berwenang.',
     'Harga satuan final bergantung pada survei harga material dan upah di lokasi proyek yang dipilih.',
-    'Beberapa parameter adalah konstanta tetap template yang BELUM diskalakan ke ukuran bangunan pengguna: panjang kusen 37,5 m\', titik kolom praktis 12, titik lampu 8, titik stop kontak 6 (blocker FORMULA_UNVERIFIED S6 — lihat asumsi per item).',
+    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Sisa konstanta yang belum diskalakan: deduksi bukaan dinding 12 m² pada item dinding/plester/acian/cat masih tetap (belum diturunkan dari jadwal bukaan).',
   ],
   sourceMetadata: {
     standardReference: 'Permen PUPR No. 1/2022 & AHSP Cipta Karya 2026',

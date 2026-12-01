@@ -5,6 +5,9 @@
  * No dependency on AHSP, database, or EZRAB cost engine types.
  */
 
+// (Jalur C, key-sheet 2026-12-01) Estimasi biaya seleksi key-sheet (§5.4).
+import type { CostEstimate } from './keySheetSelection';
+
 // ============================================================================
 // 1. SOURCE & CONFIDENCE TYPES (Section 6 Compliant)
 // ============================================================================
@@ -301,8 +304,39 @@ export interface AiEstimateOutput {
     lowConfidenceCount: number;
   };
 
-  /** Pages read from DED */
+  /** Pages read from DED (document total — also the DocumentViewer page count) */
   totalPagesRead: number;
+
+  /**
+   * (Jalur C, C-05) Pages the LLM actually read. FAST = key sheets only,
+   * DETAIL = all drawing sheets (seleksi Jalur C — bukan lagi "maks 14").
+   * `totalPagesRead` adalah total halaman dokumen dan dipakai viewer/kontrak
+   * sebagai jumlah halaman dokumen — jadi JANGAN dibaca sebagai "halaman
+   * yang dibaca": tampilan "halaman dibaca/dianalisis" wajib memakai field ini.
+   */
+  pagesProcessed?: number;
+
+  /**
+   * (Jalur C, key-sheet 2026-12-01) Nomor halaman yang di-EXCLUDE seleksi
+   * (cover, daftar isi, pembatas disiplin, perspektif 3D) — tidak dibaca.
+   */
+  pagesExcluded?: number[];
+
+  /**
+   * (Jalur C, key-sheet 2026-12-01) Nomor halaman TEXT-only (spesifikasi /
+   * RKS / perhitungan teknis): teks native-nya masuk konteks sintesis +
+   * inventaris TANPA vision call dan tanpa PNG.
+   */
+  pagesTextOnly?: number[];
+
+  /**
+   * (Jalur C, key-sheet 2026-12-01) Estimasi biaya token/kredit (§5.4
+   * desain): rentang FLOOR–CEIL, TANPA token gambar (imageTokensEst null =
+   * belum terukur) dan TANPA rupiah. Aktual hanya terisi bila `usage`
+   * sudah dialirkan dari gateway (O-2) — bila belum, tampilkan
+   * "aktual belum terukur" di samping prediksi ini.
+   */
+  costEstimate?: CostEstimate;
 
   /** Error message if failed */
   error?: string;

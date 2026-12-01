@@ -167,7 +167,7 @@ describe('parser spesifikasi bebas', () => {
 });
 
 describe('generate RAB spesifikasi bebas', () => {
-  it('"buatkan rab rumah 5x10": item lintas divisi, volume > 0, total == Σ item', () => {
+  it('"buatkan rab rumah 5x10": item lintas divisi, volume > 0 (kecuali 3 item lantai 2 = 0), total == Σ item', () => {
     const r = buildSpecRab('buatkan rab rumah 5x10')!;
     expect(r).not.toBeNull();
     expect(r.sourceKind).toBe('spec');
@@ -178,15 +178,26 @@ describe('generate RAB spesifikasi bebas', () => {
     const categories = new Set(r.calc.items.map((i) => i.category));
     expect(categories.size).toBeGreaterThanOrEqual(5);
     for (const it of r.calc.items) {
-      expect(it.volume).toBeGreaterThan(0);
+      // G1 2026-11-30: tiga item struktur lantai 2 (balok/pelat/tangga,
+      // WBS 04.04–04.06) sah bervolume 0 pada rumah 1 lantai — tidak ada
+      // lantai 2. Himpunan volume-nol dipin eksplisit di bawah; semua item
+      // lain tetap wajib bervolume positif.
+      if (['04.04', '04.05', '04.06'].includes(it.wbsCode)) {
+        expect(it.volume).toBe(0);
+      } else {
+        expect(it.volume).toBeGreaterThan(0);
+      }
       expect(it.unit.trim().length).toBeGreaterThan(0);
     }
+    expect(
+      r.calc.items.filter((it) => it.volume === 0).map((it) => it.wbsCode).sort(),
+    ).toEqual(['04.04', '04.05', '04.06']);
     const sum = r.calc.items.reduce((s, it) => s + (it.totalPrice || 0), 0);
     expect(Math.abs(sum - r.calc.totalDirectCost)).toBeLessThan(1);
     expect(r.calc.totalDirectCost).toBeGreaterThan(0);
   });
 
-  it('label kejujuran engine dipertahankan persis (status total + harga tak tersedia)', () => {
+  it('label kejujuran engine: draf lengkap 38/38 (status total INDICATIVE, 0 tak berharga)', () => {
     // REMEDIASI S2/Fase 8: ekspektasi berubah dari INDICATIVE -> INCOMPLETE
     // karena perilaku engine memang berubah — item yang belum berharga
     // kini jujur belum berharga (fallback datar Rp150.000 dihapus),
@@ -212,17 +223,29 @@ describe('generate RAB spesifikasi bebas', () => {
     // Aseri diikat ke kontrak engine (status + daftar item tak berharga),
     // bukan ke redaksi kalimat lapisan pesan yang sedang dikerjakan
     // jalur paralel di ezrab-ai/*.
+    // PEMBARUAN G2 (2026-12-01, harga pasar master): 3 struktur lantai 2
+    // (balok A.4.1.1.6, pelat A.4.1.1.7, tangga A.4.1.1.8) mendapat
+    // tarif benchmark pasar — hitungan tak berharga 4 -> 1 (kloset
+    // saja). Tes ini TIDAK sempat di-re-pin saat G2 karena suite ini
+    // vitest-native dan dijalankan via tsx (harness error, bukan
+    // regresi) — jadi angka 4 di sini sudah usang sejak G2.
+    // PEMBARUAN MP-B1 (2026-12-01, material perintilan): kloset
+    // (A.5.1.1.2) mendapat harga benchmark Rp518.338 terpasang
+    // (INA C2 + upah AHSP CK 2026) — hitungan tak berharga 1 -> 0,
+    // status total INCOMPLETE -> INDICATIVE. Draf spek 5x10 kini
+    // LENGKAP 38/38.
     const r = buildSpecRab('buatkan rab rumah 5x10')!;
-    expect(r.generation.totalStatus).toBe('INCOMPLETE');
-    expect(r.generation.unpricedItemCount).toBe(1);
+    expect(r.generation.totalStatus).toBe('INDICATIVE');
+    expect(r.generation.unpricedItemCount).toBe(0);
     const unpriced = r.calc.items.filter(
       (it) => !(typeof it.unitPrice === 'number' && it.unitPrice > 0),
     );
-    expect(unpriced.length).toBe(1);
-    expect(unpriced[0]?.name).toContain('Kloset');
+    expect(unpriced.length).toBe(0);
+    expect(unpriced.map((it) => it.wbsCode).sort()).toEqual([]);
+    expect(unpriced.some((it) => it.name.includes('Kloset'))).toBe(false);
     const msg = formatDirectRabMessage(r);
     expect(msg).toContain('| No | Uraian | Volume | Satuan | Harga Satuan | Jumlah |');
-    expect(msg).toContain('Status total: **INCOMPLETE**');
+    expect(msg).toContain('Status total: **INDICATIVE**');
     expect(msg).toContain('Push ke Spreadsheet RAB');
   });
 

@@ -30,6 +30,7 @@ import {
   CREDIT_PLAN_TO_PLAN_ID,
 } from '../ai-credits/config';
 import { BrandingClient } from '../services/brandingClient';
+import { dictionaries } from '../i18n/dictionaries';
 
 const root = process.cwd();
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
@@ -183,10 +184,24 @@ console.log('=== Permukaan 2: landing pricing menurunkan dari kanonis ===');
 check('ExactPricing.tsx terhapus', !existsSync(join(root, 'src/components/landing/exact/ExactPricing.tsx')));
 const blocksSrc = read('src/components/landing/exact/PricingBlocks.tsx');
 const matrixSrc = read('src/components/landing/exact/pricingMatrix.ts');
+// Salinan kanonis kini tinggal di kamus i18n (program i18n 2026-11-27
+// memindahkan literal dari PricingBlocks.tsx / UnifiedSettingsView.tsx
+// ke src/i18n/dictionaries.ts). Cek-cek di bawah mengikuti salinan itu ke
+// rumah barunya — kamus `id` — DAN mengunci kabelnya: komponen wajib
+// tetap merujuk kunci yang sama, supaya salinan yang dicek adalah yang
+// benar-benar dirender. Kekuatan cek tidak berubah: nilai Indonesia
+// harus persis sama seperti sebelum pindah.
+const idLanding = (dictionaries as unknown as { id: { landing: Record<string, string> } }).id.landing;
+const idSettings = (dictionaries as unknown as { id: { settings: Record<string, string> } }).id.settings;
+const idLandingHas = (s: string) => Object.values(idLanding).some((v) => v.includes(s));
 check('kartu Free menampilkan "kredit AI (sekali)", bukan 0/bln (Amendemen v1.2)',
-  blocksSrc.includes('kredit AI (sekali)') && !blocksSrc.includes('0 kredit AI/bln'));
+  blocksSrc.includes("t('landing.price_credits_once')")
+  && idLanding.price_credits_once === 'kredit AI (sekali)'
+  && !idLandingHas('0 kredit AI/bln'));
 check('kartu Free menyatakan Chat AI saja, bukan "Tanpa fitur AI"',
-  blocksSrc.includes('hanya untuk Chat AI') && !blocksSrc.includes('Tanpa fitur AI'));
+  blocksSrc.includes("t('landing.price_bullet_free_3')")
+  && idLanding.price_bullet_free_3.includes('hanya untuk Chat AI')
+  && !idLandingHas('Tanpa fitur AI'));
 check('matriks: Chat AI Free = terbatas (aktif), RAB AI & Dokumen AI Free = tidak',
   matrixSrc.includes("label: 'Chat AI', values: { free: L")
   && matrixSrc.includes("label: 'RAB AI', values: { free: N")
@@ -196,16 +211,14 @@ check('matriks: kredit Free tampil "100 (sekali)", bukan sel credits bulanan',
 check('ketentuan transparan memuat aturan Free v1.2 (100 sekali, chat saja, tanpa top-up)',
   matrixSrc.includes('100 kredit AI sekali di awal') && matrixSrc.includes('top-up tidak tersedia untuk paket Free'));
 check('K8: bullet Starter bebas frasa "Semua kategori" (Starter = Cipta Karya saja, plans.ts)',
-  (() => {
-    const m = blocksSrc.match(/starter: \[([^\]]*)\]/);
-    return !!m && !m[1].includes('Semua kategori') && m[1].includes('AHSP Cipta Karya penuh');
-  })());
+  blocksSrc.includes("t('landing.price_bullet_starter_2')")
+  && !idLanding.price_bullet_starter_2.includes('Semua kategori')
+  && idLanding.price_bullet_starter_2.includes('AHSP Cipta Karya penuh'));
 check('K8: bullet Professional & Business TETAP "Semua kategori" (mereka = 4 domain)',
-  (() => {
-    const pro = blocksSrc.match(/professional: \[([^\]]*)\]/);
-    const biz = blocksSrc.match(/business: \[([^\]]*)\]/);
-    return !!pro && !!biz && pro[1].includes('Semua kategori AHSP 2026') && biz[1].includes('Semua kategori AHSP 2026');
-  })());
+  blocksSrc.includes("t('landing.price_bullet_professional_2')")
+  && blocksSrc.includes("t('landing.price_bullet_business_2')")
+  && idLanding.price_bullet_professional_2.includes('Semua kategori AHSP 2026')
+  && idLanding.price_bullet_business_2.includes('Semua kategori AHSP 2026'));
 check('K8: matriks SDA/Bina Marga/SMKK Starter = N (tidak tersedia)',
   matrixSrc.includes("label: 'AHSP Sumber Daya Air', values: { free: N, starter: N")
   && matrixSrc.includes("label: 'AHSP Bina Marga', values: { free: N, starter: N")
@@ -217,7 +230,9 @@ check('K8: matriks Cipta Karya Starter tetap Y; SDA/BM/SMKK Pro & Business tetap
 console.log('=== Permukaan 3: tab Paket & Billing Pengaturan jujur ===');
 const settingsSrc = read('src/components/settings/UnifiedSettingsView.tsx');
 check('Settings membaca definisi kanonis', settingsSrc.includes('getPlanDefinition'));
-check('Settings berlabel simulasi', settingsSrc.includes('Mode Simulasi — Bukan Langganan Aktif'));
+check('Settings berlabel simulasi',
+  settingsSrc.includes("t('settings.paket_mode_simulasi')")
+  && idSettings.paket_mode_simulasi === 'Mode Simulasi — Bukan Langganan Aktif');
 check("tidak ada klaim 'Aktif Terverifikasi'", !settingsSrc.includes('Aktif Terverifikasi'));
 check("tidak ada klaim 'Professional Estimator & Enterprise'", !settingsSrc.includes('Professional Estimator & Enterprise'));
 check("tidak ada tanggal aktif karangan '31 Desember 2026'", !settingsSrc.includes('31 Desember 2026'));

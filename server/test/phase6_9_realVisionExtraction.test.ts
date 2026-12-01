@@ -471,14 +471,19 @@ export async function runPhase6_9RealVisionExtractionTests(): Promise<{ passed: 
   return { passed, failed, evaluations };
 }
 
-// Direct runner
-runPhase6_9RealVisionExtractionTests().then(({ passed, failed }) => {
-  if (failed > 0) {
+// Direct runner — only when executed directly (same guard as phase6_7/6_8).
+// Without this guard, importing this module from runAllVerificationTests.ts
+// launches a second concurrent run whose process.exit(1) kills the parent
+// runner right after the 6.9 summary, before scenario 55/56 and the totals print.
+if (process.argv[1] && process.argv[1].includes('phase6_9_realVisionExtraction')) {
+  runPhase6_9RealVisionExtractionTests().then(({ passed, failed }) => {
+    if (failed > 0) {
+      process.exit(1);
+    } else {
+      process.exit(0);
+    }
+  }).catch(err => {
+    console.error('Fatal error running Phase 6.9 tests:', err);
     process.exit(1);
-  } else {
-    process.exit(0);
-  }
-}).catch(err => {
-  console.error('Fatal error running Phase 6.9 tests:', err);
-  process.exit(1);
-});
+  });
+}

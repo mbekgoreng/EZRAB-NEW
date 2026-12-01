@@ -156,7 +156,31 @@ export function validateQuantity(
   //   nama itu bukan pekerjaan luas (baris 8: subtotal null).
   const itemNameOnly = (item.name || '').trim();
   if (itemNameOnly && (shape === 'VOLUME' || shape === 'AREA' || shape === 'LENGTH')) {
-    if (requiresVolumeUnit(itemNameOnly) && shape !== 'VOLUME') {
+    // Bekisting (formwork) diukur dalam m² meski namanya memuat elemen
+    // struktural (sloof/kolom/balok) — bukan pelanggaran bentuk volume.
+    // (Audit DED 2026-11-30, D-01: bekisting sloof/kolom/ringbalk m²
+    //  ditolak keliru; ±Rp13,0 jt hilang dari total PDF 5 type 36.)
+    const bekistingArea = /bekisting|formwork/i.test(itemNameOnly) && shape === 'AREA';
+    // Beton tangga (concrete stairs) adalah elemen VOLUME (m³) — AHSP
+    // A.4.1.1.8 "Beton Tangga Bertulang K-250", m³. Sengaja TIDAK
+    // menambah 'tangga' ke VOLUME_REQUIRED_KEYWORDS: item tangga
+    // non-beton yang sah diukur bukan-volume ("Railing tangga" m',
+    // "Anak tangga" per buah, "Pegangan tangga" m') akan ikut ditolak
+    // oleh aturan volume bila 'tangga' menjadi kata kunci volume.
+    // Gate 'beton' + 'tangga' membuat hanya beton tangga yang dikenali
+    // sebagai elemen volume — pengecualian betonTangga di bawah
+    // menyelamatkannya dari aturan luas saat namanya memuat "lantai".
+    // (Audit DED 2026-11-30 §10.4 observasi susulan: "Beton tangga
+    //  lantai 2" m³ ditolak keliru karena 'tangga' bukan elemen volume
+    //  yang dikenal; item tangga Ibu Dida qty TBD + tanpa harga, jadi
+    //  ini perbaikan pencegahan — tanpa bukti kerugian rupiah.)
+    const betonTanggaVolume = /beton/i.test(itemNameOnly) && /tangga/i.test(itemNameOnly);
+    // Pengecualian bentuk luas: beton tangga diukur m³ meski namanya
+    // memuat 'lantai' — baik "lantai 2" (penanda tingkat) maupun
+    // "Antar Lantai" pada nama kanonis template (A.4.1.1.8 "Beton Tangga
+    // Bertulang K-250 (1 Unit Tangga Antar Lantai)").
+    const betonTangga = betonTanggaVolume && shape === 'VOLUME';
+    if (!bekistingArea && (requiresVolumeUnit(itemNameOnly) || betonTanggaVolume) && shape !== 'VOLUME') {
       return {
         ok: false,
         reason: `"${item.name}" adalah elemen volume tetapi satuannya "${item.units}" (${shape}). ` +
@@ -164,11 +188,32 @@ export function validateQuantity(
       };
     }
     const lantaiKerja = /lantai\s*kerja/i.test(itemNameOnly);
+    // Rabat beton (lean concrete) diukur dalam m³ meski namanya memuat
+    // 'lantai' — sama seperti lantai kerja (audit DED 2026-11-30, D-01:
+    // "Cor beton lantai (rabat)" m³ akan ditolak keliru oleh aturan luas).
+    const rabatBeton = /rabat/i.test(itemNameOnly);
     // Plint/skirting dipasang mengikuti keliling (m') — bukan pekerjaan
     // luas, meski bahannya keramik/lantai (kasus baris 22 tabel owner:
     // "Plint Keramik" dalam m' ditolak sebagai elemen luas).
     const plintLinear = /plint|skirting/i.test(itemNameOnly);
-    if (!lantaiKerja && !plintLinear && requiresAreaUnit(itemNameOnly) && shape !== 'AREA') {
+    // Nok/bubung (ridge) diukur dalam m' mengikuti panjang bubungan —
+    // bukan pelanggaran bentuk luas meski namanya memuat 'genteng'
+    // (audit DED 2026-11-30, D-01: nok/bubung genteng beton 6 m'
+    //  ditolak keliru; Rp832.980 hilang dari total PDF 5 type 36).
+    const nokLinear = /nok|bubung|ridge/i.test(itemNameOnly) && shape === 'LENGTH';
+    // Urugan/timbunan (pasir urug, tanah urug) diukur dalam m³ meski
+    // namanya memuat 'lantai' ("bawah lantai") — (audit DED 2026-11-30,
+    // D-01 lanjutan: "Urukan pasir urug bawah lantai" 3,6 m³ ditolak
+    // keliru di PDF 3 prototipe 36/72; Rp1.219.104 hilang dari total).
+    const uruganVolume = /urug|urukan|timbun|backfill/i.test(itemNameOnly) && shape === 'VOLUME';
+    // "Lantai N" sebagai penanda TINGKAT (lantai 1/2/3, Lt1/Lt. 2),
+    // bukan elemen lantai — "Beton kolom lantai 1" adalah kolom (m³),
+    // bukan pekerjaan luas. Digate pada elemen volume + bentuk VOLUME
+    // agar "Dinding bata lantai 2" dalam m³ tetap ditolak.
+    // (Audit DED 2026-11-30 fase 2, D-04: 3 beton kolom Ibu Dida m³
+    //  ditolak keliru; Rp6.994.227 hilang dari total.)
+    const lantaiTingkat = /lantai\s*\d|lt\.?\s*\d/i.test(itemNameOnly) && requiresVolumeUnit(itemNameOnly) && shape === 'VOLUME';
+    if (!lantaiKerja && !rabatBeton && !plintLinear && !nokLinear && !uruganVolume && !lantaiTingkat && !betonTangga && requiresAreaUnit(itemNameOnly) && shape !== 'AREA') {
       return {
         ok: false,
         reason: `"${item.name}" adalah elemen luas tetapi satuannya "${item.units}" (${shape}). ` +

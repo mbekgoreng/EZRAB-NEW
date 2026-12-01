@@ -5,7 +5,7 @@
  * provenance, formula, asumsi, sumber harga, status verifikasi.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, AlertTriangle, Check, CheckCircle2, HelpCircle, XCircle, MessageSquare, Lock, MoreVertical, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, AlertTriangle, Check, CheckCircle2, HelpCircle, XCircle, MessageSquare, Lock, MoreVertical, Trash2, Table2 } from 'lucide-react';
 import { FullAiOutput, FullAiItem } from './types';
 // DED Hasil + Gerbang Review (mockup v2.3, ACC owner 2026-11-19 04:14):
 // taksonomi chip bukti kuantitas + gerbang review dari SATU modul murni
@@ -47,6 +47,14 @@ interface Props {
    * tidak tampil.
    */
   onSendToChat?: (items: FullAiItem[]) => void;
+  /**
+   * D-05: bawa user ke spreadsheet RAB sesudah finalisasi sukses —
+   * sejajar DedAiResultView.onOpenSpreadsheet (jalur standar).
+   * Opsional; bila tidak diisi, finalisasi sukses hanya menampilkan
+   * toast + chip "Sudah Masuk ke RAB" seperti sebelumnya (tanpa
+   * navigasi otomatis).
+   */
+  onOpenSpreadsheet?: () => void;
   onBack: () => void;
   /**
    * true = dirender di dalam FeatureFullscreenShell: baris header internal
@@ -586,7 +594,7 @@ function ItemCard({ item, onUpdate, onDelete, rabMode, openRequest }: {
   );
 }
 
-export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDraft, draftSaved = false, onSendToChat, onBack, embedded = false }) => {
+export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDraft, draftSaved = false, onSendToChat, onOpenSpreadsheet, onBack, embedded = false }) => {
   const { t } = useI18n();
   const [finalizing, setFinalizing] = useState(false);
   const [finalMsg, setFinalMsg] = useState('');
@@ -609,8 +617,13 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const toastTimer = useRef<number | null>(null);
+  // D-05: timer navigasi otomatis ke RAB sesudah finalisasi sukses +
+  // penjaga in-flight sinkron (lihat handleFinalize).
+  const navTimer = useRef<number | null>(null);
+  const finalizeInFlight = useRef(false);
   useEffect(() => () => {
     if (toastTimer.current != null) window.clearTimeout(toastTimer.current);
+    if (navTimer.current != null) window.clearTimeout(navTimer.current);
   }, []);
   // Escape menutup dialog konfirmasi (mockup).
   useEffect(() => {
@@ -742,6 +755,15 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
   };
 
   const handleFinalize = async () => {
+    // D-05: pertahanan lapis pertama — finalisasi yang sama tidak boleh
+    // jalan dua kali. `confirmed` (state) menutup klik ulang sesudah
+    // sukses; ref in-flight (sinkron) menutup celah antar-render saat
+    // setState `finalizing` belum diterapkan — dua pemanggilan
+    // berurutan dalam tick yang sama tetap hanya menjalankan satu.
+    // Lapis kedua ada di store: handleFullAiFinalize mengirim
+    // finalizationKey G4 deterministik dan bulkAddRabItems menolak
+    // kunci yang sama sebagai no-op duplikat (0 item ditambah).
+    if (confirmed || finalizeInFlight.current) return;
     // Pertahanan lapis kedua: tombol sudah disabled saat gerbang belum
     // lengkap, tapi handler WAJIB memeriksa lagi sebelum memanggil
     // onFinalize (disable saja tidak cukup). Validator fail-closed di
@@ -754,22 +776,39 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
       setFinalMsg(t('ai.ded.fullai.final_none'));
       return;
     }
+    finalizeInFlight.current = true;
     setFinalizing(true);
     setFinalMsg('');
     const savable = items.filter(
       (it) => it.status === 'READY' && it.subtotal != null && it.subtotal > 0
     );
-    const res = await onFinalize(savable);
-    setFinalMsg(res.message);
-    // Mockup DED RAB AI: finalisasi sukses → tombol konfirmasi menjadi
-    // chip "Sudah Masuk ke RAB" (terkunci) + toast sukses. `res.ok`
-    // satu-satunya penanda sukses — gagal tetap menampilkan pesan di
-    // bawah total seperti sebelumnya.
-    if (res.ok) {
-      setConfirmed(true);
-      showToast(`Berhasil — ${savable.length} item draf sudah masuk ke RAB proyek.`, false);
+    try {
+      const res = await onFinalize(savable);
+      setFinalMsg(res.message);
+      // Mockup DED RAB AI: finalisasi sukses → tombol konfirmasi menjadi
+      // chip "Sudah Masuk ke RAB" (terkunci) + toast sukses. `res.ok`
+      // satu-satunya penanda sukses — gagal tetap menampilkan pesan di
+      // bawah total seperti sebelumnya.
+      if (res.ok) {
+        setConfirmed(true);
+        showToast(`Berhasil — ${savable.length} item draf sudah masuk ke RAB proyek.`, false);
+        // D-05: sesudah finalisasi sukses, bawa user ke spreadsheet RAB
+        // — tujuan yang sama dengan tombol "Buka RAB" jalur standar
+        // (handleOpenSpreadsheet → tab 'rab-estimasi'). Jeda 2 detik
+        // agar toast sukses sempat terbaca sebelum view ini unmount;
+        // notifikasi sukses global (notificationBus, link rab-estimasi,
+        // dipublish handleFullAiFinalize) tetap tampil sesudah navigasi.
+        // Tanpa prop onOpenSpreadsheet: tanpa navigasi otomatis (perilaku
+        // lama — toast + chip saja).
+        if (onOpenSpreadsheet) {
+          if (navTimer.current != null) window.clearTimeout(navTimer.current);
+          navTimer.current = window.setTimeout(() => { onOpenSpreadsheet(); }, 2000);
+        }
+      }
+    } finally {
+      finalizeInFlight.current = false;
+      setFinalizing(false);
     }
-    setFinalizing(false);
   };
 
   // Kelompokkan per WBS. Bila model tidak mengisi wbsGroup, pakai label
@@ -1058,6 +1097,23 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
                 {confirmed ? <Check size={16} /> : !gateComplete && !finalizing && <Lock size={16} />}
                 {finalizing ? t('ai.ded.result.act_finalizing') : confirmed ? 'Sudah Masuk ke RAB' : t('ai.ded.fullai.finalize_btn')}
               </button>
+              {/* D-05: sesudah finalisasi, sediakan jalan manual ke RAB
+                  (paritas tombol "Buka RAB" jalur standar) — dipakai bila
+                  navigasi otomatis tidak jalan (prop absen) atau user
+                  kembali ke layar hasil ini sesudah navigasi. */}
+              {confirmed && onOpenSpreadsheet && (
+                <button
+                  onClick={onOpenSpreadsheet}
+                  className="dedai-ftotal-btn"
+                  style={{
+                    padding: '12px 24px', borderRadius: 8, border: '1px solid #4b5563',
+                    background: 'transparent', color: '#fff', fontWeight: 600, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                  }}
+                >
+                  <Table2 size={16} /> {t('ai.ded.result.act_open_rab')}
+                </button>
+              )}
             </div>
           </div>
 

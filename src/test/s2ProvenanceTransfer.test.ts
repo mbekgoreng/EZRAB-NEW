@@ -41,7 +41,8 @@
  * - verificationDate / userDecisionStatus di Sheet 5 TIDAK diasersi —
  *   itu P6-O1, cakupan §4 (worker paralel). Suite ini hanya mengasersi
  *   keduanya bertahan sampai PAYLOAD (P6) dan tidak hilang oleh S2.
- * - Golden multi-gedung (Rp924.102.500), kandang (Rp125.837.348,49), dan
+ * - Golden multi-gedung (Rp1.266.143.781,90 — re-baseline 2026-11-30 atas
+ *   keputusan owner; dulu Rp924.102.500), kandang (Rp125.837.348,49), dan
  *   DED (Rp149.023.200) dibuktikan lewat rerun suite pemiliknya
  *   (chatPhase5MultiBuilding, dedPriceCompletion) — lihat LAPORAN-S2.md.
  *   Suite ini mem-pin golden Premium Demo (Rp1.089.879.733) langsung.
@@ -279,17 +280,14 @@ function testStage1(): { draft: UniversalDraft; ids: Record<string, string> } {
   const official = items.filter((i) => i.priceSourceKind === 'OFFICIAL_AHSP');
   const market = items.filter((i) => i.priceSourceKind === 'MARKET_REFERENCE');
   const unpriced = items.filter((i) => i.priceStatus === 'PRICE_UNRESOLVED');
-  // RE-BASELINE 2026-11-17 (ratifikasi owner 17 Nov 12:33 "gaskan"):
-  // 3 item berpindah kind MARKET → OFFICIAL karena komposisinya kini
-  // FULL berkat adopsi pasar ronde 1 (terverifikasi substansi via probe
-  // resolver R2): 2× Beton fc 15 MPa (2.2.1.4.3 — Abutment + Lantai
-  // Kendaraan) via MKT-R012 'Batu split 2/3' Rp162/kg (same-unit), dan
-  // Bekisting (2.2.1.3.8) via MKT-R021 'Paku 12 cm' Rp23.000/kg.
-  // Total item 11 + 1 UNRESOLVED tidak berubah; grand Premium tidak
-  // bergerak. Ronde 2 tidak menggeser hitungan ini lebih lanjut.
+  // RE-BASELINE KOORDINATOR FINAL-PHASE (2026-11-30, program template
+  // RAB): G4 memberi harga referensi pasar pada Siar Muai (G.166,
+  // Rp1.165.937/m1, baked = HSP karena unit kanonis "Meter Panjang"
+  // gagal gate) — item yang dulu 1 UNRESOLVED kini MARKET_REFERENCE.
+  // Generasi nyata: 7 resmi + 4 pasar + 0 tak berharga.
   eq('7 item resmi OFFICIAL_AHSP', official.length, 7);
-  eq('3 item pasar MARKET_REFERENCE', market.length, 3);
-  eq('1 item UNRESOLVED', unpriced.length, 1);
+  eq('4 item pasar MARKET_REFERENCE', market.length, 4);
+  eq('0 item UNRESOLVED', unpriced.length, 0);
   check('semua item berharga hasil generasi membawa bukti RESOLVED (kind resmi/pasar)',
     items.filter((i) => i.priceStatus === 'PRICE_RESOLVED').every((i) => hasResolvedPriceEvidence(i as any)));
   check('generasi tidak pernah mengisi verificationStatus (fakta draftReview.ts)',
@@ -311,6 +309,22 @@ function testStage1(): { draft: UniversalDraft; ids: Record<string, string> } {
     delete raw.verificationStatus;
     delete raw.verificationDate;
   }
+  // UNRESOLVED = kode 11 (Sambungan Siar Muai): harganya DIKOSONGKAN
+  // di sini sebagai fixture jalur UNRESOLVED — G4 memberi harga
+  // referensi pasar pada item ini (lihat pin generasi di atas), jadi
+  // tanpa mutasi ini suite S2 kehilangan satu-satunya item tanpa
+  // harga yang dibutuhkan tahap 3–7 (verifikasi-ditolak, payload,
+  // factory, engine, seksi, Sheet 5). Pola mutasi fixture yang sama
+  // seperti est1/est2/noevid di atas; perilaku pipeline yang diuji
+  // TIDAK berubah, hanya sumber item tanpa harganya.
+  const unres = genItem(draft, ids.unresolved);
+  unres.unitPrice = null;
+  unres.amount = null;
+  unres.totalPrice = null;
+  unres.priceStatus = 'PRICE_UNRESOLVED';
+  unres.priceSourceKind = 'UNRESOLVED';
+  delete unres.priceSourceLabel;
+  delete unres.priceSourceExplanation;
   // NOEVID = kode 9: klaim RESOLVED tanpa bukti apa pun.
   const noevid = genItem(draft, ids.noevid);
   delete noevid.priceSourceKind;

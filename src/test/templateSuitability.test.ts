@@ -211,7 +211,9 @@ section('4', 'Jalan beton baru — BUKAN rekonstruksi (kegagalan #4)');
   check('B1.4c template aspal ditolak MATERIAL (beton ≠ aspal)',
     asphalt?.violations.some((v) => v.kind === 'material') === true, asphalt?.violations);
   const d = draftOf('buatkan RAB jalan beton baru panjang 1 km lebar 6 m');
-  check('B1.4d draft 8 item', d !== null && effectiveItems(d).length === 8, d ? effectiveItems(d).length : null);
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+  // INFRA-ROAD-RIGID 11 → 20 komponen — draft PRO 8 → 13 item.
+  check('B1.4d draft 13 item', d !== null && effectiveItems(d).length === 13, d ? effectiveItems(d).length : null);
 }
 
 section('5', 'Rekonstruksi jalan eksisting — template rekonstruksi DIPAKAI');
@@ -265,7 +267,9 @@ section('6', 'Listrik-only — BUKAN paket MEP terpadu (kegagalan #5)');
   const hvac = pickOf('buatkan RAB instalasi AC luas 500 m2', 'mep');
   check('B1.6k AC (HVAC) berbasis luas → MEP-HVAC-VRF', hvac.pick?.template.id === 'MEP-HVAC-VRF', hvac.pick?.template.id);
   const d = draftOf('buatkan RAB instalasi AC luas 500 m2');
-  check('B1.6l draft HVAC 4 item', d !== null && effectiveItems(d).length === 4, d ? effectiveItems(d).length : null);
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G5 melengkapi
+  // MEP-HVAC-VRF — draft 4 → 5 item.
+  check('B1.6l draft HVAC 5 item', d !== null && effectiveItems(d).length === 5, d ? effectiveItems(d).length : null);
 }
 
 /* ================================================================== */
@@ -296,7 +300,9 @@ section('7', 'Gudang industri, rumah tipe 36, hotel, irigasi');
   const res = pickOf('buatkan RAB hotel 5 lantai 40 kamar luas kamar 30 m2', 'gedung');
   check('B1.7e hotel + kamar + luas kamar → BLD-HOTEL-RESORT', res.pick?.template.id === 'BLD-HOTEL-RESORT', res.pick?.template.id);
   const d = draftOf('buatkan RAB hotel 5 lantai 40 kamar luas kamar 30 m2');
-  check('B1.7f draft hotel 4 item', d !== null && effectiveItems(d).length === 4, d ? effectiveItems(d).length : null);
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G5 menulis ulang
+  // BLD-HOTEL-RESORT 4 → 33 komponen — draft PRO 4 → 25 item.
+  check('B1.7f draft hotel 25 item', d !== null && effectiveItems(d).length === 25, d ? effectiveItems(d).length : null);
   const ns = needsSpecOf('buatkan RAB hotel 5 lantai luas 2000 m2');
   check('B1.7g hotel + luas TOTAL saja → needs-spec (jumlah kamar + luas per kamar)',
     ns !== null && ns.missing.some((m) => /jumlah kamar/i.test(m)) && ns.missing.some((m) => /luas rata-rata per kamar/i.test(m)),
@@ -379,8 +385,10 @@ section('10', 'Ambigu (14) & persetujuan eksplisit cakupan luas (15)');
   const d = draftOf('buatkan RAB instalasi listrik luas 120 m2', 'MEP-COMPLETE-PKG');
   check('B1.10f template paksa MEP-COMPLETE-PKG untuk listrik → draft dihormati',
     d !== null && d.parts[0]?.template.id === 'MEP-COMPLETE-PKG', d?.parts.map((p) => p.template.id));
-  check('B1.10g draft paksa 5 item (isi paket terpadu)',
-    d !== null && effectiveItems(d).length === 5, d ? effectiveItems(d).length : null);
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G5 melengkapi
+  // MEP-COMPLETE-PKG — draft paksa 5 → 9 item.
+  check('B1.10g draft paksa 9 item (isi paket terpadu)',
+    d !== null && effectiveItems(d).length === 9, d ? effectiveItems(d).length : null);
 }
 
 /* ================================================================== */
@@ -479,8 +487,10 @@ section('14', 'Kontinuitas draft: revisi mempertahankan template pilihan');
     check('B1.14c versi naik, template TETAP INFRA-ROAD-RIGID',
       d.version === vBefore + 1 && d.parts[0]?.template.id === 'INFRA-ROAD-RIGID',
       { version: d.version, template: d.parts[0]?.template.id });
-    check('B1.14d item tetap 8, tanpa duplikat',
-      effectiveItems(d).length === 8 && dupKeys(d).length === 0, effectiveItems(d).length);
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 RIGID
+    // 11 → 20 komponen — draft PRO 8 → 13 item (tetap tanpa duplikat).
+    check('B1.14d item tetap 13, tanpa duplikat',
+      effectiveItems(d).length === 13 && dupKeys(d).length === 0, effectiveItems(d).length);
     check('B1.14e total dihitung ulang naik (lebar 6→8 m)',
       draftTotal(d) > totalBefore, { before: totalBefore, after: draftTotal(d) });
   }

@@ -66,6 +66,16 @@ import { CONSTRUCTION_CALCULATORS, getCalculatorById } from '../../engine/constr
 import { MASTER_VOLUME_CALCULATOR_SPEC } from '../../engine/constructionCalculators/masterJsonSpec';
 import { getCalculatorIllustration } from './calculatorIllustrations';
 import { getCalcFamilyIcon } from './calcFamilyIcon';
+// Navigasi Cepat (ACC owner 2026-11-30): konversi satuan tampil per field
+// (paramUnitConversion) + urutan hitungan se-kategori (volumeFastNav).
+import {
+  unitOptionsFor,
+  toBaseValue,
+  fromBaseValue,
+  formatDisplayValue,
+  canonicalUnit,
+} from './paramUnitConversion';
+import { flattenMockupCatItems, prevNextIndex } from './volumeFastNav';
 import {
   VOLUME_MOCKUP_DOMAINS,
   mockupCatItemCount,
@@ -580,13 +590,15 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   const [selectedCalcId, setSelectedCalcId] = useState<string>(initialCalcId || 'BOWPLANK');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Navigasi bertingkat mockup Kalkulator Volume (ACC owner 2026-11-26):
-  // Jenis Konstruksi › Kategori › Sub Kategori › Kalkulator. Satu-satunya
-  // sumber hierarki mockup adalah volumeStepNav.ts (5 jenis, 13 kategori,
-  // 21 sub, 48 hitungan verbatim). Kategori aplikasi (CALCULATOR_CATEGORIES)
-  // ditampilkan SESUDAH kartu mockup pada langkah Kategori agar ke-190
-  // kalkulator tetap bisa dijelajahi — bukan hanya lewat pencarian.
-  type StepView = 'domains' | 'cats' | 'subs' | 'items' | 'calc' | 'calc-simple' | 'summary';
+  // Navigasi Cepat Kalkulator Volume (ACC owner 2026-11-30 — menggantikan
+  // alur 4 tingkat 2026-11-26): Jenis Konstruksi › Kategori › Kalkulator.
+  // Sub Kategori DIHAPUS sebagai langkah; sub tampil sebagai pengelompok
+  // di dalam daftar hitungan. Satu-satunya sumber hierarki mockup adalah
+  // volumeStepNav.ts (5 jenis, 13 kategori, 21 sub, 48 hitungan verbatim).
+  // Kategori aplikasi (CALCULATOR_CATEGORIES) ditampilkan SESUDAH kartu
+  // mockup pada langkah Kategori agar ke-190 kalkulator tetap bisa
+  // dijelajahi — bukan hanya lewat pencarian.
+  type StepView = 'domains' | 'cats' | 'items' | 'calc' | 'calc-simple' | 'summary';
   type StepDomain =
     | { kind: 'mockup'; domain: MockupDomain }
     | { kind: 'app'; domain: CivilDomainDef };
@@ -604,6 +616,22 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   const [simpleItem, setSimpleItem] = useState<MockupItem | null>(null);
   const [simpleValues, setSimpleValues] = useState<Record<string, number>>({});
   const [simpleText, setSimpleText] = useState<Record<string, string>>({});
+  const [simpleUnits, setSimpleUnits] = useState<Record<string, string>>({});
+  // Isian kalkulator sederhana tersimpan per hitungan (aturan 7): pemilik
+  // nilai di `simpleValues` dicatat di simpleOwnerRef agar efek simpan
+  // tidak pernah menulis simpanan hitungan lain saat pindah hitungan.
+  const persistedSimpleRef = useRef<
+    Record<string, { values: Record<string, number>; text: Record<string, string>; units: Record<string, string> }>
+  >({});
+  const simpleOwnerRef = useRef<string | null>(null);
+
+  // Simpan isian hitungan sederhana aktif setiap kali berubah, di bawah
+  // id pemiliknya.
+  useEffect(() => {
+    const owner = simpleOwnerRef.current;
+    if (!owner) return;
+    persistedSimpleRef.current[owner] = { values: simpleValues, text: simpleText, units: simpleUnits };
+  }, [simpleValues, simpleText, simpleUnits]);
   const [savedSimple, setSavedSimple] = useState<SavedSimpleResult[]>([]);
   const [summaryReturnStep, setSummaryReturnStep] = useState<StepView | null>(null);
   // Label jalur untuk kalkulator registry yang dibuka dari pencarian
@@ -787,18 +815,65 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
     return false;
   }, [activeSpec, inputs]);
 
-  // When active calculator changes, reset inputs to default
+  // Navigasi Cepat (ACC owner 2026-11-30, aturan 7): isian tersimpan PER
+  // hitungan — pindah hitungan lalu kembali, angka yang sudah diisi masih
+  // ada (D-72 tetap berlaku: tiap penggantian `inputs` menyinkronkan
+  // `inputText`, jadi kotak tidak pernah menampilkan nilai basi).
+  // `inputs` selalu memakai satuan dasar parameter (m/m²/m³/kg...);
+  // `inputText` menyimpan teks kotak dalam satuan tampil terpilih;
+  // `paramUnits` menyimpan satuan tampil per parameter.
+  // `calcOwnerRef` = hitungan yang sedang "memiliki" nilai di `inputs`:
+  // efek simpan selalu menulis di bawah pemiliknya, jadi pergantian
+  // hitungan tidak pernah menimpa simpanan hitungan yang baru dibuka.
+  const persistedCalcInputsRef = useRef<
+    Record<string, { inputs: Record<string, number>; inputText: Record<string, string>; units: Record<string, string> }>
+  >({});
+  const calcOwnerRef = useRef<string>(selectedCalcId);
+  const defaultInputsFor = (spec: typeof activeSpec): Record<string, number> => {
+    const initial: Record<string, number> = {};
+    spec.parameters.forEach((p) => {
+      initial[p.id] = p.defaultValue;
+    });
+    return initial;
+  };
+  const defaultUnitsFor = (spec: typeof activeSpec): Record<string, string> => {
+    const units: Record<string, string> = {};
+    spec.parameters.forEach((p) => {
+      units[p.id] = canonicalUnit(p.unit);
+    });
+    return units;
+  };
+  const [paramUnits, setParamUnits] = useState<Record<string, string>>(() => defaultUnitsFor(activeSpec));
+
+  // Simpan isian hitungan aktif setiap kali berubah (kecuali saat alur
+  // edit QTO memegang `inputs` — nilai snapshot edit tidak boleh menimpa
+  // simpanan isian biasa hitungan itu).
   useEffect(() => {
-    if (!editingQtoId) {
-      const initial: Record<string, number> = {};
-      activeSpec.parameters.forEach((p) => {
-        initial[p.id] = p.defaultValue;
-      });
-      setInputs(initial);
+    if (editingQtoId) return;
+    persistedCalcInputsRef.current[calcOwnerRef.current] = { inputs, inputText, units: paramUnits };
+  }, [inputs, inputText, paramUnits, editingQtoId]);
+
+  // Pulihkan isian saat ganti hitungan (simpanan per hitungan, atau
+  // default bila belum pernah diisi). Alur edit QTO dikecualikan: efek
+  // muat-edit yang memegang `inputs` — pulihkan di sini akan menimpa
+  // snapshot yang baru dimuat.
+  useEffect(() => {
+    if (calcOwnerRef.current === selectedCalcId) return;
+    calcOwnerRef.current = selectedCalcId;
+    if (editingQtoId) return;
+    const saved = persistedCalcInputsRef.current[selectedCalcId];
+    if (saved) {
+      setInputs(saved.inputs);
+      setInputText(saved.inputText);
+      setParamUnits(saved.units);
+    } else {
+      setInputs(defaultInputsFor(activeSpec));
       setInputText({});
-      setActiveParam(activeSpec.parameters[0]?.id || 'P');
+      setParamUnits(defaultUnitsFor(activeSpec));
     }
-  }, [selectedCalcId, activeSpec, editingQtoId]);
+    setActiveParam(activeSpec.parameters[0]?.id || 'P');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCalcId]);
 
   // Ikuti initialQtoId dari navigasi (mis. tombol Edit di Rekap QTO).
   useEffect(() => {
@@ -869,30 +944,47 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
 
   // Perubahan teks kotak isian: teks mentah selalu disimpan agar kotak
   // bisa kosong; angka efektif hanya diperbarui bila teks sudah angka.
+  // Satuan tampil dikonversi ke satuan dasar SEBELUM masuk mesin hitung
+  // (aturan 8): hasil tidak berubah bila hanya satuan yang diganti.
   const handleParamTextChange = (id: string, raw: string) => {
     setInputText((prev) => ({ ...prev, [id]: raw }));
     const parsed = parseFloat(raw);
     if (raw.trim() !== '' && Number.isFinite(parsed)) {
-      handleInputChange(id, parsed);
+      const spec = activeSpec.parameters.find((p) => p.id === id);
+      const baseUnit = spec?.unit ?? '';
+      const displayUnit = paramUnits[id] ?? canonicalUnit(baseUnit);
+      handleInputChange(id, toBaseValue(parsed, baseUnit, displayUnit));
     } else {
       setActiveParam(id);
     }
   };
 
+  // Ganti satuan tampil satu parameter: nilai dasar di `inputs` TIDAK
+  // berubah — hanya teks kotak yang dikonversi — jadi hasil hitung
+  // identik sebelum/sesudah (aturan 8).
+  const handleParamUnitChange = (id: string, nextUnit: string) => {
+    const spec = activeSpec.parameters.find((p) => p.id === id);
+    if (!spec) return;
+    const base = inputs[id] ?? spec.defaultValue;
+    setParamUnits((prev) => ({ ...prev, [id]: canonicalUnit(nextUnit) }));
+    setInputText((prev) => ({ ...prev, [id]: formatDisplayValue(fromBaseValue(base, spec.unit, nextUnit)) }));
+  };
+
   // Stepper − / + (pola formulir HP): ubah nilai sebesar step parameter,
   // dibatasi min/max, dibulatkan ke presisi step agar tidak muncul
   // 0.30000000004, lalu sinkronkan angka efektif dan teks kotak.
+  // Stepper bekerja dalam satuan dasar (step didefinisikan spek dalam
+  // satuan dasar); teks kotak disinkronkan dalam satuan tampil.
   const handleStepParam = (param: (typeof activeSpec.parameters)[number], dir: 1 | -1) => {
     const step = param.step || 0.1;
-    const rawText = inputText[param.id];
-    const fromText = rawText !== undefined ? parseFloat(rawText) : NaN;
-    const base = Number.isFinite(fromText) ? fromText : (inputs[param.id] ?? param.defaultValue);
+    const base = inputs[param.id] ?? param.defaultValue;
     const min = param.min ?? 0;
     const max = param.max ?? 10000;
     const decimals = (String(step).split('.')[1] || '').length;
     const next = parseFloat(Math.min(max, Math.max(min, base + dir * step)).toFixed(decimals));
     handleInputChange(param.id, next);
-    setInputText((prev) => ({ ...prev, [param.id]: String(next) }));
+    const displayUnit = paramUnits[param.id] ?? canonicalUnit(param.unit);
+    setInputText((prev) => ({ ...prev, [param.id]: formatDisplayValue(fromBaseValue(next, param.unit, displayUnit)) }));
   };
 
   // Excel Paste Handler
@@ -1580,44 +1672,15 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
     setStepView('cats');
   };
 
-  const goSubs = (sc: StepCat) => {
-    setStepCat(sc);
-    setStepSub(null);
-    setStepItem(null);
-    setSimpleItem(null);
-    setFromSearch(false);
-    setStepView('subs');
-  };
-
-  const goItemsForSub = (sc: StepCat, sub: MockupSub) => {
-    setStepCat(sc);
-    setStepSub(sub);
-    setStepItem(null);
-    setSimpleItem(null);
-    setFromSearch(false);
-    setStepView('items');
-  };
-
-  const goItemsForAppCat = (sc: StepCat) => {
+  // Daftar hitungan satu kategori — sub mockup tampil sebagai pengelompok
+  // di dalam daftar (bukan langkah sendiri).
+  const goItemsForCat = (sc: StepCat) => {
     setStepCat(sc);
     setStepSub(null);
     setStepItem(null);
     setSimpleItem(null);
     setFromSearch(false);
     setStepView('items');
-  };
-
-  // Aturan lewati mockup: sub berisi 1 hitungan langsung membuka
-  // kalkulatornya, tanpa layar daftar ekstra.
-  const openMockupSub = (sc: StepCat, sub: MockupSub) => {
-    if (sub.items.length === 1) {
-      const only = sub.items[0];
-      const domain = stepDomain && stepDomain.kind === 'mockup' ? stepDomain.domain : null;
-      const cat = sc.kind === 'mockup' ? sc.cat : null;
-      if (domain && cat) openMockupItem(only, { domain, cat, sub });
-    } else {
-      goItemsForSub(sc, sub);
-    }
   };
 
   const openMockupItem = (
@@ -1635,14 +1698,27 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
       handleSelectCalculator(item.calcId);
       setStepView('calc');
     } else if (item.simple) {
-      const initial: Record<string, number> = {};
-      const initialText: Record<string, string> = {};
-      item.simple.fields.forEach((fld) => {
-        initial[fld.key] = fld.defaultValue;
-        initialText[fld.key] = String(fld.defaultValue);
-      });
-      setSimpleValues(initial);
-      setSimpleText(initialText);
+      // Pulihkan isian tersimpan hitungan ini, atau default bila belum
+      // pernah diisi (aturan 7).
+      simpleOwnerRef.current = item.id;
+      const saved = persistedSimpleRef.current[item.id];
+      if (saved) {
+        setSimpleValues(saved.values);
+        setSimpleText(saved.text);
+        setSimpleUnits(saved.units);
+      } else {
+        const initial: Record<string, number> = {};
+        const initialText: Record<string, string> = {};
+        const initialUnits: Record<string, string> = {};
+        item.simple.fields.forEach((fld) => {
+          initial[fld.key] = fld.defaultValue;
+          initialText[fld.key] = String(fld.defaultValue);
+          initialUnits[fld.key] = canonicalUnit(fld.unit);
+        });
+        setSimpleValues(initial);
+        setSimpleText(initialText);
+        setSimpleUnits(initialUnits);
+      }
       setSimpleItem(item);
       setStepView('calc-simple');
     }
@@ -1660,22 +1736,16 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
     setStepView('summary');
   };
 
-  // Kembali satu tingkat — mengikuti logika tombol kembali mockup.
+  // Kembali satu tingkat — 3 tingkat (aturan 3): dari kalkulator kembali
+  // ke daftar hitungan kategorinya, dari daftar ke kategori, dst.
   const backStep = () => {
     if (stepView === 'calc' || stepView === 'calc-simple') {
       if (fromSearch || !stepCat) {
         goDomains();
-      } else if (stepSub) {
-        if (stepSub.items.length > 1) goItemsForSub(stepCat, stepSub);
-        else goSubs(stepCat);
       } else {
-        goItemsForAppCat(stepCat);
+        goItemsForCat(stepCat);
       }
     } else if (stepView === 'items') {
-      if (stepSub && stepCat) goSubs(stepCat);
-      else if (stepDomain) goCats(stepDomain);
-      else goDomains();
-    } else if (stepView === 'subs') {
       if (stepDomain) goCats(stepDomain);
       else goDomains();
     } else if (stepView === 'summary') {
@@ -1696,13 +1766,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
             ? stepDomain.domain.name
             : stepDomain.domain.name
           : 'Kalkulator Volume'
-        : stepView === 'subs'
-          ? stepCat
-            ? stepCat.kind === 'mockup'
-              ? stepCat.cat.name
-              : stepCat.cat.name
-            : 'Kalkulator Volume'
-          : stepView === 'items'
+        : stepView === 'items'
             ? stepSub
               ? stepSub.name
               : stepCat
@@ -1735,9 +1799,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
       ? 'Pilih jenis konstruksi dulu'
       : stepView === 'cats'
         ? 'Pilih kategori pekerjaan'
-        : stepView === 'subs'
-          ? 'Pilih sub kategori'
-          : stepView === 'items'
+        : stepView === 'items'
             ? stepCat
               ? stepCat.kind === 'mockup'
                 ? stepCat.cat.name
@@ -1795,6 +1857,16 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
     showToast(`Tersimpan: ${simpleItem.name} — ${formatMockupNumber(simpleResult.value)} ${simpleItem.unit}`);
   };
 
+  // Ganti satuan tampil satu field hitungan sederhana (aturan 8):
+  // nilai dasar di `simpleValues` tidak berubah, hasil identik.
+  const handleSimpleUnitChange = (key: string, nextUnit: string) => {
+    const fld = simpleItem?.simple?.fields.find((x) => x.key === key);
+    if (!fld) return;
+    const base = simpleValues[key] ?? fld.defaultValue;
+    setSimpleUnits((prev) => ({ ...prev, [key]: canonicalUnit(nextUnit) }));
+    setSimpleText((prev) => ({ ...prev, [key]: formatDisplayValue(fromBaseValue(base, fld.unit, nextUnit)) }));
+  };
+
   const copySimpleSummary = () => {
     if (savedSimple.length === 0) {
       showToast('Belum ada hasil untuk disalin', 'info');
@@ -1816,39 +1888,421 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
     }
   };
 
-  // Crumb: Jenis › Domain › Kategori › Sub › Hitungan (klik = naik tingkat).
+  // Crumb: Jenis › Domain › Kategori › Hitungan (klik = naik tingkat).
+  // Sub hanya konteks jalur (ditampilkan di subjudul), bukan tingkat.
   const crumbs: Array<{ label: string; onClick: (() => void) | null; current: boolean }> = [];
   crumbs.push({ label: 'Jenis', onClick: stepView === 'domains' ? null : goDomains, current: stepView === 'domains' });
   if (stepDomain && stepView !== 'domains') {
     const domainName = stepDomain.kind === 'mockup' ? stepDomain.domain.name : stepDomain.domain.name;
     crumbs.push({ label: domainName, onClick: stepView === 'cats' ? null : () => goCats(stepDomain as StepDomain), current: stepView === 'cats' });
   }
-  if (stepCat && (stepView === 'subs' || stepView === 'items' || stepView === 'calc' || stepView === 'calc-simple')) {
+  if (stepCat && (stepView === 'items' || stepView === 'calc' || stepView === 'calc-simple')) {
     const catName = stepCat.kind === 'mockup' ? stepCat.cat.name : stepCat.cat.name;
     crumbs.push({
       label: catName,
-      onClick:
-        stepView === 'subs'
-          ? null
-          : stepCat.kind === 'app'
-            ? () => stepDomain && goCats(stepDomain)
-            : () => goSubs(stepCat),
-      current: stepView === 'subs',
-    });
-  }
-  if (stepSub && (stepView === 'items' || stepView === 'calc' || stepView === 'calc-simple')) {
-    crumbs.push({
-      label: stepSub.name,
-      onClick: stepView === 'items' ? null : () => stepCat && goItemsForSub(stepCat, stepSub),
+      onClick: stepView === 'items' ? null : () => goItemsForCat(stepCat),
       current: stepView === 'items',
     });
+  }
+  if (fromSearch && !stepCat && (stepView === 'calc' || stepView === 'calc-simple')) {
+    crumbs.push({ label: searchPathLabel ?? 'Hasil pencarian', onClick: goDomains, current: false });
   }
   if (stepItem && (stepView === 'calc' || stepView === 'calc-simple')) {
     crumbs.push({ label: stepItem.name, onClick: null, current: true });
   }
+  if (stepView === 'calc' && !stepItem) {
+    crumbs.push({ label: activeSpec.title, onClick: null, current: true });
+  }
   if (stepView === 'summary') {
     crumbs.push({ label: 'Hasil', onClick: null, current: true });
   }
+
+  // Navigasi Cepat (aturan 2 + 6): hitungan saudara se-kategori untuk chip
+  // pindah 1 ketuk + tombol Sebelumnya/Berikutnya. Urutan = urutan katalog
+  // (mockup: sub lalu item; aplikasi: urutan items kategori). Dibuka dari
+  // pencarian/deep link tanpa konteks kategori, saudaranya diambil dari
+  // kategori registry kalkulator aktif.
+  type SiblingEntry = { key: string; name: string; open: () => void };
+  const detailSiblings = (): { entries: SiblingEntry[]; activeIndex: number; catName: string } => {
+    if (stepCat?.kind === 'mockup' && stepDomain?.kind === 'mockup') {
+      const domain = stepDomain.domain;
+      const cat = stepCat.cat;
+      const entries: SiblingEntry[] = [];
+      flattenMockupCatItems(cat).forEach(({ item, sub }) => {
+        entries.push({
+          key: `mockup-${item.id}`,
+          name: item.name,
+          open: () => openMockupItem(item, { domain, cat, sub }),
+        });
+      });
+      return {
+        entries,
+        activeIndex: stepItem ? entries.findIndex((e) => e.key === `mockup-${stepItem.id}`) : -1,
+        catName: cat.name,
+      };
+    }
+    if (stepCat?.kind === 'app') {
+      const entries: SiblingEntry[] = stepCat.cat.items.map((it) => ({
+        key: `app-${it.id}`,
+        name: it.name,
+        open: () => openRegistryCalc(it.id),
+      }));
+      return {
+        entries,
+        activeIndex: entries.findIndex((e) => e.key === `app-${selectedCalcId}`),
+        catName: stepCat.cat.name,
+      };
+    }
+    const cat = CALCULATOR_CATEGORIES.find((c) => c.items.some((it) => it.id === selectedCalcId));
+    if (!cat) return { entries: [], activeIndex: -1, catName: '' };
+    const entries: SiblingEntry[] = cat.items.map((it) => ({
+      key: `app-${it.id}`,
+      name: it.name,
+      open: () => openRegistryCalc(it.id),
+    }));
+    return {
+      entries,
+      activeIndex: entries.findIndex((e) => e.key === `app-${selectedCalcId}`),
+      catName: cat.name,
+    };
+  };
+
+  // Strip navigasi di atas kalkulator: chip saudara + Sebelumnya/Berikutnya.
+  const renderDetailNav = () => {
+    const { entries, activeIndex, catName } = detailSiblings();
+    if (entries.length <= 1) return null;
+    const nav = prevNextIndex(
+      entries.map((e) => e.key),
+      activeIndex >= 0 ? entries[activeIndex].key : null,
+    );
+    const prev = nav.prevId ? entries.find((e) => e.key === nav.prevId) : null;
+    const next = nav.nextId ? entries.find((e) => e.key === nav.nextId) : null;
+    return (
+      <div
+        style={{
+          background: 'var(--ez-color-surface)',
+          border: '1px solid #EEF1F6',
+          borderRadius: '16px',
+          padding: '12px 13px',
+          marginBottom: '14px',
+          boxShadow: '0 2px 10px rgba(23, 63, 110, 0.08)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '9px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--ez-color-text-primary)', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+            Hitungan lain{catName ? ` di ${catName}` : ''}
+          </span>
+          {activeIndex >= 0 && (
+            <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--ez-color-text-muted)' }}>
+              {activeIndex + 1} / {entries.length}
+            </span>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: '7px', overflowX: 'auto', paddingBottom: '2px' }}>
+          {entries.map((e, i) => {
+            const active = i === activeIndex;
+            return (
+              <button
+                key={e.key}
+                type="button"
+                onClick={e.open}
+                aria-current={active ? 'true' : undefined}
+                style={{
+                  flexShrink: 0,
+                  border: active ? '1.5px solid #1D4ED8' : '1px solid #EEF1F6',
+                  background: active ? '#E3EDFD' : 'var(--ez-color-surface)',
+                  color: active ? '#1D4ED8' : 'var(--ez-color-text-primary)',
+                  fontSize: '12.5px',
+                  fontWeight: active ? 800 : 600,
+                  padding: '7px 11px',
+                  borderRadius: '999px',
+                  cursor: 'pointer',
+                  fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {e.name}
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
+          <button
+            type="button"
+            onClick={() => prev?.open()}
+            disabled={!prev}
+            style={{
+              flex: 1,
+              minHeight: '38px',
+              borderRadius: '11px',
+              border: '1px solid #EEF1F6',
+              background: 'var(--ez-color-surface)',
+              color: 'var(--ez-color-text-primary)',
+              fontSize: '13px',
+              fontWeight: 700,
+              cursor: prev ? 'pointer' : 'not-allowed',
+              opacity: prev ? 1 : 0.55,
+              fontFamily: "'Plus Jakarta Sans', sans-serif",
+            }}
+          >
+            ‹ Sebelumnya
+          </button>
+          <button
+            type="button"
+            onClick={() => next?.open()}
+            disabled={!next}
+            style={{
+              flex: 1,
+              minHeight: '38px',
+              borderRadius: '11px',
+              border: '1px solid #EEF1F6',
+              background: 'var(--ez-color-surface)',
+              color: 'var(--ez-color-text-primary)',
+              fontSize: '13px',
+              fontWeight: 700,
+              cursor: next ? 'pointer' : 'not-allowed',
+              opacity: next ? 1 : 0.55,
+              fontFamily: "'Plus Jakarta Sans', sans-serif",
+            }}
+          >
+            Berikutnya ›
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // Navigasi Cepat (aturan 1): panel pohon Jenis › Kategori › Hitungan —
+  // selalu terlihat di desktop (kolom kiri), laci geser di HP.
+  const treeDomainKey = (sd: StepDomain): string =>
+    sd.kind === 'mockup' ? `dom:mockup-${sd.domain.id}` : `dom:app-${sd.domain.id}`;
+  const treeCatKey = (sc: StepCat): string =>
+    sc.kind === 'mockup' ? `cat:mockup-${sc.cat.id}` : `cat:app-${sc.cat.id}`;
+  const [treeExpanded, setTreeExpanded] = useState<Record<string, boolean>>({});
+  const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
+  const toggleTreeKey = (key: string) =>
+    setTreeExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+  // Ikuti navigasi utama: jalur aktif selalu terbuka di pohon.
+  useEffect(() => {
+    setTreeExpanded((prev) => {
+      const next = { ...prev };
+      if (stepDomain) next[treeDomainKey(stepDomain)] = true;
+      if (stepCat) next[treeCatKey(stepCat)] = true;
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepDomain, stepCat]);
+  const isTreeDomainActive = (sd: StepDomain): boolean =>
+    !!stepDomain && stepDomain.kind === sd.kind && stepDomain.domain.id === sd.domain.id;
+  const isTreeCatActive = (sc: StepCat): boolean =>
+    !!stepCat && stepCat.kind === sc.kind && stepCat.cat.id === sc.cat.id;
+
+  const renderTreeContent = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+      <div
+        style={{
+          fontSize: '11px',
+          fontWeight: 800,
+          color: 'var(--ez-color-text-muted)',
+          textTransform: 'uppercase',
+          letterSpacing: '0.05em',
+          padding: '2px 8px 8px',
+          fontFamily: "'Plus Jakarta Sans', sans-serif",
+        }}
+      >
+        Jenis Konstruksi
+      </div>
+      {stepDomains.map((sd) => {
+        const dKey = treeDomainKey(sd);
+        const dActive = isTreeDomainActive(sd);
+        const dOpen = !!treeExpanded[dKey];
+        const dCount = stepDomainCount(sd);
+        return (
+          <div key={dKey}>
+            <button
+              type="button"
+              onClick={() => {
+                toggleTreeKey(dKey);
+                goCats(sd);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '7px',
+                width: '100%',
+                border: 0,
+                background: dActive ? '#E3EDFD' : 'transparent',
+                color: dActive ? '#1D4ED8' : 'var(--ez-color-text-primary)',
+                fontSize: '13.5px',
+                fontWeight: dActive ? 800 : 700,
+                padding: '8px 9px',
+                borderRadius: '10px',
+                cursor: 'pointer',
+                textAlign: 'left',
+                fontFamily: "'Plus Jakarta Sans', sans-serif",
+              }}
+            >
+              {dOpen ? <ChevronDown size={14} style={{ flexShrink: 0 }} /> : <ChevronRight size={14} style={{ flexShrink: 0 }} />}
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {sd.domain.name}
+              </span>
+              <span style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--ez-color-text-muted)', flexShrink: 0 }}>
+                {dCount.items}
+              </span>
+            </button>
+            {dOpen &&
+              stepCatsForDomain(sd).map((sc) => {
+                const cKey = treeCatKey(sc);
+                const cActive = isTreeCatActive(sc);
+                const cOpen = !!treeExpanded[cKey];
+                const cCount = stepCatCount(sc);
+                return (
+                  <div key={cKey}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleTreeKey(cKey);
+                        goItemsForCat(sc);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                        width: '100%',
+                        border: 0,
+                        background: cActive ? '#E3EDFD' : 'transparent',
+                        color: cActive ? '#1D4ED8' : 'var(--ez-color-text-primary)',
+                        fontSize: '13px',
+                        fontWeight: cActive ? 800 : 600,
+                        padding: '7px 9px 7px 28px',
+                        borderRadius: '10px',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        fontFamily: "'Plus Jakarta Sans', sans-serif",
+                      }}
+                    >
+                      {cOpen ? <ChevronDown size={13} style={{ flexShrink: 0 }} /> : <ChevronRight size={13} style={{ flexShrink: 0 }} />}
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {sc.cat.name}
+                      </span>
+                      <span style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--ez-color-text-muted)', flexShrink: 0 }}>
+                        {cCount.items}
+                      </span>
+                    </button>
+                    {cOpen &&
+                      (sc.kind === 'mockup' ? (
+                        sc.cat.subs.map((sub) => (
+                          <div key={sub.id}>
+                            <div
+                              style={{
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                color: 'var(--ez-color-text-muted)',
+                                padding: '7px 9px 3px 46px',
+                                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                              }}
+                            >
+                              {sub.name}
+                            </div>
+                            {sub.items.map((it) => {
+                              const active = stepItem?.id === it.id;
+                              return (
+                                <button
+                                  key={it.id}
+                                  type="button"
+                                  onClick={() => {
+                                    if (sd.kind === 'mockup') {
+                                      openMockupItem(it, { domain: sd.domain, cat: sc.cat, sub });
+                                    }
+                                    setTreeDrawerOpen(false);
+                                  }}
+                                  style={{
+                                    display: 'block',
+                                    width: '100%',
+                                    border: 0,
+                                    background: active ? '#E3EDFD' : 'transparent',
+                                    color: active ? '#1D4ED8' : 'var(--ez-color-text-primary)',
+                                    fontSize: '12.5px',
+                                    fontWeight: active ? 800 : 500,
+                                    padding: '6px 9px 6px 46px',
+                                    borderRadius: '9px',
+                                    cursor: 'pointer',
+                                    textAlign: 'left',
+                                    fontFamily: "'Plus Jakarta Sans', sans-serif",
+                                  }}
+                                >
+                                  {it.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ))
+                      ) : (
+                        sc.cat.items.map((it) => {
+                          const active = selectedCalcId === it.id;
+                          return (
+                            <button
+                              key={it.id}
+                              type="button"
+                              onClick={() => {
+                                openRegistryCalc(it.id);
+                                setTreeDrawerOpen(false);
+                              }}
+                              style={{
+                                display: 'block',
+                                width: '100%',
+                                border: 0,
+                                background: active ? '#E3EDFD' : 'transparent',
+                                color: active ? '#1D4ED8' : 'var(--ez-color-text-primary)',
+                                fontSize: '12.5px',
+                                fontWeight: active ? 800 : 500,
+                                padding: '6px 9px 6px 46px',
+                                borderRadius: '9px',
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                              }}
+                            >
+                              {it.name}
+                            </button>
+                          );
+                        })
+                      ))}
+                  </div>
+                );
+              })}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const pendingSearchFocusRef = useRef(false);
+  // Fokus cepat pencarian (aturan 5): Ctrl+K / Cmd+K melompat ke kolom
+  // cari — dari langkah mana pun (pindah dulu ke langkah Jenis bila perlu).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (stepView === 'domains') {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        } else {
+          pendingSearchFocusRef.current = true;
+          goDomains();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stepView]);
+  useEffect(() => {
+    if (pendingSearchFocusRef.current && stepView === 'domains') {
+      pendingSearchFocusRef.current = false;
+      searchInputRef.current?.focus();
+    }
+  }, [stepView]);
 
   // Total ringkasan sesi per satuan (mockup: "Total volume (m³)" dst).
   const savedSimpleTotals = useMemo(() => {
@@ -2069,6 +2523,28 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
             gap: '10px',
           }}
         >
+          {!isWidePc && (
+            <button
+              type="button"
+              onClick={() => setTreeDrawerOpen(true)}
+              aria-label="Buka navigasi kalkulator"
+              style={{
+                width: '40px',
+                height: '40px',
+                flex: '0 0 40px',
+                borderRadius: '12px',
+                border: '1px solid #EEF1F6',
+                background: 'var(--ez-color-surface)',
+                color: 'var(--ez-color-text-primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <List size={20} />
+            </button>
+          )}
           {stepView !== 'domains' && (
             <button
               type="button"
@@ -2202,7 +2678,28 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
           ))}
         </nav>
 
-        <main style={{ flex: 1, padding: '2px 16px 30px' }}>
+        <main style={{ flex: 1, padding: '2px 16px 30px', display: 'flex', gap: '16px', alignItems: 'flex-start' }}>
+          {isWidePc && (
+            <aside
+              aria-label="Navigasi kalkulator"
+              style={{
+                flex: '0 0 272px',
+                width: '272px',
+                position: 'sticky',
+                top: '12px',
+                maxHeight: 'calc(100vh - 24px)',
+                overflowY: 'auto',
+                background: 'var(--ez-color-surface)',
+                border: '1px solid #EEF1F6',
+                borderRadius: '16px',
+                padding: '12px 8px',
+                boxShadow: '0 2px 10px rgba(23, 63, 110, 0.08)',
+              }}
+            >
+              {renderTreeContent()}
+            </aside>
+          )}
+          <div style={{ flex: 1, minWidth: 0 }}>
           {/* LANGKAH 1 : menu jenis konstruksi + pencarian */}
           {stepView === 'domains' && (
             <>
@@ -2221,6 +2718,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
               >
                 <Search size={18} color="#63798E" style={{ flexShrink: 0 }} />
                 <input
+                  ref={searchInputRef}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   type="search"
@@ -2238,6 +2736,21 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                     fontFamily: "'Plus Jakarta Sans', sans-serif",
                   }}
                 />
+                <kbd
+                  style={{
+                    flexShrink: 0,
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: 'var(--ez-color-text-muted)',
+                    background: 'var(--ez-color-surface-secondary)',
+                    border: '1px solid #EEF1F6',
+                    borderRadius: '6px',
+                    padding: '3px 7px',
+                    fontFamily: "'Plus Jakarta Sans', sans-serif",
+                  }}
+                >
+                  Ctrl K
+                </kbd>
               </div>
               {!isSearching ? (
                 <>
@@ -2316,7 +2829,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                     <button
                       key={key}
                       type="button"
-                      onClick={() => (sc.kind === 'mockup' ? goSubs(sc) : goItemsForAppCat(sc))}
+                      onClick={() => goItemsForCat(sc)}
                       style={stepStyles.catCard}
                     >
                       <span style={stepStyles.meta}>
@@ -2333,81 +2846,71 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
             </>
           )}
 
-          {/* LANGKAH 3 : menu sub kategori */}
-          {stepView === 'subs' && stepCat && stepCat.kind === 'mockup' && (
-            <>
-              <h2 style={stepStyles.secTitle}>Pilih Sub Kategori</h2>
-              <p style={stepStyles.secSub}>
-                {stepCat.cat.name} — {stepCat.cat.subs.length} sub kategori, {mockupCatItemCount(stepCat.cat)} hitungan.
-              </p>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '11px' }}>
-                {stepCat.cat.subs.map((sub) => {
-                  return (
-                    <button key={sub.id} type="button" onClick={() => openMockupSub(stepCat, sub)} style={stepStyles.subCard}>
-                      <span style={{ flex: 1, minWidth: 0 }}>
-                        <span style={{ display: 'block', fontSize: '14px', fontWeight: 800, color: 'var(--ez-color-text-primary)', lineHeight: 1.3, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
-                          {sub.name}
-                        </span>
-                        <span style={{ display: 'block', fontSize: '12px', color: 'var(--ez-color-text-muted)', fontWeight: 500, marginTop: '2px', lineHeight: 1.4 }}>
-                          {sub.desc} · {sub.items.length} hitungan
-                        </span>
-                      </span>
-                      <ChevronRight size={18} color="#63798E" style={{ flexShrink: 0 }} />
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
-
-          {/* LANGKAH 4 : daftar hitungan di dalam sub kategori / kategori aplikasi */}
+          {/* LANGKAH 3 : daftar hitungan — sub mockup tampil sebagai
+              pengelompok di dalam daftar (bukan langkah sendiri). */}
           {stepView === 'items' && stepCat && (
             <>
               <h2 style={stepStyles.secTitle}>Pilih Hitungan</h2>
               <p style={stepStyles.secSub}>
-                {stepSub
-                  ? `${stepSub.name} — ketuk satu hitungan untuk membuka kalkulatornya.`
-                  : `${stepCat.cat.name} — ketuk satu hitungan untuk membuka kalkulatornya.`}
+                {stepCat.cat.name} — ketuk satu hitungan untuk membuka kalkulatornya.
               </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {stepCat.kind === 'mockup' && stepSub
-                  ? stepSub.items.map((it) =>
-                      renderStepItemRow({
-                        key: it.id,
-                        name: it.name,
-                        sub: it.fields.map((fld) => fld.label).join(' × '),
-                        unit: it.unit,
-                        onClick: () => {
-                          if (stepDomain && stepDomain.kind === 'mockup') {
-                            openMockupItem(it, { domain: stepDomain.domain, cat: stepCat.cat, sub: stepSub });
-                          }
-                        },
-                      }),
-                    )
-                  : stepCat.kind === 'app'
-                    ? stepCat.cat.items.map((it) => {
-                        const spec = getCalculatorById(it.id);
-                        return renderStepItemRow({
-                          key: it.id,
-                          name: it.name,
-                          sub: it.shortDesc || it.inputPreview || '',
-                          unit: spec?.primaryUnit || 'm³',
-                          onClick: () => openRegistryCalc(it.id),
-                        });
-                      })
-                    : null}
-              </div>
+              {stepCat.kind === 'mockup' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                  {stepCat.cat.subs.map((sub) => (
+                    <div key={sub.id}>
+                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', margin: '2px 2px 8px' }}>
+                        <h3 style={{ margin: 0, fontSize: '13px', fontWeight: 800, color: 'var(--ez-color-text-primary)', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                          {sub.name}
+                        </h3>
+                        <span style={{ fontSize: '12px', color: 'var(--ez-color-text-muted)', fontWeight: 500 }}>
+                          {sub.items.length} hitungan
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {sub.items.map((it) =>
+                          renderStepItemRow({
+                            key: it.id,
+                            name: it.name,
+                            sub: it.fields.map((fld) => fld.label).join(' × '),
+                            unit: it.unit,
+                            onClick: () => {
+                              if (stepDomain && stepDomain.kind === 'mockup') {
+                                openMockupItem(it, { domain: stepDomain.domain, cat: stepCat.cat, sub });
+                              }
+                            },
+                          }),
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {stepCat.cat.items.map((it) => {
+                    const spec = getCalculatorById(it.id);
+                    return renderStepItemRow({
+                      key: it.id,
+                      name: it.name,
+                      sub: it.shortDesc || it.inputPreview || '',
+                      unit: spec?.primaryUnit || 'm³',
+                      onClick: () => openRegistryCalc(it.id),
+                    });
+                  })}
+                </div>
+              )}
             </>
           )}
 
           {/* Kalkulator sederhana mockup (9 hitungan tanpa padanan registry) */}
           {stepView === 'calc-simple' && simpleItem?.simple && (
+            <>
+              {renderDetailNav()}
             <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: isWidePc ? '1.05fr 1fr' : '1fr',
-                gap: '30px',
-                alignItems: 'start',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '18px',
+                alignItems: 'stretch',
                 maxWidth: '980px',
               }}
             >
@@ -2448,10 +2951,12 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                 </div>
               </div>
               <div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '11px', marginTop: '12px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '11px', marginTop: '12px' }}>
                   {simpleItem.simple.fields.map((fld, i) => {
                     const full = fld.full || (simpleItem.simple!.fields.length % 2 === 1 && i === simpleItem.simple!.fields.length - 1);
                     const colors = FIELD_CLS_COLOR[fld.cls];
+                    const simpleDisplayUnit = simpleUnits[fld.key] ?? canonicalUnit(fld.unit);
+                    const simpleUnitOpts = unitOptionsFor(fld.unit);
                     return (
                       <div
                         key={fld.key}
@@ -2483,12 +2988,12 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                             inputMode="decimal"
                             min={0}
                             step="any"
-                            value={simpleText[fld.key] ?? String(fld.defaultValue)}
+                            value={simpleText[fld.key] ?? formatDisplayValue(fromBaseValue(simpleValues[fld.key] ?? fld.defaultValue, fld.unit, simpleDisplayUnit))}
                             onChange={(e) => {
                               const raw = e.target.value;
                               setSimpleText((prev) => ({ ...prev, [fld.key]: raw }));
                               const n = parseFloat(raw);
-                              setSimpleValues((prev) => ({ ...prev, [fld.key]: Number.isFinite(n) ? n : 0 }));
+                              setSimpleValues((prev) => ({ ...prev, [fld.key]: Number.isFinite(n) ? toBaseValue(n, fld.unit, simpleDisplayUnit) : 0 }));
                             }}
                             style={{
                               flex: 1,
@@ -2503,7 +3008,31 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                               padding: 0,
                             }}
                           />
-                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ez-color-text-muted)' }}>{fld.unit}</span>
+                          {simpleUnitOpts.length > 1 ? (
+                            <select
+                              value={simpleDisplayUnit}
+                              onChange={(e) => handleSimpleUnitChange(fld.key, e.target.value)}
+                              aria-label={`Satuan ${fld.label}`}
+                              style={{
+                                fontSize: '12.5px',
+                                fontWeight: 700,
+                                color: 'var(--ez-color-text-muted)',
+                                background: 'transparent',
+                                border: '1px solid #EEF1F6',
+                                borderRadius: '7px',
+                                padding: '3px 4px',
+                                fontFamily: "'Plus Jakarta Sans', sans-serif",
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {simpleUnitOpts.map((o) => (
+                                <option key={o.unit} value={o.unit}>{o.unit}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ez-color-text-muted)' }}>{fld.unit}</span>
+                          )}
                         </div>
                       </div>
                     );
@@ -2543,6 +3072,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                 </button>
               </div>
             </div>
+            </>
           )}
 
           {/* Ringkasan hasil tersimpan sesi ini */}
@@ -2657,6 +3187,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
           {/* Workbench kalkulator registry (mesin hitung penuh — tidak berubah) */}
           {stepView === 'calc' && (
             <>
+              {renderDetailNav()}
           {/* Ilustrasi Pekerjaan — lebar penuh: di bawah daftar kalkulator,
               di atas workbench (konsep final acc owner 2026-10-30). */}
             {/* Ilustrasi Pekerjaan — gambar render-style sebagai satu-satunya
@@ -2906,13 +3437,21 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                   {activeSpec.parameters.length} Parameter
                 </span>
               </div>
+              <div style={{ fontSize: '11px', color: 'var(--ez-color-text-muted)', lineHeight: 1.5 }}>
+                Satuan tiap isian bisa diubah (m/cm/mm, m², m³, kg…) — angka dikonversi ke satuan dasar sebelum dihitung, hasil tetap sama.
+              </div>
 
               {/* Parameter Input Cells */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 {activeSpec.parameters.map((param) => {
                   const isFocused = activeParam === param.id;
                   const currentVal = inputs[param.id] ?? param.defaultValue;
-                  const displayText = inputText[param.id] ?? String(currentVal);
+                  // Teks kotak dalam satuan tampil (aturan 8); bila belum
+                  // ada teks mentah, nilai dasar dikonversi ke tampil.
+                  const displayUnit = paramUnits[param.id] ?? canonicalUnit(param.unit);
+                  const displayText =
+                    inputText[param.id] ?? formatDisplayValue(fromBaseValue(currentVal, param.unit, displayUnit));
+                  const unitOpts = unitOptionsFor(param.unit);
                   const paramIncomplete = isParamTextIncomplete(param.id);
                   const isInvalid = paramIncomplete || currentVal < (param.min ?? 0);
 
@@ -3011,9 +3550,34 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                         >
                           +
                         </button>
-                        <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ez-color-text-muted)', flexShrink: 0, minWidth: '28px' }}>
-                          {param.unit}
-                        </span>
+                        {unitOpts.length > 1 ? (
+                          <select
+                            value={displayUnit}
+                            onChange={(e) => handleParamUnitChange(param.id, e.target.value)}
+                            aria-label={`Satuan ${param.label}`}
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 700,
+                              color: 'var(--ez-color-text-muted)',
+                              background: 'transparent',
+                              border: '1px solid var(--ez-hue-slate-border)',
+                              borderRadius: '6px',
+                              padding: '3px 4px',
+                              fontFamily: "'Plus Jakarta Sans', sans-serif",
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                              minWidth: '28px',
+                            }}
+                          >
+                            {unitOpts.map((o) => (
+                              <option key={o.unit} value={o.unit}>{o.unit}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ez-color-text-muted)', flexShrink: 0, minWidth: '28px' }}>
+                            {param.unit}
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
@@ -3509,6 +4073,54 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
 
         </div>
             </>
+          )}
+          </div>
+          {!isWidePc && treeDrawerOpen && (
+            <div style={{ position: 'fixed', inset: 0, zIndex: 9998 }}>
+              <div
+                onClick={() => setTreeDrawerOpen(false)}
+                style={{ position: 'absolute', inset: 0, background: 'rgba(15, 23, 42, 0.45)' }}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 'min(320px, 85vw)',
+                  background: 'var(--ez-color-surface)',
+                  overflowY: 'auto',
+                  padding: '14px 10px',
+                  boxShadow: '0 16px 44px rgba(15, 23, 42, 0.25)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 8px 10px' }}>
+                  <span style={{ fontSize: '14px', fontWeight: 800, color: 'var(--ez-color-text-primary)', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+                    Navigasi Kalkulator
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTreeDrawerOpen(false)}
+                    aria-label="Tutup navigasi"
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '9px',
+                      border: '1px solid #EEF1F6',
+                      background: 'var(--ez-color-surface)',
+                      color: 'var(--ez-color-text-primary)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                {renderTreeContent()}
+              </div>
+            </div>
           )}
         </main>
       </div>

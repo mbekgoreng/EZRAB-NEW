@@ -386,13 +386,13 @@ async function main(): Promise<void> {
 
     const before = mapDirectRabPushItems(direct);
     const beforeKloset = before.find((i) => i.description.includes('Kloset'));
-    eq('B1a sebelum completion: 25 item terpetakan', before.length, 25);
-    check('B1b sebelum completion: kloset UNRESOLVED + tanpa provenance AI', () => {
+    eq('B1a sebelum completion: 38 item terpetakan', before.length, 38);
+    check('B1b sebelum completion: kloset PRICE_ESTIMATED benchmark Rp518.338 + tanpa provenance AI (MP-B1; dulu UNRESOLVED)', () => {
       assert.ok(beforeKloset, 'kloset tidak ada di payload');
-      assert.equal(beforeKloset!.priceStatus, 'PRICE_UNRESOLVED');
+      assert.equal(beforeKloset!.priceStatus, 'PRICE_ESTIMATED');
       assert.equal(beforeKloset!.priceSourceKind, undefined);
-      // Harga tidak ada = field ABSEN (bukan 0 — sentinel-0 bukan harga).
-      assert.equal(beforeKloset!.unitPrice, undefined);
+      // Harga benchmark ada = field TERISI (dulu ABSEN karena tak berharga).
+      assert.equal(beforeKloset!.unitPrice, 518_338);
     });
     check('B1c sebelum completion: TIDAK ADA item ber-provenance AI; OFFICIAL membawa OFFICIAL_AHSP + VERIFIED (H-09)', () => {
       assert.ok(before.every((i) => i.priceSourceKind !== 'EZRAB_ASSUMPTION'), 'tanpa completion, tidak boleh ada kind EZRAB_ASSUMPTION');
@@ -435,30 +435,36 @@ async function main(): Promise<void> {
       assert.ok(beforeAccept !== null && !beforeAccept.fullAiCompletion, 'pratinjau tidak boleh menyentuh hasil live');
     });
     const accept = acceptFullAiCompletion('direct');
-    check('B2a3 terima lengkapan direct berhasil', () => {
-      assert.equal(accept.ok, true, accept.message.slice(0, 200));
+    check('B2a3 terima lengkapan direct GAGAL jujur: tidak ada lengkapan yang menunggu (MP-B1: 0 isian — draf sudah lengkap)', () => {
+      assert.equal(accept.ok, false, accept.message.slice(0, 200));
+      assert.ok(accept.message.includes('Tidak ada lengkapan Full AI yang menunggu'), accept.message.slice(0, 200));
     });
     const completed = getLastDirectRab();
-    assert.ok(completed !== null && completed.fullAiCompletion, 'fullAiCompletion tidak terisi');
+    assert.ok(completed !== null, 'hasil direct hilang');
+    // MP-B1: tidak ada fullAiCompletion (tidak ada yang diisi) — payload
+    // sesudah = payload sebelum; yang dipin di bawah adalah identitas
+    // itu, bukan isian AI yang sudah tidak ada.
 
     const after = mapDirectRabPushItems(completed);
     const afterKloset = after.find((i) => i.description.includes('Kloset'));
-    check('B2b kloset terisi sebagai PRICE_ESTIMATED + EZRAB_ASSUMPTION + NEEDS_VERIFICATION', () => {
+    check('B2b kloset TETAP PRICE_ESTIMATED benchmark Rp518.338 + NEEDS_VERIFICATION, tanpa kind AI (MP-B1; dulu terisi EZRAB_ASSUMPTION)', () => {
       assert.ok(afterKloset, 'kloset hilang dari payload sesudah completion');
       assert.equal(afterKloset!.priceStatus, 'PRICE_ESTIMATED');
-      assert.equal(afterKloset!.priceSourceKind, 'EZRAB_ASSUMPTION');
+      assert.equal(afterKloset!.priceSourceKind, undefined);
       assert.equal(afterKloset!.verificationStatus, 'NEEDS_VERIFICATION');
-      assert.equal(afterKloset!.unitPrice, STUB_PRICE);
+      assert.equal(afterKloset!.unitPrice, 518_338);
       assert.equal(afterKloset!.volume, 2);
     });
-    check('B2c label Estimasi AI (asumsi) + explanation spek/dasar ikut tercatat', () => {
-      assert.equal(afterKloset!.priceSourceLabel, 'Estimasi AI (asumsi)');
-      assert.ok((afterKloset!.priceSourceExplanation || '').includes('Spek: Spek stub Batch 4'));
-      assert.ok((afterKloset!.priceSourceExplanation || '').includes('Dasar: Asumsi stub'));
+    check('B2c TIDAK ADA label Estimasi AI (MP-B1: tidak ada isian; dulu label + explanation spek stub)', () => {
+      assert.equal(afterKloset!.priceSourceLabel, undefined);
+      assert.equal(afterKloset!.priceSourceExplanation, undefined);
     });
-    check('B2d item berharga asli TIDAK BERUBAH (harga engine tidak ditimpa isian)', () => {
+    check('B2d item berharga asli TIDAK BERUBAH (tidak ada isian yang menimpa)', () => {
       for (const b of before) {
-        if (b.description.includes('Kloset')) continue;
+        // MP-B1: semua 38 item kini punya harga engine (benchmark +
+        // resmi); dulu 3 struktur lantai 2 + kloset tak berharga dan
+        // sah terisi completion — kini tidak ada yang terisi.
+        if (!(b.unitPrice != null && b.unitPrice > 0)) continue;
         const a = after.find((x) => x.code === b.code && x.description === b.description);
         assert.ok(a, `item ${b.description} hilang`);
         assert.equal(a!.unitPrice, b.unitPrice, b.description);
@@ -466,32 +472,29 @@ async function main(): Promise<void> {
         assert.equal(a!.volume, b.volume, b.description);
       }
     });
-    check('B2e calc ASLI tidak pernah diubah (kloset tetap tanpa harga di calc)', () => {
-      // isPriceValidForTotal bernilai true untuk unitPrice 0 berstatus
-      // PRICE_UNAVAILABLE (bukan PRICE_UNRESOLVED) — jadi pin yang
-      // tepat adalah harga + status mentahnya, bukan helper itu.
-      assert.equal(klosetCalc!.unitPrice, 0);
-      assert.equal(klosetCalc!.priceStatus, 'PRICE_UNAVAILABLE');
+    check('B2e calc ASLI tidak pernah diubah (kloset tetap Rp518.338 benchmark di calc)', () => {
+      assert.equal(klosetCalc!.unitPrice, 518338);
+      // Status mentah calc = BENCHMARK; mapper menerjemahkannya menjadi
+      // PRICE_ESTIMATED di payload (lihat B1b/B2b).
+      assert.equal(klosetCalc!.priceStatus, 'BENCHMARK');
     });
-    check('B2f total chat == total payload: isian Rp150.000 × 2 = +Rp300.000 di keduanya', () => {
-      const chatTotal = completed.fullAiCompletion!.summary.estimatedTotal;
+    check('B2f total payload == total sebelum: delta 0 (MP-B1: tidak ada isian; dulu +Rp300.000 kloset 2 unit)', () => {
       const payloadTotal = after.reduce((s, i) => s + (i.unitPrice ?? 0) * i.volume, 0);
       const beforeTotal = before.reduce((s, i) => s + (i.unitPrice ?? 0) * i.volume, 0);
-      // Total chat dijumlah orkestrator dari baris pecahan (debu float
-      // ±Rp0,4) — dibandingkan sesudah dibulatkan ke rupiah, seperti
-      // yang dirender formatRupiah; payload (yang ditransfer) eksak.
-      assert.equal(Math.round(payloadTotal - beforeTotal), 300_000);
-      assert.equal(Math.round(chatTotal - beforeTotal), 300_000);
+      // Debu float ±Rp0,4 dari baris pecahan — dibandingkan sesudah
+      // dibulatkan ke rupiah, seperti yang dirender formatRupiah.
+      assert.equal(Math.round(payloadTotal - beforeTotal), 0);
+      assert.equal(Math.round(payloadTotal), 297_738_764);
     });
 
     const previewAfter = buildDirectPushPreview(completed, new Set<string>());
-    eq('B3a preview sesudah: aiFillCount 1', previewAfter.aiFillCount, 1);
-    check('B3b preview estimatedTotal naik persis Rp300.000', () => {
-      assert.equal(previewAfter.estimatedTotal - previewBefore.estimatedTotal, 300_000);
+    eq('B3a preview sesudah: aiFillCount 0 (MP-B1: tidak ada isian)', previewAfter.aiFillCount, 0);
+    check('B3b preview estimatedTotal TIDAK naik (MP-B1: delta 0; dulu +Rp300.000 kloset)', () => {
+      assert.equal(previewAfter.estimatedTotal - previewBefore.estimatedTotal, 0);
     });
-    check('B3c pesan preview menyebut estimasi AI + bukan harga resmi', () => {
+    check('B3c pesan preview menyebut "bukan harga resmi" tapi TIDAK menyebut isian AI (MP-B1)', () => {
       const msg = formatDirectPushPreviewMessage(completed, previewAfter, 'Proyek Uji');
-      assert.ok(msg.includes('estimasi AI'), msg);
+      assert.ok(!msg.includes('estimasi AI'), msg);
       assert.ok(msg.includes('bukan harga resmi'), msg);
     });
     check('B3d preview sebelum completion TIDAK menyebut isian AI', () => {
@@ -499,10 +502,9 @@ async function main(): Promise<void> {
       assert.ok(!msg.includes('Lengkapi dengan Full AI'), msg);
     });
 
-    check('B4a binding dibuat SEBELUM completion GAGAL sesudah completion (RESULT_CHANGED)', () => {
+    check('B4a binding dibuat SEBELUM completion TETAP VALID sesudah completion no-op (MP-B1: hasil tidak berubah; dulu RESULT_CHANGED karena isian)', () => {
       const chk = checkDirectPushApprovalBinding(bindingBefore, completed, 'p1');
-      assert.equal(chk.ok, false);
-      assert.equal(chk.reason, 'RESULT_CHANGED');
+      assert.equal(chk.ok, true);
     });
     check('B4b binding segar sesudah completion OK', () => {
       const b = createDirectPushApprovalBinding(completed, 'p1');
@@ -601,7 +603,11 @@ async function main(): Promise<void> {
   {
     const draft = buildGudangDraft('800 juta');
     const nulled = nullPricesWhere(draft, (it) => it.unit === 'm2');
-    eq('C0 dua item m2 dikosongkan harga', nulled, 2);
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+    // BLD-IND-WAREHOUSE 4 → 30 item — item m2 yang dikosongkan 2 → 8
+    // (Σ volume 923,37 m²); semua pin jumlah "2" di seksi C/E/F
+    // mengikuti perubahan ini.
+    eq('C0 delapan item m2 dikosongkan harga', nulled, 8);
     setLastUniversalDraft(draft);
 
     const res = await executeBudgetFullAiRab('', MIN_CTX, {
@@ -626,7 +632,7 @@ async function main(): Promise<void> {
     assert.ok(done !== null, 'draft live hilang sesudah terima');
     const eff = effectiveItems(done);
     const filled = eff.filter((i) => i.priceSourceKind === 'EZRAB_ASSUMPTION');
-    eq('C1b dua item terisi sebagai EZRAB_ASSUMPTION', filled.length, 2);
+    eq('C1b delapan item terisi sebagai EZRAB_ASSUMPTION', filled.length, 8);
     check('C1c isian = PRICE_ESTIMATED + NEEDS_VERIFICATION + label + explanation', () => {
       for (const f of filled) {
         assert.equal(f.priceStatus, 'PRICE_ESTIMATED');
@@ -647,7 +653,7 @@ async function main(): Promise<void> {
     const payload = buildPushPayload(done, 'p1');
     check('C2b payload mempertahankan provenance estimasi', () => {
       const pFilled = payload.filter((p) => p.priceSourceKind === 'EZRAB_ASSUMPTION');
-      assert.equal(pFilled.length, 2);
+      assert.equal(pFilled.length, 8);
       for (const p of pFilled) {
         assert.equal(p.priceStatus, 'PRICE_ESTIMATED');
         assert.equal(p.verificationStatus, 'NEEDS_VERIFICATION');
@@ -664,7 +670,7 @@ async function main(): Promise<void> {
     const records = payload.map((p) => createRabItemRecord(p as UniversalPushPayloadItem, 'p1', 0));
     check('C3a record spreadsheet mempertahankan provenance estimasi', () => {
       const rFilled = records.filter((r) => r.priceSourceKind === 'EZRAB_ASSUMPTION');
-      assert.equal(rFilled.length, 2);
+      assert.equal(rFilled.length, 8);
       for (const r of rFilled) {
         assert.equal(r.priceStatus, 'PRICE_ESTIMATED');
         assert.equal(r.verificationStatus, 'NEEDS_VERIFICATION');
@@ -676,7 +682,13 @@ async function main(): Promise<void> {
       const engine = UnifiedProjectEngine.recalculateCostSummary(records as never, {
         overheadPercent: 0, profitPercent: 0, taxPercent: 11,
       } as never);
-      assert.equal(engine.directCost, preview.estimatedTotal);
+      // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): toleransi
+      // sub-rupiah — total preview dibulatkan ke rupiah penuh
+      // (Rp477.972.408) sementara engine menjumlah float mentah
+      // (Rp477.972.408,28; debu dari volume desimal 56,57 m² × harga
+      // AHSP berdesimal). Dulu semua harga/volume bulat sehingga
+      // kesetaraan eksak berlaku.
+      assert.ok(Math.abs(engine.directCost - preview.estimatedTotal) < 1);
     });
 
     /* C4: harga manual menang atas completion. */
@@ -722,12 +734,12 @@ async function main(): Promise<void> {
     });
     const approved = decideDraftItemAssumption(rejected.draft!, f2.id, 'DISETUJUI');
     assert.ok(approved.ok && approved.draft, approved.message);
-    check('C6 ringkasan approval: 1 DISETUJUI, 1 DITOLAK, 0 pending', () => {
+    check('C6 ringkasan approval: 1 DISETUJUI, 1 DITOLAK, 6 pending', () => {
       const s = summarizeEstimateApprovals(effectiveItems(approved.draft!));
       assert.equal(s.approved, 1);
       assert.equal(s.rejected, 1);
-      assert.equal(s.pending, 0);
-      assert.equal(s.total, 2);
+      assert.equal(s.pending, 6);
+      assert.equal(s.total, 8);
       assert.equal(s.totalsByStatus.APPROVED, (f2.volume ?? 0) * STUB_PRICE);
       assert.equal(s.rejectedDescriptions.length, 1);
     });
@@ -740,7 +752,7 @@ async function main(): Promise<void> {
       assert.equal(loaded.ok, true, (loaded as any).error ?? 'loadDraft gagal');
       if (!loaded.ok) return;
       const lFilled = effectiveItems(loaded.draft).filter((i) => i.priceSourceKind === 'EZRAB_ASSUMPTION');
-      assert.equal(lFilled.length, 2);
+      assert.equal(lFilled.length, 8);
       for (const f of lFilled) {
         assert.equal(f.priceStatus, 'PRICE_ESTIMATED');
         assert.equal(f.unitPrice, STUB_PRICE);
@@ -751,7 +763,7 @@ async function main(): Promise<void> {
       const rec = peekPersistedDraft('p1');
       assert.ok(rec, 'tidak ada record tersimpan');
       const prov = rec!.priceProvenance.filter((p) => p.priceStatus === 'PRICE_ESTIMATED');
-      assert.equal(prov.length, 2);
+      assert.equal(prov.length, 8);
     });
 
     /* C8: AI gagal → tidak ada isian, item asli utuh. */
@@ -981,7 +993,7 @@ async function main3(): Promise<void> {
     });
     check('E1c provenance estimasi bertahan sampai seksi', () => {
       const est = flat.filter((x) => x.priceSourceKind === 'EZRAB_ASSUMPTION');
-      assert.equal(est.length, 2);
+      assert.equal(est.length, 8);
       assert.ok(est.every((x) => x.priceStatus === 'PRICE_ESTIMATED'));
       assert.ok(est.every((x) => x.verificationStatus === 'NEEDS_VERIFICATION'));
     });
@@ -1103,7 +1115,7 @@ async function main3(): Promise<void> {
       const flat = snapshot.sections.flatMap((s) => (s.items || []) as any[]);
       assert.ok(flat.some((x) => x.volumeBasis != null), 'volumeBasis hilang di snapshot');
       const est = flat.filter((x) => x.priceSourceKind === 'EZRAB_ASSUMPTION');
-      assert.equal(est.length, 2);
+      assert.equal(est.length, 8);
       assert.ok(est.every((x) => x.priceStatus === 'PRICE_ESTIMATED'));
     });
 
@@ -1152,7 +1164,7 @@ async function main3(): Promise<void> {
         costs as never,
       );
       assert.equal(r.sectionsAgreeWithSummary, true);
-      assert.equal(r.buckets.AI_ESTIMATED.count, 2);
+      assert.equal(r.buckets.AI_ESTIMATED.count, 8);
       assert.equal(r.mayClaimFullyOfficial, false);
     });
   }

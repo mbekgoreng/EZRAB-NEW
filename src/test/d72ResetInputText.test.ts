@@ -4,17 +4,22 @@
  *
  * Root cause: dual state — `inputs` (numbers, drive the result) vs
  * `inputText` (raw strings, drive the displayed box value via
- * `inputText[param.id] ?? String(currentVal)`). `performReset` reset
- * `inputs` to defaults but did NOT clear `inputText` — the only
- * replacement path that forgot (calculator change, edit load, and
- * Excel paste all call `setInputText({})`). After reset the box still
- * showed P=6 while the result used P=3 (0.90 m³).
+ * `inputText[param.id] ?? formatDisplayValue(fromBaseValue(currentVal, ...))`
+ * — sejak Navigasi Cepat 2026-11-30, nilai dasar ditampilkan dalam
+ * satuan tampil pilihan). `performReset` reset `inputs` to defaults but
+ * did NOT clear `inputText` — the only replacement path that forgot
+ * (calculator change, edit load, and Excel paste all call
+ * `setInputText({})`). After reset the box still showed P=6 while the
+ * result used P=3 (0.90 m³).
  *
  * Fix: `performReset` also calls `setInputText({})`, and the comment
- * listing the clearing cases now includes reset. The component cannot
- * be rendered by this tsx harness, so these are source-level checks
- * (same convention as Batch B's d66 test) plus the Sloof arithmetic
- * the desync hid: P=3 -> 0.90 m³, P=6 -> 1.80 m³.
+ * listing the clearing cases now includes reset. Since the fast
+ * navigation, the calculator-change path is the restore effect
+ * (persisted-or-default inputs + text + units) — it must write
+ * `inputText` together with `inputs` on every branch, never only one.
+ * The component cannot be rendered by this tsx harness, so these are
+ * source-level checks (same convention as Batch B's d66 test) plus the
+ * Sloof arithmetic the desync hid: P=3 -> 0.90 m³, P=6 -> 1.80 m³.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -53,9 +58,18 @@ test('D-72: the inputText comment lists reset among the clearing cases', () => {
 });
 
 test('D-72 audit: EVERY external inputs replacement clears inputText (no second forgotten path)', () => {
-  // Calculator change (useEffect on selectedCalcId).
-  const calcChange = src.slice(src.indexOf('useEffect(() => {\n    if (!editingQtoId) {'), src.indexOf('}, [selectedCalcId, activeSpec, editingQtoId]);'));
-  ok(calcChange.includes('setInputs(initial)') && calcChange.includes('setInputText({})'), 'calculator change must clear inputText');
+  // Calculator change (restore effect on selectedCalcId — fast nav,
+  // aturan 7): tiap cabang menulis inputs BERSAMA inputText + units.
+  // (Iris tepat: akhir efek = `}, [selectedCalcId]);` sesudah jangkar.)
+  const restoreStart = src.indexOf('// Pulihkan isian saat ganti hitungan');
+  ok(restoreStart >= 0, 'restore effect must exist');
+  const restoreEnd = src.indexOf('}, [selectedCalcId]);', restoreStart);
+  ok(restoreEnd > restoreStart, 'restore effect end must exist');
+  const restore = src.slice(restoreStart, restoreEnd);
+  ok(restore.includes('setInputs(saved.inputs)') && restore.includes('setInputText(saved.inputText)'), 'restore must write saved inputs AND saved box text');
+  ok(restore.includes('setParamUnits(saved.units)'), 'restore must restore the display units');
+  ok(restore.includes('setInputs(defaultInputsFor(activeSpec))') && restore.includes('setInputText({})'), 'restore default branch must write default inputs AND clear box text (fallback shows converted defaults)');
+  ok(restore.includes('setParamUnits(defaultUnitsFor(activeSpec))'), 'restore default branch must write units');
   // Edit load: setInputText({}) must follow setInputs(loaded) closely.
   const loadedIdx = src.indexOf('setInputs(loaded);');
   ok(loadedIdx >= 0, 'edit load must exist');
@@ -65,19 +79,25 @@ test('D-72 audit: EVERY external inputs replacement clears inputText (no second 
   ok(updatedIdx >= 0, 'excel paste must exist');
   ok(src.slice(updatedIdx, updatedIdx + 120).includes('setInputText({})'), 'excel paste must clear inputText');
   // Per-param typing keeps the two in sync by design (text handler sets
-  // inputText first, then the numeric value) — assert the pairing exists.
+  // inputText first, then the numeric value, converted to base units) —
+  // assert the pairing exists.
   ok(src.includes('handleParamTextChange'), 'text handler must exist');
   const textHandler = bodyFrom('const handleParamTextChange');
   ok(textHandler.includes('setInputText((prev) => ({ ...prev, [id]: raw }))'), 'text handler must store the raw text');
-  ok(textHandler.includes('handleInputChange(id, parsed)'), 'text handler must update the numeric value when parseable');
-  // Stepper syncs both.
+  ok(textHandler.includes('handleInputChange(id, toBaseValue(parsed, baseUnit, displayUnit))'), 'text handler must update the numeric value in base units when parseable');
+  // Stepper syncs both (box text in the display unit).
   const stepper = bodyFrom('const handleStepParam');
   ok(stepper.includes('handleInputChange(param.id, next)'), 'stepper must update the numeric value');
-  ok(stepper.includes('setInputText((prev) => ({ ...prev, [param.id]: String(next) }))'), 'stepper must sync the box text');
+  ok(stepper.includes('formatDisplayValue(fromBaseValue(next, param.unit, displayUnit))'), 'stepper must sync the box text in the display unit');
 });
 
-test('D-72: the box displays inputText when present, else the numeric value', () => {
-  ok(src.includes('inputText[param.id] ?? String(currentVal)'), 'display fallback must exist (clearing inputText re-syncs the box)');
+test('D-72 (fast nav): performReset keeps the unit selection (display preference, not a value)', () => {
+  const body = bodyFrom('const performReset = () => {');
+  ok(!body.includes('setParamUnits'), 'reset must not touch paramUnits');
+});
+
+test('D-72: the box displays inputText when present, else the numeric value in the display unit', () => {
+  ok(src.includes('inputText[param.id] ?? formatDisplayValue(fromBaseValue(currentVal, param.unit, displayUnit))'), 'display fallback must exist (clearing inputText re-syncs the box, in the display unit)');
 });
 
 test('D-72 arithmetic: the desync hid P=3 -> 0.90 m³ vs P=6 -> 1.80 m³ (Sloof)', () => {

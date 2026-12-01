@@ -16,6 +16,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { dictionaries } from '../i18n/dictionaries';
+// Label panel Tentang kini tinggal di kamus i18n (program i18n
+// 2026-11-27): view merujuk kunci, kamus memegang teks. Kunci kabel +
+// nilai kamus `id`.
+const idDict = dictionaries as unknown as { id: { common: Record<string, string>; ai: { chat: Record<string, string> } } };
 
 let failures = 0;
 let passes = 0;
@@ -53,8 +58,12 @@ test('D-49: header still shows the locked version label from one source', () => 
 test('D-49: About panel shows real version + mode + project info', () => {
   contains(view, '{aboutOpen && (', 'panel renders on state');
   contains(view, 'aria-label="Tentang Ezrab Chat AI"', 'panel is a labelled dialog');
-  contains(view, '<div className="row"><span>Versi</span><strong>V {EZRAB_CHAT_AI_VERSION}</strong></div>', 'panel shows the version');
-  contains(view, "<div className=\"row\"><span>Mode AI</span><strong>{mode === 'fast' ? 'Cepat' : 'Mendalam'}</strong></div>", 'panel shows the live mode');
+  contains(view, '<div className="row"><span>{t(\'common.versi\')}</span><strong>V {EZRAB_CHAT_AI_VERSION}</strong></div>', 'panel shows the version');
+  ok(idDict.id.common.versi === 'Versi', 'version label is Versi (kamus id)');
+  contains(view, "t('ai.chat.mode_fast')", 'panel shows the live fast mode via i18n');
+  contains(view, "t('ai.chat.mode_deep')", 'panel shows the live deep mode via i18n');
+  ok(idDict.id.ai.chat.mode_fast === 'Cepat', 'fast mode label is Cepat (kamus id)');
+  ok(idDict.id.ai.chat.mode_deep === 'Mendalam', 'deep mode label is Mendalam (kamus id)');
   contains(view, "<div className=\"row\"><span>Proyek aktif</span><strong>{effProject?.name ?? 'Tanpa proyek aktif'}</strong></div>", 'panel shows the active project (honest empty state)');
   contains(view, '<div className="row"><span>Percakapan tersimpan</span><strong>{historyItems.length} percakapan</strong></div>', 'panel shows the real stored-conversation count');
   contains(view, 'Percakapan tersimpan lokal di perangkat ini.', 'panel states the local-only storage honestly');
@@ -65,7 +74,8 @@ test('D-49: About panel closes via Tutup, veil, and Escape', () => {
   ok(pStart > -1, 'panel exists');
   const panel = view.slice(pStart, view.indexOf('{creditTopUpOpen &&', pStart));
   contains(panel, 'onClick={() => setAboutOpen(false)}', 'veil click closes the panel');
-  contains(panel, '>Tutup</button>', 'Tutup button present');
+  contains(panel, ">{t('common.tutup')}</button>", 'Tutup button present');
+  ok(idDict.id.common.tutup === 'Tutup', 'close button labelled Tutup (kamus id)');
   contains(view, "if (e.key === 'Escape') setAboutOpen(false);", 'Escape closes the panel');
 });
 

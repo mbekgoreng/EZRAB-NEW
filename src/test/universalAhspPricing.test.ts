@@ -179,17 +179,17 @@ eq(d.taxPercentage, 0, '3.3 default pajak efektif 0% (opt-in mati)');
 eq(d.overheadAmount, 0, '3.4 overhead amount 0');
 eq(d.profitAmount, 0, '3.5 profit amount 0');
 eq(d.taxAmount, 0, '3.6 tax amount 0');
-eq(d.totalDirectCost, 144163865, '3.7 biaya langsung 5x10 tidak berubah (Rp144.163.865)');
-eq(d.totalRabCost, 144163865, '3.8 total RAB = biaya langsung (dulu Rp176.024.079 pada tangga 5/5/11)');
+eq(d.totalDirectCost, 154417575, '3.7 biaya langsung 5x10 tidak berubah (Rp154.417.575)');
+eq(d.totalRabCost, 154417575, '3.8 total RAB = biaya langsung (dulu Rp176.024.079 pada tangga 5/5/11; MP-B1 2026-12-01: 146.568.295 -> 154.417.575, +Rp7.849.280 delta T36)');
 eq(d.totalRabCost, d.totalDirectCost + d.overheadAmount + d.profitAmount + d.taxAmount, '3.9 rantai total konsisten');
 
 const dTax = gen5x10({ taxEnabled: true });
 eq(dTax.taxPercentage, 11, '3.10 taxEnabled: tarif 11%');
-eq(dTax.taxAmount, 15858025, '3.11 taxEnabled: PPN 11% × direct = Rp15.858.025');
-eq(dTax.totalRabCost, 160021890, '3.12 taxEnabled: total = direct + PPN');
+eq(dTax.taxAmount, 16985933, '3.11 taxEnabled: PPN 11% × direct = Rp16.985.933 (MP-B1: direct 154.417.575)');
+eq(dTax.totalRabCost, 171403508, '3.12 taxEnabled: total = direct + PPN');
 
 const dOld = gen5x10({ overheadPercentage: 5, profitPercentage: 5, taxPercentage: 11, taxEnabled: true });
-eq(dOld.totalRabCost, 176024079, '3.13 override eksplisit 5/5/11 + flag mereproduksi total lama (jalur override utuh)');
+eq(dOld.totalRabCost, 188543860, '3.13 override eksplisit 5/5/11 + flag mereproduksi total lama (jalur override utuh; MP-B1: 178.959.889 -> 188.543.860, pengali 5/5/11 sama)');
 
 const dTaxNoFlag = gen5x10({ taxPercentage: 11 });
 eq(dTaxNoFlag.taxPercentage, 0, '3.14 taxPercentage 11 TANPA flag → tarif efektif 0');
@@ -197,7 +197,11 @@ eq(dTaxNoFlag.taxAmount, 0, '3.15 taxPercentage 11 TANPA flag → pajak 0 (flag 
 
 const t70 = buildDirectRab('buatkan rab rumah type 70 2 lantai');
 assert.ok(t70 !== null, 'buildDirectRab Type 70 non-null');
-eq(t70!.calc.totalRabCost, 208541930, '3.16 Type 70: total RAB = biaya langsung Rp208.541.930 (dulu Rp254.629.698)');
+// MP-B1 (2026-12-01): 217.382.220 -> 297.738.764. CATATAN: pin ini SUDAH
+// usang sejak G2 (program harga pasar 2026-12-01 tidak menjangkau suite
+// ini — nilai HEAD pasca-G2 adalah 284.771.276); MP-B1 mem-pin ulang
+// ke nilai kini (284.771.276 + delta perintilan T70-2FL Rp12.967.488).
+eq(t70!.calc.totalRabCost, 297738764, '3.16 Type 70: total RAB = biaya langsung Rp297.738.764 (dulu Rp254.629.698)');
 eq(t70!.calc.totalRabCost, t70!.calc.totalDirectCost, '3.17 Type 70: selisih tangga parametrik vs kanonis proyek baru = Rp0 (celah P3B-O3 default tertutup)');
 
 console.log('\n== 4. [KARAKTERISASI] MARKET_REFERENCE ganda (S3-9) — TIDAK dipisah di W8 ==');

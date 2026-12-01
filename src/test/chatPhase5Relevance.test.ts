@@ -126,13 +126,18 @@ async function main(): Promise<void> {
       'frasa lantai kerja saja lolos',
     );
   });
-  await check('5E-03 matriks RAB rumah: 11 RAB, 275 item — NOL REJECTED/LOW', () => {
+  await check('5E-03 matriks RAB rumah: 11 RAB, 418 item — NOL REJECTED/LOW', () => {
     // DIPERBARUI TERBUKA (Gelombang 2 §17.11, 2026-11-13): T54/T60/T90
     // kini terdaftar di master registry → jalur direct tersusun 4→7
     // (36-1FL, 36-2FL, 45, 54, 60, 70, 90); 'type 54' pindah dari
     // specTexts ke direct (parseFreeSpec menolak tipe terdaftar) dan
     // contoh tipe BELUM terdaftar diganti 'type 100'. Total 8→11 RAB,
     // 200→275 item (25 item per RAB — daftar kerja bersama).
+    // PEMBARUAN G1 (2026-11-30): daftar kerja bersama 25→31 item
+    // (+3 pipa air kategori 13 + 3 struktur lantai 2) → 275→341 item.
+    // PEMBARUAN MP-B1 (2026-12-01): daftar kerja bersama 31→38 item
+    // (+7 perintilan: keran ×3, shower set, jet shower, kitchen sink,
+    // hardware pintu) → 341→418 item.
     const directTexts: string[] = [];
     for (const h of HouseTypeCatalog.getAll()) {
       if (!h.templateId || h.area == null) continue;
@@ -174,7 +179,7 @@ async function main(): Promise<void> {
       scan(`spec ${t}`, r!.calc.items);
     }
     eq(built, 11, 'harus 11 RAB rumah tersusun (7 direct + 4 spec)');
-    eq(total, 275, 'harus 275 item diklasifikasi');
+    eq(total, 418, 'harus 418 item diklasifikasi');
     eq(bad, [], `tidak boleh ada item rumah yang REJECTED/LOW: ${bad.slice(0, 3).join(' | ')}`);
   });
   await check('5E-04 panen katalog LIVE: nol item sendiri REJECTED/LOW (invarian Wave E)', () => {
@@ -689,14 +694,17 @@ async function main(): Promise<void> {
   });
 
   console.log('== 5E-24..25 — multi-gedung ==');
-  await check('5E-24 contoh kanonis Gate 2: total identik Rp924.102.500, rekonsiliasi seimbang', () => {
+  await check('5E-24 contoh kanonis Gate 2: total identik Rp1.266.143.781,90, rekonsiliasi seimbang', () => {
     const res = rab.buildUniversalDraft(
       'buatkan RAB Gedung A 3 lantai 15 x 10 m + Gedung B 2 lantai 12 x 8 m, plus jalan akses sepanjang 50 m',
     );
     assert(res.kind === 'draft', `draft harus tersusun, dapat ${res.kind}`);
     if (res.kind !== 'draft') return;
     const rec = rab.reconcileMultiBuildingTotals(res.draft);
-    eq(rec.projectTotal.estimatedTotal, 924102500, 'total proyek contoh kanonis');
+    // RE-BASELINE 2026-11-30 (keputusan owner 17:33 "Terima golden baru
+    // Rp1.266.143.781,90"): 924.102.500 → 1.266.143.781,90 (float eksak
+    // 1266143781.9039998). Golden lama mengkode template belum lengkap.
+    eq(rec.projectTotal.estimatedTotal, 1266143781.9039998, 'total proyek contoh kanonis');
     assert(rec.balanced, 'rekonsiliasi harus seimbang (B = 0)');
   });
   await check('5E-25 multi + atap: part atap TIDAK ditekan (gedung kantor tanpa cakupan atap PROFESSIONAL) + peringatan proyek', () => {

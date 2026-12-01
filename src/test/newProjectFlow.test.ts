@@ -607,8 +607,8 @@ console.log('== G — D5 ask-back lewat alur baru ==');
   const live = executeIntent('CREATE_RAB_SUMMARY', undefined, ctxFor(d5Prompt)) as Res;
   check('G.1 draft OVER -> tanya-balik aktif (awaitBudgetDecision)',
     live.ok === true && live.awaitBudgetDecision === true);
-  check('G.2 pesan tanya-balik: MELEBIHI Rp657.150.000 + "perlu keputusan Anda" + 3 opsi',
-    live.message.includes('MELEBIHI anggaran sebesar Rp657.150.000') &&
+  check('G.2 pesan tanya-balik: MELEBIHI Rp1.019.296.014 + "perlu keputusan Anda" + 3 opsi',
+    live.message.includes('MELEBIHI anggaran sebesar Rp1.019.296.014') &&
     live.message.includes('perlu keputusan Anda') &&
     live.message.includes('Kurangi lingkup') &&
     live.message.includes('Tambah budget') &&
@@ -624,8 +624,17 @@ console.log('== G — D5 ask-back lewat alur baru ==');
     hasAction(live, 'budget-decision-change-spec'));
   const d = getLastUniversalDraft();
   const dec = d ? overBudgetDecision(d) : null;
-  check('G.4 angka D5: total Rp807.150.000 vs cap Rp150.000.000 (lebih Rp657.150.000)',
-    d != null && dec != null && dec.total === 807150000 && dec.cap === 150000000 && dec.over === 657150000,
+  // NIGHTLY 2026-12-01 (F-N6): angka D5 di-re-pin dari total lama
+  // Rp807.150.000 (lebih Rp657.150.000) ke total baru Rp1.169.296.013,89
+  // (lebih Rp1.019.296.013,89). Penyebab: program perbaikan template RAB
+  // 2026-11-30 melengkapi template gudang (BLD-IND-WAREHOUSE) dengan harga
+  // resmi AHSP — total skenario 600 m² ini naik sebagai konsekuensinya,
+  // sama seperti re-baseline golden multi-gedung yang diputuskan owner
+  // 2026-11-30 17:33. Mekanisme D5 TIDAK berubah (G.0/G.1/G.3/G.5/G.6/G.7
+  // tetap lolos). Float eksak 1169296013.8899999 = debu sub-sen dari harga
+  // AHSP berdesimal (konvensi yang sama dengan pin 5B-05).
+  check('G.4 angka D5: total Rp1.169.296.013,89 vs cap Rp150.000.000 (lebih Rp1.019.296.013,89)',
+    d != null && dec != null && dec.total === 1169296013.8899999 && dec.cap === 150000000 && dec.over === 1019296013.8899999,
     dec ? `total=${dec.total} cap=${dec.cap} over=${dec.over}` : 'no draft/decision');
   check('G.5 draft belum bisa ditransfer: validateTransfer menolak (alasan budget)',
     d != null && validateTransfer(d, 'proj-1').allowed === false &&
@@ -635,8 +644,11 @@ console.log('== G — D5 ask-back lewat alur baru ==');
   check('G.7 slot pertanyaan budget terisi (draft sama)',
     __getPendingBudgetDecisionForTests() != null &&
     __getPendingBudgetDecisionForTests()?.draftId === d?.id);
-  const ansB = continueBudgetDecision('tambah budget jadi 1000 juta');
-  check('G.8 jawaban (b) "tambah budget jadi 1000 juta" -> UNDER + Push kembali + slot bersih',
+  // NIGHTLY 2026-12-01 (F-N6): "1000 juta" tidak lagi cukup — total baru
+  // Rp1.169.296.013,89 > Rp1.000.000.000 — jadi jawaban (b) memakai
+  // Rp1.200.000.000 agar transisi UNDER tetap teruji.
+  const ansB = continueBudgetDecision('tambah budget jadi 1200 juta');
+  check('G.8 jawaban (b) "tambah budget jadi 1200 juta" -> UNDER + Push kembali + slot bersih',
     ansB != null && ansB.ok === true && ansB.message.includes('DI BAWAH anggaran') &&
     hasAction(ansB, 'push-universal') &&
     __getPendingBudgetDecisionForTests() === null &&

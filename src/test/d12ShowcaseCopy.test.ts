@@ -26,6 +26,12 @@ import { fileURLToPath } from 'node:url';
 // tsx menjalankan berkas ini sebagai ESM: __dirname tidak tersedia.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import { START_STEPS } from '../components/landing/features/featuresContent';
+import { dictionaries } from '../i18n/dictionaries';
+// Salinan sub-copy CTA kini tinggal di kamus i18n (program i18n
+// 2026-11-27): AiShowcase merujuk kunci `landing.cta_ai_sub`, kamus
+// memegang teks. Kunci kabel + nilai kamus `id` — janji lama tetap
+// dilarang di mana pun salinan itu tinggal.
+const idLanding = (dictionaries as unknown as { id: { landing: Record<string, string> } }).id.landing;
 
 let failures = 0;
 let passes = 0;
@@ -111,8 +117,16 @@ test('AiShowcase: sub-copy CTA tanpa janji masuk demo instan', () => {
     'janji masuk demo instan masih ada di AiShowcase.tsx'
   );
   ok(
-    aiShowcaseSrc.includes('Demo dibuka dengan kode akses selama masa pratinjau'),
+    aiShowcaseSrc.includes("t('landing.cta_ai_sub')"),
+    'kabel kunci cta_ai_sub tidak ada di AiShowcase.tsx'
+  );
+  ok(
+    idLanding.cta_ai_sub.includes('Demo dibuka dengan kode akses selama masa pratinjau'),
     'sub-copy CTA AiShowcase tidak memakai wording berkode-akses'
+  );
+  ok(
+    !Object.values(idLanding).some((v) => v.includes('Masuk sebagai peran demo dan coba')),
+    'janji masuk demo instan masih ada di kamus landing'
   );
 });
 

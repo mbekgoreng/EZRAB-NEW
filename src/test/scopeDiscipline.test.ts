@@ -759,8 +759,11 @@ section('6', 'Rekonsiliasi subtotal');
     check('B2.6b multi-gedung: Σ total seksi = total proyek',
       Math.abs(computeTotals(d2).estimatedTotal - sum) < 0.01,
       { project: computeTotals(d2).estimatedTotal, sum });
-    check('B2.6c multi-gedung: 2 seksi gedung, masing-masing 11 item',
-      secs.length === 2 && secs.every((s) => s.kind === 'building' && s.itemCount === 11),
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+    // BLD-OFFICE-MULTI 14 → 43 komponen (PRO 27 item) — seksi gedung
+    // kini masing-masing 27 item (dulu 11).
+    check('B2.6c multi-gedung: 2 seksi gedung, masing-masing 27 item',
+      secs.length === 2 && secs.every((s) => s.kind === 'building' && s.itemCount === 27),
       secs.map((s) => `${s.key} ${s.kind} items=${s.itemCount}`));
   } else {
     check('B2.6b fixture multi-gedung tersedia', false);
@@ -861,10 +864,16 @@ section('8', 'Status cakupan §5.4');
   const d = draftOf('jembatan beton bentang 20 m dan jalan beton 500 m');
   if (d) {
     const j = scopeEntry(d, 'scope-jembatan');
-    check('B2.8g jembatan 20 m PARTIAL (1 item belum ada harga) + pekerjaan belum-terverifikasi tercatat',
-      j?.coverageStatus === 'PARTIAL' && (j?.unverifiedWork.length ?? 0) > 0, j);
-    check('B2.8h catatan PARTIAL menyebut jumlah item belum ada harga',
-      (j?.coverageNote ?? '').includes('1 item belum ada harga'), j?.coverageNote);
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G4 menghargai
+    // Siar Muai (G.166) — cakupan jembatan kini COMPLETE_FOR_SELECTED_
+    // TEMPLATE, 0 pekerjaan belum-terverifikasi (dulu PARTIAL, 1 item
+    // belum berharga). Siar Muai tercatat di includedWork.
+    check('B2.8g jembatan 20 m COMPLETE (0 item belum ada harga) + Siar Muai tercatat',
+      j?.coverageStatus === 'COMPLETE_FOR_SELECTED_TEMPLATE' && (j?.unverifiedWork.length ?? 0) === 0 &&
+      (j?.includedWork ?? []).some((w) => /Siar Muai/.test(w)), j);
+    check('B2.8h catatan COMPLETE menyatakan batas template (bukan PARTIAL)',
+      (j?.coverageNote ?? '').includes('bukan berarti seluruh proyek riil dirancang exhaustive') &&
+      !(j?.coverageNote ?? '').includes('belum ada harga'), j?.coverageNote);
   } else {
     check('B2.8g fixture jembatan+jalan tersedia', false);
     check('B2.8h fixture jembatan+jalan tersedia', false);
@@ -932,8 +941,11 @@ section('9', 'Penjaga regresi');
 
 {
   const d = draftOf('jalan beton baru 1 km');
-  check('B2.9i jalan baru tetap INFRA-ROAD-RIGID 8 item',
-    d !== null && d.parts[0]?.template.id === 'INFRA-ROAD-RIGID' && effectiveItems(d).length === 8,
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+  // INFRA-ROAD-RIGID 11 → 20 komponen (PRO 13 item) — draft jalan
+  // kini 13 item (dulu 8), template tetap RIGID.
+  check('B2.9i jalan baru tetap INFRA-ROAD-RIGID 13 item',
+    d !== null && d.parts[0]?.template.id === 'INFRA-ROAD-RIGID' && effectiveItems(d).length === 13,
     d ? { template: d.parts[0]?.template.id, items: effectiveItems(d).length } : null);
   const d2 = draftOf('dinding penahan tanah 100 m');
   check('B2.9j dinding penahan tetap STR-RETAINING-RC',

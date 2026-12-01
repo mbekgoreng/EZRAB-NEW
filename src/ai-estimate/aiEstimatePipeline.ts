@@ -32,6 +32,16 @@ import {
 import { AiEstimateCalculator } from './aiEstimateCalculator';
 import { AiEstimateSanityCheck } from './aiEstimateSanityCheck';
 import { QuantitySanityGate } from './quantitySanityGate';
+// (Jalur C, key-sheet 2026-12-01) Seleksi "baca semua gambar kerja" —
+// menggantikan seleksi lama (25 keyword + 4-pertama + cap 14) — dan
+// kalkulator biaya token/kredit (§5.4 desain). TANPA parameter
+// budget/maxPages: tidak ada pemotongan diam-diam.
+import {
+  selectKeySheets,
+  estimateKeySheetCost,
+  type KeySheetSelection,
+  type CostEstimate,
+} from './keySheetSelection';
 import {
   AiEstimateAnalysisMode,
   AI_ESTIMATE_MODELS,
@@ -118,34 +128,116 @@ export class AiEstimatePipeline {
       notify('INITIALIZING', `Memulai ${modelConfig.title}...`, 5, `Menyiapkan mesin estimasi (${modelConfig.modelName})...`);
 
       // ================================================================
-      // STAGE 1: EXTRACT PAGES FROM PDF
+      // STAGE 1: EXTRACT PAGES FROM PDF — TEKS DULU, RENDER BELAKANGAN
+      // (Jalur C, C-10) extractPagesTextOnly mengekstrak judul + teks
+      // native TANPA me-render PNG; selectKeySheets berjalan atas
+      // teks/judul itu; renderPageImages HANYA me-render halaman VISION.
+      // Pemanggil lain PdfPageService.extractPages TIDAK berubah.
       // ================================================================
       const pdfService = PdfPageService.getInstance();
       const rawPages: DedPageInfo[] = [];
+      // Seleksi gabungan lintas berkas (umumnya 1 berkas). Seleksi dihitung
+      // PER BERKAS (nomor halaman me-restart per dokumen) lalu digabung.
+      let selection: KeySheetSelection = {
+        vision: [],
+        textOnly: [],
+        excluded: [],
+        floors: new Map(),
+        disciplines: { ARSITEKTUR: [], STRUKTUR: [], MEP: [], SITEWORK: [], LAIN: [] },
+        ambiguousFloors: [],
+        warnings: [],
+      };
+      const mergeSelection = (docSel: KeySheetSelection) => {
+        selection.vision.push(...docSel.vision);
+        selection.textOnly.push(...docSel.textOnly);
+        selection.excluded.push(...docSel.excluded);
+        for (const [floor, nums] of docSel.floors) {
+          const list = selection.floors.get(floor) || [];
+          list.push(...nums);
+          selection.floors.set(floor, list);
+        }
+        for (const d of Object.keys(selection.disciplines) as Array<keyof typeof selection.disciplines>) {
+          selection.disciplines[d].push(...docSel.disciplines[d]);
+        }
+        selection.ambiguousFloors.push(...docSel.ambiguousFloors);
+        selection.warnings.push(...docSel.warnings);
+      };
 
-      for (const file of files) {
+      const extractStart = Date.now();
+      for (let fi = 0; fi < files.length; fi++) {
+        const file = files[fi];
         if (file.mimeType?.includes('pdf') || file.fileName.toLowerCase().endsWith('.pdf')) {
-          const docPages = await pdfService.extractPages(`doc-${Date.now()}`, file.buffer, file.fileName);
-          for (const dp of docPages) {
-            rawPages.push({
-              pageNumber: dp.pageNumber,
-              drawingTitle: dp.drawingTitle || `Halaman ${dp.pageNumber}`,
-              drawingType: dp.drawingType as any,
-              scale: dp.scale,
-              scaleVerified: dp.scaleVerified,
-              nativeText: dp.nativeText || '',
-              imageDataBase64: dp.imageDataUrl,
-              width: dp.width,
-              height: dp.height,
-              readStatus: 'PENDING',
-            });
+          const docPages = await pdfService.extractPagesTextOnly(
+            `doc-${Date.now()}-${fi}`,
+            file.buffer,
+            file.fileName,
+          );
+          const docInfos: DedPageInfo[] = docPages.map((dp) => ({
+            pageNumber: dp.pageNumber,
+            drawingTitle: dp.drawingTitle || `Halaman ${dp.pageNumber}`,
+            drawingType: dp.drawingType as any,
+            scale: dp.scale,
+            scaleVerified: dp.scaleVerified,
+            nativeText: dp.nativeText || '',
+            imageDataBase64: dp.imageDataUrl || undefined,
+            width: dp.width,
+            height: dp.height,
+            readStatus: 'PENDING',
+          }));
+          const docSel = selectKeySheets(docInfos);
+          mergeSelection(docSel);
+          // Render PNG HANYA untuk halaman VISION (C-10). Halaman TEXT /
+          // EXCLUDE tidak pernah di-render — hemat byte/waktu/memori.
+          const visionNums = docSel.vision.map((p) => p.pageNumber);
+          if (visionNums.length > 0) {
+            await pdfService.renderPageImages(file.buffer, docPages, visionNums);
+            const renderedByNum = new Map(docPages.map((dp) => [dp.pageNumber, dp]));
+            for (const info of docInfos) {
+              const rendered = renderedByNum.get(info.pageNumber);
+              if (rendered && rendered.imageDataUrl) info.imageDataBase64 = rendered.imageDataUrl;
+            }
           }
+          rawPages.push(...docInfos);
         }
       }
+      const renderMeasuredMs = Date.now() - extractStart;
 
       if (rawPages.length === 0) {
         console.error('[AI-ESTIMATE-TRACE] PDF_EXTRACTION_ZERO_PAGES: Stage: EXTRACTION');
         throw new Error('AI_ESTIMATE_EMPTY_RESULT: Tidak ada halaman yang berhasil diekstrak dari dokumen DED (Stage: EXTRACTION)');
+      }
+
+      // (§3.6b) Seleksi kosong = gagal eksplisit, JANGAN lanjut dengan
+      // 0 halaman lalu menghasilkan RAB generik (C-07).
+      if (selection.vision.length === 0) {
+        console.error('[AI-ESTIMATE-TRACE] KEY_SHEET_EMPTY_SELECTION: Stage: EXTRACTION', {
+          totalPages: rawPages.length,
+          excluded: selection.excluded.map((e) => `${e.page.pageNumber}(${e.reason})`),
+        });
+        throw new Error(
+          'AI_ESTIMATE_EMPTY_SELECTION: tidak ada halaman gambar kerja — semua halaman ter-EXCLUDE ' +
+            '(cover / daftar isi / pembatas saja). Unggah dokumen DED berisi gambar kerja.',
+        );
+      }
+
+      // Estimasi biaya pra-run (§5.4): rentang kredit + asumsi, TANPA
+      // komponen harga (jumlah item inventaris belum diketahui — menyusul
+      // sesudah inventaris terbentuk) dan TANPA token gambar (belum terukur).
+      const preRunCostEstimate: CostEstimate = estimateKeySheetCost(
+        selection,
+        undefined,
+        {},
+        renderMeasuredMs,
+      );
+      console.info(
+        '[AI-ESTIMATE-TRACE] KEY_SHEET_SELECTION: ' +
+          `vision=${selection.vision.map((p) => p.pageNumber).join(',')} ` +
+          `textOnly=${selection.textOnly.map((p) => p.pageNumber).join(',') || '-'} ` +
+          `excluded=${selection.excluded.map((e) => e.page.pageNumber).join(',') || '-'} ` +
+          `cost=${preRunCostEstimate.creditsFloor}-${preRunCostEstimate.creditsCeil} kredit (pra-run, belum termasuk token gambar)`,
+      );
+      for (const w of selection.warnings) {
+        console.warn('[AI-ESTIMATE-TRACE] KEY_SHEET_WARNING:', w);
       }
 
       const totalPages = rawPages.length;
@@ -176,6 +268,10 @@ export class AiEstimatePipeline {
       let auditContext: DedContextMemory | undefined;
       let auditDuplicatesMerged: number | undefined;
       let auditPagesProcessed = totalPages;
+      // (Jalur C, key-sheet) hasil seleksi + estimasi biaya pasca-inventaris.
+      let auditPagesExcluded: number[] = selection.excluded.map((e) => e.page.pageNumber);
+      let auditPagesTextOnly: number[] = selection.textOnly.map((p) => p.pageNumber);
+      let auditCostEstimate: CostEstimate = preRunCostEstimate;
 
       // F5 (4.5): a total pricing-stage failure must reach the user as a
       // result-level warning, not just a console.error.
@@ -190,6 +286,8 @@ export class AiEstimatePipeline {
           totalPages,
           region: options.region,
           notify,
+          selection,
+          renderMeasuredMs,
         });
         estimateItems = fastResult.items;
         synthesis = fastResult.synthesis;
@@ -197,6 +295,9 @@ export class AiEstimatePipeline {
         auditContext = fastResult.context;
         auditDuplicatesMerged = fastResult.duplicatesMerged;
         auditPagesProcessed = fastResult.pagesProcessed;
+        auditPagesExcluded = fastResult.pagesExcluded;
+        auditPagesTextOnly = fastResult.pagesTextOnly;
+        auditCostEstimate = fastResult.costEstimate;
       } else {
         // --- DETAIL MODE (Gemini 3.8 Flash) ---
         const detailResult = await this.executeDetailModeInternal({
@@ -206,6 +307,8 @@ export class AiEstimatePipeline {
           totalPages,
           region: options.region,
           notify,
+          selection,
+          renderMeasuredMs,
         });
         estimateItems = detailResult.items;
         synthesis = detailResult.synthesis;
@@ -213,6 +316,9 @@ export class AiEstimatePipeline {
         auditContext = detailResult.context;
         auditDuplicatesMerged = detailResult.duplicatesMerged;
         auditPagesProcessed = detailResult.pagesProcessed;
+        auditPagesExcluded = detailResult.pagesExcluded;
+        auditPagesTextOnly = detailResult.pagesTextOnly;
+        auditCostEstimate = detailResult.costEstimate;
       }
 
       if (!estimateItems || estimateItems.length === 0) {
@@ -327,6 +433,18 @@ export class AiEstimatePipeline {
         warnings,
         stats,
         totalPagesRead: totalPages,
+        // (Jalur C, C-05) halaman yang benar-benar dibaca LLM — FAST dan
+        // DETAIL kini sama-sama membaca SEMUA halaman gambar kerja
+        // (seleksi Jalur C); bedanya tinggal kapabilitas model.
+        // totalPagesRead tetap total halaman dokumen (dipakai viewer +
+        // kontrak sebagai page count).
+        pagesProcessed: auditPagesProcessed,
+        pagesExcluded: auditPagesExcluded,
+        pagesTextOnly: auditPagesTextOnly,
+        // Estimasi biaya pasca-inventaris (§5.4 — sudah termasuk komponen
+        // harga dengan jumlah item nyata). Aktual token/kredit tetap
+        // "belum terukur" sampai `usage` dialirkan dari gateway (O-2).
+        costEstimate: auditCostEstimate,
         selfReviewAudit,
       };
       return output;
@@ -365,6 +483,10 @@ export class AiEstimatePipeline {
           lowConfidenceCount: 0,
         },
         totalPagesRead: 0,
+        // (Jalur C, C-05) run gagal: tidak ada halaman yang dibaca.
+        pagesProcessed: 0,
+        pagesExcluded: [],
+        pagesTextOnly: [],
         error: err.message,
       };
     }
@@ -386,6 +508,10 @@ export class AiEstimatePipeline {
     totalPages: number;
     region?: string;
     notify: (stage: any, label: string, pct: number, msg: string, counts?: any) => void;
+    /** Seleksi key-sheet Jalur C (dihitung sekali di execute()). */
+    selection: KeySheetSelection;
+    /** Durasi terukur ekstraksi teks + render PNG VISION (ms). */
+    renderMeasuredMs: number;
   }): Promise<{
     items: AiEstimateWorkItem[];
     synthesis: DocumentSynthesisSummary;
@@ -394,36 +520,36 @@ export class AiEstimatePipeline {
     context: DedContextMemory;
     duplicatesMerged: number;
     pagesProcessed: number;
+    /** (Jalur C, key-sheet) halaman EXCLUDE + TEXT-only + estimasi biaya pasca-inventaris. */
+    pagesExcluded: number[];
+    pagesTextOnly: number[];
+    costEstimate: CostEstimate;
   }> {
-    const { projectId, projectName, rawPages, totalPages, region, notify } = args;
+    const { projectId, projectName, totalPages, region, notify, selection, renderMeasuredMs } = args;
 
-    // STEP 1: Membaca DED (Fast key sheet selection)
-    notify('READING_PAGES', 'Membaca DED', 15, `Memindai ${totalPages} lembar dokumen untuk lembar arsitektur & struktur utama...`, { totalPages });
+    // STEP 1: Membaca DED (seleksi key-sheet Jalur C — "baca semua gambar
+    // kerja"). `selection` sudah dihitung di execute() dari teks/judul;
+    // readPage HANYA untuk halaman VISION. Lembar TEXT masuk konteks lewat
+    // nativeText (integrateTextOnlyPage) tanpa readPage/PNG. TIDAK ADA
+    // lagi fallback `rawPages.slice(0, 6)` dan TIDAK ADA cap 14 — seleksi
+    // kosong sudah digagalkan eksplisit di execute()
+    // (AI_ESTIMATE_EMPTY_SELECTION).
+    notify(
+      'READING_PAGES',
+      'Membaca DED',
+      15,
+      `Membaca ${selection.vision.length} lembar gambar kerja dari ${totalPages} halaman dokumen (${selection.textOnly.length} lembar spesifikasi dibaca teksnya, ${selection.excluded.length} lembar dilewati)...`,
+      { totalPages },
+    );
 
-    // Select key sheets: denah, tampak, potongan, pondasi/struktur, plus
-    // lembar kusen/MEP/plafon/detail (patch kelengkapan 2026-10-21: kata kunci
-    // lama mengecualikan kategori-kategori itu sehingga pekerjaannya hilang).
-    const keyPages: DedPageInfo[] = [];
-    const keywords = ['denah', 'tampak', 'potongan', 'pondasi', 'sloof', 'struktur', 'atap', 'lantai',
-      'mep', 'listrik', 'instalasi', 'sanitair', 'kusen', 'pintu', 'jendela', 'plafon', 'jadwal', 'detail',
-      'septic', 'plumbing', 'air bersih', 'air kotor', 'drainase'];
-
-    for (const p of rawPages) {
-      const titleLower = (p.drawingTitle || '').toLowerCase();
-      const textLower = (p.nativeText || '').toLowerCase();
-      const isKey = keywords.some(k => titleLower.includes(k) || textLower.includes(k));
-      if (isKey || keyPages.length < 4) {
-        keyPages.push(p);
-      }
-      if (keyPages.length >= 14) break; // Key-sheet cap (naik dari 8; DETAIL tetap membaca semua)
-    }
-
-    const pagesToRead = keyPages.length > 0 ? keyPages : rawPages.slice(0, 6);
-    if (rawPages.length > pagesToRead.length) {
-      const skipped = rawPages.filter(p => !pagesToRead.includes(p)).map(p => p.pageNumber);
-      console.info(`[AI-ESTIMATE-TRACE] FAST key-sheet selection: read=${pagesToRead.map(p => p.pageNumber).join(',')} skipped=${skipped.join(',')}`);
-    }
+    const pagesToRead = selection.vision;
     const context: DedContextMemory = dedDocumentReader.createEmptyContext(projectId, projectName, totalPages);
+
+    // Lembar TEXT-only: teks native masuk konteks (sintesis + inventaris),
+    // tanpa vision call.
+    for (const page of selection.textOnly) {
+      dedDocumentReader.integrateTextOnlyPage(context, page);
+    }
 
     for (let i = 0; i < pagesToRead.length; i++) {
       const page = pagesToRead[i];
@@ -462,14 +588,32 @@ export class AiEstimatePipeline {
     // Fast AI Price Estimation using quick model (Gemini 3.5 Flash-Lite)
     const priceStageWarning = await this.estimatePricesWithAI(items, synthesis, region, 'quick');
 
+    // Estimasi biaya pasca-inventaris (§5.4): koreksi pra-run dengan jumlah
+    // item nyata + hitungan konteks nyata (rooms/schedules/materials/elements).
+    const costEstimate = estimateKeySheetCost(
+      selection,
+      v3Items.length,
+      {
+        rooms: context.rooms.length,
+        schedules: context.schedules.length,
+        materials: context.materials.length,
+        elements: context.drawings.length,
+      },
+      renderMeasuredMs,
+    );
+
     return {
       items,
       synthesis,
       priceStageWarning,
       context,
       duplicatesMerged: dedup.duplicatesRemoved,
-      // FAST reads key sheets only — pages actually read, not the document total.
+      // FAST membaca SEMUA halaman gambar kerja (seleksi Jalur C) —
+      // pagesProcessed = halaman VISION; TEXT-only dilaporkan terpisah.
       pagesProcessed: pagesToRead.length,
+      pagesExcluded: selection.excluded.map((e) => e.page.pageNumber),
+      pagesTextOnly: selection.textOnly.map((p) => p.pageNumber),
+      costEstimate,
     };
   }
 
@@ -490,6 +634,10 @@ export class AiEstimatePipeline {
     totalPages: number;
     region?: string;
     notify: (stage: any, label: string, pct: number, msg: string, counts?: any) => void;
+    /** Seleksi key-sheet Jalur C — SAMA seperti FAST (dihitung sekali di execute()). */
+    selection: KeySheetSelection;
+    /** Durasi terukur ekstraksi teks + render PNG VISION (ms). */
+    renderMeasuredMs: number;
   }): Promise<{
     items: AiEstimateWorkItem[];
     synthesis: DocumentSynthesisSummary;
@@ -498,20 +646,38 @@ export class AiEstimatePipeline {
     context: DedContextMemory;
     duplicatesMerged: number;
     pagesProcessed: number;
+    /** (Jalur C, key-sheet) halaman EXCLUDE + TEXT-only + estimasi biaya pasca-inventaris. */
+    pagesExcluded: number[];
+    pagesTextOnly: number[];
+    costEstimate: CostEstimate;
   }> {
-    const { projectId, projectName, rawPages, totalPages, region, notify } = args;
+    const { projectId, projectName, totalPages, region, notify, selection, renderMeasuredMs } = args;
 
-    // STEP 1: Membaca gambar (All sheets thorough analysis)
-    notify('READING_PAGES', 'Membaca gambar', 10, `Menganalisis visual seluruh ${totalPages} lembar DED dengan ${EZRAB_MODEL_PRO}...`, { totalPages });
+    // STEP 1: Membaca gambar (seleksi key-sheet Jalur C — SAMA seperti
+    // FAST: DETAIL hari ini membaca semua halaman termasuk cover/TOC;
+    // sesudah perubahan, DETAIL = FAST + semua halaman gambar kerja;
+    // bedanya tinggal kapabilitas model `advanced` + crossPageResolver).
+    notify(
+      'READING_PAGES',
+      'Membaca gambar',
+      10,
+      `Menganalisis visual ${selection.vision.length} lembar gambar kerja dari ${totalPages} halaman DED dengan ${EZRAB_MODEL_PRO} (${selection.excluded.length} lembar non-gambar-kerja dilewati)...`,
+      { totalPages },
+    );
 
+    const pagesToRead = selection.vision;
     const context: DedContextMemory = dedDocumentReader.createEmptyContext(projectId, projectName, totalPages);
 
-    for (let i = 0; i < rawPages.length; i++) {
-      const page = rawPages[i];
+    for (const page of selection.textOnly) {
+      dedDocumentReader.integrateTextOnlyPage(context, page);
+    }
+
+    for (let i = 0; i < pagesToRead.length; i++) {
+      const page = pagesToRead[i];
       notify(
         'READING_PAGES',
         'Membaca gambar',
-        10 + Math.round(((i + 1) / totalPages) * 25),
+        10 + Math.round(((i + 1) / pagesToRead.length) * 25),
         `Memindai Halaman ${page.pageNumber}/${totalPages}: "${page.drawingTitle}"...`,
         { pagesRead: i + 1, totalPages }
       );
@@ -521,7 +687,7 @@ export class AiEstimatePipeline {
 
     // STEP 2: Memahami struktur proyek (Cross-sheet correlation)
     notify('UNDERSTANDING_DED', 'Memahami struktur proyek', 40, 'Mengkorelasikan denah, potongan, jadwal penulangan & MEP...', {
-      pagesRead: totalPages,
+      pagesRead: pagesToRead.length,
       totalPages,
     });
 
@@ -530,7 +696,7 @@ export class AiEstimatePipeline {
 
     // STEP 3: Mengukur pekerjaan (Work inventory & geometry reconstruction)
     notify('WORK_BREAKDOWN', 'Mengukur pekerjaan', 55, 'Ekstraksi dimensi penampang, bentang balok, dan luas permukaan...', {
-      pagesRead: totalPages,
+      pagesRead: pagesToRead.length,
       totalPages,
     });
 
@@ -543,7 +709,7 @@ export class AiEstimatePipeline {
 
     // STEP 4: Memeriksa konsistensi (Duplicate detection & unit verification)
     notify('SANITY_CHECK', 'Memeriksa konsistensi', 75, 'Cross-check gambar, verifikasi satuan dimensi, dan konsistensi harga...', {
-      pagesRead: totalPages,
+      pagesRead: pagesToRead.length,
       totalPages,
       itemsFound: items.length,
     });
@@ -551,14 +717,30 @@ export class AiEstimatePipeline {
     // Deep AI Price Estimation using advanced model (Gemini 3.8 Flash)
     const priceStageWarning = await this.estimatePricesWithAI(items, synthesis, region, 'advanced');
 
+    // Estimasi biaya pasca-inventaris (§5.4) — sama seperti FAST.
+    const costEstimate = estimateKeySheetCost(
+      selection,
+      v3Items.length,
+      {
+        rooms: context.rooms.length,
+        schedules: context.schedules.length,
+        materials: context.materials.length,
+        elements: context.drawings.length,
+      },
+      renderMeasuredMs,
+    );
+
     return {
       items,
       synthesis,
       priceStageWarning,
       context,
       duplicatesMerged: dedup.duplicatesRemoved,
-      // DETAIL reads every sheet.
-      pagesProcessed: rawPages.length,
+      // DETAIL membaca semua halaman gambar kerja (seleksi Jalur C).
+      pagesProcessed: pagesToRead.length,
+      pagesExcluded: selection.excluded.map((e) => e.page.pageNumber),
+      pagesTextOnly: selection.textOnly.map((p) => p.pageNumber),
+      costEstimate,
     };
   }
 

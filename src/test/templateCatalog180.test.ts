@@ -1,10 +1,15 @@
 /**
  * EZRAB — KATALOG TEMPLATE RAB 180 — FULL-CATALOG TEST SUITE (Fase J)
  *
- * Mengiterasi SELURUH 180 template resmi bawaan dan memverifikasi:
- *  1. Jumlah tepat 183, 52 ID legacy utuh, tanpa ID duplikat.
- *     (180 + 3 varian katalog baru keputusan owner 2026-11-12 03:41:
- *     FND-FOOT-PLAT, ROOF-CONCRETE-DECK, INFRA-ROAD-MACADAM.)
+ * Mengiterasi SELURUH 183 template resmi bawaan dan memverifikasi:
+ *  1. Jumlah tepat 183, 53 ID legacy utuh, tanpa ID duplikat.
+ *     (53 warisan + 130 katalog-180 = 183. Cerita lama "180 + 3 varian
+ *     katalog baru keputusan owner 2026-11-12 03:41" tidak cocok dengan
+ *     aritmetika berkas: FND-FOOT-PLAT dan ROOF-CONCRETE-DECK memang
+ *     bagian dari 130 katalog-180, sedangkan INFRA-ROAD-MACADAM adalah
+ *     template warisan — ketiganya sudah termasuk dalam 183. Daftar
+ *     LEGACY_IDS di bawah mencakup 52 dari 53 ID warisan; ID ke-53
+ *     (INFRA-ROAD-MACADAM) terverifikasi lewat pin total 183 di Grup 1.)
  *  2. Distribusi per kategori sesuai tabel final Katalog 180.
  *  3. Struktur valid: parameter, komponen, satuan, level detail
  *     (setiap template baru memiliki tier COMPREHENSIVE nyata).
@@ -15,7 +20,7 @@
  *     tanpa sumber -> unitPrice null (tidak pernah 0) + total PARTIAL;
  *     unit mismatch -> fail-safe (tidak pernah harga resmi).
  *  6. Komponen opsional hanya muncul bila dipilih / level COMPREHENSIVE.
- *  7. Template kustom pengguna tetap berfungsi & tidak terhitung 180.
+ *  7. Template kustom pengguna tetap berfungsi & tidak terhitung 183.
  *  8. Adapter Fase C: daftar terpadu katalog + master registry.
  *
  * Jalankan: npx --yes tsx src/test/templateCatalog180.test.ts
@@ -84,7 +89,10 @@ const VALID_WORK_GROUPS = new Set([
 // tepat 14 satuan distinct — daftar ini mengunci kosakata tersebut).
 const VALID_UNITS = new Set([
   'm', 'm1', 'm2', 'm3', 'kg', 'ton', 'unit', 'buah', 'titik', 'btg', 'tgl',
-  'pohon', 'hari', 'kWp'
+  'pohon', 'hari', 'kWp',
+  // G5 2026-11-30: 'set' adalah satuan kanonis AHSP (mis. 6.1.4.5 pressure
+  // tank 1000 L, unit "set") — normalizeUnit juga memetakannya ke 'set'.
+  'set'
 ]);
 
 function syntheticTemplate(components: any[]): RabTemplate {
@@ -322,40 +330,161 @@ async function runCatalog180Tests() {
   assert.strictEqual(r.items[0].unitPrice, 12345);
   console.log('  ✓ 7e no-code reference price stays REFERENCE (never relabeled official)');
 
-  // 7f. Item legacy TIDAK BOLEH berlabel OFFICIAL_AHSP — DENGAN SATU
-  // PENGECUALIAN TERCATAT: c-plester -> AHSP 2026 kanonis 3.7.4 Rp56.784
-  // (Grant 1 owner, commit e1fb942 2026-10-31; dipin
-  // smartRabAhsp2026Grant1.test.ts grup 1-2 & 5). Aturan "0 OFFICIAL"
-  // ditulis sebelum Grant 1 (commit 58318b0); Grant 1 SENGAJA membuat
-  // komponen ini resmi — label OFFICIAL-nya BENAR, bukan cacat data,
-  // dan mencabut kodenya akan memecahkan suite Grant 1 + membatalkan
-  // sebagian keputusan owner. Cek ini tetap sekuat sebelumnya:
-  // pengecualian dipin PRESIS (hanya kode 3.7.4, hanya harga 56784,
-  // maks 1 item per template, tepat 16 template rumah pemakai
-  // buildStandardHouseComponents: 14 tipe rumah + HOUSE-CUSTOM +
-  // HOUSE-TOWNHOUSE — rabTemplateService.ts:191,236,735); pelabelan
-  // OFFICIAL lain apa pun tetap GAGAL. (Perbaikan pin 2026-11-14.)
-  let grant1OfficialTemplates = 0;
+  // 7f. Item legacy berlabel OFFICIAL_AHSP — ATURAN BARU (G2 2026-11-30,
+  // menggantikan pin Grant-1 "maks 1 OFFICIAL, hanya plester 3.7.4").
+  // Alasan: Kelompok G2 (audit template RAB 2026-11-30 §3.2/§5.3)
+  // memetakan 48/60 komponen daftar rumah ke AHSP 2026 kanonis
+  // (readiness 3% → 80%) + dekomposisi beton→tulangan+bekisting, sehingga
+  // template rumah kini memang membawa BANYAK item resmi — label
+  // OFFICIAL-nya BENAR, bukan cacat data. Pin lama ("≤1, harus 3.7.4")
+  // justru akan melarang perbaikan ini. Aturan baru, sama ketatnya:
+  //   (a) setiap item OFFICIAL pada template legacy HARUS berkode kanonis
+  //       dari himpunan G2 + G5 + G7 di bawah (kode + satuan terverifikasi,
+  //       komposisi resolver FULL — diverifikasi probe G2/G5/G7 2026-11-30);
+  //   (b) plester Grant-1 tetap presis: kode 3.7.4, harga 56784;
+  //   (c) tepat 19 template memakai daftar bersama
+  //       buildStandardHouseComponents (14 tipe + HOUSE-CUSTOM +
+  //       HOUSE-TOWNHOUSE + HOUSE-VILLA-MODERN + HOUSE-KOST-RESIDENCE +
+  //       BLD-BOUTIQUE-VILLA — G5 2026-11-30),
+  //       masing-masing officialCount ≥ 40 pada COMPREHENSIVE;
+  //   (d) template legacy lain tetap 0 OFFICIAL, KECUALI tiga template G5
+  //       (BLD-HOTEL-RESORT ≥ 30, MEP-COMPLETE-PKG ≥ 7, MEP-SOLAR-PV ≥ 2
+  //       item OFFICIAL pada COMPREHENSIVE — probe G5 2026-11-30) dan
+  //       23 template G7 (minima per template di G7_OFFICIAL_MIN di bawah —
+  //       probe G7 2026-11-30; readiness 80–100%).
+  // Pelabelan OFFICIAL di luar himpunan ini tetap GAGAL.
+  // (Perbaikan pin 2026-11-30; pin lama 2026-11-14 dicatat di atas.
+  //  Perluasan G7 2026-11-30: himpunan + minima G7 ditambahkan; aturan
+  //  (a)–(c) dan 0-OFFICIAL untuk template legacy lain TIDAK berubah.)
+  const HOUSE_G2_OFFICIAL_CODES = new Set([
+    // Daftar rumah bersama (60 komponen, 48 terverifikasi)
+    'C.37', '1.1.4.2', '1.2.1.1.1', '2.2.2.1.4', '2.2.1.4.6', '2.2.1.4.5',
+    '3.6.4.2', '3.7.4', '3.7.8', '3.9.5.3', '3.5.2.1', '2.1.1.1', '3.1.3.7',
+    '3.8.10.1', '3.8.20.1', '3.18.3.1', '3.18.2.1', '5.3.1.1', '5.1.5.13',
+    '2.2.2.1.1', '2.2.1.4.1', '1.3.1.1', '2.2.1.1.3', '2.2.1.3.3',
+    '2.2.1.3.4', '2.2.1.3.5', '5.5.4.12', '3.9.4.2', '3.10.1.3', '3.8.10.2',
+    '3.11.3.1', '3.11.1.6', '3.18.1.1', '3.18.6.1', '3.4.3', '6.1.1.7',
+    '6.1.2.1', '3.3.1', '3.18.6.2.1', '3.9.6.1', '4.1.6.2', '6.6.1.1',
+    '5.3.1.34',
+    // Tambahan villa (kolam) + kost (CCTV)
+    '2.2.1.5.11', '2.2.1.1.4', '3.4.2', '3.9.7.3', '6.1.3.2', '5.4.2.11'
+  ]);
+  const HOUSE_LIST_IDS = new Set([
+    'HOUSE-T36-1FL', 'HOUSE-T36-2FL', 'HOUSE-T45-1FL', 'HOUSE-T54-1FL',
+    'HOUSE-T60-1FL', 'HOUSE-T70-1FL', 'HOUSE-T90-2FL', 'HOUSE-T100-2FL',
+    'HOUSE-T120-2FL', 'HOUSE-T150-2FL', 'HOUSE-T180-2FL', 'HOUSE-T200-2FL',
+    'HOUSE-T250-2FL', 'HOUSE-T300-2FL', 'HOUSE-CUSTOM', 'HOUSE-TOWNHOUSE',
+    'HOUSE-VILLA-MODERN', 'HOUSE-KOST-RESIDENCE', 'BLD-BOUTIQUE-VILLA'
+  ]);
+  // G5 (2026-11-30): kode kanonis tambahan yang dipakai keempat template
+  // legacy G5 (hotel ditulis ulang penuh 33 komponen; villa memakai daftar
+  // rumah + AC 9.000 BTUH; MEP-COMPLETE diurai; MEP-SOLAR + kabel & petir).
+  // Semua terverifikasi FULL via probe G5 2026-11-30 (muncul sebagai
+  // OFFICIAL_AHSP dengan harga > 0 saat generate COMPREHENSIVE).
+  const G5_OFFICIAL_CODES = new Set([
+    // Hotel: galian, shower set, partisi+rockwool, marmer, karpet,
+    // AC 12.000 BTUH, roof tank 4 m3, grease trap
+    '1.2.1.1.2', '3.18.6.9', '3.6.6.1', '3.6.6.2', '3.9.9.1', '3.9.9.2',
+    '5.5.1.5', '6.1.1.2', '6.2.3.2',
+    // Villa: AC split wall 9.000 BTUH
+    '5.5.1.4',
+    // MEP-COMPLETE-PKG: panel VRF, smoke detector, patch panel,
+    // hydrant box indoor, pipa PVC D 4"
+    '5.1.2.19', '5.4.1.10', '5.4.5.9', '5.6.2.4', '6.4.1.22',
+    // MEP-SOLAR-PV: kabel NYY 4x6 mm2, penangkal petir
+    '5.1.1.1.36', 'SMKK.0173'
+  ]);
+  const G5_OFFICIAL_MIN: Record<string, number> = {
+    'BLD-HOTEL-RESORT': 30, 'MEP-COMPLETE-PKG': 7, 'MEP-SOLAR-PV': 2
+  };
+  // G7 (2026-11-30): 23 template LEGACY warisan (kerangka band D + band C)
+  // dilengkapai dari 3–14 komponen menjadi 10–64 komponen dengan pemetaan
+  // AHSP 2026 kanonis mengikuti pola tier G2. Himpunan di bawah = SEMUA kode
+  // yang muncul sebagai OFFICIAL_AHSP saat generate COMPREHENSIVE ke-23
+  // template tersebut (dikumpulkan langsung dari engine via probe G7 —
+  // 130 kode; kode PARTIAL seperti 2.3.1.1 baja WF, 3.18.3.2 kloset
+  // jongkok, 8.1.1.1 U-ditch, 8.3.1.7 box culvert TIDAK masuk karena
+  // tampil sebagai REFERENCE, bukan OFFICIAL). Minima = officialCount
+  // COMPREHENSIVE hasil probe G7 2026-11-30 (readiness 80–100%).
+  // SMKK.0065 SENGAJA TIDAK masuk: guardrail W-beam terpasang tidak ada
+  // padanan kanonisnya; kode itu hanya material tanpa upah pasang dan
+  // resolver menghargainya resmi pada HSP material-only (Rp125.000/m1
+  // vs paket terpasang Rp285.000/m1) — G7 menghapusnya dari item guardrail
+  // RIGID agar tetap REFERENCE (lihat G7-legacy.md).
+  const G7_OFFICIAL_CODES = new Set([
+    '1.1.1.6', '1.1.2.1', '1.1.4.2', '1.2.1.1.1', '1.2.4.1.1', '1.3.1.1',
+    '1.3.2.1', '1.3.3.1', '1.5.1', '2.1.1.1', '2.2.1.1.3', '2.2.1.1.4',
+    '2.2.1.1.5', '2.2.1.3.3', '2.2.1.3.4', '2.2.1.3.5', '2.2.1.3.6',
+    '2.2.1.4.1', '2.2.1.4.3', '2.2.1.4.5', '2.2.1.4.6', '2.2.1.9.1',
+    '2.2.2.1.1', '2.2.2.1.3', '2.2.2.1.4', '2.3.1.3', '2.3.1.4',
+    '2.3.1.5', '2.7.13', '2.7.4', '3.1.3.8', '3.10.1.4', '3.11.1.1',
+    '3.11.1.15', '3.11.1.18', '3.11.1.5', '3.11.1.6', '3.11.3.1',
+    '3.12.12', '3.13.3', '3.18.1.1', '3.18.2.1', '3.18.3.1', '3.18.4.1',
+    '3.18.6.1', '3.18.6.2.1', '3.18.6.9', '3.3.1', '3.4.1', '3.4.3',
+    '3.5.1.1', '3.5.1.4', '3.5.2.1', '3.6.4.2', '3.6.6.1', '3.7.4',
+    '3.7.8', '3.8.10.1', '3.8.10.2', '3.8.11.1', '3.8.16', '3.9.4.2',
+    '3.9.5.3', '3.9.7.3', '3.9.9.1', '3.9.9.2', '3.9.9.9', '4.1.2.1.4',
+    '4.1.6.2', '5.1.1.1.36', '5.1.1.10.1', '5.1.2.11', '5.1.2.19',
+    '5.1.2.24', '5.1.2.3', '5.1.3.3', '5.1.4.1', '5.1.5.13', '5.2.21',
+    '5.3.1.1', '5.3.1.3', '5.3.1.34', '5.3.1.38', '5.3.1.57', '5.3.1.66',
+    '5.3.1.9', '5.3.2.1', '5.3.2.2', '5.4.1.10', '5.4.1.18', '5.4.1.37',
+    '5.4.2.11', '5.4.3.6', '5.4.5.10', '5.4.5.9', '5.5.1.5', '5.5.2.1',
+    '5.5.2.49', '5.5.4.12', '5.5.4.16', '5.6.2.1', '5.6.2.3', '5.6.2.4',
+    '5.6.4.1', '6.1.1.2', '6.1.1.7', '6.1.2.1', '6.1.2.10', '6.2.3.2',
+    '6.3.1', '6.3.2', '6.3.3', '6.4.1.19', '6.4.1.22', '6.5.13.1',
+    '6.6.1.1', '7.1.2.1', '7.2.2.1', '7.2.2.2', '8.1.3.11', 'C.10',
+    'C.37', 'E.1', 'F.22', 'F.27', 'I.44', 'I.89', 'SMKK.0027',
+    'SMKK.0139', 'SMKK.0173'
+  ]);
+  // Koordinator final-phase 2026-11-30: kanstin (7.1.2.1) dihapus dari
+  // WAREHOUSE & WORKSHOP — gerbang relevansi menolak item jalan pada
+  // proyek bangunan tanpa cakupan jalan eksplisit (chatPhase5Relevance
+  // 5E-04/5E-23). Minima resmi ikut 41→40 dan 38→37; readiness tetap
+  // ≥95% (pekerjaan luar tetap tercakup U-ditch + bak + sumur + pagar).
+  const G7_OFFICIAL_MIN: Record<string, number> = {
+    'BLD-HEALTH-HOSPITAL': 58, 'BLD-EDU-SCHOOL': 56, 'BLD-IND-WAREHOUSE': 40,
+    'SDA-IRRIGATION-STONE': 11, 'BLD-HIGHRISE-TOWER': 58, 'UTIL-PLUMBING-ELEC': 10,
+    'SDA-DRAIN-UDITCH': 7, 'PAV-INDUSTRI-8CM': 12, 'BLD-HALL-SERBAGUNA': 46,
+    'BLD-OFFICE-MULTI': 42, 'BLD-RENOV-OFFICE': 25, 'BLD-EDU-CAMPUS': 63,
+    'BLD-HEALTH-CLINIC': 52, 'BLD-IND-WORKSHOP': 37, 'BLD-APARTMENT-MIDRISE': 52,
+    'INFRA-ROAD-RIGID': 16, 'INFRA-ROAD-ASPHALT': 15, 'PAV-KOMPLEK-6CM': 12,
+    'PAV-PEDESTRIAN-INTERLOCK': 12, 'SDA-BOX-CULVERT': 8, 'INFRA-ROAD-MAINTENANCE': 11,
+    'INFRA-ROAD-PEDESTRIAN': 11, 'INFRA-ROAD-RESIDENTIAL': 10
+  };
+  const ALLOWED_OFFICIAL_CODES = new Set([...HOUSE_G2_OFFICIAL_CODES, ...G5_OFFICIAL_CODES, ...G7_OFFICIAL_CODES]);
+  let houseOfficialTemplates = 0;
   for (const legacyId of LEGACY_IDS) {
     const t = svc.getTemplateById(legacyId)!;
     const res = svc.generateRabFromTemplate(t, {}, undefined, 'COMPREHENSIVE', []);
     const officialItems = res.items.filter(i => i.priceSourceKind === 'OFFICIAL_AHSP');
     assert.strictEqual(res.priceSummary!.officialCount, officialItems.length, `${legacyId}: officialCount inconsistent with items`);
-    assert.ok(officialItems.length <= 1, `${legacyId}: >1 legacy item labeled OFFICIAL_AHSP (${officialItems.length})`);
     for (const it of officialItems) {
-      assert.strictEqual(it.ahspCode, '3.7.4', `${legacyId}: OFFICIAL legacy item must be Grant-1 plester 3.7.4 (got ${it.ahspCode})`);
-      assert.strictEqual(it.unitPrice, 56784, `${legacyId}: Grant-1 plester price must be 56784 (got ${it.unitPrice})`);
-      assert.ok(it.description.includes('Plesteran Dinding'), `${legacyId}: OFFICIAL legacy item must be the plester item`);
+      assert.ok(ALLOWED_OFFICIAL_CODES.has(it.ahspCode as string), `${legacyId}: OFFICIAL item code ${it.ahspCode} is not in the G2+G5+G7 verified set`);
+      assert.strictEqual(it.ahspMappingStatus, 'VERIFIED', `${legacyId}: OFFICIAL item ${it.ahspCode} must be VERIFIED`);
+      assert.ok(typeof it.unitPrice === 'number' && (it.unitPrice as number) > 0, `${legacyId}: OFFICIAL item ${it.ahspCode} must have a positive price`);
     }
-    if (officialItems.length === 1) grant1OfficialTemplates++;
+    if (HOUSE_LIST_IDS.has(legacyId)) {
+      assert.ok(officialItems.length >= 40, `${legacyId}: house template must carry >= 40 OFFICIAL items at COMPREHENSIVE (got ${officialItems.length})`);
+      const plester = officialItems.find(i => i.ahspCode === '3.7.4');
+      assert.ok(plester, `${legacyId}: Grant-1 plester 3.7.4 must still be OFFICIAL`);
+      assert.strictEqual(plester.unitPrice, 56784, `${legacyId}: Grant-1 plester price must be 56784 (got ${plester.unitPrice})`);
+      assert.ok((plester.description as string).includes('Plesteran Dinding'), `${legacyId}: OFFICIAL plester item must be the plester item`);
+      houseOfficialTemplates++;
+    } else if (G5_OFFICIAL_MIN[legacyId] != null) {
+      assert.ok(officialItems.length >= G5_OFFICIAL_MIN[legacyId], `${legacyId}: G5 template must carry >= ${G5_OFFICIAL_MIN[legacyId]} OFFICIAL items at COMPREHENSIVE (got ${officialItems.length})`);
+    } else if (G7_OFFICIAL_MIN[legacyId] != null) {
+      assert.ok(officialItems.length >= G7_OFFICIAL_MIN[legacyId], `${legacyId}: G7 template must carry >= ${G7_OFFICIAL_MIN[legacyId]} OFFICIAL items at COMPREHENSIVE (got ${officialItems.length})`);
+    } else {
+      assert.strictEqual(officialItems.length, 0, `${legacyId}: non-house legacy template must have 0 OFFICIAL items (got ${officialItems.length})`);
+    }
     for (const tr of res.traceability) {
       if (tr.priceSource === 'OFFICIAL_AHSP') {
-        assert.strictEqual(tr.ahspCode, '3.7.4', `${legacyId}: OFFICIAL trace must be Grant-1 plester 3.7.4 (got ${tr.ahspCode})`);
+        assert.ok(ALLOWED_OFFICIAL_CODES.has(tr.ahspCode as string), `${legacyId}: OFFICIAL trace code ${tr.ahspCode} is not in the G2+G5+G7 verified set`);
       }
     }
   }
-  assert.strictEqual(grant1OfficialTemplates, 16, `Expected exactly 16 legacy templates carrying Grant-1 plester OFFICIAL, got ${grant1OfficialTemplates}`);
-  console.log('  ✓ 7f legacy: only Grant-1 plester 3.7.4 OFFICIAL (16 house templates); all other legacy items non-OFFICIAL');
+  assert.strictEqual(houseOfficialTemplates, 19, `Expected exactly 19 house templates carrying G2 OFFICIAL items, got ${houseOfficialTemplates}`);
+  console.log('  ✓ 7f legacy: G2+G5+G7 OFFICIAL codes only (19 house templates, >= 40 each); plester 3.7.4 still 56784; hotel/MEP G5 minima met; 23 G7 templates minima met; other legacy 0 OFFICIAL');
 
   // -----------------------------------------------------------------------
   // GROUP 8: KOMPONEN OPSIONAL & LEVEL DETAIL
@@ -398,9 +527,10 @@ async function runCatalog180Tests() {
   } as any);
   assert.ok(svc.getTemplateById(custom.id), 'Custom template must be retrievable');
   const officialsAfter = svc.getAllTemplates().filter(t => t.metadata.source === 'EZRAB_OFFICIAL');
-  // Pin 183 (bukan 180): katalog resmi 180 + 3 varian keputusan owner
-  // 2026-11-12 03:41 — sama dengan pin Grup 1 yang sudah lolos.
-  // (Perbaikan pin 2026-11-14.)
+  // Pin 183: total resmi 53 warisan + 130 katalog-180 = 183 — sama
+  // dengan pin Grup 1 yang sudah lolos. (Cerita lama "180 + 3 varian
+  // keputusan owner 2026-11-12" tidak cocok dengan aritmetika berkas;
+  // diperbaiki 2026-11-30. Perbaikan pin 2026-11-14.)
   assert.strictEqual(officialsAfter.length, 183, 'Custom template must not change the official 183 count');
   assert.strictEqual(svc.deleteCustomTemplate(custom.id), true);
   console.log('  ✓ PASSED: Custom template CRUD works; official count stays exactly 183');
@@ -410,8 +540,9 @@ async function runCatalog180Tests() {
   // -----------------------------------------------------------------------
   console.log('\n--- TEST GROUP 10: Fase C Unified Adapter ---');
   const unified = listUnifiedTemplates();
-  // Pin 183 (bukan 180): lihat catatan Grup 9 — katalog resmi kini 183
-  // template (keputusan owner 2026-11-12 03:41). (Perbaikan pin 2026-11-14.)
+  // Pin 183: lihat catatan Grup 9 — total resmi 53 warisan +
+  // 130 katalog-180 = 183. (Perbaikan pin 2026-11-14; cerita angka
+  // diperbaiki 2026-11-30.)
   assert.strictEqual(unified.filter(e => e.source === 'CATALOG').length, 183);
   const t36 = findUnifiedTemplate('HOUSE-T36-1FL');
   assert.ok(t36 && t36.source === 'CATALOG' && t36.counterpartId, 'HOUSE-T36-1FL must link to its master-registry counterpart');

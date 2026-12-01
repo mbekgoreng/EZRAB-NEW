@@ -12,10 +12,10 @@
  * injeksi deps — tanpa live gateway, tanpa network, tanpa paid call.
  * Jalankan: npx --yes tsx src/test/chatBudgetRabFullAi.test.ts
  *
- * CATATAN KALIBRASI (probe 2026-11-22, HEAD 450787a):
- * - buildDirectRab Tipe 36/45 + buildSpecRab 8x12: 25 item, 1 tak
- *   berharga (kloset, vol 1, satuan 'unit'); totalDirect T36 =
- *   Rp 116.737.891. Total ekspektasi dihitung DINAMIS dari engine
+ * CATATAN KALIBRASI (probe 2026-11-22, HEAD 450787a; diperbarui MP-B1
+ * 2026-12-01): buildDirectRab Tipe 36/45 + buildSpecRab 8x12: 38 item,
+ * 0 tak berharga (kloset kini berharga benchmark Rp518.338); totalDirect
+ * T36 = Rp126.271.601. Total ekspektasi dihitung DINAMIS dari engine
  *   (bukan angka pin) agar tahan perubahan data harga.
  * - Draft universal template NYATA semuanya berharga penuh (0 tak
  *   berharga) — tes universal mensimulasikan kondisi "database tak
@@ -242,12 +242,12 @@ async function main(): Promise<void> {
     check('1c pesan default tanpa "profit 0%"', !defaultMsg.includes('profit 0%'));
     check('1d pesan default tanpa "pajak 0%"', !defaultMsg.includes('pajak 0%'));
     check(
-      '1e baris total RAB tanpa kurung saat semua 0%',
-      defaultMsg.includes('**Total RAB PARSIAL — BELUM FINAL: '),
+      '1e baris total RAB lengkap tanpa label PARSIAL (MP-B1: 38/38 berharga, dulu PARSIAL)',
+      defaultMsg.includes('**Total RAB: ') && !defaultMsg.includes('PARSIAL'),
     );
     const engineTotal = direct.calc.generationResult.totalDirectCost;
     const unpriced = direct.calc.items.filter((i) => !(i.unitPrice > 0));
-    check('1f tepat 1 item tak berharga (kloset)', unpriced.length === 1, `dapat ${unpriced.length}`);
+    check('1f 0 item tak berharga (MP-B1: kloset + 7 item baru berharga benchmark; draf LENGKAP)', unpriced.length === 0, `dapat ${unpriced.length}`);
     const stub = makeStub();
     const result = await completeBudgetRabWithFullAi({
       items: directItemsToAdaptable(direct),
@@ -260,17 +260,17 @@ async function main(): Promise<void> {
       useLineTotals: true,
     });
     check('1g tidak gagal', result.failed === false);
-    check('1h 1 harga terisi', result.filledPriceCount === 1, `dapat ${result.filledPriceCount}`);
+    check('1h 0 harga terisi (MP-B1: tidak ada yang kosong; dulu 1 kloset)', result.filledPriceCount === 0, `dapat ${result.filledPriceCount}`);
     check('1i kualitas default standar', result.qualityUsed === 'standar' && result.qualityDefaulted === true);
-    check('1j tanpa downgrade (UNDER)', result.qualityDowngradedFrom == null);
+    check('1j tanpa downgrade (OVER)', result.qualityDowngradedFrom == null);
     const expectedTotal = engineTotal + unpriced.reduce((s, it) => s + it.volume * 150_000, 0);
     check(
       '1k total recomputed = engine + isian stub',
       result.totals.estimatedTotal === expectedTotal,
       `dapat ${result.totals.estimatedTotal}, harap ${expectedTotal}`,
     );
-    check('1l verdict UNDER vs cap 120jt', result.feasibility.verdict === 'UNDER');
-    check('1m satu panggilan harga (tanpa re-run)', stub.calls.filter((c) => c.kind === 'price').length === 1);
+    check('1l verdict OVER vs cap 120jt (MP-B1: 126.271.601 > 120.000.000; dulu UNDER)', result.feasibility.verdict === 'OVER');
+    check('1m nol panggilan harga (MP-B1: tidak ada yang diisi — stub tidak terpanggil)', stub.calls.filter((c) => c.kind === 'price').length === 0);
     // Formatter: completion menempel di salinan, calc asli TIDAK berubah.
     const completedItems = direct.calc.items.map((it, idx) => {
       const done = result.items[idx];
@@ -282,14 +282,14 @@ async function main(): Promise<void> {
     check('1n blok completion tampil', msg.includes('Lengkapi dengan Full AI — Estimasi Sementara (asumsi AI)'));
     check('1o total recomputed tampil', msg.includes(formatRupiah(expectedTotal)));
     check('1p baris terisi ditandai (est. AI)', msg.includes('(est. AI)'));
-    check('1q verdict DI BAWAH tampil', msg.includes('DI BAWAH anggaran'));
+    check('1q verdict MELEBIHI tampil (MP-B1: dulu DI BAWAH)', msg.includes('MELEBIHI anggaran'));
     check('1r caveat asumsi tampil', msg.includes('verdict kelayakan berlaku atas total asumsi ini, bukan atas harga resmi'));
     check('1s blok total RAB engine tidak tampil (diganti)', !msg.includes('**Total RAB PARSIAL'));
     check(
-      '1t calc.items asli TIDAK dimutasi (kloset tetap 0)',
-      direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice === 0,
+      '1t calc.items asli TIDAK dimutasi (kloset tetap Rp518.338 benchmark)',
+      direct.calc.items.find((i) => i.name.includes('Kloset'))?.unitPrice === 518338,
     );
-    check('1u spek per item terisi tampil', msg.includes('spek stub kualitas standar'));
+    check('1u ringkasan isian 0 dari 38 item tampil', msg.includes('Harga diisi AI untuk 0 dari 38 item'));
   }
 
   /* =================================================================
@@ -358,18 +358,22 @@ async function main(): Promise<void> {
   {
     const draft = buildGudangDraft('800 juta');
     const nulled = nullPricesWhere(draft, (it) => it.unit === 'm2');
-    check('4a 2 item m2 dikosongkan harganya', nulled === 2, `dapat ${nulled}`);
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+    // BLD-IND-WAREHOUSE 4 → 30 item — item m2 yang dikosongkan 2 → 8
+    // (Σ volume 923,37 m²).
+    check('4a 8 item m2 dikosongkan harganya', nulled === 8, `dapat ${nulled}`);
     const stub = makeStub();
     const res = await executeBudgetFullAiRab('', MIN_CTX, { deps: stub.deps, target: 'universal' });
     check('4b registry ok', res.ok === true);
     check('4c blok completion tampil', res.message.includes('Lengkapi dengan Full AI — Estimasi Sementara (asumsi AI)'));
-    check('4d hitungan terisi tampil', res.message.includes('Harga diisi AI untuk 2 dari 4 item'));
+    check('4d hitungan terisi tampil', res.message.includes('Harga diisi AI untuk 8 dari 30 item'));
     check('4e kualitas standar dinyatakan', res.message.includes('kualitas standar'));
     check('4f verdict DI BAWAH tampil', res.message.includes('DI BAWAH anggaran'));
     check('4g caveat asumsi tampil', res.message.includes('verdict kelayakan di atas berlaku atas total asumsi ini, bukan atas harga resmi'));
-    // Total: 37.600.000 + 190.800.000 + 200×150.000 + 270×150.000 = 298.900.000
-    check('4h total Estimasi Sementara 298,9jt tampil', res.message.includes(formatRupiah(298_900_000)));
-    check('4i porsi asumsi 70,5jt dinyatakan', res.message.includes(formatRupiah(70_500_000)));
+    // Total baru: subtotal ter-resolve Rp339.466.908 + 8 item m2
+    // (Σ 923,37 m² × Rp150.000 = Rp138.505.500) = Rp477.972.408.
+    check('4h total Estimasi Sementara 477,97jt tampil', res.message.includes(formatRupiah(477_972_408)));
+    check('4i porsi asumsi 138,5jt dinyatakan', res.message.includes(formatRupiah(138_505_500)));
     check('4j tanpa downgrade', !res.message.includes('diturunkan dari'));
     // Fast Track (P1-08 penuh): isian menempel di KLON tertunda, BUKAN
     // draft live — cek 4k/4l/4m/4n membaca klon tertunda.
@@ -377,7 +381,7 @@ async function main(): Promise<void> {
     check('4k0 klon tertunda tersedia', pending !== null);
     const eff = pending ? effectiveItems(pending) : [];
     const filled = eff.filter((it) => it.priceStatus === 'PRICE_ESTIMATED');
-    check('4k 2 item klon tertunda jadi PRICE_ESTIMATED', filled.length === 2, `dapat ${filled.length}`);
+    check('4k 8 item klon tertunda jadi PRICE_ESTIMATED', filled.length === 8, `dapat ${filled.length}`);
     check('4k2 draft live TIDAK BERUBAH sesudah completion', effectiveItems(draft).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 0);
     check(
       '4l isian berlabel EZRAB_ASSUMPTION + NEEDS_VERIFICATION',
@@ -551,7 +555,7 @@ async function main(): Promise<void> {
     check('9a0 terima lengkapan berhasil', accept.ok === true);
     const live = getLastUniversalDraft() ?? draft;
     const filled = effectiveItems(live).filter((it) => it.priceStatus === 'PRICE_ESTIMATED');
-    check('9a 2 item terisi untuk transfer', filled.length === 2);
+    check('9a 8 item terisi untuk transfer', filled.length === 8);
     check(
       '9b transferPriceStatus = PRICE_ESTIMATED (bukan RESOLVED)',
       filled.every((it) => transferPriceStatus(it) === 'PRICE_ESTIMATED'),
@@ -576,9 +580,14 @@ async function main(): Promise<void> {
    * ================================================================= */
   console.log('== 10. Downgrade dinyatakan ==');
   {
-    // Standar: 228,4jt + 70,5jt = 298,9jt (OVER cap 290jt).
-    // Ekonomis: 228,4jt + 47jt = 275,4jt (UNDER).
-    const draft = buildGudangDraft('290 juta');
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): gudang G7
+    // (30 item) — standar Rp477.972.408, ekonomis Rp431.803.908.
+    // Cap skenario DIUBAH 290jt → 450jt agar narasi downgrade tetap
+    // teruji (standar OVER cap → ekonomis UNDER cap): dengan cap lama
+    // 290jt, ekonomis pun masih OVER sehingga 10h tidak lagi
+    // menguji downgrade. Subtotal ter-resolve Rp339.466.908 +
+    // Σ923,37 m² × tier (standar 150rb / ekonomis 100rb).
+    const draft = buildGudangDraft('450 juta');
     nullPricesWhere(draft, (it) => it.unit === 'm2');
     const stub = makeStub();
     const res = await executeBudgetFullAiRab('', MIN_CTX, { deps: stub.deps, target: 'universal' });
@@ -588,8 +597,8 @@ async function main(): Promise<void> {
     check('10c panggilan ke-2 EKONOMIS', priceCalls[1]?.tier === 'ekonomis');
     check('10d prompt ke-2 memuat EKONOMIS', (priceCalls[1]?.prompt ?? '').includes('EKONOMIS'));
     check('10e downgrade dinyatakan', res.message.includes('diturunkan dari standar ke ekonomis'));
-    check('10f total kualitas standar tampil (298,9jt)', res.message.includes(formatRupiah(298_900_000)));
-    check('10g total ekonomis tampil (275,4jt)', res.message.includes(formatRupiah(275_400_000)));
+    check('10f total kualitas standar tampil (477,97jt)', res.message.includes(formatRupiah(477_972_408)));
+    check('10g total ekonomis tampil (431,8jt)', res.message.includes(formatRupiah(431_803_908)));
     check('10h verdict sesudah downgrade UNDER', res.message.includes('DI BAWAH anggaran'));
     const eff = effectiveItems(draft);
     const filled = eff.filter((it) => it.priceStatus === 'PRICE_ESTIMATED');
@@ -850,7 +859,7 @@ async function main(): Promise<void> {
     const live = getLastUniversalDraft() ?? draft;
     check(
       '19b fills menempel sebelum revisi',
-      effectiveItems(live).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 2,
+      effectiveItems(live).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 8,
     );
     const rev = reviseUniversalDraft(live, 'ubah ukuran gudang menjadi 12 x 25 m');
     check('19c revisi diterapkan', rev !== null && rev.ok === true, rev ? rev.message.slice(0, 120) : 'null');

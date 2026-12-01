@@ -134,7 +134,7 @@ export const HOUSE_TYPE_54_SINGLE_FLOOR_TEMPLATE: MasterBuildingTemplate = {
   limitations: [
     'Estimasi parametrik awal dengan asumsi tanah datar dan daya dukung tanah normal.',
     'DED dan gambar arsitektur definitif tetap diperlukan untuk pelaksanaan lelang konstruksi.',
-    'Beberapa parameter adalah konstanta tetap template yang BELUM diskalakan ke ukuran bangunan pengguna: panjang kusen 37,5 m\', titik kolom praktis 12, titik lampu 8, titik stop kontak 6 (blocker FORMULA_UNVERIFIED S6 — lihat asumsi per item).',
+    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Sisa konstanta yang belum diskalakan: deduksi bukaan dinding 12 m² pada item dinding/plester/acian/cat masih tetap (belum diturunkan dari jadwal bukaan).',
   ],
   sourceMetadata: {
     standardReference: 'Permen PUPR No. 1/2022 & AHSP Cipta Karya 2026',

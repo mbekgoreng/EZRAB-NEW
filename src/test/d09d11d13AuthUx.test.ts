@@ -13,6 +13,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'node:url';
+import { dictionaries } from '../i18n/dictionaries';
+// Salinan kanonis Indonesia kini tinggal di kamus i18n (program i18n
+// 2026-11-27): komponen merujuk kunci, kamus memegang teks. Cek-cek di
+// bawah mengunci KEDUANYA — kabel di komponen + nilai di kamus `id` —
+// supaya salinan yang dicek adalah yang benar-benar dirender.
+const idLanding = (dictionaries as unknown as { id: { landing: Record<string, string> } }).id.landing;
 // tsx menjalankan berkas ini sebagai ESM: __dirname tidak tersedia.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -51,11 +57,13 @@ console.log('D-09/D-11/D-13 — Footer legal, disabled, gerbang kode:');
 console.log('\n[1] D-09 — Tautan legal di footer landing:');
 test('footer landing punya Privacy Policy → /privacy', () => {
   ok(showcaseSrc.includes('href="/privacy"'), 'tautan /privacy tidak ada');
-  ok(showcaseSrc.includes('>Privacy Policy</a>'), 'label Privacy Policy tidak ada');
+  ok(showcaseSrc.includes("t('landing.foot_privacy')"), 'kabel kunci foot_privacy tidak ada');
+  ok(idLanding.foot_privacy === 'Privacy Policy', 'label Privacy Policy tidak ada di kamus');
 });
 test('footer landing punya Terms of Service → /terms', () => {
   ok(showcaseSrc.includes('href="/terms"'), 'tautan /terms tidak ada');
-  ok(showcaseSrc.includes('>Terms of Service</a>'), 'label Terms of Service tidak ada');
+  ok(showcaseSrc.includes("t('landing.foot_terms')"), 'kabel kunci foot_terms tidak ada');
+  ok(idLanding.foot_terms === 'Terms of Service', 'label Terms of Service tidak ada di kamus');
 });
 test('tautan memakai navigasi SPA yang sama dengan ExactFooter', () => {
   ok(showcaseSrc.includes("navigateTo('/privacy')"), 'navigateTo(/privacy) tidak ada');
@@ -110,8 +118,12 @@ test('cek kosong sebelum memanggil server', () => {
 });
 test('pesan kosong jujur ("Masukkan kode akses terlebih dahulu.")', () => {
   ok(
-    gateSrc.includes('Masukkan kode akses terlebih dahulu.'),
-    'pesan kosong tidak ada'
+    gateSrc.includes("t('landing.gate_code_empty')"),
+    'kabel kunci gate_code_empty tidak ada'
+  );
+  ok(
+    idLanding.gate_code_empty === 'Masukkan kode akses terlebih dahulu.',
+    'pesan kosong tidak ada di kamus'
   );
 });
 test('pesan kosong bukan "Kode salah."', () => {
@@ -124,13 +136,15 @@ test('pesan kosong bukan "Kode salah."', () => {
   ok(!emptyBranch.includes('Kode salah'), 'cabang kosong masih memakai "Kode salah"');
 });
 test('ada tautan keluar "Kembali ke Beranda" → /', () => {
-  ok(gateSrc.includes('Kembali ke Beranda'), 'tautan keluar tidak ada');
+  ok(gateSrc.includes("t('landing.info_back_home')"), 'kabel kunci info_back_home tidak ada');
+  ok(idLanding.info_back_home === 'Kembali ke Beranda', 'label keluar tidak ada di kamus');
   ok(gateSrc.includes("navigateTo('/')"), 'tautan keluar tidak menavigasi ke /');
 });
 test('ada baris bantuan soal dari mana kode didapat', () => {
+  ok(gateSrc.includes("t('landing.gate_no_code')"), 'kabel kunci gate_no_code tidak ada');
   ok(
-    gateSrc.includes('Kode akses diberikan oleh owner EZRAB.'),
-    'baris bantuan kode tidak ada'
+    idLanding.gate_no_code.includes('Kode akses diberikan oleh owner EZRAB.'),
+    'baris bantuan kode tidak ada di kamus'
   );
 });
 

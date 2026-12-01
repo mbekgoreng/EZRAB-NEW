@@ -88,6 +88,12 @@ const partIds = (res: ReturnType<typeof buildUniversalDraft>) =>
 
 /* ------------------------------------------------------------------ */
 /* 1 — Jembatan berbentang: draft + total kanonis + verdict UNDER     */
+/* PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30, program template    */
+/* RAB): G4 menghargai Siar Muai (G.166, baked = HSP Rp1.165.937) —   */
+/* draft kini ESTIMASI 0 unpriced, total 261.930.612 → 278.253.730;    */
+/* selisih UNDER 238.069.388 → 221.746.270; 11 item tetap, 7 RESMI +  */
+/* 4 REFERENSI (dulu 3). Verdict DI BAWAH + tanpa Gambaran selisih   */
+/* tidak berubah.                                                      */
 /* ------------------------------------------------------------------ */
 console.log('== 1 — Jembatan bentang 12 m, budget 500jt ==');
 {
@@ -99,18 +105,19 @@ console.log('== 1 — Jembatan bentang 12 m, budget 500jt ==');
     check('1.2 template BRG-GIRDER-20M', partIds(res).includes('BRG-GIRDER-20M'), partIds(res).join(','));
     check('1.3 judul Jembatan & Struktur Khusus', d.title === 'Jembatan & Struktur Khusus', d.title);
     check('1.4 11 item', effectiveItems(d).length === 11, `${effectiveItems(d).length}`);
-    check('1.5 total Rp261.930.612 (toleransi Rp1)', close(t.estimatedTotal, 261930611.918), `${t.estimatedTotal}`);
+    check('1.5 total Rp278.253.730 (toleransi Rp1)', close(t.estimatedTotal, 278253729.918), `${t.estimatedTotal}`);
     check('1.6 total independen = total kanonis', close(independentTotal(d), t.estimatedTotal),
       `${independentTotal(d)} vs ${t.estimatedTotal}`);
-    check('1.7 PARSIAL (1 item belum berharga)', t.status === 'PARSIAL' && t.unpricedCount === 1,
+    check('1.7 ESTIMASI (0 item belum berharga)', t.status === 'ESTIMASI' && t.unpricedCount === 0,
       `${t.status} / unpriced=${t.unpricedCount}`);
-    check('1.8 7 RESMI AHSP + 3 REFERENSI PASAR', t.officialCount === 7 && t.marketCount === 3,
+    check('1.8 7 RESMI AHSP + 4 REFERENSI PASAR', t.officialCount === 7 && t.marketCount === 4,
       `official=${t.officialCount} market=${t.marketCount}`);
-    check('1.9 budgetCap 500jt, selisih +238.069.388', d.spec.budgetCap === 500_000_000 &&
-      close((d.spec.budgetCap ?? 0) - t.estimatedTotal, 238069388.082), `${d.spec.budgetCap}`);
-    check('1.10 item belum berharga ber-unitPrice null (bukan Rp0)',
-      effectiveItems(d).some((i) => /Siar Muai/.test(i.description) && i.unitPrice == null),
-      effectiveItems(d).filter((i) => i.priceStatus === 'PRICE_UNRESOLVED').map((i) => `${i.description}:${i.unitPrice}`).join(' | '));
+    check('1.9 budgetCap 500jt, selisih +221.746.270', d.spec.budgetCap === 500_000_000 &&
+      close((d.spec.budgetCap ?? 0) - t.estimatedTotal, 221746270.082), `${d.spec.budgetCap}`);
+    check('1.10 Siar Muai kini berharga (G.166, unitPrice non-null, bukan Rp0)',
+      effectiveItems(d).some((i) => /Siar Muai/.test(i.description) && i.unitPrice != null && i.unitPrice > 0) &&
+      effectiveItems(d).filter((i) => i.priceStatus === 'PRICE_UNRESOLVED').length === 0,
+      effectiveItems(d).filter((i) => /Siar Muai/.test(i.description)).map((i) => `${i.description}:${i.unitPrice}`).join(' | '));
     check('1.11 item resmi membawa kode AHSP',
       effectiveItems(d).filter((i) => (i as { priceSourceKind?: string }).priceSourceKind === 'OFFICIAL_AHSP')
         .every((i) => Boolean((i as { ahspCode?: string }).ahspCode)));
@@ -118,8 +125,8 @@ console.log('== 1 — Jembatan bentang 12 m, budget 500jt ==');
     check('1.13 asumsi tercatat (termasuk batas anggaran)', d.assumptions.length >= 1 &&
       d.assumptions.some((a) => a.includes('Rp 500.000.000')), d.assumptions.join(' | ').slice(0, 200));
     const msg = formatUniversalDraftMessage(d);
-    check('1.14 pesan: verdict DI BAWAH anggaran', msg.includes('DI BAWAH anggaran sebesar Rp238.069.388'));
-    check('1.15 pesan: kelayakan SEMENTARA (parsial)', msg.includes('(SEMENTARA — total PARSIAL, ada item belum berharga)'));
+    check('1.14 pesan: verdict DI BAWAH anggaran', msg.includes('DI BAWAH anggaran sebesar Rp221.746.270'));
+    check('1.15 pesan: kelayakan ESTIMASI (lengkap, tanpa SEMENTARA parsial)', msg.includes('Status total: **ESTIMASI**') && !msg.includes('(SEMENTARA — total PARSIAL, ada item belum berharga)'));
     check('1.16 pesan: kontributor terbesar tercantum',
       msg.includes('**Kontributor biaya terbesar:**') && msg.includes('Beton Abutment & Wing Wall fc 15 MPa'));
     check('1.17 pesan: UNDER tanpa baris Gambaran selisih', !msg.includes('Gambaran selisih:'));
@@ -130,9 +137,9 @@ console.log('== 1 — Jembatan bentang 12 m, budget 500jt ==');
   const live = executeIntent('CREATE_RAB_SUMMARY', undefined, ctxFor('buatkan rab jembatan beton bentang 12 m lebar 7 m budget 500jt'));
   const liveDraft = getLastUniversalDraft();
   check('1.18 live: draft dibangun (push-universal)', hasAction(live, 'push-universal'));
-  check('1.19 live: total sama dengan builder', liveDraft != null && close(computeTotals(liveDraft).estimatedTotal, 261930611.918),
+  check('1.19 live: total sama dengan builder', liveDraft != null && close(computeTotals(liveDraft).estimatedTotal, 278253729.918),
     liveDraft ? `${computeTotals(liveDraft).estimatedTotal}` : 'null');
-  check('1.20 live: pesan memuat verdict DI BAWAH', live.message.includes('DI BAWAH anggaran sebesar Rp238.069.388'));
+  check('1.20 live: pesan memuat verdict DI BAWAH', live.message.includes('DI BAWAH anggaran sebesar Rp221.746.270'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -190,6 +197,10 @@ console.log('== 2 — Retaining wall 50 m, budget 100jt (OVER) ==');
 
 /* ------------------------------------------------------------------ */
 /* 3 — Gudang 500 m²: draft + OVER (semua REFERENSI PASAR)            */
+/* PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30, program template    */
+/* RAB): G7 melengkapi BLD-IND-WAREHOUSE 4 → 43 komponen (readiness  */
+/* 0% → 100%): draft kini 30 item, 28 RESMI AHSP + 2 REFERENSI,      */
+/* total 672.625.000 → 985.714.021; kontributor WF 70,9% → 45,8%.     */
 /* ------------------------------------------------------------------ */
 console.log('== 3 — Gudang 500 m², budget 300jt (OVER) ==');
 {
@@ -199,19 +210,19 @@ console.log('== 3 — Gudang 500 m², budget 300jt (OVER) ==');
     const d = res.draft;
     const t = computeTotals(d);
     check('3.2 template BLD-IND-WAREHOUSE', partIds(res).includes('BLD-IND-WAREHOUSE'), partIds(res).join(','));
-    check('3.3 total Rp672.625.000', close(t.estimatedTotal, 672625000), `${t.estimatedTotal}`);
+    check('3.3 total Rp985.714.021', close(t.estimatedTotal, 985714021.32), `${t.estimatedTotal}`);
     check('3.4 total independen = total kanonis', close(independentTotal(d), t.estimatedTotal));
-    check('3.5 4 item, semua REFERENSI PASAR (0 RESMI AHSP)',
-      effectiveItems(d).length === 4 && t.marketCount === 4 && t.officialCount === 0,
+    check('3.5 30 item, 28 RESMI AHSP + 2 REFERENSI PASAR',
+      effectiveItems(d).length === 30 && t.marketCount === 2 && t.officialCount === 28,
       `${effectiveItems(d).length} item / market=${t.marketCount} official=${t.officialCount}`);
-    check('3.6 item membawa kode AHSP NEEDS_MAPPING (jujur, bukan klaim resmi)',
-      effectiveItems(d).every((i) => (i as { ahspMappingStatus?: string }).ahspMappingStatus === 'NEEDS_MAPPING'));
+    check('3.6 item membawa kode AHSP terpetakan (VERIFIED / MAPPED_UNPRICED, tanpa NEEDS_MAPPING)',
+      effectiveItems(d).every((i) => ['VERIFIED', 'MAPPED_UNPRICED'].includes((i as { ahspMappingStatus?: string }).ahspMappingStatus ?? '')));
     const msg = formatUniversalDraftMessage(d);
-    check('3.7 pesan: MELEBIHI Rp372.625.000', msg.includes('MELEBIHI anggaran sebesar Rp372.625.000'));
-    check('3.8 pesan: kontributor terbesar = Fabrikasi Baja WF (70,9%)',
-      msg.includes('Fabrikasi & Ereksi Struktur Rangka Baja Profil WF 200/250/300 — Rp 477.000.000 (70,9% dari total estimasi)'),
+    check('3.7 pesan: MELEBIHI Rp685.714.021', msg.includes('MELEBIHI anggaran sebesar Rp685.714.021'));
+    check('3.8 pesan: kontributor terbesar = Fabrikasi Baja WF (45,8%)',
+      msg.includes('Fabrikasi & Ereksi Struktur Rangka Baja Profil WF 200/250/300 — Rp 451.149.250 (45,8% dari total estimasi)'),
       msg.split('\n').filter((l) => /Fabrikasi/.test(l)).join(' | '));
-    check('3.9 pesan: Gambaran selisih tampil', msg.includes('Gambaran selisih:') && msg.includes('menutup 44,6% dari total estimasi'));
+    check('3.9 pesan: Gambaran selisih tampil', msg.includes('Gambaran selisih:') && msg.includes('menutup 30,4% dari total estimasi'));
   }
   clearLastUniversalDraft();
   clearLastRabIntentSpec();
@@ -229,6 +240,10 @@ console.log('== 3 — Gudang 500 m², budget 300jt (OVER) ==');
 
 /* ------------------------------------------------------------------ */
 /* 4 — Drainase 500 m: draft builder + OVER; live = gerbang intake   */
+/* PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30, program template    */
+/* RAB): G7 melengkapi SDA-DRAIN-UDITCH 4 → 10 komponen (PRO 9 item,  */
+/* 6 RESMI + 3 REFERENSI): total 373.975.000 → 680.466.540;            */
+/* kontributor U-Ditch 90,9% → 50%.                                   */
 /* ------------------------------------------------------------------ */
 console.log('== 4 — Drainase 500 m, budget 100jt ==');
 {
@@ -238,14 +253,14 @@ console.log('== 4 — Drainase 500 m, budget 100jt ==');
     const d = res.draft;
     const t = computeTotals(d);
     check('4.2 template SDA-DRAIN-UDITCH', partIds(res).includes('SDA-DRAIN-UDITCH'), partIds(res).join(','));
-    check('4.3 total Rp373.975.000', close(t.estimatedTotal, 373975000), `${t.estimatedTotal}`);
+    check('4.3 total Rp680.466.540', close(t.estimatedTotal, 680466540), `${t.estimatedTotal}`);
     check('4.4 total independen = total kanonis', close(independentTotal(d), t.estimatedTotal));
-    check('4.5 4 item, semua REFERENSI PASAR', effectiveItems(d).length === 4 && t.marketCount === 4,
+    check('4.5 9 item, 6 RESMI AHSP + 3 REFERENSI PASAR', effectiveItems(d).length === 9 && t.marketCount === 3 && t.officialCount === 6,
       `${effectiveItems(d).length} item / market=${t.marketCount}`);
     const msg = formatUniversalDraftMessage(d);
-    check('4.6 pesan: MELEBIHI Rp273.975.000', msg.includes('MELEBIHI anggaran sebesar Rp273.975.000'));
-    check('4.7 pesan: kontributor terbesar = U-Ditch (90,9%)',
-      msg.includes('Pemasangan Saluran Beton Precast U-Ditch Komplit Joint Mortar — Rp 340.000.000 (90,9% dari total estimasi)'));
+    check('4.6 pesan: MELEBIHI Rp580.466.540', msg.includes('MELEBIHI anggaran sebesar Rp580.466.540'));
+    check('4.7 pesan: kontributor terbesar = U-Ditch (50%)',
+      msg.includes('Pemasangan Saluran Beton Precast U-Ditch Komplit Joint Mortar — Rp 340.000.000 (50% dari total estimasi)'));
     check('4.8 pesan: Gambaran selisih tampil', msg.includes('Gambaran selisih:'));
   }
   // Live: gerbang intake universal menanyakan TIPE saluran dulu
@@ -321,12 +336,16 @@ console.log('== 5 — Hektar/are + landscape / jalan / pagar ==');
   check('5.21 jalan: draft INFRA-ROAD-RIGID', road.kind === 'draft' && partIds(road).includes('INFRA-ROAD-RIGID'),
     road.kind === 'draft' ? partIds(road).join(',') : road.kind);
   if (road.kind === 'draft') {
-    check('5.22 jalan: total Rp4.136.800.000', close(computeTotals(road.draft).estimatedTotal, 4136800000),
+    check('5.22 jalan: total Rp5.851.073.352', close(computeTotals(road.draft).estimatedTotal, 5851073352),
       `${computeTotals(road.draft).estimatedTotal}`);
     check('5.23 jalan: total independen = total kanonis',
       close(independentTotal(road.draft), computeTotals(road.draft).estimatedTotal));
-    check('5.24 jalan: pesan MELEBIHI Rp2.136.800.000 + Gambaran selisih',
-      formatUniversalDraftMessage(road.draft).includes('MELEBIHI anggaran sebesar Rp2.136.800.000') &&
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+    // INFRA-ROAD-RIGID (beton kini HSP 7.2.2.2 Rp2.737.936/m³) — total
+    // 4.136.800.000 → 5.851.073.352; selisih OVER 2.136.800.000 →
+    // 3.851.073.352.
+    check('5.24 jalan: pesan MELEBIHI Rp3.851.073.352 + Gambaran selisih',
+      formatUniversalDraftMessage(road.draft).includes('MELEBIHI anggaran sebesar Rp3.851.073.352') &&
       formatUniversalDraftMessage(road.draft).includes('Gambaran selisih:'));
   }
   const fence = buildUniversalDraft('buatkan rab pagar panjang 100 m tinggi 2 m budget 20jt');
@@ -343,6 +362,17 @@ console.log('== 5 — Hektar/are + landscape / jalan / pagar ==');
 /* ------------------------------------------------------------------ */
 /* 6 — Rumah via CREATE_RAB_DIRECT: draft nyata + total (tanpa        */
 /*     verdict anggaran — celah terbuka, lihat header)                 */
+/*     PEMBARUAN G1 (2026-11-30): 25 -> 31 item, total 186.183.407 ->  */
+/*     193.894.697 (3 pipa air resmi + penskalaan S6; 3 struktur      */
+/*     lantai 2 jujur kosong).                                         */
+/*     PEMBARUAN G2 (2026-12-01, harga pasar master): total            */
+/*     193.894.697 -> 255.103.228; 30 berharga (1 belum berharga) —   */
+/*     3 struktur lantai 2 kini berharga pasar BENCHMARK.              */
+/*     PEMBARUAN MP-B1 (2026-12-01, material perintilan): 31 -> 38    */
+/*     item (7 perintilan baru); total 255.103.228 -> 267.298.502     */
+/*     (+12.195.274 = delta T36-2FL: 1 KM ekstra + 1 pintu ekstra);   */
+/*     38 berharga (0 belum berharga) — kloset jongkok kini berharga  */
+/*     pasar Rp518.338.                                              */
 /* ------------------------------------------------------------------ */
 console.log('== 6 — Rumah 120 m² 2 lantai via DIRECT ==');
 {
@@ -352,13 +382,13 @@ console.log('== 6 — Rumah 120 m² 2 lantai via DIRECT ==');
   check('6.1 handler berhasil + tombol push-rab', res.ok === true && hasAction(res, 'push-rab'));
   check('6.2 draft direct terbentuk', d !== null);
   if (d) {
-    check('6.3 total biaya langsung Rp186.183.407', d.calc.totalDirectCost === 186183407, `${d.calc.totalDirectCost}`);
+    check('6.3 total biaya langsung Rp267.298.502', d.calc.totalDirectCost === 267298502, `${d.calc.totalDirectCost}`);
     check('6.4 total RAB = total langsung (overhead/profit 0)', d.calc.totalRabCost === d.calc.totalDirectCost);
-    check('6.5 25 item, 24 berharga (1 belum berharga)', d.calc.items.length === 25 &&
-      d.calc.items.filter((i) => typeof i.unitPrice === 'number' && (i.unitPrice as number) > 0).length === 24,
+    check('6.5 38 item, 38 berharga (0 belum berharga)', d.calc.items.length === 38 &&
+      d.calc.items.filter((i) => typeof i.unitPrice === 'number' && (i.unitPrice as number) > 0).length === 38,
       `${d.calc.items.length} item`);
     check('6.6 total = Σ totalPrice item berharga',
-      close(d.calc.items.reduce((s, i) => s + (typeof i.totalPrice === 'number' ? i.totalPrice : 0), 0), 186183407));
+      close(d.calc.items.reduce((s, i) => s + (typeof i.totalPrice === 'number' ? i.totalPrice : 0), 0), 267298502));
     check('6.7 item membawa kode AHSP + WBS',
       d.calc.items.every((i) => Boolean(i.ahspCode) && Boolean(i.wbsCode)));
     check('6.8 provenance: luas dari Anda', d.provenance.some((p) => p.label === 'Luas bangunan' && p.source === 'user'));
@@ -437,7 +467,16 @@ console.log('== 9 — Klasifikasi villa / rumah sakit / SPBU ==');
   check('9.6 villa: draft HOUSE-VILLA-MODERN', villaDraft.kind === 'draft' && partIds(villaDraft).includes('HOUSE-VILLA-MODERN'),
     villaDraft.kind === 'draft' ? partIds(villaDraft).join(',') : villaDraft.kind);
   if (villaDraft.kind === 'draft') {
-    check('9.7 villa: total Rp386.234.000', close(computeTotals(villaDraft.draft).estimatedTotal, 386234000),
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G2 melengkapi
+    // HOUSE-VILLA-MODERN 10 → 66 komponen (daftar rumah 60 + kolam);
+    // draft villa 180 m² kini PRO 50 item Rp867.441.542 (dulu 10 item
+    // lump Rp386.234.000). 9.6/9.9 sempat jatuh ke HOUSE-TOWNHOUSE
+    // karena penalti lintas-pool pool_area (max 100) + townhouse tanpa
+    // num_bathrooms — keduanya diperbaiki di rabTemplateService.ts
+    // (pool_area max 1000; townhouse +num_bathrooms default 2).
+    // MP-B1 (2026-12-01): total 867.441.542 → 871.329.311 (+3.887.769 =
+    // 3 shower × Rp1.295.923, c-shower Rp580.000 → Rp1.875.923).
+    check('9.7 villa: total Rp871.329.311', close(computeTotals(villaDraft.draft).estimatedTotal, 871329310.58),
       `${computeTotals(villaDraft.draft).estimatedTotal}`);
   }
   clearLastUniversalDraft();

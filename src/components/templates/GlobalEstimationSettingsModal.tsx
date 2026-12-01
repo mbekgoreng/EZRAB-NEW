@@ -115,7 +115,7 @@ export const GlobalEstimationSettingsModal: React.FC<GlobalEstimationSettingsMod
                     cursor: 'pointer'
                   }}
                 >
-                  {lvl === 'STANDARD' ? 'Standard' : lvl === 'PROFESSIONAL' ? 'Professional' : 'Comprehensive'}
+                  {lvl === 'STANDARD' ? 'Standard' : lvl === 'PROFESSIONAL' ? 'Professional' : 'Premium'}
                 </button>
               ))}
             </div>

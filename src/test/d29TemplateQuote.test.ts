@@ -184,11 +184,24 @@ test('adjustmentsToNewProjectConfig: maps adjustments to a new-project config', 
 });
 
 // --- round-trip acceptance: the real audit template -----------------------------
+//
+// NIGHTLY 2026-12-01 (F-N5): the round-trip subject moved from
+// BLD-APARTMENT-MIDRISE to HOUSE-T36-1FL. Cause: the 2026-11-30 RAB
+// template program completed the apartment template with official AHSP
+// prices for ALL 38 components (priceCostBasis HSP), so waste is
+// legitimately 0 for it (anti-double-markup doctrine: HSP prices already
+// include overhead & profit — see the unit checks above) and the
+// `adjusted > base` precondition no longer holds for that template.
+// HOUSE-T36-1FL is mixed (39 HSP + 8 non-HSP), so it exercises the
+// waste path exactly as the apartment did before. All assertions below
+// are unchanged; the all-HSP apartment case is covered by the dedicated
+// check that follows (quote == created still holds there, with
+// adjusted == base because there is no waste to bake).
 
-test('D-29 round-trip: Apartemen Mid-Rise 6 Lantai (Professional) — quote == created project', () => {
+test('D-29 round-trip: Rumah Type 36 (1 Lantai) (Professional) — quote == created project', () => {
   const svc = RabTemplateService.getInstance();
-  const template = svc.getTemplateById('BLD-APARTMENT-MIDRISE');
-  ok(!!template, 'template BLD-APARTMENT-MIDRISE exists');
+  const template = svc.getTemplateById('HOUSE-T36-1FL');
+  ok(!!template, 'template HOUSE-T36-1FL exists');
   const params: Record<string, any> = {};
   for (const p of template!.parameters) {
     params[p.key] = p.defaultValue !== undefined ? p.defaultValue : '';
@@ -221,6 +234,40 @@ test('D-29 round-trip: Apartemen Mid-Rise 6 Lantai (Professional) — quote == c
   // The old defect, stated plainly: the created total must NOT equal the
   // un-adjusted base total — the waste must survive the apply.
   ok(created.grandTotal !== quote.baseTotal, 'waste survives: created total != base total');
+});
+
+// NIGHTLY 2026-12-01 (F-N5): all-HSP template round-trip. BLD-APARTMENT-
+// MIDRISE is 38/38 HSP after the 2026-11-30 template completion, so waste
+// is correctly 0 (adjusted == base) — and the D-29 invariant that matters,
+// quote == created project, must still hold. Guards against a future
+// "fix" that would wrongly bake waste onto HSP items to satisfy the
+// `adjusted > base` precondition of the check above.
+test('D-29 round-trip: Apartemen Mid-Rise 6 Lantai all-HSP — quote == created, waste 0', () => {
+  const svc = RabTemplateService.getInstance();
+  const template = svc.getTemplateById('BLD-APARTMENT-MIDRISE');
+  ok(!!template, 'template BLD-APARTMENT-MIDRISE exists');
+  const params: Record<string, any> = {};
+  for (const p of template!.parameters) {
+    params[p.key] = p.defaultValue !== undefined ? p.defaultValue : '';
+  }
+  const result = svc.generateRabFromTemplate(template!, params, 'PRJ-TEST-D29', 'PROFESSIONAL', []);
+  ok(result.items.length > 0, `template generates items (got ${result.items.length})`);
+  ok(result.items.every((it) => (it as any).priceCostBasis === 'HSP'), 'all items HSP-priced');
+  const quote = buildTemplateApplicationQuote(result.items, DEFAULTS, null);
+  eq(quote.baseTotal, result.totalEstimate, 'quote baseTotal == generator totalEstimate');
+  const waste = applyWasteToItems(result.items, DEFAULTS.wastePercent);
+  eq(waste.wasteAmount, 0, 'waste is 0 for an all-HSP template (doctrine)');
+  eq(quote.adjustedTotal, quote.baseTotal, 'adjusted == base when there is no waste to bake');
+  const baked = waste.items;
+  const stored = baked.map((it, idx) =>
+    createRabItemRecord(it, 'PRJ-TEST-D29', { defaultVolumeSource: 'AI_GENERATED', defaultUnit: 'ls', index: idx })
+  );
+  const created = UnifiedProjectEngine.recalculateCostSummary(
+    stored,
+    adjustmentsToNewProjectConfig(DEFAULTS)
+  );
+  eq(created.grandTotal, quote.adjustedTotal, 'created project grand total == quoted total');
+  eq(created.grandTotal, quote.baseTotal, 'created == base (no waste evaporated because none existed)');
 });
 
 // --- summary ----------------------------------------------------------------

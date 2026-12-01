@@ -630,7 +630,7 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
                   },
                   {
                     id: 'COMPREHENSIVE' as DetailLevel,
-                    title: 'Comprehensive',
+                    title: 'Premium',
                     scope: 'Item detail penuh + accessories + finishing',
                   },
                 ]).map((lvl) => {

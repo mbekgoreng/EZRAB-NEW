@@ -42,7 +42,11 @@
  *    tangga uang (directCost/grandTotal) benar mengecualikannya.
  *  P3B-O2: pratinjau universal (biaya langsung saja) vs grand total
  *    pasca-transfer pada proyek O&P 10/5 + PPN 11%: selisih terukur
- *    Rp962.717.700 pada draft jalan beton 1 km.
+ *    Rp722.539.069 pada draft jalan beton 1 km (dulu Rp962.717.700 —
+ *    berubah 2026-11-30 karena G7 melengkapi template jalan: 11 dari
+ *    13 item kini OFFICIAL_AHSP dan markup O&P engine hanya dikenakan
+ *    pada item non-resmi — basis markup menyusut ke Rp474.000.000
+ *    item MARKET_REFERENCE; lihat cek 4.5).
  *  P3B-O3: tangga parametrik rumah (O&P 5/5 + pajak 11% SELALU, default
  *    engine) vs tangga kanonis proyek baru (O&P 0/0, pajak opt-in):
  *    selisih terukur Rp46.087.768 pada RAB Type 70.
@@ -231,7 +235,9 @@ check('1.7 computeTotals draft sintetis == totalsFromItems == engine directCost'
 check('1.8 round-trip draft NYATA jalan beton 1 km: preview == directCost pasca-transfer (selisih Rp0)', () => {
   const d = draftOf('Buat RAB jalan beton sepanjang 1 km');
   const t = computeTotals(d);
-  eq(t.estimatedTotal, 3481800000, 'preview draft jalan beton');
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): G7 melengkapi
+  // INFRA-ROAD-RIGID — preview 3.481.800.000 → 5.851.073.352.
+  eq(t.estimatedTotal, 5851073352, 'preview draft jalan beton');
   eq(t.unpricedCount, 0, 'semua item draft jalan berharga');
   const payload = buildPushPayload(d);
   const records = payload.map((p, i) => createRabItemRecord(p as never, 'PRJ-P3B', i));
@@ -343,11 +349,17 @@ check('4.1 rumah bertipe → parametrik: findDirectTemplate + buildDirectRab', (
   assert.ok(m !== null, 'type 70 dikenali sebagai template terdaftar');
   const b = buildDirectRab('buatkan rab rumah type 70 2 lantai');
   assert.ok(b !== null, 'buildDirectRab menghasilkan RAB');
-  eq(b!.calc.items.length, 25, 'RAB Type 70 = 25 item');
-  eq(b!.calc.totalDirectCost, 208541930, 'direct cost parametrik Type 70');
+  eq(b!.calc.items.length, 38, 'RAB Type 70 = 38 item');
+  // G2 (2026-12-01, harga pasar master): 217.382.220 -> 284.771.276
+  // (+Rp67.389.056: balok 2,97 m³ + pelat 8,4 m³ @ Rp4.478.641 +
+  // tangga 2,5 m³ @ Rp6.586.763, BENCHMARK).
+  // MP-B1 (2026-12-01, material perintilan): 284.771.276 -> 297.738.764
+  // (+Rp12.967.488: 7 item perintilan baru + kloset jongkok terisi;
+  // T70 = 4 kamar + 2 KM vs T36 default 2 kamar + 1 KM).
+  eq(b!.calc.totalDirectCost, 297738764, 'direct cost parametrik Type 70');
   // Re-baseline W8/S3-14 (2026-11-22): default parametrik kini 0/0/0 per §14 master prompt
   // (dulu 5/5/11; total lama 254629698). Total RAB default == biaya langsung.
-  eq(b!.calc.totalRabCost, 208541930, 'total RAB parametrik Type 70 (default §14: 0/0/0 == biaya langsung)');
+  eq(b!.calc.totalRabCost, 297738764, 'total RAB parametrik Type 70 (default §14: 0/0/0 == biaya langsung)');
   eq(b!.calc.generationResult.overheadPercentage, 0, 'tangga parametrik default §14: OH 0%');
   eq(b!.calc.generationResult.profitPercentage, 0, 'tangga parametrik default §14: profit 0%');
   eq(b!.calc.generationResult.taxPercentage, 0, 'tangga parametrik default §14: pajak 0% (opt-in)');
@@ -356,9 +368,10 @@ check('4.1 rumah bertipe → parametrik: findDirectTemplate + buildDirectRab', (
 check('4.2 rumah spek bebas → parametrik: buildSpecRab', () => {
   const s = buildSpecRab('buatkan rab rumah 5x10');
   assert.ok(s !== null, 'buildSpecRab menghasilkan RAB rumah spek bebas');
-  eq(s!.calc.items.length, 25, 'RAB rumah 5x10 = 25 item');
+  eq(s!.calc.items.length, 38, 'RAB rumah 5x10 = 38 item');
   // Re-baseline W8/S3-14 (2026-11-22): default 0/0/0 (total lama 176024079 pada 5/5/11).
-  eq(s!.calc.totalRabCost, 144163865, 'total RAB parametrik rumah 5x10 (default §14: 0/0/0 == biaya langsung)');
+  // MP-B1 (2026-12-01): 146.568.295 -> 154.417.575 (+Rp7.849.280 = delta T36 default).
+  eq(s!.calc.totalRabCost, 154417575, 'total RAB parametrik rumah 5x10 (default §14: 0/0/0 == biaya langsung)');
 });
 
 check('4.3 non-rumah: hijack guard aktif; jalan → katalog universal', () => {
@@ -382,7 +395,7 @@ check('4.4 dispatch CREATE_RAB_DIRECT: rumah typed → push-rab; jalan → push-
   assert.ok((road.message ?? '').includes('katalog template resmi EZRAB'), 'pesan jalan menyebut katalog template');
 });
 
-check('4.5 [P3B-O2 KARAKTERISASI] preview universal vs grand proyek terkonfigurasi: selisih terukur Rp962.717.700', () => {
+check('4.5 [P3B-O2 KARAKTERISASI] preview universal vs grand proyek terkonfigurasi: selisih terukur Rp722.539.069', () => {
   const d = draftOf('Buat RAB jalan beton sepanjang 1 km');
   const preview = computeTotals(d).estimatedTotal;
   const payload = buildPushPayload(d);
@@ -390,9 +403,18 @@ check('4.5 [P3B-O2 KARAKTERISASI] preview universal vs grand proyek terkonfigura
   const s = UnifiedProjectEngine.recalculateCostSummary(records as never, {
     overheadPercent: 10, profitPercent: 5, ppnEnabled: true, taxPercent: 11,
   } as never);
-  eq(preview, 3481800000, 'preview = biaya langsung');
-  eq(s.grandTotal, 4444517700, 'grand pasca-transfer O&P 10/5 + PPN 11%');
-  eq(s.grandTotal - preview, 962717700, 'SELISIH TERUKUR (+27,7%): pratinjau tidak menampilkan O&P/pajak — temuan terbuka P3B-O2, keputusan owner');
+  eq(preview, 5851073352, 'preview = biaya langsung');
+  eq(s.grandTotal, 6573612421, 'grand pasca-transfer O&P 10/5 + PPN 11%');
+  // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): selisih
+  // 962.717.700 (+27,7%) → 722.539.069 (+12,3%). Penyebab: markup
+  // O&P engine hanya dikenakan pada item NON-resmi — draft lama
+  // 8 item serba MARKET (basis markup = seluruh direct), draft baru
+  // 11/13 item OFFICIAL_AHSP sehingga basis markup tinggal
+  // Rp474.000.000 (2 item MARKET_REFERENCE: agregat kelas B +
+  // bahu agregat) — 15% × 474.000.000 = Rp71.100.000, lalu PPN 11%
+  // atas (direct + markup). Temuan P3B-O2 tetap terbuka (pratinjau
+  // tidak menampilkan O&P/pajak); yang berubah hanya besarnya.
+  eq(s.grandTotal - preview, 722539069, 'SELISIH TERUKUR (+12,3%): pratinjau tidak menampilkan O&P/pajak — temuan terbuka P3B-O2, keputusan owner');
 });
 
 check('4.6 [P3B-O3 TERTUTUP] tangga parametrik vs tangga kanonis proyek baru: selisih Rp0 (S3-14, 2026-11-22)', () => {
@@ -402,7 +424,8 @@ check('4.6 [P3B-O3 TERTUTUP] tangga parametrik vs tangga kanonis proyek baru: se
     [mkRab({ id: 'x', amount: b!.calc.totalDirectCost, volume: 1, unitPrice: b!.calc.totalDirectCost, priceStatus: 'PRICE_RESOLVED' })],
     {} as never,
   );
-  eq(canonicalFresh.grandTotal, 208541930, 'kanonis proyek baru (O&P 0/0, pajak mati) == biaya langsung');
+  // MP-B1 (2026-12-01): 284.771.276 -> 297.738.764 (delta perintilan T70-2FL).
+  eq(canonicalFresh.grandTotal, 297738764, 'kanonis proyek baru (O&P 0/0, pajak mati) == biaya langsung');
   // Dulu selisih terukur 46087768 (temuan terbuka P3B-O3); ditutup W8/S3-14 (default 0/0/0).
   eq(b!.calc.totalRabCost - canonicalFresh.grandTotal, 0, 'SELISIH TERTUTUP: tangga parametrik default §14 (0/0/0) == tangga kanonis proyek baru');
 });

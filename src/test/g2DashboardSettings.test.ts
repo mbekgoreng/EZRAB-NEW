@@ -41,6 +41,11 @@ import { unpricedAnalysisPrompt } from '../lib/dashboardInsight';
 import { computeProjectInfoTotal } from '../services/projectInfoTotal';
 import { MaterialDatabaseService } from '../domain/material/materialDatabaseService';
 import { getRoleAccount } from '../auth/roleAccounts';
+import { dictionaries } from '../i18n/dictionaries';
+// Salinan Pengaturan kini tinggal di kamus i18n (program i18n 2026-11-27):
+// UnifiedSettingsView / SuggestionComplaintBox merujuk kunci, kamus
+// memegang teks. Kunci kabel + nilai kamus `id`.
+const idSettings = (dictionaries as unknown as { id: { settings: Record<string, string> } }).id.settings;
 
 let failures = 0;
 let passes = 0;
@@ -161,11 +166,14 @@ test('D-76: total kanonis — proyek kosong null (bukan Rp0); 2 item = jumlahnya
 // --- D-78 ------------------------------------------------------------------
 test('D-78: copy jujur "Tanggal Proyek" (OD-20(a)); janji kalender hilang', () => {
   const src = readSrc('components/settings/UnifiedSettingsView.tsx');
-  assert(src.includes("label: 'Tanggal Proyek'"), 'project nav label must be Tanggal Proyek');
+  assert(src.includes("t('settings.nav_proyek_jadwal')"), 'project nav must wire the nav_proyek_jadwal key');
+  assert(idSettings.nav_proyek_jadwal === 'Tanggal Proyek', 'project nav label must be Tanggal Proyek (kamus id)');
   assert(!src.includes('Jadwal & Kalender Proyek'), 'calendar promise copy must be gone');
+  assert(!Object.values(idSettings).some((v) => v.includes('Jadwal & Kalender Proyek')), 'calendar promise copy must be gone from the dictionary too');
+  assert(src.includes("t('settings.pjad_desc')"), 'description must wire the pjad_desc key');
   assert(
-    src.includes('Tanggal mulai pelaksanaan dan target serah terima proyek.'),
-    'description must describe the two date fields honestly',
+    idSettings.pjad_desc === 'Tanggal mulai pelaksanaan dan target serah terima proyek.',
+    'description must describe the two date fields honestly (kamus id)',
   );
 });
 
@@ -184,24 +192,27 @@ test('D-80: Settings memakai liveMaterialCount, bukan hardcoded 6.164', () => {
 // --- D-81 ------------------------------------------------------------------
 test('D-81: combobox presisi disabled disertai penjelasan + arah kontrol proyek', () => {
   const src = readSrc('components/settings/UnifiedSettingsView.tsx');
+  assert(src.includes("t('settings.ded_presisi_note')"), 'precision note must wire the ded_presisi_note key');
   assert(
-    src.includes('Presisi global dikunci di 2 desimal'),
-    'disabled explanation missing',
+    idSettings.ded_presisi_note.includes('Presisi global dikunci di 2 desimal'),
+    'disabled explanation missing (kamus id)',
   );
   assert(
-    src.includes('ubah per proyek di tab DED'),
-    'explanation must point to the per-project control',
+    idSettings.ded_presisi_note.includes('ubah per proyek di tab DED'),
+    'explanation must point to the per-project control (kamus id)',
   );
 });
 
 // --- D-82 ------------------------------------------------------------------
 test('D-82: fallback audit jujur — "Belum pernah diaudit", tanpa klaim sukses', () => {
   const src = readSrc('components/settings/UnifiedSettingsView.tsx');
+  assert(src.includes("t('settings.ai_terakhir_belum')"), 'audit fallback must wire the ai_terakhir_belum key');
   assert(
-    src.includes("'Belum pernah diaudit — jalankan Uji Koneksi untuk memeriksa engine.'"),
-    'honest null-audit fallback missing',
+    idSettings.ai_terakhir_belum === 'Belum pernah diaudit — jalankan Uji Koneksi untuk memeriksa engine.',
+    'honest null-audit fallback missing (kamus id)',
   );
-  assert(src.includes("'Belum diperiksa'"), 'null badge/metric must say Belum diperiksa');
+  assert(src.includes("t('settings.ai_audit_belum')"), 'null badge must wire the ai_audit_belum key');
+  assert(idSettings.ai_audit_belum === 'Belum diperiksa', 'null badge/metric must say Belum diperiksa (kamus id)');
   // Frasa fabrikasi lama hanya boleh muncul SEKALI — di dalam komentar
   // yang mendokumentasikan perbaikannya, bukan sebagai nilai tampil.
   assertEq(
@@ -215,7 +226,8 @@ test('D-82: fallback audit jujur — "Belum pernah diaudit", tanpa klaim sukses'
 test('D-83: feedback form mengakui sesi gerbang (gateSession: true) + label jujur', () => {
   const src = readSrc('components/settings/SuggestionComplaintBox.tsx');
   assert(src.includes('gateSession: true'), 'must pass gateSession: true');
-  assert(src.includes('(sesi gerbang kode akses)'), 'reporter suffix must name the gate session');
+  assert(src.includes("t('settings.ks_sesi_gerbang')"), 'reporter suffix must wire the ks_sesi_gerbang key');
+  assert(idSettings.ks_sesi_gerbang === ' (sesi gerbang kode akses)', 'reporter suffix must name the gate session (kamus id)');
   assert(
     !src.includes("navigateTo('/masuk')"),
     'dead-end /masuk navigation must be gone (email login is disabled)',

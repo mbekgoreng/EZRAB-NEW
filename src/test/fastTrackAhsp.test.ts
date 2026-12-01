@@ -315,14 +315,18 @@ const svc = DedToRabPipelineService.getInstance();
 /* ================= WB-12 ================= */
 {
   const tool = EZRAB_AI_TOOL_MAP['cari_template_rab'];
-  const out = tool.invoke({ kata_kunci: 'gudang' });
+  // G6 RE-BASELINE 2026-11-30: 'gudang' kini mengembalikan template katalog
+  // nyata (BLD-IND-WAREHOUSE dkk.), bukan lagi draf AHSP — checks fallback
+  // pindah ke 'acian' (spesifikasi item tanpa template; jalur draf AHSP
+  // tetap hidup untuk spek seperti ini, terbukti probe G6 2026-11-30).
+  const out = tool.invoke({ kata_kunci: 'acian' });
   check(
-    "WB-12a fallback 'gudang' berjudul dari kueri, bukan Paving Block",
-    out.startsWith('Draf RAB — gudang') && !out.includes('Paving Block'),
+    "WB-12a fallback 'acian' berjudul dari kueri, bukan Paving Block",
+    out.startsWith('Draf RAB — acian') && !out.includes('Paving Block'),
     out.slice(0, 120)
   );
   check(
-    "WB-12b fallback 'gudang' tanpa pertanyaan tebal paving",
+    "WB-12b fallback 'acian' tanpa pertanyaan tebal paving",
     !out.includes('tebal paving') && !out.includes('paving'),
     out.slice(0, 120)
   );

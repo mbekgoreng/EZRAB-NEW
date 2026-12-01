@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { resolveTemplatePickerPricing } from '../components/estimator/templatePickerPricing';
+import { parametricVolumeEngine } from '../engine/parametricVolumeEngine/parametricVolumeEngine';
 import { masterBuildingTemplateRegistry } from '../data/buildingTemplates/masterTemplateRegistry';
 import type { MasterBuildingTemplate } from '../data/buildingTemplates/schema/types';
 
@@ -34,18 +35,21 @@ describe('templatePickerPricing — semua template', () => {
     'template-shophouse-2-floor',
   ];
   for (const id of houseIds) {
-    it(`${id}: 24 ber-harga (22 benchmark + 2 official), 1 jujur kosong`, () => {
+    // MP-B1 (2026-12-01): 31 → 38 item (7 perintilan baru); kloset jongkok
+    // A.5.1.1.2 kini berharga pasar (benchmark Rp518.338) sehingga TIDAK
+    // ADA lagi item jujur kosong — 38 ber-harga (33 benchmark + 5 official).
+    it(`${id}: 38 ber-harga (33 benchmark + 5 official), 0 jujur kosong`, () => {
       const tpl = byId(id);
       const map = resolveTemplatePickerPricing(tpl);
-      expect(map.size).toBe(25);
+      expect(map.size).toBe(38);
       for (const p of map.values()) expect(p.engineOk).toBe(true);
       const priced = [...map.values()].filter((p) => p.unitPrice != null);
-      expect(priced.length).toBe(24);
-      expect(priced.filter((p) => p.priceKind === 'BENCHMARK').length).toBe(22);
+      expect(priced.length).toBe(38);
+      expect(priced.filter((p) => p.priceKind === 'BENCHMARK').length).toBe(33);
       const official = [...map.entries()].filter(
         ([, p]) => p.priceKind === 'OFFICIAL',
       );
-      expect(official.length).toBe(2);
+      expect(official.length).toBe(5);
       for (const [, p] of official) expect(p.priceStatus).toBe('PRICE_RESOLVED');
       // Kode resmi hasil koreksi 2026-10-26.
       const byCode = new Map(
@@ -64,16 +68,73 @@ describe('templatePickerPricing — semua template', () => {
       expect(byCode.get('A.4.1.1.36')?.unitPrice).toBe(4500000);
       expect(byCode.get('A.4.1.1.36')?.priceKind).toBe('BENCHMARK');
       expect(byCode.get('A.4.1.1.36')?.priceStatus).toBe('PRICE_ESTIMATED');
-      // Sisa yang jujur kosong: kloset ambigu saja.
+      // Harga pasar master (G2 2026-12-01): balok/pelat/tangga lantai 2
+      // kini berharga dari tabel benchmark engine (MARKET_ESTIMATE_2026)
+      // — BENCHMARK / PRICE_ESTIMATED, BUKAN resmi. Ketiganya TIDAK
+      // boleh muncul sebagai OFFICIAL_AHSP / PRICE_RESOLVED.
+      expect(byCode.get('A.4.1.1.6')?.unitPrice).toBe(4478641);
+      expect(byCode.get('A.4.1.1.6')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.4.1.1.6')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.4.1.1.7')?.unitPrice).toBe(4478641);
+      expect(byCode.get('A.4.1.1.7')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.4.1.1.7')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.4.1.1.8')?.unitPrice).toBe(6586763);
+      expect(byCode.get('A.4.1.1.8')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.4.1.1.8')?.priceStatus).toBe('PRICE_ESTIMATED');
+      // Harga pasar perintilan (MP-B1 2026-12-01): kloset jongkok +
+      // keran + shower + sink + hardware pintu — BENCHMARK / PRICE_ESTIMATED,
+      // BUKAN resmi. Kloset jongkok A.5.1.1.2 yang dulu "jujur kosong" kini
+      // berharga Rp518.338 (INA C2 terpasang).
+      // Kloset duduk A.5.1.1.1 (direvisi Rp850.000 → Rp2.041.628, TOTO
+      // CW633J terpasang) TIDAK dipin via byCode: tidak ada work item
+      // template yang memakai kode itu (template hanya punya jongkok) —
+      // dipin langsung di engine di bawah tes ini.
+      expect(byCode.get('A.5.1.1.2')?.unitPrice).toBe(518338);
+      expect(byCode.get('A.5.1.1.2')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.2')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.5.1.1.6')?.unitPrice).toBe(429673);
+      expect(byCode.get('A.5.1.1.6')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.6')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.5.1.1.7')?.unitPrice).toBe(382923);
+      expect(byCode.get('A.5.1.1.7')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.7')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.5.1.1.8')?.unitPrice).toBe(512923);
+      expect(byCode.get('A.5.1.1.8')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.8')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.5.1.1.9')?.unitPrice).toBe(1875923);
+      expect(byCode.get('A.5.1.1.9')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.9')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.5.1.1.10')?.unitPrice).toBe(366923);
+      expect(byCode.get('A.5.1.1.10')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.10')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.5.1.1.11')?.unitPrice).toBe(673721);
+      expect(byCode.get('A.5.1.1.11')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.11')?.priceStatus).toBe('PRICE_ESTIMATED');
+      expect(byCode.get('A.5.1.1.12')?.unitPrice).toBe(772214);
+      expect(byCode.get('A.5.1.1.12')?.priceKind).toBe('BENCHMARK');
+      expect(byCode.get('A.5.1.1.12')?.priceStatus).toBe('PRICE_ESTIMATED');
+      // MP-B1: tidak ada lagi item jujur kosong di template rumah.
       const unpriced = tpl.workItems
         .filter((w) => map.get(w.stableId)?.unitPrice == null)
         .map((w) => w.defaultAhspCode)
         .sort();
-      expect(unpriced).toEqual([
-        'A.5.1.1.2',
-      ]);
+      expect(unpriced).toEqual([]);
     });
   }
+
+  // MP-B1 (2026-12-01): kloset duduk A.5.1.1.1 direvisi Rp850.000 →
+  // Rp2.041.628 (TOTO CW633J terpasang) di tabel benchmark engine.
+  // Kode ini tidak dipakai work item template mana pun (template rumah
+  // hanya memakai jongkok A.5.1.1.2), jadi dipin langsung di engine —
+  // bukan via byCode picker (yang mengembalikan undefined untuk kode
+  // tanpa work item).
+  it('benchmark engine: kloset duduk A.5.1.1.1 = Rp2.041.628 (BENCHMARK, bukan resmi)', () => {
+    const r = parametricVolumeEngine.resolveUnitPrice('A.5.1.1.1');
+    expect(r.unitPrice).toBe(2041628);
+    expect(r.resolution).toBe('BENCHMARK');
+    expect(r.source).toBe('MARKET_ESTIMATE_2026');
+    expect(r.isFabricated).toBe(true);
+  });
 
   it('jalan beton: 3 official (C.37/E.1/E.11), 2 jujur kosong', () => {
     const tpl = byId('template-concrete-road-rigid-pavement');

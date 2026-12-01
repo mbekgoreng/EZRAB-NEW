@@ -12,10 +12,14 @@
  * Contoh kanonis multi-gedung (dipakai suite + E2E):
  *   Gedung A 3 lantai 15 x 10 m (= 150 m²) + Gedung B 2 lantai
  *   12 x 8 m (= 96 m²) + jalan akses sepanjang 50 m (shared works).
- * Total proyek yang diharapkan: Rp 924.102.500 (A Rp 461.492.500 +
- * B Rp 288.520.000 + jalan Rp 174.090.000) — angka dicatat apa adanya
+ * Total proyek yang diharapkan: Rp1.266.143.781,90 (A Rp595.020.292,24 +
+ * B Rp378.569.822,06 + jalan Rp292.553.667,60) — angka dicatat apa adanya
  * dari engine, bukan target yang dipaksa (tes menegaskan REKONSILIASI,
- * bukan angka mutlak).
+ * bukan angka mutlak). RE-BASELINE 2026-11-30 (keputusan owner 17:33
+ * "Terima golden baru Rp1.266.143.781,90"): golden lama Rp924.102.500
+ * (A 461.492.500 + B 288.520.000 + jalan 174.090.000) mengkode template
+ * OFFICE/WAREHOUSE yang belum lengkap; total baru mencerminkan template
+ * lengkap berharga resmi AHSP (program perbaikan template RAB).
  *
  * Klasifikasi per ID: VERIFIED PASS / VERIFIED FAIL / PARTIAL /
  * BLOCKED / NOT RUN (lihat laporan gate2-multi-building.md).
@@ -198,14 +202,28 @@ async function main(): Promise<void> {
     const d = buildMulti();
     const rec = rab.reconcileMultiBuildingTotals(d);
     assert(rec.balanced, `rekonsiliasi harus seimbang (diff Rp${rec.diffRp})`);
-    eq(rec.diffRp, 0, 'selisih Rp0');
-    eq(rec.sumOfSections, rec.projectTotal.estimatedTotal, 'Σ seksi = total proyek');
-    eq(rec.projectTotal.estimatedTotal, 924102500, 'total proyek contoh kanonis');
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): harga resmi
+    // AHSP membawa desimal (mis. Rp17.648,16) sehingga jumlah
+    // float menyimpan debu ±2,4e-7 Rp — selisih di bawah setengah
+    // sen tetap "Rp0" secara substansi (toleransi sama dengan eqRp
+    // di suite G2B). Dulu semua harga template bulat sehingga
+    // kesetaraan eksak berlaku.
+    assert(Math.abs(rec.diffRp) < 0.01, `selisih Rp0 (diff Rp${rec.diffRp})`);
+    assert(
+      Math.abs(rec.sumOfSections - rec.projectTotal.estimatedTotal) < 0.01,
+      'Σ seksi = total proyek',
+    );
+    // RE-BASELINE 2026-11-30 (keputusan owner 17:33 "Terima golden baru
+    // Rp1.266.143.781,90"): pin total kanonis 924.102.500 → 1.266.143.781,90
+    // (float eksak 1266143781.9039998 — debu sub-sen dari harga AHSP
+    // desimal, lihat toleransi di atas). Golden lama mengkode template
+    // OFFICE/WAREHOUSE yang belum lengkap.
+    eq(rec.projectTotal.estimatedTotal, 1266143781.9039998, 'total proyek contoh kanonis');
     // Tetap seimbang sesudah revisi satu gedung.
     rab.reviseUniversalDraft(d, 'gedung B jadi 4 lantai');
     const rec2 = rab.reconcileMultiBuildingTotals(d);
     assert(rec2.balanced, `rekonsiliasi pasca-revisi harus seimbang (diff Rp${rec2.diffRp})`);
-    eq(rec2.diffRp, 0, 'selisih Rp0 pasca-revisi');
+    assert(Math.abs(rec2.diffRp) < 0.01, `selisih Rp0 pasca-revisi (diff Rp${rec2.diffRp})`);
     assert(rec2.projectTotal.estimatedTotal > rec.projectTotal.estimatedTotal, 'total naik sesudah B→4 lantai');
   });
 
@@ -552,7 +570,14 @@ async function main(): Promise<void> {
     );
     eq(rab.effectiveItems(rd), rab.effectiveItems(d), 'effectiveItems utuh');
     eq(rab.computeTotals(rd), rab.computeTotals(d), 'totals utuh');
-    eq(rab.reconcileMultiBuildingTotals(rd).diffRp, 0, 'rekonsiliasi utuh pasca-restore');
+    // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): toleransi
+    // setengah sen — harga resmi AHSP berdesimal menyimpan debu
+    // float ±2,4e-7 Rp (lihat 5B-05); substansi "rekonsiliasi utuh"
+    // tetap terjaga.
+    assert(
+      Math.abs(rab.reconcileMultiBuildingTotals(rd).diffRp) < 0.01,
+      `rekonsiliasi utuh pasca-restore (diff Rp${rab.reconcileMultiBuildingTotals(rd).diffRp})`,
+    );
     // Simpan ulang isi yang sama → didedup (sidik mencakup buildings).
     const saved2 = dp.saveDraft({ draft: rd, projectId: pid });
     assert(saved2.ok && saved2.deduplicated, `save ulang didedup (${JSON.stringify(saved2)})`);

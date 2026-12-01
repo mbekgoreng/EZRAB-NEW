@@ -32,12 +32,37 @@
  *    termurah nyata + selisihnya — bukan karangan yang dipaksakan muat.
  *
  * Angka yang dipin di bawah DIHITUNG mesin (bukan sintetis) — diverifikasi
- * via probe buildDirectRab 2026-11-28:
- *  Type 36 standar (1 lantai) = Rp116.737.891 (PARSIAL, 24/25 item
- *  berharga); Type 45 = Rp134.083.059; Type 54 = Rp149.755.253;
- *  Type 60 = Rp159.240.910; Type 70 = Rp183.726.930.
- *  Tangga luas basis Type 36: 26 m² = Rp98.438.199; 24 m² = Rp94.503.160;
- *  21 m² = Rp88.369.150. Type 36 (2 lantai) = Rp136.829.845.
+ * via probe buildDirectRab 2026-11-28, diperbarui MP-B1 (2026-12-01):
+ *  Type 36 standar (1 lantai) = Rp126.271.601 (LENGKAP, 38/38 item
+ *  berharga); Type 45 = Rp143.976.769; Type 54 = Rp163.275.177;
+ *  Type 60 = Rp179.419.158; Type 70 = Rp204.670.178.
+ *  Tangga luas basis Type 36: 22 m² = Rp98.892.934; 21 m² = Rp96.822.860.
+ *  Type 36 (2 lantai) = Rp199.704.911. (Nilai lama: T36 Rp118.422.321
+ *  PARSIAL 30/31; 26 m² = Rp99.402.629; 24 m² = Rp95.467.590;
+ *  21 m² = Rp88.973.580; T36-2FL Rp187.509.637.)
+ *  PEMBARUAN G1 (2026-11-30): daftar bersama 25 -> 31 item (pelat +
+ *  balok lantai + tangga + 3 pipa air); 3 pipa berharga resmi OFFICIAL,
+ *  3 struktur lantai 2 jujur kosong; penskalaan S6 (kusen/kolom/lampu/
+ *  stop kontak) mengubah total tipe besar; primary Rp150jt kini Type 45
+ *  (Type 54 = Rp154.653.683 sudah di atas Rp150jt).
+ *  PEMBARUAN G2 (2026-12-01, harga pasar master): 3 struktur lantai 2
+ *  (balok A.4.1.1.6 Rp4.478.641, pelat A.4.1.1.7 Rp4.478.641, tangga
+ *  A.4.1.1.8 Rp6.586.763) kini berharga pasar — BENCHMARK
+ *  (MARKET_ESTIMATE_2026), BUKAN resmi; 30/31 item berharga, hanya
+ *  kloset (A.5.1.1.2) yang jujur kosong. Type 36 (2 lantai) chat
+ *  Rp142.021.135 -> Rp187.509.637; Type 90 (2 lantai) Rp255.242.404 ->
+ *  Rp335.261.228 sehingga TIDAK LAGI muat di Rp300jt — primary 2 lantai
+ *  Rp300jt kini Type 36 (2FL), dan Rp150jt/2 lantai TIDAK ADA yang muat.
+ *  PEMBARUAN MP-B1 (2026-12-01, material perintilan): daftar bersama
+ *  31 -> 38 item (7 perintilan baru: keran ×3, shower set, jet shower,
+ *  kitchen sink, hardware pintu) + kloset jongkok terisi Rp518.338 —
+ *  38/38 item berharga, TIDAK ADA lagi label PARSIAL. Total baru:
+ *  T36 Rp126.271.601; T45 Rp143.976.769; T54 Rp163.275.177;
+ *  T60 Rp179.419.158; T70 Rp204.670.178; T36-2FL Rp199.704.911;
+ *  T90-2FL Rp349.000.930. Primary Rp100jt kini 22 m² Rp98.892.934
+ *  (26 m² dan 24 m² tidak lagi muat); primary Rp200jt kini Type 60
+ *  (Type 70 Rp204.670.178 sudah di atas Rp200jt); primary Rp150jt
+ *  tetap Type 45; primary Rp300jt/2 lantai tetap T36 (2FL).
  *
  * Jalankan: npx --yes tsx src/test/budgetAdvisory.test.ts
  * (skrip asersi tsx polos — BUKAN vitest; tanpa live AI.)
@@ -100,25 +125,28 @@ console.log('== 1 — Pertanyaan owner Rp100jt ==');
   buildDirectRab('buatkan rab rumah type 70');
   const comp = computeBudgetAdvisory(100_000_000, needsFor(OWNER_Q), det?.floors ?? null);
   check('1.4 slot lastDirectRab dipulihkan (tetap Type 70)', getLastDirectRab()?.houseType === 70, String(getLastDirectRab()?.houseType));
-  check('1.5 primary = rumah 26 m² (basis Type 36)', comp.primary?.areaM2 === 26 && comp.primary?.basisType === 36, JSON.stringify(comp.primary?.areaM2));
+  check('1.5 primary = rumah 22 m² (basis Type 36)', comp.primary?.areaM2 === 22 && comp.primary?.basisType === 36, JSON.stringify(comp.primary?.areaM2));
   check('1.6 primary via denah diskalakan', comp.primary?.viaAreaAdaptation === true);
-  check('1.7 primary total Rp98.438.199 (mesin)', comp.primary?.totalRabCost === 98_438_199, String(comp.primary?.totalRabCost));
+  check('1.7 primary total Rp98.892.934 (mesin)', comp.primary?.totalRabCost === 98_892_934, String(comp.primary?.totalRabCost));
   check('1.8 primary 1 lantai', comp.primary?.floors === 1);
-  check('1.9 alternatif 24 m² + 21 m² ikut muat', comp.fitting.some((o) => o.areaM2 === 24) && comp.fitting.some((o) => o.areaM2 === 21));
-  check('1.10 termurah = Type 36 standar Rp116.737.891', comp.cheapest?.basisType === 36 && comp.cheapest?.totalRabCost === 116_737_891, String(comp.cheapest?.totalRabCost));
-  check('1.11 Type 36 di atas budget Rp16.737.891', (comp.cheapest?.totalRabCost ?? 0) - 100_000_000 === 16_737_891);
+  // MP-B1 (2026-12-01): 24 m² (Rp103.316.870) tidak lagi muat di Rp100jt;
+  // hanya alternatif 21 m² (Rp96.822.860) yang tersisa.
+  check('1.9 alternatif 21 m² ikut muat', comp.fitting.some((o) => o.areaM2 === 21) && !comp.fitting.some((o) => o.areaM2 === 24));
+  check('1.10 termurah = Type 36 standar Rp126.271.601', comp.cheapest?.basisType === 36 && comp.cheapest?.totalRabCost === 126_271_601, String(comp.cheapest?.totalRabCost));
+  check('1.11 Type 36 di atas budget Rp26.271.601', (comp.cheapest?.totalRabCost ?? 0) - 100_000_000 === 26_271_601);
   const msg = formatBudgetAdvisoryMessage(comp);
   check(
     '1.12 frasa penerimaan owner (ukuran + tipe dari perhitungan)',
-    msg.startsWith('Dengan budget Rp100.000.000, menurut perhitungan saya Anda bisa membangun rumah dengan ukuran 26 m² dan tipe 36 (1 lantai)'),
+    msg.startsWith('Dengan budget Rp100.000.000, menurut perhitungan saya Anda bisa membangun rumah dengan ukuran 22 m² dan tipe 36 (1 lantai)'),
     msg.split('\n')[0],
   );
-  check('1.13 pesan memuat total + PARSIAL', msg.includes('Rp98.438.199') && msg.includes('PARSIAL'));
-  check('1.14 pesan memuat sisa budget Rp1.561.801', msg.includes('Rp1.561.801'));
+  // MP-B1: draf kini lengkap 38/38 — label PARSIAL hilang dari pesan.
+  check('1.13 pesan memuat total, TANPA label PARSIAL (draf lengkap)', msg.includes('Rp98.892.934') && !msg.includes('PARSIAL'));
+  check('1.14 pesan memuat sisa budget Rp1.107.066', msg.includes('Rp1.107.066'));
   check('1.15 pesan memuat basis (template + AHSP 2026)', msg.includes('AHSP 2026') && msg.includes('Type 36'));
   check('1.16 pesan TIDAK meminta luas/tanah', !msg.includes('Lengkapi kebutuhan') && !msg.includes('luas bangunan atau ukuran tanah') && !msg.includes('Berapa lantai?'));
   const actions = buildBudgetAdvisoryActions(comp);
-  check('1.17 tiga tombol Lanjut (utama + 2 alternatif)', actions.length === 3, String(actions.length));
+  check('1.17 dua tombol Lanjut (utama + 1 alternatif)', actions.length === 2, String(actions.length));
   check('1.18 semua tombol = CREATE_RAB_DIRECT', actions.every((a) => a.action.kind === 'intent' && (a.action as any).intent === 'CREATE_RAB_DIRECT'));
   // Tombol "Lanjut" membangun RAB yang SAMA PERSIS (total identik).
   const repro = actions.every((a) => {
@@ -138,16 +166,16 @@ console.log('== 2 — Registry end-to-end ==');
 {
   const res = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(OWNER_Q));
   check('2.1 executeIntent ok', res.ok === true);
-  check('2.2 pesan fallback berisi rekomendasi 26 m²', res.message.includes('26 m²') && res.message.includes('Rp98.438.199'));
+  check('2.2 pesan fallback berisi rekomendasi 22 m²', res.message.includes('22 m²') && res.message.includes('Rp98.892.934'));
   check('2.3 pesan fallback TIDAK berisi ringkasan kebutuhan kosong', !res.message.includes('belum disebutkan'));
-  check('2.4 tiga aksi Lanjut', (res.actions ?? []).length === 3, String((res.actions ?? []).length));
+  check('2.4 dua aksi Lanjut', (res.actions ?? []).length === 2, String((res.actions ?? []).length));
   check('2.5 tanpa aksi Lengkapi kebutuhan', !(res.actions ?? []).some((a) => a.label.includes('Lengkapi kebutuhan')));
   check('2.6 budget tercatat di spek sesi (Rp100jt)', getLastRabIntentSpec()?.budgetIdr === 100_000_000, String(getLastRabIntentSpec()?.budgetIdr));
   check('2.7 fullAiPrompt ada (jawaban disusun Full AI)', typeof res.fullAiPrompt === 'string' && res.fullAiPrompt.length > 0);
-  check('2.8 prompt memuat angka grounding persis (budget + total utama)', (res.fullAiPrompt ?? '').includes('Rp100.000.000') && (res.fullAiPrompt ?? '').includes('Rp98.438.199'));
+  check('2.8 prompt memuat angka grounding persis (budget + total utama)', (res.fullAiPrompt ?? '').includes('Rp100.000.000') && (res.fullAiPrompt ?? '').includes('Rp98.892.934'));
   check('2.9 prompt melarang tool (anti dump katalog)', /jangan memanggil tool/i.test(res.fullAiPrompt ?? ''));
   check('2.10 prompt TIDAK berisi daftar katalog', !(res.fullAiPrompt ?? '').includes('HOUSE-T36-1FL') && !(res.fullAiPrompt ?? '').includes('25 item pekerjaan'));
-  check('2.11 grounding: primaryTotal Rp98.438.199', res.budgetAdvisory?.primaryTotal === 98_438_199, String(res.budgetAdvisory?.primaryTotal));
+  check('2.11 grounding: primaryTotal Rp98.892.934', res.budgetAdvisory?.primaryTotal === 98_892_934, String(res.budgetAdvisory?.primaryTotal));
   check('2.12 konteks advisory tersimpan (Rp100jt, 1 lantai)', getLastBudgetAdvisoryContext(null)?.budgetIdr === 100_000_000 && getLastBudgetAdvisoryContext(null)?.floors === 1);
 }
 
@@ -202,28 +230,29 @@ console.log('== 4 — Budget mustahil Rp10jt ==');
   check('4.1 router = advisory', routeIntent(q).intent === 'RAB_BUDGET_ADVISORY');
   const comp = computeBudgetAdvisory(10_000_000, needsFor(q), null);
   check('4.2 primary null (tidak ada yang muat)', comp.primary === null);
-  check('4.3 termurah Type 36 Rp116.737.891', comp.cheapest?.totalRabCost === 116_737_891);
-  check('4.4 tangga terkecil 21 m² Rp88.369.150', comp.smallestLadder?.areaM2 === 21 && comp.smallestLadder?.totalRabCost === 88_369_150, JSON.stringify(comp.smallestLadder?.totalRabCost));
+  check('4.3 termurah Type 36 Rp126.271.601', comp.cheapest?.totalRabCost === 126_271_601);
+  check('4.4 tangga terkecil 21 m² Rp96.822.860', comp.smallestLadder?.areaM2 === 21 && comp.smallestLadder?.totalRabCost === 96_822_860, JSON.stringify(comp.smallestLadder?.totalRabCost));
   const msg = formatBudgetAdvisoryMessage(comp);
-  check('4.5 pesan "belum bisa membangun" + selisih Rp106.737.891', msg.includes('belum bisa membangun') && msg.includes('Rp106.737.891'));
+  check('4.5 pesan "belum bisa membangun" + selisih Rp116.271.601', msg.includes('belum bisa membangun') && msg.includes('Rp116.271.601'));
   check('4.6 pesan TIDAK mengarang yang muat', !msg.includes('Anda bisa membangun'));
   const actions = buildBudgetAdvisoryActions(comp);
   check('4.7 aksi: lanjut Type 36 + 21 m² + manual', actions.length === 3 && actions.some((a) => a.label.includes('Mulai manual')));
 }
 
 /* ------------------------------------------------------------------ */
-/* 5 — Budget muat tipe standar (Rp150jt → Type 54)                     */
+/* 5 — Budget muat tipe standar (Rp150jt → Type 45; G1: Type 54 kini   */
+/*     Rp154.653.683 > Rp150jt, jadi primary turun ke Type 45)          */
 /* ------------------------------------------------------------------ */
 console.log('== 5 — Budget muat tipe standar Rp150jt ==');
 {
   const q = 'saya ada budget 150jt ingin membuat rumah, sebaiknya rumah dengan ukuran berapa dan tipe berapa yang bisa saya bangun?';
   const comp = computeBudgetAdvisory(150_000_000, needsFor(q), null);
-  check('5.1 primary = Type 54 (54 m²)', comp.primary?.basisType === 54 && comp.primary?.areaM2 === 54, JSON.stringify(comp.primary?.areaM2));
-  check('5.2 primary total Rp149.755.253', comp.primary?.totalRabCost === 149_755_253, String(comp.primary?.totalRabCost));
+  check('5.1 primary = Type 45 (45 m²)', comp.primary?.basisType === 45 && comp.primary?.areaM2 === 45, JSON.stringify(comp.primary?.areaM2));
+  check('5.2 primary total Rp143.976.769', comp.primary?.totalRabCost === 143_976_769, String(comp.primary?.totalRabCost));
   check('5.3 primary tipe standar (bukan denah diskalakan)', comp.primary?.viaAreaAdaptation === false);
   check('5.4 alternatif Type 45 + Type 36', comp.fitting.some((o) => o.basisType === 45) && comp.fitting.some((o) => o.basisType === 36));
   const msg = formatBudgetAdvisoryMessage(comp);
-  check('5.5 frasa ukuran 54 m² dan tipe 54', msg.includes('ukuran 54 m² dan tipe 54'));
+  check('5.5 frasa ukuran 45 m² dan tipe 45', msg.includes('ukuran 45 m² dan tipe 45'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -236,13 +265,13 @@ console.log('== 6 — Lantai disebut (2 lantai) ==');
   check('6.1 deteksi lantai 2', det?.floors === 2 && det?.floorsMentioned === true);
   const comp = computeBudgetAdvisory(200_000_000, needsFor(q), det?.floors ?? null);
   check('6.2 primary = Type 36 2 lantai (72 m²)', comp.primary?.basisType === 36 && comp.primary?.areaM2 === 72 && comp.primary?.floors === 2, JSON.stringify(comp.primary?.areaM2));
-  check('6.3 primary total Rp136.829.845', comp.primary?.totalRabCost === 136_829_845, String(comp.primary?.totalRabCost));
+  check('6.3 primary total Rp199.704.911', comp.primary?.totalRabCost === 199_704_911, String(comp.primary?.totalRabCost));
   check('6.4 pesan menyebut 2 lantai', formatBudgetAdvisoryMessage(comp).includes('(2 lantai)'));
-  // 2 lantai Rp130jt: Type 36 2 lantai (136,8jt) tidak muat; tangga
-  // 70/60/50 m² juga tidak muat; 42 m² (134,6jt) pun tidak muat.
+  // 2 lantai Rp130jt: Type 36 2 lantai (199,7jt) tidak muat; tangga
+  // 70/60/50 m² juga tidak muat; 42 m² (190,8jt) pun tidak muat.
   const comp130 = computeBudgetAdvisory(130_000_000, needsFor(q), 2);
   check('6.5 Rp130jt 2 lantai: primary null', comp130.primary === null);
-  check('6.6 tangga terkecil 42 m² Rp134.637.050', comp130.smallestLadder?.areaM2 === 42 && comp130.smallestLadder?.totalRabCost === 134_637_050, JSON.stringify(comp130.smallestLadder?.totalRabCost));
+  check('6.6 tangga terkecil 42 m² Rp190.841.931', comp130.smallestLadder?.areaM2 === 42 && comp130.smallestLadder?.totalRabCost === 190_841_931, JSON.stringify(comp130.smallestLadder?.totalRabCost));
 }
 
 /* ------------------------------------------------------------------ */
@@ -294,17 +323,19 @@ console.log('== 9 — Follow-up advisory (Option B) ==');
   check('9.1e "6x15" bukan budget', parseBareBudgetMention('rumah 6x15') === null);
   check('9.1f "200m" menempel = budget Rp200.000.000 (diubah 2026-11-28: "150m" = 150 juta — keputusan program Inggris; "200m2"/"6x15" tetap bukan budget, lihat 9.1d/9.1e)', parseBareBudgetMention('jika 200m?') === 200_000_000);
 
-  // 9.2 Urutan owner #1: 100jt → "jika saya ada 200jt?" → Type 70.
+  // 9.2 Urutan owner #1: 100jt → "jika saya ada 200jt?" → Type 60.
+  // MP-B1 (2026-12-01): Type 70 kini Rp204.670.178 > Rp200jt sehingga
+  // primary turun ke Type 60 (60 m²) Rp179.419.158.
   executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(OWNER_Q));
   check('9.2a router follow-up 200jt = advisory', routeIntent('jika saya ada 200jt?').intent === 'RAB_BUDGET_ADVISORY');
   const fu200 = detectBudgetAdvisoryFollowUp('jika saya ada 200jt?', getLastBudgetAdvisoryContext(null));
   check('9.2b follow-up budget Rp200.000.000, lantai dibawa (1)', fu200?.budgetIdr === 200_000_000 && fu200?.floors === 1);
   const res200 = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika saya ada 200jt?'));
-  check('9.2c fallback 200jt: Type 70 Rp183.726.930', res200.message.includes('70 m²') && res200.message.includes('Rp183.726.930'));
+  check('9.2c fallback 200jt: Type 60 Rp179.419.158', res200.message.includes('60 m²') && res200.message.includes('Rp179.419.158'));
   check('9.2d fallback 200jt TIDAK minta luas/tanah', !res200.message.includes('luas bangunan atau ukuran tanah') && !res200.message.includes('Lengkapi kebutuhan'));
-  check('9.2e prompt 200jt memuat angka grounding persis', (res200.fullAiPrompt ?? '').includes('Rp200.000.000') && (res200.fullAiPrompt ?? '').includes('Rp183.726.930'));
+  check('9.2e prompt 200jt memuat angka grounding persis', (res200.fullAiPrompt ?? '').includes('Rp200.000.000') && (res200.fullAiPrompt ?? '').includes('Rp179.419.158'));
   check('9.2f prompt 200jt TIDAK berisi daftar katalog', !(res200.fullAiPrompt ?? '').includes('HOUSE-T36-1FL'));
-  check('9.2g grounding 200jt: primaryTotal Rp183.726.930', res200.budgetAdvisory?.primaryTotal === 183_726_930);
+  check('9.2g grounding 200jt: primaryTotal Rp179.419.158', res200.budgetAdvisory?.primaryTotal === 179_419_158);
   const comp200 = computeBudgetAdvisory(200_000_000, needsFor('jika saya ada 200jt?'), 1);
   const repro200 = (res200.actions ?? []).every((a) => {
     const param = (a.action as { param: string }).param;
@@ -316,28 +347,40 @@ console.log('== 9 — Follow-up advisory (Option B) ==');
 
   // 9.3 Urutan owner #2: "jika saya ada 599jt?" → Type 70 (tipe 1
   // lantai terbesar di katalog — tidak ada yang lebih besar).
+  // MP-B1: total Type 70 kini Rp204.670.178 (tetap muat di Rp599jt).
   check('9.3a router follow-up 599jt = advisory', routeIntent('jika saya ada 599jt?').intent === 'RAB_BUDGET_ADVISORY');
   const res599 = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika saya ada 599jt?'));
-  check('9.3b fallback 599jt: Type 70 Rp183.726.930', res599.message.includes('tipe 70') && res599.message.includes('Rp183.726.930'));
-  check('9.3c grounding 599jt: primaryTotal Rp183.726.930', res599.budgetAdvisory?.primaryTotal === 183_726_930);
+  check('9.3b fallback 599jt: Type 70 Rp204.670.178', res599.message.includes('tipe 70') && res599.message.includes('Rp204.670.178'));
+  check('9.3c grounding 599jt: primaryTotal Rp204.670.178', res599.budgetAdvisory?.primaryTotal === 204_670_178);
 
-  // 9.4 Urutan owner #3: 300jt → "jika 2 lantai?" → Type 90.
+  // 9.4 Urutan owner #3: 300jt → "jika 2 lantai?" → Type 36 (2FL).
+  // G2 (2026-12-01): Type 90 (2 lantai) kini Rp335.261.228 > Rp300jt
+  // sehingga tidak lagi muat; satu-satunya yang muat = Type 36 (2FL)
+  // Rp187.509.637 (72 m²).
+  // MP-B1 (2026-12-01): T36 (2FL) kini Rp199.704.911; T90 (2FL)
+  // Rp349.000.930 — tetap hanya T36 (2FL) yang muat.
   const Q300 = 'saya ada budget 300jt ingin membuat rumah, sebaiknya rumah dengan ukuran berapa dan tipe berapa yang bisa saya bangun?';
   executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(Q300));
   check('9.4a router follow-up "jika 2 lantai?" = advisory', routeIntent('jika 2 lantai?').intent === 'RAB_BUDGET_ADVISORY');
   const fu2 = detectBudgetAdvisoryFollowUp('jika 2 lantai?', getLastBudgetAdvisoryContext(null));
   check('9.4b follow-up lantai 2, budget dibawa (Rp300jt)', fu2?.floors === 2 && fu2?.budgetIdr === 300_000_000);
   const res2lt = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika 2 lantai?'));
-  check('9.4c fallback 2 lantai: Type 90 180 m² Rp240.968.114', res2lt.message.includes('180 m²') && res2lt.message.includes('Rp240.968.114'));
-  check('9.4d prompt 2 lantai memuat total Rp240.968.114', (res2lt.fullAiPrompt ?? '').includes('Rp240.968.114'));
-  check('9.4e grounding 2 lantai: primaryTotal Rp240.968.114', res2lt.budgetAdvisory?.primaryTotal === 240_968_114);
-  check('9.4f aksi 2 lantai: Type 90 + Type 36 (2FL)', (res2lt.actions ?? []).length === 2 && (res2lt.actions ?? []).some((a) => a.label.includes('Type 90')) && (res2lt.actions ?? []).some((a) => a.label.includes('Type 36')));
+  check('9.4c fallback 2 lantai: Type 36 (2FL) 72 m² Rp199.704.911', res2lt.message.includes('72 m²') && res2lt.message.includes('Rp199.704.911'));
+  check('9.4d prompt 2 lantai memuat total Rp199.704.911', (res2lt.fullAiPrompt ?? '').includes('Rp199.704.911'));
+  check('9.4e grounding 2 lantai: primaryTotal Rp199.704.911', res2lt.budgetAdvisory?.primaryTotal === 199_704_911);
+  check('9.4f aksi 2 lantai: hanya Type 36 (2FL)', (res2lt.actions ?? []).length === 1 && (res2lt.actions ?? []).some((a) => a.label.includes('Type 36')));
 
   // 9.5 Gabungan: sesudah 2 lantai, "jika saya ada 150jt?" membawa lantai.
+  // G2 (2026-12-01): TIDAK ADA rumah 2 lantai yang muat di Rp150jt —
+  // termurah Type 36 2FL Rp187.509.637 (kurang Rp37.509.637); tangga
+  // terkecil 42 m² Rp178.646.657 pun masih di atas budget. Jawaban
+  // jujur "belum bisa" + primaryTotal null.
+  // MP-B1 (2026-12-01): termurah T36 2FL Rp199.704.911 (kurang
+  // Rp49.704.911); tangga terkecil 42 m² Rp190.841.931.
   const fu150 = detectBudgetAdvisoryFollowUp('jika saya ada 150jt?', getLastBudgetAdvisoryContext(null));
   check('9.5a follow-up 150jt: budget baru, lantai 2 dibawa', fu150?.budgetIdr === 150_000_000 && fu150?.floors === 2);
   const res150 = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika saya ada 150jt?'));
-  check('9.5b 150jt/2 lantai: Type 36 2FL Rp136.829.845', res150.message.includes('Rp136.829.845') && res150.budgetAdvisory?.primaryTotal === 136_829_845);
+  check('9.5b 150jt/2 lantai: TIDAK ADA yang muat (termurah T36 2FL Rp199.704.911; tangga 42 m² Rp190.841.931)', res150.message.includes('belum bisa') && res150.message.includes('Rp199.704.911') && res150.message.includes('Rp190.841.931') && res150.budgetAdvisory?.primaryTotal == null);
 
   // 9.6 Diskualifikasi follow-up (konteks masih aktif: 150jt/2 lantai).
   check('9.6a jenis baru ("untuk gudang?") bukan follow-up', detectBudgetAdvisoryFollowUp('jika saya ada 200jt untuk gudang?', getLastBudgetAdvisoryContext(null)) === null);
@@ -362,16 +405,25 @@ console.log('== 9 — Follow-up advisory (Option B) ==');
   // 9.9 Gate kualitas: jawaban tersusun representatif (angka dari data,
   // frasa sesuai prompt) LOLOS gate tanpa draft — bila gate menahannya,
   // Option B akan selalu jatuh ke fallback dan tidak pernah tampil.
-  const composed200 = `Dengan budget Rp200.000.000, menurut perhitungan saya Anda bisa membangun rumah dengan ukuran 70 m² dan tipe 70 (1 lantai) — Total RAB Rp183.726.930 (PARSIAL — 24 dari 25 item berharga; total final dapat berubah sesudah harga 1 item sisanya masuk).
+  // G1 2026-11-30: angka draf representatif diperbarui ke total baru
+  // (70 → Rp191.702.690; per m² 191.702.690/70 = Rp2.738.610; sisa
+  // Rp8.297.310; 27 dari 31 item berharga, 4 item sisanya belum berharga).
+  // G2 2026-12-01: 30 dari 31 item berharga, 1 item sisanya belum
+  // berharga (3 struktur lantai 2 kini berharga pasar BENCHMARK).
+  // MP-B1 2026-12-01: primary 200jt kini Type 60 Rp179.419.158
+  // (Type 70 Rp204.670.178 tidak lagi muat); per m² 179.419.158/60 =
+  // Rp2.990.319; sisa Rp20.580.842; draf lengkap 38/38 — label PARSIAL
+  // hilang dari jawaban.
+  const composed200 = `Dengan budget Rp200.000.000, menurut perhitungan saya Anda bisa membangun rumah dengan ukuran 60 m² dan tipe 60 (1 lantai) — Total RAB Rp179.419.158.
 
-Biaya per m²: ±Rp2.624.670/m².
-Sisa budget: Rp16.273.070.
+Biaya per m²: ±Rp2.990.319/m².
+Sisa budget: Rp20.580.842.
 
 Alternatif lain yang juga muat:
-• Rumah Type 60 (60 m²), 1 lantai — Rp159.240.910 (PARSIAL — 24 dari 25 item berharga; total final dapat berubah sesudah harga 1 item sisanya masuk)
-• Rumah Type 54 (54 m²), 1 lantai — Rp149.755.253 (PARSIAL — 24 dari 25 item berharga; total final dapat berubah sesudah harga 1 item sisanya masuk)
+• Rumah Type 54 (54 m²), 1 lantai — Rp163.275.177
+• Rumah Type 45 (45 m²), 1 lantai — Rp143.976.769
 
-Dihitung dari template parametrik EZRAB (Rumah Tinggal Menengah-Atas Tipe 70 (1 Lantai)), AHSP 2026, indeks harga DKI Jakarta (default — lokasi tidak disebutkan).
+Dihitung dari template parametrik EZRAB (Rumah Tinggal Menengah Tipe 60 (1 Lantai)), AHSP 2026, indeks harga DKI Jakarta (default — lokasi tidak disebutkan).
 
 Asumsi yang saya pakai (koreksi bila berbeda): 1 lantai (asumsi — tidak disebutkan; koreksi bila berbeda); kamar tidur 3 dan kamar mandi 2 mengikuti default template; biaya pembelian tanah tidak termasuk dalam RAB ini.
 
@@ -384,7 +436,7 @@ Mau lanjut dengan yang mana? Pilih di bawah — saya susun RAB lengkapnya.`;
   const q10 = 'saya ada budget 10jt ingin membuat rumah, sebaiknya rumah dengan ukuran berapa dan tipe berapa yang bisa saya bangun?';
   const comp10 = computeBudgetAdvisory(10_000_000, needsFor(q10), null);
   const prompt10 = buildBudgetAdvisoryFullAiPrompt(comp10, q10);
-  check('9.10a prompt 10jt jujur "belum cukup" + termurah Rp116.737.891', prompt10.includes('TIDAK ADA') && prompt10.includes('Rp116.737.891'));
+  check('9.10a prompt 10jt jujur "belum cukup" + termurah Rp126.271.601', prompt10.includes('TIDAK ADA') && prompt10.includes('Rp126.271.601'));
   check('9.10b prompt 10jt TIDAK memuat rekomendasi yang muat', !prompt10.includes('Rekomendasi utama:'));
   const comp3lt = computeBudgetAdvisory(500_000_000, needsFor('budget 500jt, sebaiknya rumah 3 lantai tipe berapa yang bisa saya bangun?'), 3);
   const prompt3lt = buildBudgetAdvisoryFullAiPrompt(comp3lt, 'budget 500jt, sebaiknya rumah 3 lantai tipe berapa yang bisa saya bangun?');
@@ -404,29 +456,33 @@ console.log('== 10 — English advisory sequences ==');
   check('10.1d "what about 150m2?" (area) bukan budget', parseBareBudgetMention('what about 150m2?') === null);
   check('10.1e "2 floors?" bukan budget', parseBareBudgetMention('2 floors?') === null);
 
-  // 10.2 Urutan Inggris #1: 100M → "what about 200 million?" → Type 70.
+  // 10.2 Urutan Inggris #1: 100M → "what about 200 million?" → Type 60.
+  // MP-B1 (2026-12-01): Type 70 kini Rp204.670.178 > Rp200jt; primary
+  // turun ke Type 60 (60 m²) Rp179.419.158.
   const q100en = 'i have 100 million, what size and type of house can i build?';
   executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(q100en));
   check('10.2a router follow-up EN 200M = advisory', routeIntent('what about 200 million?').intent === 'RAB_BUDGET_ADVISORY');
   const fu200en = detectBudgetAdvisoryFollowUp('what about 200 million?', getLastBudgetAdvisoryContext(null));
   check('10.2b follow-up EN budget Rp200.000.000, lantai dibawa (1)', fu200en?.budgetIdr === 200_000_000 && fu200en?.floors === 1);
   const res200en = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('what about 200 million?'));
-  check('10.2c fallback EN 200M: Type 70 Rp183.726.930', res200en.message.includes('70 m²') && res200en.message.includes('Rp183.726.930'));
+  check('10.2c fallback EN 200M: Type 60 Rp179.419.158', res200en.message.includes('60 m²') && res200en.message.includes('Rp179.419.158'));
   check('10.2d fallback EN 200M berbahasa Inggris', res200en.message.startsWith('With a budget of Rp200.000.000, according to my calculations'));
-  check('10.2e prompt EN 200M memuat angka grounding persis', (res200en.fullAiPrompt ?? '').includes('Rp200.000.000') && (res200en.fullAiPrompt ?? '').includes('Rp183.726.930'));
+  check('10.2e prompt EN 200M memuat angka grounding persis', (res200en.fullAiPrompt ?? '').includes('Rp200.000.000') && (res200en.fullAiPrompt ?? '').includes('Rp179.419.158'));
   check('10.2f prompt EN 200M menjawab dalam Bahasa Inggris', (res200en.fullAiPrompt ?? '').includes('Answer in English'));
   check('10.2g prompt EN 200M TIDAK berisi kode katalog', !(res200en.fullAiPrompt ?? '').includes('HOUSE-T36-1FL'));
-  check('10.2h grounding EN 200M: primaryTotal Rp183.726.930', res200en.budgetAdvisory?.primaryTotal === 183_726_930);
+  check('10.2h grounding EN 200M: primaryTotal Rp179.419.158', res200en.budgetAdvisory?.primaryTotal === 179_419_158);
 
-  // 10.3 Urutan Inggris #2: 300M → "2 floors?" → Type 90.
+  // 10.3 Urutan Inggris #2: 300M → "2 floors?" → Type 36 (2FL).
+  // G2 (2026-12-01): Type 90 (2FL) Rp335.261.228 > Rp300jt, tidak muat.
+  // MP-B1 (2026-12-01): T36 (2FL) kini Rp199.704.911.
   const q300en = 'i have 300 million, what size and type of house can i build?';
   executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(q300en));
   check('10.3a router follow-up EN "2 floors?" = advisory', routeIntent('2 floors?').intent === 'RAB_BUDGET_ADVISORY');
   const fu2en = detectBudgetAdvisoryFollowUp('2 floors?', getLastBudgetAdvisoryContext(null));
   check('10.3b follow-up EN lantai 2, budget dibawa (Rp300jt)', fu2en?.floors === 2 && fu2en?.budgetIdr === 300_000_000);
   const res2lten = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('2 floors?'));
-  check('10.3c fallback EN 2 floors: Type 90 180 m² Rp240.968.114', res2lten.message.includes('180 m²') && res2lten.message.includes('Rp240.968.114'));
-  check('10.3d grounding EN 2 floors: primaryTotal Rp240.968.114', res2lten.budgetAdvisory?.primaryTotal === 240_968_114);
+  check('10.3c fallback EN 2 floors: Type 36 (2FL) 72 m² Rp199.704.911', res2lten.message.includes('72 m²') && res2lten.message.includes('Rp199.704.911'));
+  check('10.3d grounding EN 2 floors: primaryTotal Rp199.704.911', res2lten.budgetAdvisory?.primaryTotal === 199_704_911);
 
   // 10.4 Diskualifikasi follow-up Inggris (konteks masih aktif).
   check('10.4a jenis baru ("for a warehouse?") bukan follow-up', detectBudgetAdvisoryFollowUp('what about 200 million for a warehouse?', getLastBudgetAdvisoryContext(null)) === null);

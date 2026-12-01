@@ -4,12 +4,12 @@
  * EZRAB memiliki DUA sumber definisi template yang hidup berdampingan:
  *
  *  1. KATALOG RAB (kanonis untuk menu Template RAB & generate RAB):
- *     `RabTemplateService` — 180 template resmi (52 warisan + 128 katalog 180),
+ *     `RabTemplateService` — 183 template resmi (53 warisan + 130 katalog-180),
  *     skema `RabTemplate` (formula string dievaluasi engine deterministik).
  *
  *  2. MASTER REGISTRY (dipakai alur Chat AI / Desain):
  *     `masterBuildingTemplateRegistry` di src/data/buildingTemplates/ —
- *     7 template, skema `MasterBuildingTemplate` (quantityRule berupa FUNGSI
+ *     10 template, skema `MasterBuildingTemplate` (quantityRule berupa FUNGSI
  *     TypeScript yang mengembalikan VolumeCalculationResult bertahap).
  *
  * File ini menyediakan lapisan baca TERPADU tanpa mengubah kedua sumber:
@@ -25,11 +25,16 @@
  * docs/audit/TEMPLATE_CATALOG_180_REPORT.md Fase C):
  *  - Konversi eksekutabel katalog → master: quantityRule master adalah fungsi
  *    dengan CalculationTrace bertahap, sedangkan katalog memakai formula
- *    string; menerjemahkan 180 template secara otomatis akan mengarang
- *    perilaku volume. Konsumen Chat AI/Desain (file terpagari Batch Chat-to-RAB)
- *    masih membaca registry langsung dan belum dialihkan ke adapter ini —
- *    pengalihan itu memerlukan grant terpisah atas file-file tersebut.
- *  - Registry master TIDAK diperluas ke 180: ia tetap 7 template warisan
+ *    string; menerjemahkan 183 template secara otomatis akan mengarang
+ *    perilaku volume. Jalur EKSEKUSI Chat AI/Desain (directRab.ts,
+ *    specRab.ts — buildDirectRab dkk.) masih membaca registry langsung
+ *    dan belum dialihkan ke adapter ini — pengalihan itu memerlukan
+ *    grant terpisah atas file-file tersebut. PENGECUALIAN: pencarian
+ *    `cari_template_rab` (tools.ts) SUDAH membaca lewat adapter ini
+ *    sejak G6 2026-11-30 (read-only, daftar gabungan 187 entri) —
+ *    pencarian tidak mengeksekusi quantityRule, jadi tidak mengarang
+ *    perilaku volume.
+ *  - Registry master TIDAK diperluas ke 183 katalog: ia tetap 10 template warisan
  *    sampai keputusan konsolidasi penuh diambil.
  */
 
@@ -114,7 +119,7 @@ export function catalogToMasterSummary(t: RabTemplate): MasterTemplateSummary {
   };
 }
 
-/** Daftar gabungan: katalog (180) + master registry (7), bertanda sumber. */
+/** Daftar gabungan: katalog (183) + master registry (10), bertanda sumber — 187 entri (6 pasangan tumpang tindih digabung, lihat KNOWN_COUNTERPARTS). */
 export function listUnifiedTemplates(): UnifiedTemplateEntry[] {
   const service = RabTemplateService.getInstance();
   const catalog = service

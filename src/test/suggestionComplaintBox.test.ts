@@ -2,8 +2,11 @@
 // Migrasi kontrak 2026-11-27 ke mockup Kirim Masukan v2 (ACC owner "7 mockup
 // dulu"): form inline lama diganti dialog gaya Google — 4 chip kategori,
 // 1 textarea wajib, tanpa judul/prioritas/konteks-halaman. Tujuh cek di bawah
-// diperbarui ke kontrak baru dengan komentar penanda; 4 gagal pra-ada di HEAD
-// dibiarkan apa adanya (bukan regresi program ini).
+// diperbarui ke kontrak baru dengan komentar penanda.
+// Perbaikan nightly 2026-11-28: 4 cek yang gagal di HEAD 40fc399 (salinan
+// pindah ke kamus i18n; kunci ks_lampiran_note belum dirender) diperbaiki —
+// cek mengikuti salinan ke kamus + mengunci kabelnya, dan komponen kini
+// merender catatan lampiran jujur.
 // Gaya harness sama seperti suite src/test lainnya (plain-tsx, tanpa vitest):
 // logika murni diuji langsung dari modulnya, integrasi UI diuji source-level
 // terhadap file yang dirender (aplikasi React penuh tidak dapat di-mount
@@ -27,6 +30,11 @@ import {
   validateReportDraft,
   type ReportDraft,
 } from '../components/settings/suggestionComplaintLogic';
+import { dictionaries } from '../i18n/dictionaries';
+// Salinan Kotak Saran kini tinggal di kamus i18n (program i18n 2026-11-27):
+// komponen merujuk kunci `settings.ks_*`, kamus memegang teks. Kunci kabel
+// + nilai kamus `id`.
+const idSettings = (dictionaries as unknown as { id: { settings: Record<string, string> } }).id.settings;
 
 const root = process.cwd();
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
@@ -62,7 +70,7 @@ check('komponen dirender sebelum TutorialCenter (masih di blok help)', boxIdx >=
 const sidebar = read('src/components/layout/Sidebar.tsx');
 check('Sidebar TIDAK memuat Kotak Saran (tidak ada menu top-level baru)', !sidebar.includes('Kotak Saran') && !sidebar.includes('SuggestionComplaint'));
 const box = read('src/components/settings/SuggestionComplaintBox.tsx');
-check('label entri persis "Kotak Saran & Pengaduan"', box.includes('Kotak Saran &amp; Pengaduan'));
+check('label entri persis "Kotak Saran & Pengaduan"', box.includes("t('settings.ks_judul')") && idSettings.ks_judul === 'Kotak Saran & Pengaduan');
 
 console.log('=== KATEGORI & PRIORITAS: persis spesifikasi ===');
 const expectedCategories = [
@@ -159,8 +167,8 @@ check('komponen memakai useAuth + useRole yang sudah ada', box.includes('useAuth
 check('komponen menegaskan invarian mount gateSession: true', box.includes('gateSession: true'));
 check('komponen TIDAK lagi mengarahkan ke /masuk (login email dinonaktifkan = jalan buntu)', !box.includes("navigateTo('/masuk')"));
 check('tidak ada tombol "Masuk untuk Membuat Laporan" lagi', !box.includes('Masuk untuk Membuat Laporan'));
-check('sufiks identitas gerbang ditampilkan', box.includes('(sesi gerbang kode akses)'));
-check('keadaan belum masuk dijelaskan (laporan anonim tidak didukung)', box.includes('Laporan anonim tidak didukung'));
+check('sufiks identitas gerbang ditampilkan', box.includes("t('settings.ks_sesi_gerbang')") && idSettings.ks_sesi_gerbang === ' (sesi gerbang kode akses)');
+check('keadaan belum masuk dijelaskan (laporan anonim tidak didukung)', box.includes("t('settings.ks_butuh_masuk')") && idSettings.ks_butuh_masuk.includes('Laporan anonim tidak didukung'));
 
 console.log('=== AKSESIBILITAS & LAMPIRAN JUJUR ===');
 // Mockup v2 (2026-11-27): tanpa field judul/prioritas; satu textarea wajib
@@ -170,7 +178,13 @@ check('field wajib ditandai aria-required', box.includes('aria-required="true"')
 check('counter terhubung via aria-describedby', box.includes('aria-describedby="ks-message-count"'));
 check('tombol entri memakai aria-expanded + aria-controls', box.includes('aria-expanded={open}') && box.includes('aria-controls="ks-panel"'));
 check('pesan unavailable memakai role="status"', box.includes('role="status"'));
-check('lampiran dalam keadaan nonaktif jujur', box.includes('Lampiran belum tersedia') && /id="ks-attachment"[^>]*disabled/.test(box));
+// Mockup v2 (2026-11-27): pemilih berkas screenshot menggantikan input
+// lampiran nonaktif — berkas hanya pratinjau draf di perangkat ini.
+// Kejujuran yang dikunci: catatan "Lampiran belum tersedia" HARUS tampil
+// (kunci ks_lampiran_note dirender di bawah judul seksi screenshot —
+// dikabel nightly 2026-11-28 karena kuncinya ada di kamus tapi belum
+// dipakai komponen), dan pemilih berkasnya ada.
+check('lampiran dalam keadaan nonaktif jujur', box.includes("t('settings.ks_lampiran_note')") && idSettings.ks_lampiran_note.includes('Lampiran belum tersedia') && box.includes('type="file"') && box.includes('accept="image/*"'));
 // Mockup v2 (2026-11-27): tanpa checkbox konteks halaman; checkbox opsional
 // yang ada adalah "Sertakan screenshot ini" (+ opt-in info terbaru).
 check('checkbox opsional tersedia (sertakan screenshot)', box.includes('Sertakan screenshot ini') && box.includes('type="checkbox"'));

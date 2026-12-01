@@ -27,6 +27,19 @@ export class AiEstimateCalculator {
     // 1. Strictly block items flagged as BLOCKED_FROM_TOTAL or BLOCKED
     if (item.status === 'BLOCKED' || item.quantityStatus === 'BLOCKED_FROM_TOTAL') return null;
 
+    // 1b. (Jalur C, C-01) SUSPICIOUS dengan acceptedQuantity null = kuantitas
+    // ditolak gate ("tidak otomatis masuk total tanpa tinjauan" —
+    // quantitySanityGate, cabang katastropik-tapi-belum-absurd) dan HARUS
+    // tetap di luar total. Tanpa penjaga ini, fallback di bawah
+    // (`acceptedQuantity ?? quantity`) memakai kembali kuantitas mentah
+    // sehingga item yang gate-nya tolak justru menyumbang ke grand total
+    // (terbukti probe C3: dinding 2000 m² × Rp135.000 = Rp270.000.000).
+    // SUSPICIOUS ringan TIDAK tersentuh: gate mengisi acceptedQuantity
+    // dengan kuantitas mentah di sana, jadi penjaga ini tidak berlaku.
+    // Item yang tidak pernah melewati gate (acceptedQuantity undefined)
+    // juga tidak tersentuh — hanya null eksplisit yang ditahan.
+    if (item.quantityStatus === 'SUSPICIOUS' && item.acceptedQuantity === null) return null;
+
     // 2. Missing quantity yields null (not 0)
     const effectiveQty = item.acceptedQuantity ?? item.quantity;
     if (effectiveQty === null || isNaN(effectiveQty) || effectiveQty <= 0) return null;

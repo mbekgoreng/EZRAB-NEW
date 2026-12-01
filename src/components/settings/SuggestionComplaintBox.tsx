@@ -675,6 +675,23 @@ export const SuggestionComplaintBox: React.FC = () => {
                   >
                     Screenshot akan membantu kami memahami masukan Anda dengan lebih baik.
                   </p>
+                  {/* Kejujuran lampiran (nightly 2026-11-28): pemilih berkas
+                      di bawah hanya pratinjau draf di perangkat ini —
+                      pengiriman laporan belum terhubung ke server, jadi
+                      berkas belum dapat dilampirkan saat ini. Kunci
+                      ks_lampiran_note sudah ada di kamus tapi belum
+                      dirender; tanpa catatan ini pemilih berkas menyiratkan
+                      lampiran akan terkirim. */}
+                  <p
+                    style={{
+                      fontSize: '12.5px',
+                      lineHeight: 1.55,
+                      color: 'var(--ez-color-text-muted)',
+                      margin: '0 0 9px',
+                    }}
+                  >
+                    {t('settings.ks_lampiran_note')}
+                  </p>
                   {!screenshot && (
                     <button
                       type="button"

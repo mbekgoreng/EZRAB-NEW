@@ -303,11 +303,15 @@ describe('Wave E — kategori GAP tetap jujur (tidak dikalibrasi paksa)', () => 
 });
 
 describe('Wave E — D-T2: teks petunjuk NOT_FOUND cari_template_rab netral kategori', () => {
-  it('pertanyaan kandang sapi menerima petunjuk tanpa contoh khusus jalan/paving', () => {
-    const out = String(runTool('cari_template_rab', { kata_kunci: 'kandang sapi' }));
+  it('pertanyaan playground menerima petunjuk tanpa contoh khusus jalan/paving', () => {
+    // G6 RE-BASELINE 2026-11-30: 'kandang sapi' kini menemukan template
+    // katalog nyata (AGR-LIVESTOCK-BARN) — premis "tanpa template + tanpa
+    // AHSP" pindah ke 'playground' (tetap NOT_FOUND; matriks cakupan Wave E
+    // di atas sudah menyatakan playground 0 template).
+    const out = String(runTool('cari_template_rab', { kata_kunci: 'playground' }));
     expect(out).toContain('Tidak ada template RAB maupun item AHSP');
     expect(out).not.toContain('paving blok');
     expect(out).not.toContain('jenis jalan');
-    expect(out).toContain('kandang');
+    expect(out).toContain('playground');
   });
 });

@@ -12,12 +12,12 @@
  *
  * PERILAKU BENAR (dipin di sini):
  *  - The exact owner message routes CREATE_RAB_DIRECT and produces the
- *    Type 36 RAB in ENGLISH (total Rp116.737.891 PARSIAL, engine-verified,
+ *    Type 36 RAB in ENGLISH (total Rp126.271.601 LENGKAP, engine-verified,
  *    within the Rp150jt budget, remaining budget stated) — NEVER the
  *    catalog list (no "[HOUSE-…" code, no "item pekerjaan" line).
  *  - English advisory questions (type NOT specified) route to the
  *    budget-advisory Full AI path with the same grounded figures as the
- *    Indonesian advisory (Rp100jt → 26 m² Rp98.438.199), composed in
+ *    Indonesian advisory (Rp100jt → 22 m² Rp98.892.934), composed in
  *    English; the deterministic fallback message is English too.
  *  - English bare-budget follow-ups inside an advisory ("what about 200
  *    million?", "2 floors?") behave like the Indonesian follow-ups.
@@ -29,9 +29,18 @@
  *  - Indonesian behaviour is untouched (spot checks at the end).
  *
  * Angka yang dipin DIHITUNG mesin (bukan sintetis): Type 36 standar
- * (1 lantai) = Rp116.737.891 (PARSIAL); Type 70 = Rp183.726.930;
- * Type 90 (2 lantai) = Rp240.968.114; tangga Type 36: 26 m² =
- * Rp98.438.199 (lihat budgetAdvisory.test.ts).
+ * (1 lantai) = Rp126.271.601 (lengkap 38/38); Type 70 = Rp204.670.178;
+ * Type 90 (2 lantai) = Rp349.000.930; Type 36 (2 lantai) =
+ * Rp199.704.911; tangga Type 36: 22 m² = Rp98.892.934
+ * (lihat budgetAdvisory.test.ts).
+ * MP-B1 (2026-12-01): 31 -> 38 item; primary 100jt kini 22 m²;
+ * primary 200jt kini Type 60 Rp179.419.158.
+ * PEMBARUAN G1 (2026-11-30): 25 -> 31 item master (3 pipa air resmi
+ * + penskalaan S6; 3 struktur lantai 2 jujur kosong).
+ * PEMBARUAN G2 (2026-12-01, harga pasar master): 3 struktur lantai 2
+ * kini berharga pasar BENCHMARK — Type 90 (2FL) Rp255.242.404 ->
+ * Rp335.261.228 sehingga tidak lagi muat di Rp300jt; primary 2 lantai
+ * Rp300jt kini Type 36 (2FL) Rp187.509.637.
  *
  * Jalankan: npx --yes tsx src/test/englishChatRab.test.ts
  * (skrip asersi tsx polos — BUKAN vitest; tanpa live AI.)
@@ -93,14 +102,15 @@ console.log('== 1 — Owner message (English, Type 36 + Rp150m) ==');
   check('1.5 executeIntent ok', res.ok === true);
   const built = getLastDirectRab();
   check('1.6 built houseType 36, 1 floor', built?.houseType === 36 && built?.floors === 1, `${built?.houseType}/${built?.floors}`);
-  check('1.7 built totalRabCost Rp116.737.891 (engine)', built?.generation.totalRabCost === 116_737_891, String(built?.generation.totalRabCost));
+  check('1.7 built totalRabCost Rp126.271.601 (engine)', built?.generation.totalRabCost === 126_271_601, String(built?.generation.totalRabCost));
   check('1.8 built budgetIdr Rp150.000.000', built?.budgetIdr === 150_000_000, String(built?.budgetIdr));
   const msg = res.message ?? '';
   check('1.9 message in English (header)', msg.startsWith('Sure — here is the initial RAB for **House Type 36'), msg.split('\n')[0]);
-  check('1.10 message contains total Rp116.737.891', msg.includes('Rp116.737.891'));
+  check('1.10 message contains total Rp126.271.601', msg.includes('Rp126.271.601'));
   check('1.11 message contains budget Rp150.000.000', msg.includes('Rp150.000.000'));
   check('1.12 message states UNDER budget', msg.includes('UNDER budget'));
-  check('1.13 message labels PARTIAL', msg.includes('PARTIAL'));
+  // MP-B1 (2026-12-01): draf kini lengkap 38/38 — label PARTIAL hilang.
+  check('1.13 message does NOT label PARTIAL (draft complete)', !msg.includes('PARTIAL'));
   check('1.14 message has NO catalog list', !isCatalogListText(msg) && !msg.includes('item pekerjaan') && !msg.includes('[HOUSE-'));
   check('1.15 message has NO Indonesian header', !msg.startsWith('Baik — berikut RAB awal'));
 }
@@ -117,18 +127,19 @@ console.log('== 2 — English advisory (Rp100m, no type) ==');
   check('2.3 advisory budget Rp100.000.000', det?.budgetIdr === 100_000_000, String(det?.budgetIdr));
   check('2.4 advisory floors not mentioned', det?.floors === null && det?.floorsMentioned === false);
   const comp = computeBudgetAdvisory(100_000_000, extractRabNeeds(stripLandPhrases(q)), det?.floors ?? null);
-  check('2.5 primary = 26 m² Rp98.438.199 (engine)', comp.primary?.areaM2 === 26 && comp.primary?.totalRabCost === 98_438_199, JSON.stringify(comp.primary));
+  check('2.5 primary = 22 m² Rp98.892.934 (engine)', comp.primary?.areaM2 === 22 && comp.primary?.totalRabCost === 98_892_934, JSON.stringify(comp.primary));
   const res = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor(q));
   check('2.6 executeIntent ok', res.ok === true);
   const fb = res.message ?? '';
-  check('2.7 fallback message in English', fb.startsWith('With a budget of Rp100.000.000, according to my calculations you can build a house with an area of 26 m² and type 36 (1 floor)'), fb.split('\n')[0]);
-  check('2.8 fallback contains total + PARTIAL', fb.includes('Rp98.438.199') && fb.includes('PARTIAL'));
+  check('2.7 fallback message in English', fb.startsWith('With a budget of Rp100.000.000, according to my calculations you can build a house with an area of 22 m² and type 36 (1 floor)'), fb.split('\n')[0]);
+  // MP-B1: total baru Rp98.892.934; draf lengkap — tanpa label PARTIAL.
+  check('2.8 fallback contains total, NO PARTIAL (draft complete)', fb.includes('Rp98.892.934') && !fb.includes('PARTIAL'));
   check('2.9 fallback has NO catalog list', !isCatalogListText(fb) && !fb.includes('item pekerjaan'));
   const prompt = res.fullAiPrompt ?? '';
   check('2.10 Full AI prompt is English', prompt.includes('Answer in English'));
-  check('2.11 Full AI prompt grounds primary total', replyContainsFigure(prompt, 98_438_199));
+  check('2.11 Full AI prompt grounds primary total', replyContainsFigure(prompt, 98_892_934));
   check('2.12 Full AI prompt forbids tool calls', prompt.includes('Do NOT call any tool'));
-  check('2.13 Full AI prompt opens with the owner-phrasing sentence', prompt.includes('Open with the sentence: "With a budget of Rp100.000.000, according to my calculations you can build a house with an area of 26 m² and type 36 (1 floor) — Total RAB Rp98.438.199'));
+  check('2.13 Full AI prompt opens with the owner-phrasing sentence', prompt.includes('Open with the sentence: "With a budget of Rp100.000.000, according to my calculations you can build a house with an area of 22 m² and type 36 (1 floor) — Total RAB Rp98.892.934'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -142,7 +153,7 @@ console.log('== 3 — English follow-ups inside advisory ==');
   const fu200 = detectBudgetAdvisoryFollowUp('what about 200 million?', getLastBudgetAdvisoryContext(null));
   check('3.1 "what about 200 million?" = follow-up Rp200.000.000', fu200?.budgetIdr === 200_000_000, JSON.stringify(fu200));
   const res200 = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('what about 200 million?'));
-  check('3.2 200m → primary Type 70 Rp183.726.930', (res200.message ?? '').includes('Rp183.726.930'), (res200.message ?? '').split('\n')[0]);
+  check('3.2 200m → primary Type 60 Rp179.419.158', (res200.message ?? '').includes('Rp179.419.158'), (res200.message ?? '').split('\n')[0]);
   check('3.3 200m fallback in English', (res200.message ?? '').startsWith('With a budget of Rp200.000.000'));
   check('3.4 200m fallback has NO catalog list', !isCatalogListText(res200.message ?? ''));
 
@@ -153,7 +164,7 @@ console.log('== 3 — English follow-ups inside advisory ==');
   check('3.5 "2 floors?" = follow-up floors 2', fu2lt?.floors === 2 && fu2lt?.floorsMentioned === true, JSON.stringify(fu2lt));
   check('3.6 parseFloorsMention("two floors") = 2', parseFloorsMention('two floors') === 2);
   const res2lt = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('2 floors?'));
-  check('3.7 2 floors → primary Type 90 Rp240.968.114', (res2lt.message ?? '').includes('Rp240.968.114'), (res2lt.message ?? '').split('\n')[0]);
+  check('3.7 2 floors → primary Type 36 (2FL) Rp199.704.911', (res2lt.message ?? '').includes('Rp199.704.911'), (res2lt.message ?? '').split('\n')[0]);
   check('3.8 2 floors fallback has NO catalog list', !isCatalogListText(res2lt.message ?? ''));
 }
 
@@ -193,7 +204,7 @@ console.log('== 5 — Indonesian regression (spot check) ==');
   // jalur SUMMARY yang sama tetap membangun RAB-nya lewat rabIntentFlow.
   check('5.1 ID equivalent still routes SUMMARY (unchanged behavior)', routeIntent('saya ada budget 100jt ingin membuat rumah type 36').intent === 'CREATE_RAB_SUMMARY', routeIntent('saya ada budget 100jt ingin membuat rumah type 36').intent);
   check('5.2 ID advisory still routes', routeIntent('saya ada budget 100jt ingin membuat rumah, sebaiknya rumah dengan ukuran berapa dan tipe berapa yang bisa saya bangun?').intent === 'RAB_BUDGET_ADVISORY');
-  check('5.3 ID fallback message unchanged (default id)', formatBudgetAdvisoryMessage(computeBudgetAdvisory(100_000_000, extractRabNeeds(stripLandPhrases('saya ada budget 100jt ingin membuat rumah')), null)).startsWith('Dengan budget Rp100.000.000, menurut perhitungan saya Anda bisa membangun rumah dengan ukuran 26 m²'));
+  check('5.3 ID fallback message unchanged (default id)', formatBudgetAdvisoryMessage(computeBudgetAdvisory(100_000_000, extractRabNeeds(stripLandPhrases('saya ada budget 100jt ingin membuat rumah')), null)).startsWith('Dengan budget Rp100.000.000, menurut perhitungan saya Anda bisa membangun rumah dengan ukuran 22 m²'));
   check('5.4 ID bare "200jt" still parses as 200jt (parser is context-free)', parseBareBudgetMention('200jt') === 200_000_000);
   check('5.5 detectChatLanguage ID default on tie', detectChatLanguage('saya ada budget 100jt') === 'id');
 }
