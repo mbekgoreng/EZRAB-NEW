@@ -294,6 +294,19 @@ export function buildRevealPlan(md: string): RevealPlan {
     }
   });
 
+  // Audit Area C 2026-12-02: tanpa batas total, draf RAB 14 tabel
+  // terukur 194 langkah ≈ 19,1 dtk — selama itu entry + tombol aksi
+  // belum ditempel dan obrolan baru nonaktif, jadi pacing yang
+  // disengaja berubah jadi pemblokiran aksi. Batas total durasi
+  // rencana: delay diskalakan turun merata (lantai 8 ms/langkah agar
+  // animasi tetap terasa), jawaban pendek tidak terpengaruh.
+  const REVEAL_MAX_TOTAL_MS = 8000;
+  const totalDelay = steps.reduce((a, s) => a + s.delayMs, 0);
+  if (totalDelay > REVEAL_MAX_TOTAL_MS) {
+    const factor = REVEAL_MAX_TOTAL_MS / totalDelay;
+    for (const s of steps) s.delayMs = Math.max(8, Math.floor(s.delayMs * factor));
+  }
+
   return { blocks, steps, totalSteps: steps.length };
 }
 

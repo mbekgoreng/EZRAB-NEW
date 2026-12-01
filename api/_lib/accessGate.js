@@ -80,7 +80,21 @@ export function parseCookies(cookieHeader) {
     const idx = part.indexOf('=');
     if (idx <= 0) continue;
     const name = part.slice(0, idx).trim();
-    if (!(name in out)) out[name] = decodeURIComponent(part.slice(idx + 1).trim());
+    if (name in out) continue;
+    // Audit Area E (2026-12-02, E-01): nilai cookie yang rusak
+    // (mis. "%" tanpa pasangan hex) membuat decodeURIComponent
+    // melempar URIError. Tanpa penjaga ini, checkAccessSession
+    // melempar dan GET /api/access/session menjawab 500 — klien
+    // gerbang membaca 500 sebagai "tidak terjangkau" dan mengunci
+    // pengguna yang cookienya rusak di fase unconfigured. Cookie
+    // rusak diperlakukan sebagai tidak ada (sesi tidak aktif),
+    // sejajar readCookie di middleware.ts yang sudah menangkap
+    // kesalahan decode yang sama.
+    try {
+      out[name] = decodeURIComponent(part.slice(idx + 1).trim());
+    } catch {
+      /* nilai cookie tidak valid — abaikan pasangan ini */
+    }
   }
   return out;
 }

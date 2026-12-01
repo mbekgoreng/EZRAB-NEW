@@ -84,6 +84,20 @@ const MENU_SEARCH_INDEX: Array<{ id: string; label: string; labelKey: string | n
   { id: 'master-pricing', label: 'Harga Master', labelKey: 'nav.master_pricing', keywords: 'harga master ahsp versi adopsi admin pricing' },
   { id: 'laporan', label: 'Laporan', labelKey: 'nav.laporan', keywords: 'laporan report boq rekap' },
   { id: 'pengaturan', label: 'Pengaturan', labelKey: 'nav.pengaturan', keywords: 'pengaturan settings setelan' },
+  // Audit Area A (2026-12-02): menu sidebar yang sebelumnya tidak
+  // terindeks — mencari "jadwal"/"kurva"/"upah" menjawab "Tidak ada
+  // hasil" padahal menunya ada. Id sama dengan Sidebar/WorkspaceView.
+  { id: 'manajemen-proyek', label: 'Manajemen Proyek & Jadwal', labelKey: null, keywords: 'jadwal manajemen proyek schedule gantt kurva progres' },
+  { id: 'rab-kurva-s', label: 'Kurva S', labelKey: 'nav.kurva_s', keywords: 'kurva s jadwal progres rencana realisasi' },
+  { id: 'rab-rekapitulasi', label: 'Rekapitulasi RAB', labelKey: null, keywords: 'rekapitulasi rekap total overhead profit ppn pph' },
+  { id: 'rab-analisa-harga', label: 'Analisa Harga', labelKey: null, keywords: 'analisa harga ahsp satuan komponen' },
+  { id: 'rab-informasi-proyek', label: 'Informasi Proyek', labelKey: null, keywords: 'informasi proyek info identitas pemilik lokasi' },
+  { id: 'rab-catatan', label: 'Catatan RAB', labelKey: null, keywords: 'catatan rab notes' },
+  { id: 'rab-pengaturan', label: 'Pengaturan RAB', labelKey: null, keywords: 'pengaturan rab overhead profit pajak ppn pph parameter' },
+  { id: 'qto', label: 'Rekap Volume QTO', labelKey: null, keywords: 'qto rekap volume quantity takeoff' },
+  { id: 'database-upah', label: 'Database Upah', labelKey: 'nav.upah', keywords: 'upah tenaga kerja harga database' },
+  { id: 'database-alat', label: 'Database Alat', labelKey: 'nav.alat', keywords: 'alat peralatan harga database' },
+  { id: 'harga-proyek', label: 'Harga Proyek', labelKey: null, keywords: 'harga proyek override harga satuan proyek' },
 ];
 import { useRole } from '../../auth/RoleContext';
 import { useAuth } from '../../auth/AuthContext';
@@ -625,11 +639,10 @@ onFocus={(e) => {
             TIDAK PERNAH di-mount di mana pun — gagal simpan (kuota dsb.)
             + konflik antar-tab tidak terlihat user sama sekali, padahal
             status + modal error/konflik sudah dibangun di komponennya.
-            Pill ringkas; di HP sempit disembunyikan mengikuti pola
-            cluster kanan ini (tema/kurs/bantuan). */}
-        {!isNarrowMobile && (
-          <SaveStatusIndicator compact />
-        )}
+            m-08 (gelombang 1B): indikator kini tampil juga di HP sempit —
+            varian compact memakai label pendek agar cluster kanan HP
+            tidak terdesak, dan modal error tetap bisa dibuka dari pill. */}
+        <SaveStatusIndicator compact />
 
 {/* 0. THEME TOGGLE (terang/gelap) — di HP ringkas: tema tetap bisa
             diganti dari Pengaturan > Preferensi, TopBar HP fokus ke kredit. */}
@@ -1006,7 +1019,9 @@ onFocus={(e) => {
                   }}
                 >
                   <span>Versi Aplikasi</span>
-                  <span style={{ fontWeight: 700, color: 'var(--ez-color-text-slate)' }}>v2.0.0 (Production)</span>
+                  {/* Audit Area A (2026-12-02): label "(Production)"
+                      dihapus — aplikasi masih tahap Preview/showcase. */}
+                  <span style={{ fontWeight: 700, color: 'var(--ez-color-text-slate)' }}>v2.0.0</span>
                 </div>
               </div>
             )}

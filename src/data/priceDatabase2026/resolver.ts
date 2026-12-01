@@ -1154,7 +1154,21 @@ export class PriceResolver2026 {
       !opts?.domain &&
       !opts?.pricingContext &&
       !(opts?.excludeRecordIds && opts.excludeRecordIds.size > 0);
-    const cacheKey = `${this.cacheVersion}:${item.code}`;
+    // W1-AHSP (audit 2026-12-01): kunci cache TIDAK boleh hanya kode.
+    // 8 grup kode aktif dipakai bersama >1 varian (mis. A.3.03.6a =
+    // Pengangkatan/Pemuatan/Penghamparan gulma — 3 pekerjaan berbeda,
+    // 1 kode): kunci per-kode membuat varian ke-2 dst menerima
+    // komposisi (nama + komponen + harga) varian pertama. Kunci kini
+    // memuat id item (bila ada) + sidik komponen, sehingga dua item
+    // berkode sama dengan komponen berbeda tidak pernah berbagi entri.
+    const compFingerprint = [
+      ...(item.laborComponents || []),
+      ...(item.materialComponents || []),
+      ...(item.equipmentComponents || []),
+    ]
+      .map((c: any) => `${c?.code ?? ''}|${c?.name ?? ''}|${c?.unit ?? ''}|${c?.coefficient ?? ''}|${c?.unitPrice ?? ''}|${c?.total ?? ''}`)
+      .join(';');
+    const cacheKey = `${this.cacheVersion}:${(item as any).id ?? item.code}:${itemDomain ?? ''}:${item.name}:${item.unit}:${compFingerprint}`;
     if (isDefaultQuery && this.ahspDefaultCache.has(cacheKey)) {
       return this.ahspDefaultCache.get(cacheKey)!;
     }
@@ -1332,8 +1346,17 @@ export class PriceResolver2026 {
     } else if (missingComponents === 0) {
       pricingStatus = 'FULL';
     } else if (resolvedComponents > 0) {
-      pricingStatus = (item.domain === 'SMKK' || (item as any).domain === 'SMKK') ? 'FULL' : 'PARTIAL';
-    } else if (hspPrice !== null && hspPrice > 0) {
+      // W1-AHSP: pengecualian lama "SMKK parsial = FULL" dihapus — item
+      // dengan komponen tak berharga harus berlabel tidak lengkap di
+      // semua bidang (sensus 2026-12-01: 0 item SMKK berada di cabang
+      // ini, jadi perubahan ini tidak menggerakkan data saat ini).
+      pricingStatus = 'PARTIAL';
+    } else if (officialDhspPrice !== null && officialDhspPrice > 0) {
+      // W1-AHSP: nol komponen ter-resolve hanya boleh FULL bila ada
+      // DHSP resmi (harga satuan terbitan resmi, D-57). Harga baked
+      // item saja TIDAK cukup untuk label lengkap — sebelumnya cabang
+      // ini memakai hspPrice (yang memuat fallback baked) sehingga
+      // item tanpa satu pun komponen berharga bisa ber-badge FULL.
       pricingStatus = 'FULL';
     } else {
       pricingStatus = 'MISSING';

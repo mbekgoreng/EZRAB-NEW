@@ -32,7 +32,11 @@ function isDismissed(): boolean {
   }
 }
 
-export function FirstProjectChecklist() {
+interface FirstProjectChecklistProps {
+  onCreateProject?: () => void;
+}
+
+export function FirstProjectChecklist({ onCreateProject }: FirstProjectChecklistProps = {}) {
   const { t } = useI18n();
   const { hasSeenFeatureTour, markFeatureTourSeen } = useOnboarding();
   const { projects } = useProject();
@@ -239,9 +243,13 @@ export function FirstProjectChecklist() {
       {/* Items */}
       {!minimized && (
         <div style={{ padding: '8px 6px' }}>
-          {items.map((item) => (
-            <div
+          {items.map((item) => {
+            const isCreateAction = item.id === 'buat-proyek' && !item.done && Boolean(onCreateProject);
+            const RowTag = (isCreateAction ? 'button' : 'div') as any;
+            return (
+            <RowTag
               key={item.id}
+              {...(isCreateAction ? { type: 'button' as const, onClick: onCreateProject } : {})}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -249,6 +257,7 @@ export function FirstProjectChecklist() {
                 padding: '8px 10px',
                 borderRadius: 8,
                 opacity: item.done ? 0.7 : 1,
+                ...(isCreateAction ? { width: '100%', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left' as const, font: 'inherit' } : {}),
               }}
             >
               <span
@@ -279,8 +288,9 @@ export function FirstProjectChecklist() {
               >
                 {item.label}
               </span>
-            </div>
-          ))}
+            </RowTag>
+            );
+          })}
         </div>
       )}
     </div>

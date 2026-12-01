@@ -31,11 +31,11 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'R', label: 'Jarak Antar Patok (R)', description: 'Spasi pemasangan tiang patok kayu', unit: 'm', defaultValue: 2.0, min: 0.5, max: 4.0, step: 0.25 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = SafeDecimalEngine.sanitize(inputs.P || 12, 12);
-      const L = SafeDecimalEngine.sanitize(inputs.L || 8, 8);
-      const C = SafeDecimalEngine.sanitize(inputs.C || 0.60, 0.60);
-      const H = SafeDecimalEngine.sanitize(inputs.H || 1.0, 1.0);
-      const R = SafeDecimalEngine.sanitize(inputs.R || 2.0, 2.0);
+      const P = SafeDecimalEngine.sanitize(inputs.P, 12);
+      const L = SafeDecimalEngine.sanitize(inputs.L, 8);
+      const C = SafeDecimalEngine.sanitize(inputs.C, 0.60);
+      const H = SafeDecimalEngine.sanitize(inputs.H, 1.0);
+      const R = SafeDecimalEngine.sanitize(inputs.R, 2.0);
 
       // Formulas from master spec:
       // I9 = P * L
@@ -404,28 +404,28 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'massaJenis', label: 'Massa Jenis Besi, p', description: 'Berat jenis baja tulangan standar', unit: 'kg/m³', defaultValue: 7850, min: 7000, max: 8500, step: 50, category: 'spesifikasi' },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const a1 = inputs.a1 !== undefined ? inputs.a1 : (inputs.bk || 0.25);
-      const a2 = inputs.a2 !== undefined ? inputs.a2 : (inputs.hk || 0.25);
-      const b1 = inputs.b1 !== undefined ? inputs.b1 : (inputs.P || 0.70);
-      const b2 = inputs.b2 !== undefined ? inputs.b2 : (inputs.L || 0.70);
-      const h1 = inputs.h1 !== undefined ? inputs.h1 : (inputs.hp || 1.50);
+      const a1 = inputs.a1 !== undefined ? inputs.a1 : (SafeDecimalEngine.sanitize(inputs.bk, 0.25));
+      const a2 = inputs.a2 !== undefined ? inputs.a2 : (SafeDecimalEngine.sanitize(inputs.hk, 0.25));
+      const b1 = inputs.b1 !== undefined ? inputs.b1 : (SafeDecimalEngine.sanitize(inputs.P, 0.70));
+      const b2 = inputs.b2 !== undefined ? inputs.b2 : (SafeDecimalEngine.sanitize(inputs.L, 0.70));
+      const h1 = inputs.h1 !== undefined ? inputs.h1 : (SafeDecimalEngine.sanitize(inputs.hp, 1.50));
       const h2 = inputs.h2 !== undefined ? inputs.h2 : 0.10;
-      const h3 = inputs.h3 !== undefined ? inputs.h3 : (inputs.t1 || 0.30);
+      const h3 = inputs.h3 !== undefined ? inputs.h3 : (SafeDecimalEngine.sanitize(inputs.t1, 0.30));
       const h4 = inputs.h4 !== undefined ? inputs.h4 : 0.05;
       const h5 = inputs.h5 !== undefined ? inputs.h5 : 0.10;
       const N = inputs.N !== undefined ? inputs.N : 5;
 
-      const d1 = inputs.d1 !== undefined ? inputs.d1 : (inputs.diaUtama || 16);
+      const d1 = inputs.d1 !== undefined ? inputs.d1 : (SafeDecimalEngine.sanitize(inputs.diaUtama, 16));
       const d2 = inputs.d2 !== undefined ? inputs.d2 : 16;
-      const d3 = inputs.d3 !== undefined ? inputs.d3 : (inputs.diaSengkang || 10);
-      const d4 = inputs.d4 !== undefined ? inputs.d4 : (inputs.diaAlas || 13);
+      const d3 = inputs.d3 !== undefined ? inputs.d3 : (SafeDecimalEngine.sanitize(inputs.diaSengkang, 10));
+      const d4 = inputs.d4 !== undefined ? inputs.d4 : (SafeDecimalEngine.sanitize(inputs.diaAlas, 13));
       const d5 = inputs.d5 !== undefined ? inputs.d5 : 13;
       const d6 = inputs.d6 !== undefined ? inputs.d6 : 10;
 
       const nUtama = inputs.nUtama !== undefined ? inputs.nUtama : 3;
       const nSupport = inputs.nSupport !== undefined ? inputs.nSupport : 3;
       const r1 = inputs.r1 !== undefined ? inputs.r1 : 0.15;
-      const r2 = inputs.r2 !== undefined ? inputs.r2 : ((inputs.spasiAlas || 15) / 100);
+      const r2 = inputs.r2 !== undefined ? inputs.r2 : ((SafeDecimalEngine.sanitize(inputs.spasiAlas, 15)) / 100);
       const selimut = inputs.selimut !== undefined ? inputs.selimut : 0.03;
       const pKawat = inputs.pKawat !== undefined ? inputs.pKawat : 0.35;
       const diaKawat = inputs.diaKawat !== undefined ? inputs.diaKawat : 1.2;
@@ -583,26 +583,26 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'massaJenis', label: 'Massa jenis besi, p', description: 'Kerapatan massa jenis baja tulangan standar', unit: 'kg/m³', defaultValue: 7850, min: 7000, max: 8500, step: 50, category: 'spesifikasi' },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = SafeDecimalEngine.sanitize(inputs.P || 3.00, 3.00);
-      const b = SafeDecimalEngine.sanitize(inputs.b || 0.20, 0.20);
-      const h = SafeDecimalEngine.sanitize(inputs.h || 0.30, 0.30);
-      const n = SafeDecimalEngine.sanitize(inputs.n || 5, 5);
+      const P = SafeDecimalEngine.sanitize(inputs.P, 3.00);
+      const b = SafeDecimalEngine.sanitize(inputs.b, 0.20);
+      const h = SafeDecimalEngine.sanitize(inputs.h, 0.30);
+      const n = SafeDecimalEngine.sanitize(inputs.n, 5);
 
-      const diaUtama1 = SafeDecimalEngine.sanitize(inputs.diaUtama1 || 10, 10);
-      const diaUtama2 = SafeDecimalEngine.sanitize(inputs.diaUtama2 || 8, 8);
-      const diaSengkang = SafeDecimalEngine.sanitize(inputs.diaSengkang || 6, 6);
-      const diaKawat = SafeDecimalEngine.sanitize(inputs.diaKawat || 1.2, 1.2);
+      const diaUtama1 = SafeDecimalEngine.sanitize(inputs.diaUtama1, 10);
+      const diaUtama2 = SafeDecimalEngine.sanitize(inputs.diaUtama2, 8);
+      const diaSengkang = SafeDecimalEngine.sanitize(inputs.diaSengkang, 6);
+      const diaKawat = SafeDecimalEngine.sanitize(inputs.diaKawat, 1.2);
 
-      const nUtama1 = SafeDecimalEngine.sanitize(inputs.nUtama1 || 4, 4);
+      const nUtama1 = SafeDecimalEngine.sanitize(inputs.nUtama1, 4);
       const nUtama2 = SafeDecimalEngine.sanitize(inputs.nUtama2 !== undefined ? inputs.nUtama2 : 2, 2);
 
-      const sTumpuan = SafeDecimalEngine.sanitize(inputs.sTumpuan || 15, 15);
-      const sLapangan = SafeDecimalEngine.sanitize(inputs.sLapangan || 20, 20);
+      const sTumpuan = SafeDecimalEngine.sanitize(inputs.sTumpuan, 15);
+      const sLapangan = SafeDecimalEngine.sanitize(inputs.sLapangan, 20);
 
-      const selimut = SafeDecimalEngine.sanitize(inputs.selimut || 2.50, 2.50);
+      const selimut = SafeDecimalEngine.sanitize(inputs.selimut, 2.50);
       const pKait = SafeDecimalEngine.sanitize(inputs.pKait !== undefined ? inputs.pKait : 0.10, 0.10);
       const pOverstek = SafeDecimalEngine.sanitize(inputs.pOverstek !== undefined ? inputs.pOverstek : 0.30, 0.30);
-      const pKawat = SafeDecimalEngine.sanitize(inputs.pKawat || 0.35, 0.35);
+      const pKawat = SafeDecimalEngine.sanitize(inputs.pKawat, 0.35);
 
       // Section 4.2 Formulasi Volume Sloof
       const volCorSloof = SafeDecimalEngine.safeRound(b * h * P * n, 2);
@@ -728,24 +728,24 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'massaJenis', label: 'Massa Jenis Besi, p', description: 'Kerapatan massa jenis baja tulangan standar', unit: 'kg/m³', defaultValue: 7850, min: 7000, max: 8500, step: 50, category: 'spesifikasi' },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const T = SafeDecimalEngine.sanitize(inputs.T !== undefined ? inputs.T : (inputs.H || 3.00), 3.00);
-      const L = SafeDecimalEngine.sanitize(inputs.L !== undefined ? inputs.L : (inputs.b || 0.15), 0.15);
-      const P = SafeDecimalEngine.sanitize(inputs.P !== undefined ? inputs.P : (inputs.h || 0.25), 0.25);
-      const nKolom = SafeDecimalEngine.sanitize(inputs.Jumlah !== undefined ? inputs.Jumlah : (inputs.N || 5), 5);
+      const T = SafeDecimalEngine.sanitize(inputs.T !== undefined ? inputs.T : (SafeDecimalEngine.sanitize(inputs.H, 3.00)), 3.00);
+      const L = SafeDecimalEngine.sanitize(inputs.L !== undefined ? inputs.L : (SafeDecimalEngine.sanitize(inputs.b, 0.15)), 0.15);
+      const P = SafeDecimalEngine.sanitize(inputs.P !== undefined ? inputs.P : (SafeDecimalEngine.sanitize(inputs.h, 0.25)), 0.25);
+      const nKolom = SafeDecimalEngine.sanitize(inputs.Jumlah !== undefined ? inputs.Jumlah : (SafeDecimalEngine.sanitize(inputs.N, 5)), 5);
 
-      const d1 = SafeDecimalEngine.sanitize(inputs.diaUtama || 12, 12);
-      const d2 = SafeDecimalEngine.sanitize(inputs.diaSupport || 10, 10);
-      const dSengkang = SafeDecimalEngine.sanitize(inputs.diaSengkang || 8, 8);
-      const dKawat = SafeDecimalEngine.sanitize(inputs.diaKawat || 1.2, 1.2);
+      const d1 = SafeDecimalEngine.sanitize(inputs.diaUtama, 12);
+      const d2 = SafeDecimalEngine.sanitize(inputs.diaSupport, 10);
+      const dSengkang = SafeDecimalEngine.sanitize(inputs.diaSengkang, 8);
+      const dKawat = SafeDecimalEngine.sanitize(inputs.diaKawat, 1.2);
 
-      const nUtama = SafeDecimalEngine.sanitize(inputs.nUtama || 4, 4);
+      const nUtama = SafeDecimalEngine.sanitize(inputs.nUtama, 4);
       const nSupport = SafeDecimalEngine.sanitize(inputs.nSupport !== undefined ? inputs.nSupport : 2, 2);
 
-      const s = (SafeDecimalEngine.sanitize(inputs.jarakSengkang || 15, 15)) / 100;
-      const selimut = (SafeDecimalEngine.sanitize(inputs.selimut || 2.50, 2.50)) / 100;
-      const kaitAtas = SafeDecimalEngine.sanitize(inputs.pKaitAtas || 0.12, 0.12);
-      const kaitBawah = SafeDecimalEngine.sanitize(inputs.pKaitBawah || 0.12, 0.12);
-      const pKawat = SafeDecimalEngine.sanitize(inputs.pKawat || 0.35, 0.35);
+      const s = (SafeDecimalEngine.sanitize(inputs.jarakSengkang, 15)) / 100;
+      const selimut = (SafeDecimalEngine.sanitize(inputs.selimut, 2.50)) / 100;
+      const kaitAtas = SafeDecimalEngine.sanitize(inputs.pKaitAtas, 0.12);
+      const kaitBawah = SafeDecimalEngine.sanitize(inputs.pKaitBawah, 0.12);
+      const pKawat = SafeDecimalEngine.sanitize(inputs.pKawat, 0.35);
 
       // Section 5.2 Volume Kolom
       const volCorKolom = SafeDecimalEngine.safeRound(L * P * T * nKolom, 2);
@@ -854,13 +854,13 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'jarakSengkang', label: 'Jarak Sengkang (cm)', description: 'Spasi begel sengkang', unit: 'cm', defaultValue: 15, min: 10, max: 30, step: 2.5 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const L = inputs.L || 36.0;
-      const b = inputs.b || 0.20;
-      const h = inputs.h || 0.35;
-      const nUtama = inputs.nUtama || 6;
-      const diaUtama = inputs.diaUtama || 12;
-      const diaSengkang = inputs.diaSengkang || 8;
-      const s = (inputs.jarakSengkang || 15) / 100;
+      const L = SafeDecimalEngine.sanitize(inputs.L, 36.0);
+      const b = SafeDecimalEngine.sanitize(inputs.b, 0.20);
+      const h = SafeDecimalEngine.sanitize(inputs.h, 0.35);
+      const nUtama = SafeDecimalEngine.sanitize(inputs.nUtama, 6);
+      const diaUtama = SafeDecimalEngine.sanitize(inputs.diaUtama, 12);
+      const diaSengkang = SafeDecimalEngine.sanitize(inputs.diaSengkang, 8);
+      const s = (SafeDecimalEngine.sanitize(inputs.jarakSengkang, 15)) / 100;
 
       // Vol Beton = b * h * L
       const volBeton = SafeDecimalEngine.safeRound(b * h * L, 3);
@@ -966,21 +966,21 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'useTheoretical', label: 'Mode Hitung Berat (0=Tabel, 1=Teoritis)', description: '0: Standar SNI 07-7178-2006, 1: Rumus Luas Penampang Teoritis (A × 0.00785)', unit: 'mode', defaultValue: 0, min: 0, max: 1, step: 1, category: 'parameter' },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const h = SafeDecimalEngine.sanitize(inputs.h || 200, 200);
-      const bf = SafeDecimalEngine.sanitize(inputs.bf || 100, 100);
-      const tw = SafeDecimalEngine.sanitize(inputs.tw || 5.5, 5.5);
-      const tf = SafeDecimalEngine.sanitize(inputs.tf || 8.0, 8.0);
-      const L = SafeDecimalEngine.sanitize(inputs.L || 6.0, 6.0);
-      const n = SafeDecimalEngine.sanitize(inputs.n || 8, 8);
+      const h = SafeDecimalEngine.sanitize(inputs.h, 200);
+      const bf = SafeDecimalEngine.sanitize(inputs.bf, 100);
+      const tw = SafeDecimalEngine.sanitize(inputs.tw, 5.5);
+      const tf = SafeDecimalEngine.sanitize(inputs.tf, 8.0);
+      const L = SafeDecimalEngine.sanitize(inputs.L, 6.0);
+      const n = SafeDecimalEngine.sanitize(inputs.n, 8);
       const wastePercent = SafeDecimalEngine.sanitize(inputs.waste !== undefined ? inputs.waste : 5.0, 5.0);
-      const plateWeight = SafeDecimalEngine.sanitize(inputs.plateWeight || 0, 0);
-      const boltWeight = SafeDecimalEngine.sanitize(inputs.boltWeight || 0, 0);
-      const weldingAllowance = SafeDecimalEngine.sanitize(inputs.weldingAllowance || 0, 0);
+      const plateWeight = SafeDecimalEngine.sanitize(inputs.plateWeight, 0);
+      const boltWeight = SafeDecimalEngine.sanitize(inputs.boltWeight, 0);
+      const weldingAllowance = SafeDecimalEngine.sanitize(inputs.weldingAllowance, 0);
       const useTheoretical = inputs.useTheoretical === 1;
 
       // 1. Resolve kg/m nominal
       const theoretical = calculateTheoreticalWfWeight(h, bf, tw, tf);
-      let kgPerM = SafeDecimalEngine.sanitize(inputs.kgPerM || 0, 0);
+      let kgPerM = SafeDecimalEngine.sanitize(inputs.kgPerM, 0);
       let profileSource = 'SNI 07-7178-2006 / Gunung Garuda Catalog';
       let verified = true;
 
@@ -1188,7 +1188,7 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       const hasDetailedInputs = inputs.Pi !== undefined || inputs.Pe !== undefined || inputs.aPintu !== undefined;
       const Pi = SafeDecimalEngine.sanitize(inputs.Pi !== undefined ? inputs.Pi : (inputs.P ? inputs.P / 2 : 36.0), 36.0);
       const Pe = SafeDecimalEngine.sanitize(inputs.Pe !== undefined ? inputs.Pe : (inputs.P ? inputs.P / 2 : 39.0), 39.0);
-      const T = SafeDecimalEngine.sanitize(inputs.T !== undefined ? inputs.T : (inputs.H || 3.80), 3.80);
+      const T = SafeDecimalEngine.sanitize(inputs.T !== undefined ? inputs.T : (SafeDecimalEngine.sanitize(inputs.H, 3.80)), 3.80);
 
       const aPintu = SafeDecimalEngine.sanitize(inputs.aPintu !== undefined ? inputs.aPintu : 2.10, 2.10);
       const bPintu = SafeDecimalEngine.sanitize(inputs.bPintu !== undefined ? inputs.bPintu : 0.90, 0.90);
@@ -1206,10 +1206,10 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       const a2Ampig = SafeDecimalEngine.sanitize(inputs.a2Ampig !== undefined ? inputs.a2Ampig : 9.00, 9.00);
       const jmlAmpig = SafeDecimalEngine.sanitize(inputs.jmlAmpig !== undefined ? inputs.jmlAmpig : (hasDetailedInputs ? 2 : 0), 2);
 
-      const x1 = SafeDecimalEngine.sanitize(inputs.x1Pengurang || 0, 0);
-      const x2 = SafeDecimalEngine.sanitize(inputs.x2Pengurang || 0, 0);
-      const x3 = SafeDecimalEngine.sanitize(inputs.x3Pengurang || 0, 0);
-      const tebalPilihan = inputs.tebalPilihan || (inputs.tebalHebel === 10 ? 2 : (inputs.tebalHebel === 20 ? 3 : 1));
+      const x1 = SafeDecimalEngine.sanitize(inputs.x1Pengurang, 0);
+      const x2 = SafeDecimalEngine.sanitize(inputs.x2Pengurang, 0);
+      const x3 = SafeDecimalEngine.sanitize(inputs.x3Pengurang, 0);
+      const tebalPilihan = SafeDecimalEngine.sanitize(inputs.tebalPilihan, inputs.tebalHebel === 10 ? 2 : (inputs.tebalHebel === 20 ? 3 : 1));
 
       // 7.2 Volume Pasangan Dinding Master Excel
       // Luas Kotor Dinding = (Pi + Pe) * T (or P * H for simple legacy mode)
@@ -1454,11 +1454,11 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'nJendelaTunggal', label: 'Jml Jendela Tunggal (60x150)', description: 'Jendela kaca 1 daun', unit: 'unit', defaultValue: 4, min: 0, max: 50, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const nPU = inputs.nPintuUtama || 1;
-      const nPK = inputs.nPintuKamar || 4;
-      const nPKM = inputs.nPintuKM || 2;
-      const nJG = inputs.nJendelaGanda || 3;
-      const nJT = inputs.nJendelaTunggal || 4;
+      const nPU = SafeDecimalEngine.sanitize(inputs.nPintuUtama, 1);
+      const nPK = SafeDecimalEngine.sanitize(inputs.nPintuKamar, 4);
+      const nPKM = SafeDecimalEngine.sanitize(inputs.nPintuKM, 2);
+      const nJG = SafeDecimalEngine.sanitize(inputs.nJendelaGanda, 3);
+      const nJT = SafeDecimalEngine.sanitize(inputs.nJendelaTunggal, 4);
 
       // Luas Daun Pintu = (0.9*2.1*nPU) + (0.8*2.1*nPK) + (0.7*2.0*nPKM)
       const luasDaunPintu = SafeDecimalEngine.safeRound((0.9 * 2.1 * nPU) + (0.8 * 2.1 * nPK) + (0.7 * 2.0 * nPKM), 2);
@@ -1548,11 +1548,11 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'jarakKuda', label: 'Jarak Kuda-kuda', description: 'Spasi antar kuda-kuda rangka', unit: 'm', defaultValue: 1.20, min: 0.8, max: 1.5, step: 0.1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const Lb = inputs.Lb || 8.0;
-      const Pb = inputs.Pb || 12.0;
-      const sudut = inputs.sudut || 30;
-      const O = inputs.overstek || 0.80;
-      const sKuda = inputs.jarakKuda || 1.20;
+      const Lb = SafeDecimalEngine.sanitize(inputs.Lb, 8.0);
+      const Pb = SafeDecimalEngine.sanitize(inputs.Pb, 12.0);
+      const sudut = SafeDecimalEngine.sanitize(inputs.sudut, 30);
+      const O = SafeDecimalEngine.sanitize(inputs.overstek, 0.80);
+      const sKuda = SafeDecimalEngine.sanitize(inputs.jarakKuda, 1.20);
 
       const rad = (sudut * Math.PI) / 180;
       const cosSudut = Math.cos(rad);
@@ -1651,9 +1651,9 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'tebalPlester', label: 'Tebal Plesteran (mm)', description: 'Tebal spesi adukan plesteran', unit: 'mm', defaultValue: 15, min: 10, max: 30, step: 2.5 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const Ld = inputs.luasDinding || 105.0;
-      const sisi = inputs.sisiPlester || 2;
-      const tebal = inputs.tebalPlester || 15;
+      const Ld = SafeDecimalEngine.sanitize(inputs.luasDinding, 105.0);
+      const sisi = SafeDecimalEngine.sanitize(inputs.sisiPlester, 2);
+      const tebal = SafeDecimalEngine.sanitize(inputs.tebalPlester, 15);
 
       const luasPlesteran = SafeDecimalEngine.safeRound(Ld * sisi, 2);
       const luasAcian = SafeDecimalEngine.safeRound(luasPlesteran, 2);
@@ -1726,10 +1726,10 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'waste', label: 'Waste Factor (%)', description: 'Cadangan potongan ubin', unit: '%', defaultValue: 5, min: 3, max: 15, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = inputs.P || 10.0;
-      const L = inputs.L || 8.0;
-      const plint = inputs.pjgPlint || 36.0;
-      const waste = (inputs.waste || 5) / 100;
+      const P = SafeDecimalEngine.sanitize(inputs.P, 10.0);
+      const L = SafeDecimalEngine.sanitize(inputs.L, 8.0);
+      const plint = SafeDecimalEngine.sanitize(inputs.pjgPlint, 36.0);
+      const waste = (SafeDecimalEngine.sanitize(inputs.waste, 5)) / 100;
 
       const luasBersih = SafeDecimalEngine.safeRound(P * L, 2);
       const luasDenganWaste = SafeDecimalEngine.safeRound(luasBersih * (1 + waste), 2);
@@ -1772,7 +1772,7 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
           },
         ],
         materials: [
-          { name: `Homogeneous Tile / Granit ${inputs.ukuranUbin || 60}x${inputs.ukuranUbin || 60} cm`, quantity: dusGranit, unit: 'dus' },
+          { name: `Homogeneous Tile / Granit ${SafeDecimalEngine.sanitize(inputs.ukuranUbin, 60)}x${SafeDecimalEngine.sanitize(inputs.ukuranUbin, 60)} cm`, quantity: dusGranit, unit: 'dus' },
           { name: 'Semen Perekat Ubin / Mortar Perekat Granit', quantity: sakSemen, unit: 'sak' },
           { name: 'Semen Warna / Tile Grout (Nat Keramik)', quantity: kgNat, unit: 'kg' },
           { name: 'Plint Granit 10x60 cm', quantity: plint, unit: 'm\'' },
@@ -1806,9 +1806,9 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'Abukaan', label: 'Luas Bukaan Pintu / Jendela', description: 'Luas pintu KM dan ventilasi', unit: 'm²', defaultValue: 1.80, min: 0, max: 20, step: 0.1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const K = inputs.K || 8.0;
-      const H = inputs.H || 2.40;
-      const Abukaan = inputs.Abukaan || 1.80;
+      const K = SafeDecimalEngine.sanitize(inputs.K, 8.0);
+      const H = SafeDecimalEngine.sanitize(inputs.H, 2.40);
+      const Abukaan = SafeDecimalEngine.sanitize(inputs.Abukaan, 1.80);
 
       const luasNetto = SafeDecimalEngine.safeRound(Math.max(0, (K * H) - Abukaan) * 1.05, 2);
       const dusKeramik = Math.ceil(luasNetto / 1.0); // 1 m2 per dus
@@ -1869,8 +1869,8 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'tipeRangka', label: 'Rangka Plafon', description: '1: Hollow Galvanis 4x4 & 2x4, 2: Rangka Kayu', unit: 'tipe', defaultValue: 1, min: 1, max: 2, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = inputs.P || 10.0;
-      const L = inputs.L || 8.0;
+      const P = SafeDecimalEngine.sanitize(inputs.P, 10.0);
+      const L = SafeDecimalEngine.sanitize(inputs.L, 8.0);
 
       const luasPlafon = SafeDecimalEngine.safeRound(P * L, 2);
       const kelilingList = SafeDecimalEngine.safeRound(2 * (P + L), 2);
@@ -2036,11 +2036,11 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'nMcb', label: 'Jumlah Group MCB', description: 'Pembagian group panel listrik', unit: 'group', defaultValue: 4, min: 1, max: 24, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const nL = inputs.nLampu || 18;
-      const nSK = inputs.nStopKontak || 12;
-      const nS1 = inputs.nSaklarTunggal || 6;
-      const nS2 = inputs.nSaklarGanda || 4;
-      const nMcb = inputs.nMcb || 4;
+      const nL = SafeDecimalEngine.sanitize(inputs.nLampu, 18);
+      const nSK = SafeDecimalEngine.sanitize(inputs.nStopKontak, 12);
+      const nS1 = SafeDecimalEngine.sanitize(inputs.nSaklarTunggal, 6);
+      const nS2 = SafeDecimalEngine.sanitize(inputs.nSaklarGanda, 4);
+      const nMcb = SafeDecimalEngine.sanitize(inputs.nMcb, 4);
 
       const totalTitik = nL + nSK + nS1 + nS2;
       // Rata-rata 12 meter kabel NYM per titik
@@ -2115,9 +2115,9 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'nKran', label: 'Jumlah Titik Kran & Output Air', description: 'Total kran, shower, wastafel, mesin cuci', unit: 'titik', defaultValue: 8, min: 1, max: 50, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const pUtama = inputs.pjgPipaUtama || 24.0;
-      const pCabang = inputs.pjgPipaCabang || 32.0;
-      const nKran = inputs.nKran || 8;
+      const pUtama = SafeDecimalEngine.sanitize(inputs.pjgPipaUtama, 24.0);
+      const pCabang = SafeDecimalEngine.sanitize(inputs.pjgPipaCabang, 32.0);
+      const nKran = SafeDecimalEngine.sanitize(inputs.nKran, 8);
 
       const totalPanjang = SafeDecimalEngine.safeRound(pUtama + pCabang, 2);
       const batangPipa34 = Math.ceil(pUtama / 4); // 4m per batang
@@ -2194,11 +2194,11 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'nShowerSet', label: 'Jumlah Shower Set Mandi', description: 'Head shower / hand shower + kran mixer', unit: 'unit', defaultValue: 2, min: 0, max: 20, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const nKD = inputs.nKlosetDuduk || 2;
-      const nKJ = inputs.nKlosetJongkok || 0;
-      const nW = inputs.nWastafel || 2;
-      const nFD = inputs.nFloorDrain || 3;
-      const nSS = inputs.nShowerSet || 2;
+      const nKD = SafeDecimalEngine.sanitize(inputs.nKlosetDuduk, 2);
+      const nKJ = SafeDecimalEngine.sanitize(inputs.nKlosetJongkok, 0);
+      const nW = SafeDecimalEngine.sanitize(inputs.nWastafel, 2);
+      const nFD = SafeDecimalEngine.sanitize(inputs.nFloorDrain, 3);
+      const nSS = SafeDecimalEngine.sanitize(inputs.nShowerSet, 2);
 
       const totalUnit = nKD + nKJ + nW + nFD + nSS;
 
@@ -2261,10 +2261,10 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'pakaiKanstin', label: 'Gunakan Kanstin Pengunci', description: '1: Ya (2 Sisi Kiri & Kanan), 0: Tidak', unit: 'opsi', defaultValue: 1, min: 0, max: 1, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = inputs.P || 100.0;
-      const L = inputs.L || 4.0;
-      const tebalPaving = inputs.tebalPaving || 6;
-      const tebalPasir = (inputs.tebalPasir || 5) / 100;
+      const P = SafeDecimalEngine.sanitize(inputs.P, 100.0);
+      const L = SafeDecimalEngine.sanitize(inputs.L, 4.0);
+      const tebalPaving = SafeDecimalEngine.sanitize(inputs.tebalPaving, 6);
+      const tebalPasir = (SafeDecimalEngine.sanitize(inputs.tebalPasir, 5)) / 100;
       const pakaiKanstin = inputs.pakaiKanstin !== 0;
 
       const luasPaving = SafeDecimalEngine.safeRound(P * L, 2);
@@ -2353,11 +2353,11 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'tAcWc', label: 'Tebal Aspal AC-WC (cm)', description: 'Lapis aus permukaan aspal hotmix', unit: 'cm', defaultValue: 4, min: 3, max: 8, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = inputs.P || 200.0;
-      const L = inputs.L || 5.0;
-      const tBaseB = (inputs.tBaseB || 15) / 100;
-      const tBaseA = (inputs.tBaseA || 15) / 100;
-      const tAcWc = (inputs.tAcWc || 4) / 100;
+      const P = SafeDecimalEngine.sanitize(inputs.P, 200.0);
+      const L = SafeDecimalEngine.sanitize(inputs.L, 5.0);
+      const tBaseB = (SafeDecimalEngine.sanitize(inputs.tBaseB, 15)) / 100;
+      const tBaseA = (SafeDecimalEngine.sanitize(inputs.tBaseA, 15)) / 100;
+      const tAcWc = (SafeDecimalEngine.sanitize(inputs.tAcWc, 4)) / 100;
 
       const luasAspal = SafeDecimalEngine.safeRound(P * L, 2);
       const volAgregatB = SafeDecimalEngine.safeRound(luasAspal * tBaseB * 1.2, 2); // 20% pemadatan
@@ -2444,10 +2444,10 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'pakaiWiremesh', label: 'Gunakan Wiremesh M8', description: '1: Ya (1 Lapis Wiremesh M8), 0: Tidak', unit: 'opsi', defaultValue: 1, min: 0, max: 1, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = inputs.P || 100.0;
-      const L = inputs.L || 4.0;
-      const tRigid = (inputs.tRigid || 15) / 100;
-      const tLc = (inputs.tLc || 5) / 100;
+      const P = SafeDecimalEngine.sanitize(inputs.P, 100.0);
+      const L = SafeDecimalEngine.sanitize(inputs.L, 4.0);
+      const tRigid = (SafeDecimalEngine.sanitize(inputs.tRigid, 15)) / 100;
+      const tLc = (SafeDecimalEngine.sanitize(inputs.tLc, 5)) / 100;
       const pakaiWiremesh = inputs.pakaiWiremesh !== 0;
 
       const luasPlat = SafeDecimalEngine.safeRound(P * L, 2);
@@ -2543,9 +2543,9 @@ export const CONSTRUCTION_CALCULATORS: ConstructionCalculatorSpec[] = [
       { id: 'pakaiCover', label: 'Tipe Penutup Cover', description: '1: Light Duty (Pedestrian), 2: Heavy Duty (Beban Truk), 0: Terbuka', unit: 'tipe', defaultValue: 1, min: 0, max: 2, step: 1 },
     ],
     calculate: (inputs: Record<string, number>): CalculationResult => {
-      const P = inputs.P || 50.0;
-      const lebar = (inputs.lebarUDitch || 40) / 100;
-      const tinggi = (inputs.tinggiUDitch || 40) / 100;
+      const P = SafeDecimalEngine.sanitize(inputs.P, 50.0);
+      const lebar = (SafeDecimalEngine.sanitize(inputs.lebarUDitch, 40)) / 100;
+      const tinggi = (SafeDecimalEngine.sanitize(inputs.tinggiUDitch, 40)) / 100;
       const tipeCover = inputs.pakaiCover !== undefined ? inputs.pakaiCover : 1;
 
       // Dimensi luar U-Ditch (tebal dinding ~7 cm)
@@ -2842,9 +2842,35 @@ function stampCanonicalIdentities(result: CalculationResult): CalculationResult 
   return next;
 }
 
+// === Audit Area B 2026-12-02 (B-03): clamp minimum di batas registry =====
+// Nilai di bawah min parameter (termasuk negatif dari konsumen mesin
+// non-tampilan) di-clamp ke min sebelum rumus berjalan, sehingga hasil
+// tidak pernah berupa kuantitas negatif dan pembagian oleh nol pada
+// parameter berjarak (mis. jarak sengkang) tidak meledak. Nilai 0 yang
+// sah (min <= 0) DIPERTAHANKAN apa adanya — pola lama `inputs.X ||
+// default` yang mengganti 0 dengan bawaan sudah dihapus dari rumus;
+// nilai hilang/NaN tetap jatuh ke default lewat sanitize di rumus.
+function clampInputsToSpecMin(
+  spec: ConstructionCalculatorSpec,
+  inputs: Record<string, number>,
+): Record<string, number> {
+  let next: Record<string, number> | undefined;
+  for (const param of spec.parameters) {
+    const value = inputs[param.id];
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+    const min = param.min ?? 0;
+    if (value < min) {
+      next ??= { ...inputs };
+      next[param.id] = min;
+    }
+  }
+  return next ?? inputs;
+}
+
 for (const spec of ALL_CONSTRUCTION_CALCULATORS) {
   const originalCalculate = spec.calculate;
-  spec.calculate = (inputs: Record<string, number>) => stampCanonicalIdentities(originalCalculate(inputs));
+  spec.calculate = (inputs: Record<string, number>) =>
+    stampCanonicalIdentities(originalCalculate(clampInputsToSpecMin(spec, inputs)));
 }
 
 export function getCalculatorById(id: string): ConstructionCalculatorSpec | undefined {

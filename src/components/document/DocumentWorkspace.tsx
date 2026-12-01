@@ -94,6 +94,9 @@ interface DocumentWorkspaceProps {
   projectRkk?: ProjectRkkData[];
   projectAhspItems?: ProjectAhspItem[];
   onSourceDataChanged?: () => void;
+  /** Navigasi silang ke menu workspace lain (mis. 'rab-estimasi', 'jadwal'). */
+  onNavigateToTab?: (tab: string, projectId?: string | null) => void;
+  projectId?: string | null;
 }
 
 export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
@@ -114,38 +117,46 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   projectRkk,
   projectAhspItems,
   onSourceDataChanged,
+  onNavigateToTab,
+  projectId,
 }) => {
+  // W3-16: kunci repository dari prop projectId langsung. Sebelumnya kunci
+  // diambil dari master.projectNumber dengan fallback bucket bersama
+  // 'default' — benar hanya karena TenderDocumentsView mengisi
+  // projectNumber := project.id. Tanpa id, repository sumber nonaktif
+  // (LocalDocumentRepository tanpa id = memori saja, tanpa persist) dan
+  // data sumber hanya dari prop — tidak ada bucket bersama.
+  const projId = projectId ?? master.projectNumber ?? '';
   const repo = useMemo(
-    () => new LocalDocumentRepository(master.projectNumber || 'default'),
-    [master.projectNumber]
+    () => new LocalDocumentRepository(projId || undefined),
+    [projId]
   );
 
-  const projId = master.projectNumber || 'default';
   const [localSourceVersion, setLocalSourceVersion] = useState(0);
   const [drawerTab, setDrawerTab] = useState<ProjectSourceTab | null>(null);
 
   const activePersonnel = useMemo(() => {
-    const fromRepo = new ProjectDataRepository<ProjectPersonnel>('personnel', projId).list();
+    const fromRepo = projId ? new ProjectDataRepository<ProjectPersonnel>('personnel', projId).list() : [];
     return fromRepo.length > 0 ? fromRepo : (projectPersonnel || []);
   }, [projId, projectPersonnel, localSourceVersion]);
 
   const activeEquipment = useMemo(() => {
-    const fromRepo = new ProjectDataRepository<ProjectEquipment>('equipment', projId).list();
+    const fromRepo = projId ? new ProjectDataRepository<ProjectEquipment>('equipment', projId).list() : [];
     return fromRepo.length > 0 ? fromRepo : (projectEquipment || []);
   }, [projId, projectEquipment, localSourceVersion]);
 
   const activeJsa = useMemo(() => {
-    const fromRepo = new ProjectDataRepository<ProjectJsaItem>('jsa', projId).list();
+    const fromRepo = projId ? new ProjectDataRepository<ProjectJsaItem>('jsa', projId).list() : [];
     return fromRepo.length > 0 ? fromRepo : (projectJsa || []);
   }, [projId, projectJsa, localSourceVersion]);
 
   const activeRkk = useMemo(() => {
-    const fromRepo = new ProjectDataRepository<ProjectRkkData>('rkk', projId).list();
+    const fromRepo = projId ? new ProjectDataRepository<ProjectRkkData>('rkk', projId).list() : [];
     return fromRepo.length > 0 ? fromRepo : (projectRkk || []);
   }, [projId, projectRkk, localSourceVersion]);
 
   const activeAhsp = useMemo(() => {
-    const fromRepo = listProjectAhspItems(projId);
+    const fromRepo = projId ? listProjectAhspItems(projId) : [];
     return fromRepo.length > 0 ? fromRepo : (projectAhspItems || []);
   }, [projId, projectAhspItems, localSourceVersion]);
 
@@ -156,7 +167,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     return {
       id: `${definition.id}-REV-00`,
       definitionId: definition.id,
-      projectId: master.projectNumber || undefined,
+      projectId: projId || undefined,
       status: 'DRAFT',
       data: {},
       sourceData: {},
@@ -189,7 +200,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   const [workspaceTab, setWorkspaceTab] = useState<'data' | 'template' | 'editor' | 'preview' | 'riwayat'>('data');
 
   // Template Repository & Selection
-  const templateRepo = useMemo(() => new TemplateRepository(projId), [projId]);
+  const templateRepo = useMemo(() => new TemplateRepository(projId || 'global'), [projId]);
   const [customTemplatesVer, setCustomTemplatesVer] = useState(0);
   const availableTemplates = useMemo(() => {
     return templateRepo.getTemplatesForDocument(definition.id);
@@ -260,17 +271,44 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     refreshHistory();
   }, [definition.id]);
 
+  // M-02: routing "Lengkapi …" per sumber error — setiap tombol mengantar
+  // langsung ke tempat data itu diisi (drawer sumber proyek, menu RAB/jadwal,
+  // atau tab Data untuk field dokumen), bukan satu tujuan umum.
+  const routeToFix = (source: string) => {
+    const src = source.toLowerCase();
+    setValidationModal((v) => ({ ...v, show: false }));
+    if (src === 'personnel' || src === 'equipment' || src === 'jsa' || src === 'rkk' || src === 'ahsp') {
+      // W3-16: tanpa projectId drawer sumber tidak dibuka — menulis ke
+      // kunci tanpa proyek berarti bucket bersama.
+      if (projId) setDrawerTab(src as ProjectSourceTab);
+      else setWorkspaceTab('data');
+      return;
+    }
+    if (src === 'rab' || src === 'boq') {
+      if (onNavigateToTab) onNavigateToTab('rab-estimasi', projId || null);
+      else setWorkspaceTab('data');
+      return;
+    }
+    if (src === 'schedule' || src === 'kurva-s' || src === 'curve-s') {
+      if (onNavigateToTab) onNavigateToTab('jadwal', projId || null);
+      else setWorkspaceTab('data');
+      return;
+    }
+    // 'project' / 'field' / sumber tak dikenal: data dokumen di tab Data.
+    setWorkspaceTab('data');
+  };
+
+  // Fallback hasil lama tanpa errorSources: tebak sumber dari kata kunci error.
   const handleOpenFixData = () => {
     const errs = (validationModal.validation?.errors || currentValidation.errors).join(' ').toLowerCase();
-    let targetTab: ProjectSourceTab = 'personnel';
-    if (errs.includes('jsa')) targetTab = 'jsa';
-    else if (errs.includes('rkk')) targetTab = 'rkk';
-    else if (errs.includes('alat') || errs.includes('equipment') || errs.includes('peralatan')) targetTab = 'equipment';
-    else if (errs.includes('personil') || errs.includes('personnel')) targetTab = 'personnel';
-    else if (errs.includes('ahsp')) targetTab = 'ahsp';
-
-    setValidationModal((v) => ({ ...v, show: false }));
-    setDrawerTab(targetTab);
+    if (errs.includes('jsa')) return routeToFix('jsa');
+    if (errs.includes('rkk')) return routeToFix('rkk');
+    if (errs.includes('alat') || errs.includes('equipment') || errs.includes('peralatan')) return routeToFix('equipment');
+    if (errs.includes('personil') || errs.includes('personnel')) return routeToFix('personnel');
+    if (errs.includes('ahsp')) return routeToFix('ahsp');
+    if (errs.includes('rab') || errs.includes('boq')) return routeToFix('rab');
+    if (errs.includes('schedule') || errs.includes('jadwal') || errs.includes('kurva')) return routeToFix('schedule');
+    return routeToFix('field');
   };
 
   // Context aggregator
@@ -1882,7 +1920,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
                     ))}
                   </ul>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
                   <button
                     onClick={() => setValidationModal((v) => ({ ...v, show: false }))}
                     style={{
@@ -1897,24 +1935,43 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
                   >
                     Tutup
                   </button>
-                  <button
-                    onClick={() => {
-                      setValidationModal((v) => ({ ...v, show: false }));
-                      setWorkspaceTab('data');
-                    }}
-                    style={{
-                      padding: '9px 18px',
-                      background: 'var(--ez-color-primary)',
-                      color: '#fff',
-                      border: 0,
-                      borderRadius: 8,
-                      fontSize: 13,
-                      fontWeight: 650,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Lengkapi Data
-                  </button>
+                  {(validationModal.validation.errorSources && validationModal.validation.errorSources.length > 0
+                    ? validationModal.validation.errorSources.map((es, i) => (
+                        <button
+                          key={`${es.source}-${es.label}-${i}`}
+                          onClick={() => routeToFix(es.source)}
+                          style={{
+                            padding: '9px 18px',
+                            background: 'var(--ez-color-primary)',
+                            color: '#fff',
+                            border: 0,
+                            borderRadius: 8,
+                            fontSize: 13,
+                            fontWeight: 650,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Lengkapi {es.label}
+                        </button>
+                      ))
+                    : [
+                        <button
+                          key="fallback"
+                          onClick={handleOpenFixData}
+                          style={{
+                            padding: '9px 18px',
+                            background: 'var(--ez-color-primary)',
+                            color: '#fff',
+                            border: 0,
+                            borderRadius: 8,
+                            fontSize: 13,
+                            fontWeight: 650,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Lengkapi Data
+                        </button>,
+                      ])}
                 </div>
               </div>
             ) : (
@@ -1986,7 +2043,9 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
         </div>
       )}
 
-      {/* MODAL 3: PROJECT SOURCE DRAWER MODAL */}
+      {/* MODAL 3: PROJECT SOURCE DRAWER MODAL — hanya dengan projectId
+          nyata (W3-16: tanpa id, repository sumber nonaktif). */}
+      {projId && (
       <ProjectSourceDrawerModal
         isOpen={Boolean(drawerTab)}
         onClose={() => setDrawerTab(null)}
@@ -1998,6 +2057,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
           onSourceDataChanged?.();
         }}
       />
+      )}
 
       {/* MODAL 4: ADD COMPANY HEADER ASSET */}
       {showAddHeaderModal && (

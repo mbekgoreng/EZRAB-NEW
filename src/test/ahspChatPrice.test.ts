@@ -37,15 +37,29 @@ describe('ahspChatPrice (regresi F-02)', () => {
     expect(cardPrice(item)).toBe(63852);
   });
 
-  it('A.1.02.4b.1.a.1 (PARTIAL): chat menampilkan jumlah parsial + kualifikasi', () => {
+  it('A.1.02.4b.1.a.1 (FULL): chat menampilkan harga resolver lengkap, bukan baked', () => {
+    // W1-AHSP (2026-12-01): bronjong kini ter-resolve 7/7 komponen
+    // (upah EXACT_CODE SE 47/2026 + material NAME_KEY riset pasar),
+    // sehingga statusnya FULL Rp 745.522 — bukan lagi PARTIAL
+    // Rp 131.267 (4/7) seperti pin lama. Harga baked Rp 12.320 tetap
+    // tidak boleh tampil.
     const item: any = officialAhspRepository.getOfficialAhsp('A.1.02.4b.1.a.1');
     expect(item).toBeDefined();
     const suffix = ahspChatPriceSuffix(item);
-    expect(suffix).toContain('Rp 131.267');
-    expect(suffix).toContain('Harga parsial');
-    expect(suffix).toContain('4/7');
+    expect(suffix).toContain('Rp 745.522');
+    expect(suffix).toContain('Harga lengkap');
     expect(suffix).not.toContain('12.320');
-    expect(cardPrice(item)).toBe(131267);
+    expect(cardPrice(item)).toBe(745522);
+  });
+
+  it('A.2.01.b1.1 (PARTIAL): chat menampilkan jumlah parsial + kualifikasi', () => {
+    const item: any = officialAhspRepository.getOfficialAhsp('A.2.01.b1.1');
+    expect(item).toBeDefined();
+    const suffix = ahspChatPriceSuffix(item);
+    expect(suffix).toContain('Rp 63.720');
+    expect(suffix).toContain('Harga parsial');
+    expect(suffix).toContain('2/3');
+    expect(cardPrice(item)).toBe(63720);
   });
 
   it('A.1.02.4a.1.b (MISSING): chat menampilkan belum tersedia, bukan Rp0', () => {

@@ -90,6 +90,27 @@ export const MobileRekapRab: React.FC<MobileRekapRabProps> = ({ currentProject, 
             <span style={{ color: '#94A3B8', fontSize: 11.5 }}>Overhead &amp; profit 0% · belum diatur</span>
           </div>
         )}
+        {/* W1R-15: kontingensi & markup direksi ikut tangga kanonis —
+            dirender bila nominal > 0 agar Σ baris tampil == grandTotal;
+            nominal 0 → tampilan lama utuh. */}
+        {summary.contingencyNominal > 0 && (
+          <div className="mnw-sum-row">
+            <span>Kontingensi ({summary.contingencyPct}%)</span>
+            <b>{formatDisplay(summary.contingencyNominal)}</b>
+          </div>
+        )}
+        {summary.markupNominal > 0 && (
+          <div className="mnw-sum-row">
+            <span>Markup Direksi ({summary.markupPct}%)</span>
+            <b>{formatDisplay(summary.markupNominal)}</b>
+          </div>
+        )}
+        {(summary.contingencyNominal > 0 || summary.markupNominal > 0 || summary.ppnEnabled || summary.pphEnabled) && (
+          <div className="mnw-sum-row">
+            <span style={{ fontWeight: 700 }}>Subtotal sebelum pajak</span>
+            <b>{formatDisplay(summary.subtotalBeforeTax)}</b>
+          </div>
+        )}
         <div className="mnw-sum-row">
           <span>PPN {summary.ppnEnabled ? `(${summary.ppnPct}%)` : ''}</span>
           <b>{summary.ppnEnabled ? formatDisplay(summary.ppnNominal) : 'Nonaktif'}</b>

@@ -114,7 +114,9 @@ check(
 );
 check(
   'kotak hasil menampilkan "Perlu dilengkapi" saat belum lengkap',
-  tsx.includes("hasIncompleteParams ? 'Perlu dilengkapi' : formatNumberId(calculationResult.primaryQuantity, 2)"),
+  // W1 QTO: ternary bersarang resultBlocked (belum lengkap vs di luar
+  // rentang) — perilaku sama, pin string diperbarui (Audit Area B).
+  tsx.includes("resultBlocked ? (hasIncompleteParams ? 'Perlu dilengkapi' : 'Di luar rentang') : formatNumberId(calculationResult.primaryQuantity, 2)"),
 );
 check(
   'teks tersinkron ulang saat inputs diganti dari luar (setInputText({}) >= 3x)',

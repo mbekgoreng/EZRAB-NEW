@@ -259,7 +259,7 @@ console.log('== 6 — Budget-max (villa 50jt) ==');
 
 /* ------------------------------------------------------------------ */
 /* 7 — Follow-up advisory: 200jt → Type 60; 300jt 2 lantai → Type 36 (2FL, G2)  */
-/* MP-B1 (2026-12-01): primary 200jt Type 70 -> Type 60 Rp179.419.158. */
+/* MP-B1 (2026-12-01): primary 200jt Type 70 -> Type 60. B-01+B-02 (2026-12-02): Type 60 Rp177.825.448; T36-2FL Rp243.115.744. */
 /* ------------------------------------------------------------------ */
 console.log('== 7 — Follow-up advisory ==');
 {
@@ -270,9 +270,9 @@ console.log('== 7 — Follow-up advisory ==');
   const res200 = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika saya ada 200jt?'));
   check('7.2 follow-up 200jt: ok + fullAiPrompt',
     res200.ok === true && typeof res200.fullAiPrompt === 'string' && res200.fullAiPrompt.length > 0);
-  check('7.3 prompt 200jt memuat Type 60 Rp179.419.158 digit-per-digit',
-    replyContainsFigures(res200.fullAiPrompt ?? '', [200000000, 179419158]));
-  check('7.4 groundingFigures 200jt memuat 179419158', figs(res200).includes(179419158), JSON.stringify(figs(res200)));
+  check('7.3 prompt 200jt memuat Type 60 Rp177.825.448 digit-per-digit',
+    replyContainsFigures(res200.fullAiPrompt ?? '', [200000000, 177825448]));
+  check('7.4 groundingFigures 200jt memuat 177825448', figs(res200).includes(177825448), JSON.stringify(figs(res200)));
 }
 {
   reset();
@@ -281,9 +281,9 @@ console.log('== 7 — Follow-up advisory ==');
   const res2lt = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('jika 2 lantai?'));
   check('7.5 follow-up 2 lantai: ok + fullAiPrompt',
     res2lt.ok === true && typeof res2lt.fullAiPrompt === 'string' && res2lt.fullAiPrompt.length > 0);
-  check('7.6 prompt 2 lantai memuat Type 36 (2FL) Rp199.704.911 digit-per-digit',
-    replyContainsFigures(res2lt.fullAiPrompt ?? '', [199704911]));
-  check('7.7 groundingFigures 2 lantai memuat 199704911', figs(res2lt).includes(199704911), JSON.stringify(figs(res2lt)));
+  check('7.6 prompt 2 lantai memuat Type 36 (2FL) Rp243.115.744 digit-per-digit',
+    replyContainsFigures(res2lt.fullAiPrompt ?? '', [243115744]));
+  check('7.7 groundingFigures 2 lantai memuat 243115744', figs(res2lt).includes(243115744), JSON.stringify(figs(res2lt)));
 }
 
 /* ------------------------------------------------------------------ */

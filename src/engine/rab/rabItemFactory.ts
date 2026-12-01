@@ -50,6 +50,17 @@ export interface RabItemInput extends Partial<RabItem> {
   wbsNodeId?: string;
   wbsMappingStatus?: WbsMappingStatus;
   wbsSuggestedNodeId?: string;
+  /**
+   * W1 RAB (2026-12-01) — flag harga-sudah-termasuk-pajak dari input
+   * manual (SmartAddWorkItemModal): field RUNTIME (tidak dideklarasikan
+   * di tipe `RabItem`, dibaca mesin via cast — preseden `volumeBasis`).
+   * Tanpa penerusan factory, centang "harga sudah termasuk PPN/PPh"
+   * hilang senyap saat kreasi dan item dikenai pajak lagi di Rekap
+   * (pajak ganda). Hanya nilai `true` yang diteruskan; tanpa nilai =
+   * field absen (mesin memperlakukan absen sebagai kena pajak).
+   */
+  taxIncludedPpn?: boolean;
+  taxIncludedPph?: boolean;
 }
 
 export interface RabItemFactoryOpts {
@@ -293,6 +304,13 @@ export function createRabItemRecord(
     // menurunkan `wbsCode` dari `code` — code bisa berupa fallback
     // AHSP/nomor urut, dan pin `dedWbsReadiness` mengunci "factory
     // TIDAK menulis wbsCode" untuk input tanpa wbsCode eksplisit.
+    // W1 RAB (2026-12-01): flag pajak-termasuk diteruskan apa adanya —
+    // factory adalah allowlist; tanpa ini centang manual SmartAdd
+    // hilang dan mesin menagih PPN/PPh di atas harga yang sudah
+    // termasuk pajak itu. Hanya `true` yang ditulis (absen = kena
+    // pajak, sama seperti pembacaan mesin `!== true`).
+    ...((itemData as RabItemInput).taxIncludedPpn === true ? { taxIncludedPpn: true } : {}),
+    ...((itemData as RabItemInput).taxIncludedPph === true ? { taxIncludedPph: true } : {}),
     ...(isValidatedWbsCode(itemData.wbsCode) ? { wbsCode: (itemData.wbsCode as string).trim() } : {}),
     ...(isKnownWbsNodeId(itemData.wbsNodeId) ? { wbsNodeId: itemData.wbsNodeId } : {}),
     ...(isWbsMappingStatus(itemData.wbsMappingStatus) ? { wbsMappingStatus: itemData.wbsMappingStatus } : {}),
@@ -347,7 +365,14 @@ export function cloneProvenance(item: RabItem): Partial<RabItem> {
   // volumeBasis adalah field runtime (bukan di tipe RabItem — preseden
   // wbsNodeId); dibaca via cast agar salinan tetap membawanya.
   const volumeBasis = (item as { volumeBasis?: VolumeBasis }).volumeBasis;
+  // W1 RAB (2026-12-01): flag pajak-termasuk adalah sifat HARGA item
+  // (harga salinan sama dengan harga sumber), bukan identitas per
+  // baris — salinan tanpa flag ini dikenai pajak ganda. Field runtime,
+  // dibaca via cast seperti volumeBasis.
+  const taxFlags = item as { taxIncludedPpn?: boolean; taxIncludedPph?: boolean };
   return {
+    ...(taxFlags.taxIncludedPpn === true ? { taxIncludedPpn: true } : {}),
+    ...(taxFlags.taxIncludedPph === true ? { taxIncludedPph: true } : {}),
     ...(item.verificationStatus ? { verificationStatus: item.verificationStatus } : {}),
     ...(item.priceSourceKind ? { priceSourceKind: item.priceSourceKind } : {}),
     ...(item.priceSourceLabel ? { priceSourceLabel: item.priceSourceLabel } : {}),

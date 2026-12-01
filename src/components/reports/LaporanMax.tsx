@@ -4,6 +4,7 @@
  */
 import React, { useState, useMemo } from 'react';
 import { ClipboardList, Package, BarChart3, BookOpen, Printer, Download } from 'lucide-react';
+import { canonicalItemAmount } from '../../engine/projectCostConfig';
 import './LaporanMax.css';
 
 interface Props {
@@ -37,10 +38,13 @@ export const LaporanMax: React.FC<Props> = ({ projects = [], rabItems = [] }) =>
   const divisions = useMemo(() => {
     const map = new Map<string, { items: any[]; total: number }>();
     for (const it of items) {
-      const d = it.division ?? it.category ?? 'Lainnya';
+      // D-08 (Audit Area D): kunci divisi kanonis (sectionName || category)
+      // dan jumlah kanonis — rantai totalPrice/subtotal lama memakai nilai
+      // basi item PRICE_UNRESOLVED dan menyimpang dari total RAB aplikasi.
+      const d = it.sectionName || it.division || it.category || 'Pekerjaan Persiapan & Umum';
       const e = map.get(d) ?? { items: [], total: 0 };
       e.items.push(it);
-      e.total += Number(it.totalPrice ?? it.subtotal ?? (it.quantity ?? 0) * (it.unitPrice ?? 0)) || 0;
+      e.total += canonicalItemAmount(it);
       map.set(d, e);
     }
     return [...map.entries()].map(([name, v]) => ({ name, ...v }));
@@ -97,14 +101,17 @@ export const LaporanMax: React.FC<Props> = ({ projects = [], rabItems = [] }) =>
                 <React.Fragment key={d.name}>
                   <tr className="lpm-div"><td colSpan={6}><b>{d.name.toUpperCase()}</b></td></tr>
                   {d.items.map((it: any, i: number) => {
-                    const qty = Number(it.quantity ?? it.volume ?? 0);
-                    const price = Number(it.unitPrice ?? it.harga_satuan ?? 0);
-                    const total = Number(it.totalPrice ?? it.subtotal ?? qty * price) || 0;
+                    const qtyRaw = it.volume ?? it.quantity;
+                    const qty = typeof qtyRaw === 'number' && Number.isFinite(qtyRaw) ? qtyRaw : null;
+                    const priceRaw = it.unitPrice ?? it.harga_satuan;
+                    const price = typeof priceRaw === 'number' && Number.isFinite(priceRaw) ? priceRaw : null;
+                    const total = canonicalItemAmount(it);
+                    const priced = it.priceStatus !== 'PRICE_UNRESOLVED' && (it.amount != null || price != null);
                     return (
                       <tr key={it.id ?? i}>
                         <td>{i + 1}</td><td>{it.name ?? it.description ?? '-'}{kind === 'ahsp' && it.ahspCode && <div className="lpm-muted">AHSP: {it.ahspCode}</div>}</td>
-                        <td>{qty.toLocaleString('id-ID')}</td><td>{it.unit ?? it.satuan ?? '-'}</td>
-                        <td style={{ textAlign: 'right' }}>{fmtRp(price)}</td><td style={{ textAlign: 'right' }}><b>{fmtRp(total)}</b></td>
+                        <td>{qty == null ? '—' : qty.toLocaleString('id-ID')}</td><td>{it.unit ?? it.satuan ?? '-'}</td>
+                        <td style={{ textAlign: 'right' }}>{price == null ? '—' : fmtRp(price)}</td><td style={{ textAlign: 'right' }}><b>{priced ? fmtRp(total) : 'Harga belum diisi'}</b></td>
                       </tr>
                     );
                   })}

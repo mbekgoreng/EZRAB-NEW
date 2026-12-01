@@ -97,10 +97,22 @@ export function isExportPriceValid(it: ExportPriceItem): boolean {
  */
 export function exportItemAmount(it: ExportPriceItem): number | null {
   if (!isExportPriceValid(it)) return null;
-  if (isFiniteNumber(it.amount)) return it.amount as number;
-  if (isFiniteNumber(it.totalPrice)) return it.totalPrice as number;
+  // W3 Laporan (2026-12-01): jumlah negatif berkontribusi 0 — selaras
+  // W7 FU3 (validAmountForTotal di mesin kanonis). Sebelumnya amount
+  // negatif lolos ke pricedTotal ringkasan ekspor sehingga bobot seksi
+  // PDF/Excel dihitung dari total yang berbeda dari directCost mesin.
+  const clampNonNegative = (v: number): number => (v > 0 ? v : 0);
+  // L-01 tepi (2026-12-02): amount yang ADA (!= null) otoritatif —
+  // amount NaN/Infinity berkontribusi 0 persis canonicalItemAmount,
+  // bukan jatuh ke totalPrice basi (sebelumnya amount NaN + totalPrice
+  // basi 777jt menghasilkan 777jt di ekspor tetapi 0 di mesin).
+  if (it.amount != null) {
+    const stored = Number(it.amount);
+    return Number.isFinite(stored) ? clampNonNegative(stored) : 0;
+  }
+  if (isFiniteNumber(it.totalPrice)) return clampNonNegative(it.totalPrice as number);
   if (isFiniteNumber(it.volume) && isFiniteNumber(it.unitPrice)) {
-    return (it.volume as number) * (it.unitPrice as number);
+    return clampNonNegative((it.volume as number) * (it.unitPrice as number));
   }
   return null;
 }

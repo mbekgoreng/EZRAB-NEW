@@ -35,6 +35,7 @@
 import type { KurvaSDataPoint, ScheduleTask } from '../types';
 import { computeRealisasiSeries } from './progressHistory';
 import type { ProgressHistoryEntry } from './progressHistory';
+import { canonicalItemAmount } from '../engine/projectCostConfig';
 
 export interface LaporanKurvaSWeek {
   week: string;
@@ -173,6 +174,7 @@ export function evaluateEstimatorKurvaS(
         amount?: number | null;
         volume?: number | null;
         unitPrice?: number | null;
+        priceStatus?: string | null;
       }[]
     | null
     | undefined
@@ -182,10 +184,12 @@ export function evaluateEstimatorKurvaS(
     return { available: false, reason: 'NO_ITEMS', totalAmount: 0 };
   }
 
+  // W3 Laporan: total efektif memakai jumlah kanonis (UNRESOLVED
+  // dikecualikan, negatif → 0) — rumus lama `amount || vol*price`
+  // menghitung total basi item UNRESOLVED dan amount negatif.
   let total = 0;
   for (const it of list) {
-    const amt = it.amount || (it.volume || 0) * (it.unitPrice || 0);
-    if (isFiniteNumber(amt)) total += amt;
+    total += canonicalItemAmount(it);
   }
   if (!(total > 0)) {
     return { available: false, reason: 'NO_WEIGHTS', totalAmount: 0 };

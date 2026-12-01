@@ -102,6 +102,19 @@ export function rateLimit(req, { limit = 30, windowMs = 60000, keyPrefix = 'rl',
   b.count += 1;
   if (buckets.size > 8000) {
     for (const [k, v] of buckets) if (v.reset <= now) buckets.delete(k);
+    // Audit Area E (2026-12-02, E-19): pembersihan di atas hanya
+    // menghapus bucket KEDALUWARSA. Bila >8.000 identitas aktif dalam
+    // jendela yang sama (mis. serangan IP berganti-ganti), peta
+    // tumbuh tanpa batas selama jendela berjalan. Cap keras:
+    // buang entri tertua (urutan sisip Map) sampai di bawah batas —
+    // bucket yang dibuang kehilangan hitungannya (fail-open untuk
+    // identitas itu saja), jauh lebih aman daripada memori instance
+    // habis dan seluruh fungsi mati.
+    while (buckets.size > 8000) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
+    }
   }
   return {
     allowed: b.count <= limit,

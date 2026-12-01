@@ -25,6 +25,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { recalculateCostSummary } from '../engine/unifiedProjectEngine';
+import { computeRekapSummary } from '../components/estimator/rekapSummary';
 
 let pass = 0,
   fail = 0;
@@ -91,7 +92,9 @@ console.log('B4-REKAP-3: view Rekapitulasi memakai mesin kanonis (penjaga sumber
   // dalam satu cek agar jumlah cek suite tetap 10.
   const hop1Import = src.includes('from "./rekapSummary"');
   const hop1Call = src.includes('computeRekapSummary(items, currentProject)');
-  const hop2 = rekapSrc.includes('recalculateCostSummary(items as never');
+  // W3 Laporan: argumen mesin kini item ternormalisasi kanonis
+  // (normalizedItems) — delegasi 2-hop tetap sama.
+  const hop2 = rekapSrc.includes('recalculateCostSummary(normalizedItems as never');
   check(
     'view → computeRekapSummary → recalculateCostSummary (delegasi 2-hop)',
     hop1Import && hop1Call && hop2,
@@ -106,6 +109,135 @@ console.log('B4-REKAP-3: view Rekapitulasi memakai mesin kanonis (penjaga sumber
     'baris Keuntungan Pelaksana tampil terpisah',
     src.includes('Keuntungan Pelaksana'),
     'label baris profit tidak ditemukan'
+  );
+}
+
+console.log('B4-REKAP-4 (W1R-15): kontingensi + markup direksi tampil dan menjumlah ke grandTotal');
+{
+  // Skenario W1R-15: langsung Rp100jt + profit 5% + kontingensi 3% +
+  // markup direksi 2% + pajak mati → grand Rp110jt. Sebelumnya kaki
+  // tabel hanya A/B/C/D/E sehingga Σ baris tampil Rp105jt ≠ grandTotal.
+  const items = [
+    {
+      amount: 100000000,
+      volume: 1,
+      unitPrice: 100000000,
+      priceStatus: 'PRICE_RESOLVED',
+      category: 'Pekerjaan Struktur',
+    },
+  ] as never;
+  const project = {
+    overheadPercent: 0,
+    profitPercent: 5,
+    ppnEnabled: false,
+    pphEnabled: false,
+    costSummary: { contingencyPercent: 3, directorMarkupPercent: 2 },
+  } as never;
+  const s = computeRekapSummary(items, project);
+  check('biaya langsung 100.000.000', s.directCost === 100000000, `dapat ${s.directCost}`);
+  check('profit 5% = 5.000.000', s.profitNominal === 5000000, `dapat ${s.profitNominal}`);
+  check('kontingensi 3% = 3.000.000', s.contingencyNominal === 3000000, `dapat ${s.contingencyNominal}`);
+  check('markup direksi 2% = 2.000.000', s.markupNominal === 2000000, `dapat ${s.markupNominal}`);
+  check(
+    'Σ baris tampil (A+B+C+kontingensi+markup) == grandTotal 110.000.000',
+    s.directCost + s.overheadNominal + s.profitNominal + s.contingencyNominal + s.markupNominal ===
+      s.grandTotal &&
+      s.grandTotal === 110000000,
+    `Σ=${s.directCost + s.overheadNominal + s.profitNominal + s.contingencyNominal + s.markupNominal} grand=${s.grandTotal}`,
+  );
+  check(
+    'subtotal sebelum pajak == Σ pra-pajak == grandTotal (pajak mati)',
+    s.subtotalBeforeTax === 110000000 && s.subtotalBeforeTax === s.grandTotal,
+    `subtotal=${s.subtotalBeforeTax} grand=${s.grandTotal}`,
+  );
+  // Pajak aktif: subtotal tetap Σ pra-pajak, grand = subtotal + PPN.
+  const taxed = computeRekapSummary(items, {
+    overheadPercent: 0,
+    profitPercent: 5,
+    ppnEnabled: true,
+    ppnPercent: 11,
+    pphEnabled: false,
+    costSummary: { contingencyPercent: 3, directorMarkupPercent: 2 },
+  } as never);
+  check(
+    'PPN 11% atas subtotal 110jt = 12.100.000, grand 122.100.000',
+    taxed.ppnNominal === 12100000 && taxed.grandTotal === 122100000,
+    `ppn=${taxed.ppnNominal} grand=${taxed.grandTotal}`,
+  );
+  check(
+    'Σ tampil incl. PPN == grandTotal berpajak',
+    taxed.subtotalBeforeTax + taxed.ppnNominal + taxed.pphNominal === taxed.grandTotal,
+    `subtotal+ppn=${taxed.subtotalBeforeTax + taxed.ppnNominal} grand=${taxed.grandTotal}`,
+  );
+}
+
+console.log('B4-REKAP-5 (W1R-15): view merender kontingensi/markup/subtotal; nominal 0 → tanpa baris tambahan');
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const desktop = readFileSync(
+    join(here, '../components/estimator/EstimatorRekapitulasiView.tsx'),
+    'utf8'
+  );
+  const mobile = readFileSync(join(here, '../components/mobile/MobileRekapRab.tsx'), 'utf8');
+  check(
+    'desktop destructure contingency/markup/subtotal',
+    desktop.includes('contingencyNominal') &&
+      desktop.includes('markupNominal') &&
+      desktop.includes('subtotalBeforeTax'),
+    'field kontingensi/markup tidak dirujuk desktop',
+  );
+  check(
+    'desktop render baris Kontingensi + Markup Direksi + Subtotal sebelum pajak',
+    desktop.includes('Kontingensi (') &&
+      desktop.includes('Markup Direksi (') &&
+      desktop.includes('Subtotal sebelum pajak ('),
+    'label baris kontingensi/markup/subtotal tidak ditemukan di desktop',
+  );
+  check(
+    'desktop: baris kontingensi/markup hanya bila nominal > 0',
+    desktop.includes('contingencyNominal > 0') && desktop.includes('markupNominal > 0'),
+    'guard nominal > 0 tidak ditemukan di desktop',
+  );
+  check(
+    'mobile render kontingensi/markup/subtotal dari summary yang sama',
+    mobile.includes('summary.contingencyNominal') &&
+      mobile.includes('summary.markupNominal') &&
+      mobile.includes('summary.subtotalBeforeTax') &&
+      mobile.includes('Kontingensi (') &&
+      mobile.includes('Markup Direksi ('),
+    'baris kontingensi/markup mobile tidak ditemukan',
+  );
+  check(
+    'mobile: baris kontingensi/markup hanya bila nominal > 0',
+    mobile.includes('summary.contingencyNominal > 0') &&
+      mobile.includes('summary.markupNominal > 0'),
+    'guard nominal > 0 tidak ditemukan di mobile',
+  );
+  // Nominal 0 + pajak mati: tidak ada baris tambahan — Σ A+B+C == grand
+  // dan guard > 0 di atas memastikan baris kontingensi/markup absen.
+  const items = [
+    {
+      amount: 100000000,
+      volume: 1,
+      unitPrice: 100000000,
+      priceStatus: 'PRICE_RESOLVED',
+      category: 'Pekerjaan Struktur',
+    },
+  ] as never;
+  const plain = computeRekapSummary(items, {
+    overheadPercent: 0,
+    profitPercent: 5,
+    ppnEnabled: false,
+    pphEnabled: false,
+    costSummary: { contingencyPercent: 0, directorMarkupPercent: 0 },
+  } as never);
+  check(
+    'kontingensi/markup 0 → nominal 0, Σ A+B+C == grandTotal 105.000.000',
+    plain.contingencyNominal === 0 &&
+      plain.markupNominal === 0 &&
+      plain.directCost + plain.overheadNominal + plain.profitNominal === plain.grandTotal &&
+      plain.grandTotal === 105000000,
+    `kont=${plain.contingencyNominal} markup=${plain.markupNominal} grand=${plain.grandTotal}`,
   );
 }
 

@@ -318,7 +318,10 @@ export const CompanyBrandingModal: React.FC<CompanyBrandingModalProps> = ({
               </div>
             </div>
 
-            {/* QA Test Tier Switcher */}
+            {/* QA Test Tier Switcher — hanya build pengembangan (E-14):
+                di produksi tombol ini memberi hak paket berbayar lokal
+                tanpa pembayaran. */}
+            {(import.meta as any).env?.DEV && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <button
                 type="button"
@@ -342,6 +345,7 @@ export const CompanyBrandingModal: React.FC<CompanyBrandingModalProps> = ({
                 <span>Simulasi {isPaid ? 'FREE' : 'PRO'}</span>
               </button>
             </div>
+            )}
           </div>
 
           {/* Section 1: Logo Perusahaan */}

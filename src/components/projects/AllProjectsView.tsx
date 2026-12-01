@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   Plus,
   Sparkles,
@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Project } from '../../types';
 import { useProject } from '../../context/ProjectContext';
-import { computeProjectInfoTotal } from '../../services/projectInfoTotal';
+import { buildCanonicalRabValues, deriveEditStatusPatch, getProjectStatusKey, projectProgressDisplay, type ProjectStatusKey } from './projectListMetrics';
 import { useI18n } from '../../i18n/I18nContext';
 import { DeleteProjectModal } from './DeleteProjectModal';
 import emptyBlueprintImg from '../../assets/proyek-empty-blueprint.png';
@@ -41,14 +41,11 @@ interface AllProjectsViewProps {
 
 /* ============================== helpers ============================== */
 
-type StatusKey = 'berjalan' | 'draft' | 'selesai' | 'arsip';
-
-const getStatusKey = (p: Project): StatusKey => {
-  if (p.status === 'archived' || p.isArchived) return 'arsip';
-  if (p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED') return 'selesai';
-  if (p.status === 'in_progress') return 'berjalan';
-  return 'draft';
-};
+// W1: klasifikasi status kini dari helper bersama (satu aturan untuk
+// semua permukaan); alias lokal dipertahankan agar pemakaian di bawah
+// tidak berubah.
+type StatusKey = ProjectStatusKey;
+const getStatusKey = getProjectStatusKey;
 
 const getStatusMeta = (
   t: (key: string) => string,
@@ -59,13 +56,9 @@ const getStatusMeta = (
   arsip: { label: t('proj.all.st_archived'), bg: 'var(--ez-color-surface-tertiary)', color: 'var(--ez-color-text-muted)' },
 });
 
-const getProgress = (p: Project): number => {
-  if (typeof p.progress === 'number') return Math.min(100, Math.max(0, Math.round(p.progress)));
-  const s = getStatusKey(p);
-  if (s === 'selesai') return 100;
-  if (s === 'draft') return 0;
-  return 0; // jujur: tidak ada data progres → 0, bukan angka tebakan
-};
+// W1: progres dari helper bersama; null (belum pernah diisi) -> 0 hanya
+// untuk lebar bar/urutan, label persen memakai projectProgressDisplay.
+const getProgress = (p: Project): number => projectProgressDisplay(p) ?? 0;
 
 // D-85 (Batch G2): TIDAK ADA LAGI getRabValue dari cache tersimpan.
 // Nilai "NILAI ESTIMASI" dihitung LANGSUNG dari item RAB + mesin
@@ -235,28 +228,25 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
 
   const PAGE_SIZE = 8;
 
+  // W1: ganti pencarian/filter/urutan membatalkan pilihan massal —
+  // tanpa ini tombol Hapus Massal bisa menghapus proyek terpilih yang
+  // sudah tidak terlihat di filter saat ini. Halaman kembali ke awal.
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setPage(0);
+  }, [searchQuery, statusFilter, clientFilter, locationFilter, sortBy]);
+
   /* ---------- metrics (data aktual, tanpa angka karangan) ---------- */
   // D-85 (Batch G2): SATU aturan nilai estimasi — total kanonis dari
   // item RAB nyata per proyek (sama dengan Rekapitulasi). Dihitung
   // sekali per perubahan projects/allRabItems; dipakai total portofolio,
   // urut "nilai", dan nilai per baris.
-  const listRabValues = useMemo(() => {
-    const byProject = new Map<string, typeof allRabItems>();
-    for (const item of allRabItems || []) {
-      // Item tanpa projectId tidak dimiliki proyek mana pun — lewati
-      // (tidak bisa berkontribusi ke nilai proyek mana pun).
-      if (!item.projectId) continue;
-      const list = byProject.get(item.projectId) ?? [];
-      list.push(item);
-      byProject.set(item.projectId, list);
-    }
-    const values = new Map<string, number>();
-    for (const p of projects) {
-      const info = computeProjectInfoTotal(byProject.get(p.id) ?? [], p as any);
-      values.set(p.id, info?.total ?? 0);
-    }
-    return values;
-  }, [projects, allRabItems]);
+  // W1: builder nilai kanonis kini helper bersama (dipakai juga
+  // Beranda & tab status agar Rp proyek sama di semua permukaan).
+  const listRabValues = useMemo(
+    () => buildCanonicalRabValues(projects, allRabItems),
+    [projects, allRabItems],
+  );
   const getListRabValue = useCallback(
     (p: Project): number => listRabValues.get(p.id) ?? 0,
     [listRabValues],
@@ -657,7 +647,7 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
                               <div style={{ width: 64, height: 5, background: 'var(--ez-color-surface-faint)', borderRadius: 'var(--ez-radius-pill)', overflow: 'hidden' }}>
                                 <div style={{ width: `${prog}%`, height: '100%', background: sk === 'selesai' ? 'var(--ez-color-success)' : 'var(--ez-color-primary)', borderRadius: 'var(--ez-radius-pill)' }} />
                               </div>
-                              <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{prog}%</span>
+                              <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{projectProgressDisplay(p) != null ? `${prog}%` : '—'}</span>
                             </div>
                           </td>
                           <td style={{ padding: '12px 10px' }}>
@@ -871,7 +861,13 @@ export const AllProjectsView: React.FC<AllProjectsViewProps> = ({
           project={editingProject}
           onClose={() => setEditingProject(null)}
           onSave={(patch) => {
-            updateProject(editingProject.id, patch);
+            // W1: sinkronkan isArchived/archivedAt dengan status pilihan
+            // agar batal-arsip lewat modal benar-benar mengeluarkan
+            // proyek dari Arsip (dan arsip lewat modal tercatat penuh).
+            updateProject(editingProject.id, {
+              ...patch,
+              ...deriveEditStatusPatch(patch.status ?? editingProject.status, new Date().toISOString()),
+            });
             setEditingProject(null);
           }}
         />

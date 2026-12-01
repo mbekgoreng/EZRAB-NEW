@@ -40,3 +40,70 @@ export const setProyekPhotos = (photos: string[]): void => {
 };
 export const projectPhoto = (index: number): string =>
   PROYEK_PHOTOS.length > 0 ? PROYEK_PHOTOS[index % PROYEK_PHOTOS.length] : '';
+
+/**
+ * Ringkasan jumlah item RAB untuk header mobile (audit Area E
+ * 2026-12-02, E-04). `amounts` = hasil exportItemAmount per item
+ * (null = item belum berharga / harga tidak valid). Item null TIDAK
+ * menyumbang jumlah dan TIDAK dihitung sebagai "terhitung" —
+ * sebelumnya header menjumlah null sebagai 0 lalu melabeli semua
+ * item "terhitung", menyembunyikan item yang belum berharga.
+ */
+export interface RabHeaderSummary {
+  sum: number;
+  pricedCount: number;
+  totalCount: number;
+}
+
+export const summarizeRabHeader = (amounts: Array<number | null>): RabHeaderSummary => {
+  let sum = 0;
+  let pricedCount = 0;
+  for (const a of amounts) {
+    if (typeof a === 'number' && Number.isFinite(a)) {
+      sum += a;
+      pricedCount += 1;
+    }
+  }
+  return { sum, pricedCount, totalCount: amounts.length };
+};
+
+/**
+ * Total yang ditampilkan kartu "TOTAL RAB" header mobile (E-04).
+ * Grand total proyek (`totalRab` = costSummary.grandTotal mesin,
+ * sudah termasuk overhead/profit/PPN sesuai konfigurasi proyek)
+ * adalah angka otoritatif yang sama dengan Rekapitulasi. Jumlah
+ * langsung per item (direct cost) hanya cadangan bila tidak ada
+ * proyek aktif — sebelumnya jumlah langsung SELALU dipakai saat
+ * item ada, sehingga header meremehkan total sebesar overhead/PPN
+ * yang dikonfigurasi pengguna dan berbeda dari angka Rekap.
+ */
+export const resolveRabHeaderTotal = (
+  project: { totalRab?: number } | null | undefined,
+  itemsSum: number,
+): number => {
+  const grand = project?.totalRab;
+  if (typeof grand === 'number' && Number.isFinite(grand) && grand > 0) return grand;
+  return itemsSum;
+};
+
+/**
+ * Urutkan proyek dari yang paling baru diubah (audit Area E
+ * 2026-12-02, E-09). Bagian "Proyek Terbaru" beranda mobile
+ * sebelumnya mengambil projects.slice(0, 3) apa adanya — urutan
+ * penyimpanan, bukan kebaruan — sehingga proyek lama bisa tampil
+ * sebagai "terbaru". Tanggal tidak valid diperlakukan sebagai 0
+ * (paling lama); urutan asal dipertahankan untuk tanggal sama.
+ */
+export const sortProjectsByRecent = <T extends { updatedAt?: string; createdAt?: string }>(
+  projects: T[],
+): T[] => {
+  const stamp = (p: T): number => {
+    const raw = p.updatedAt || p.createdAt;
+    const t = raw ? new Date(raw).getTime() : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
+  return projects
+    .map((p, i) => ({ p, i, t: stamp(p) }))
+    .sort((a, b) => b.t - a.t || a.i - b.i)
+    .map((x) => x.p);
+};

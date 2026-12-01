@@ -55,6 +55,14 @@ interface Props {
    * navigasi otomatis).
    */
   onOpenSpreadsheet?: () => void;
+  /**
+   * Audit Area C 2026-12-02: true bila run ini SUDAH difinalisasi
+   * (run store memulihkan fullAiOutput + finalized sesudah remount).
+   * Tanpa prop ini `confirmed` lokal mulai dari false sesudah remount
+   * dan finalisasi kedua membuat proyek + item duplikat — sejajar
+   * DedAiResultView.finalized di jalur standar.
+   */
+  finalized?: boolean;
   onBack: () => void;
   /**
    * true = dirender di dalam FeatureFullscreenShell: baris header internal
@@ -594,7 +602,7 @@ function ItemCard({ item, onUpdate, onDelete, rabMode, openRequest }: {
   );
 }
 
-export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDraft, draftSaved = false, onSendToChat, onOpenSpreadsheet, onBack, embedded = false }) => {
+export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDraft, draftSaved = false, onSendToChat, onOpenSpreadsheet, onBack, finalized = false, embedded = false }) => {
   const { t } = useI18n();
   const [finalizing, setFinalizing] = useState(false);
   const [finalMsg, setFinalMsg] = useState('');
@@ -615,7 +623,11 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
   const [toast, setToast] = useState<{ msg: string; undo: boolean } | null>(null);
   const [lastDeleted, setLastDeleted] = useState<{ item: FullAiItem; index: number; wasReviewed: boolean } | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+  // Diinisialisasi dari prop finalized (run yang dipulihkan sesudah
+  // remount sudah masuk RAB — tombol harus terkunci sejak awal), dan
+  // disinkronkan bila prop berubah menjadi true.
+  const [confirmed, setConfirmed] = useState(finalized);
+  useEffect(() => { if (finalized) setConfirmed(true); }, [finalized]);
   const toastTimer = useRef<number | null>(null);
   // D-05: timer navigasi otomatis ke RAB sesudah finalisasi sukses +
   // penjaga in-flight sinkron (lihat handleFinalize).

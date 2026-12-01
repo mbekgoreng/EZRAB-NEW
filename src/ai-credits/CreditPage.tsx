@@ -15,35 +15,40 @@ import { CreditUsageHistory } from './components/CreditUsageHistory';
 import { CreditUsageSummary } from './components/CreditUsageSummary';
 import { CreditLowBalanceNotice } from './components/CreditLowBalanceNotice';
 import { maskAiModelName } from '../services/aiModelMasking';
+import { useAuth } from '../auth/AuthContext';
+import { fetchServerUsage } from './serverBalance';
 
 /**
  * Seksi Usage Meter (Phase 3): riwayat pemakaian AI aktual dari backend.
  * Jika backend belum aktif → tampil jujur "menunggu backend", bukan data palsu.
  */
 const UsageMeterSection: React.FC = () => {
+  const auth = useAuth();
   const [state, setState] = useState<'loading' | 'empty' | 'data' | 'unavailable'>('loading');
   const [items, setItems] = useState<any[]>([]);
 
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/credits/usage?limit=20')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d) => {
-        if (cancelled) return;
-        if (d.success && Array.isArray(d.usage) && d.usage.length > 0) {
-          setItems(d.usage);
-          setState('data');
-        } else {
-          setState('empty');
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setState('unavailable');
-      });
+    // E-15 (audit full 2026-12-02): sertakan token sesi — tanpa header
+    // Authorization endpoint usage selalu menolak sehingga meter tidak
+    // pernah tampil walau backend aktif dan pengguna login.
+    void (async () => {
+      const token = auth.enabled && auth.user ? await auth.getAccessToken() : null;
+      const result = await fetchServerUsage(token);
+      if (cancelled) return;
+      if (result.ok && result.usage.length > 0) {
+        setItems(result.usage as any[]);
+        setState('data');
+      } else if (result.ok) {
+        setState('empty');
+      } else {
+        setState('unavailable');
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [auth.enabled, auth.user, auth.getAccessToken]);
 
   const statusLabel = (s: string) => {
     if (s === 'actual') return 'Aktual terverifikasi';

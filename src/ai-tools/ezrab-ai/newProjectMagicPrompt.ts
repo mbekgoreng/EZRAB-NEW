@@ -56,6 +56,54 @@ export function formatBudgetInputDigits(digits: string): string {
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Number(clean));
 }
 
+/**
+ * Parse teks budget yang diketik pengguna menjadi angka rupiah
+ * (m-19, audit proyek baru manual 2026-12-01). Menerima singkatan
+ * Indonesia yang lazim — dulu "850jt" terbaca Rp850 karena semua
+ * non-digit dibuang:
+ *  - sufiks: 'miliar'/'milyar'/'m' -> x1e9, 'jt'/'juta' -> x1e6,
+ *    'rb'/'ribu'/'k' -> x1e3;
+ *  - pemisah ribuan '.' dan spasi dibuang ("850.000.000" -> 850000000);
+ *  - koma desimal -> '.' ("1,5jt" -> 1500000);
+ *  - awalan "Rp" opsional dibuang;
+ *  - tanpa sufiks -> angka polos.
+ * Tidak terbaca / <= 0 / bukan angka -> null (pemanggil menampilkan
+ * error validasi; tidak ada angka karangan).
+ */
+export function parseBudgetInputToNumber(raw: string): number | null {
+  if (raw == null) return null;
+  let text = String(raw).trim().toLowerCase();
+  if (!text) return null;
+  if (text.startsWith('rp')) text = text.slice(2).trim();
+  if (!text) return null;
+
+  const suffixes: Array<[string, number]> = [
+    ['miliar', 1e9],
+    ['milyar', 1e9],
+    ['juta', 1e6],
+    ['ribu', 1e3],
+    ['jt', 1e6],
+    ['rb', 1e3],
+    ['m', 1e9],
+    ['k', 1e3],
+  ];
+  let multiplier = 1;
+  for (const [suffix, mult] of suffixes) {
+    if (text.endsWith(suffix)) {
+      multiplier = mult;
+      text = text.slice(0, text.length - suffix.length).trim();
+      break;
+    }
+  }
+  if (!text) return null;
+
+  const cleaned = text.replace(/[\s.]/g, '').replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return null;
+  const value = Number(cleaned) * multiplier;
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return value;
+}
+
 /** "2026-12-01" -> "1 Desember 2026" (parse manual, tanpa geser zona waktu). */
 export function formatDateId(isoDate: string | null | undefined): string | null {
   if (!isoDate) return null;

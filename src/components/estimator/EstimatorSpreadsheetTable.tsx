@@ -23,6 +23,7 @@ import { useCurrency } from '../../context/CurrencyContext';
 import { CURRENCY_DEFINITIONS } from '../../services/currencyService';
 import { AddItemMode } from './SmartAddWorkItemModal';
 import { getRabItemIntegrityNotice } from './rabPriceIntegrityBadge';
+import { exportItemAmount } from '../../export/priceIntegrity';
 import { stripChatAiPrefix } from '../../ai-tools/ezrab-ai/workItemTitle';
 
 export interface GroupedWbsCategory {
@@ -564,7 +565,16 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                       group.items.map((item, index) => {
                         const isSelected = selectedItemIds.has(item.id);
                         const isRowActive = activeCell?.itemId === item.id;
-                        const itemTotal = item.amount ?? item.totalPrice ?? item.volume * (item.unitPrice ?? 0);
+                        // W1 RAB (2026-12-01): Jumlah baris memakai gerbang
+                        // status yang sama dengan subtotal kelompok
+                        // (exportItemAmount). Rumus lama
+                        // `amount ?? totalPrice ?? volume*harga` menampilkan
+                        // total basi item PRICE_UNRESOLVED (dan Rp0 untuk
+                        // item belum berharga) sementara subtotal
+                        // mengecualikannya — baris tidak menjumlah ke
+                        // subtotalnya. null → formatDisplay menampilkan
+                        // "—" (belum dihitung), bukan Rp0 senyap.
+                        const itemTotal = exportItemAmount(item as any);
 
                         return (
                           <tr
@@ -781,7 +791,13 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                                   />
                                 ) : (
                                   <span>
-                                    {item.volume.toLocaleString('id-ID', {
+                                    {/* W1 RAB: item warisan tersimpan bisa
+                                        membawa volume null/undefined (loader
+                                        tidak memvalidasi bentuk per item) —
+                                        toLocaleString pada undefined melempar
+                                        dan menjatuhkan seluruh spreadsheet
+                                        ke boundary aplikasi. */}
+                                    {(item.volume ?? 0).toLocaleString('id-ID', {
                                       maximumFractionDigits: 2,
                                     })}
                                   </span>

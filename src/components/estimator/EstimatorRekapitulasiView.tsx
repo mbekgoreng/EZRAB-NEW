@@ -15,12 +15,14 @@ interface EstimatorRekapitulasiViewProps {
   currentProject: Project | null;
   items: RabItem[];
   onOpenExportModal?: () => void;
+  onOpenSpreadsheet?: () => void;
 }
 
 export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps> = ({
   currentProject,
   items,
   onOpenExportModal,
+  onOpenSpreadsheet,
 }) => {
   const { formatDisplay } = useCurrency();
   /* PAJAK OPT-IN (owner 2026-10-27): PPN/PPh TIDAK PERNAH otomatis.
@@ -35,8 +37,35 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
    *   pajak ganda dari spreadsheet — ganda hanya mungkin bila harga
    *   input memang sudah termasuk pajak, dan itulah yang dicegah
    *   centang per-item ini. */
-  const { categoryList, directCost, overheadNominal, profitNominal, profitPct, ppnNominal, pphNominal, grandTotal, overheadPct, ppnPct, pphPct, ppnEnabled, pphEnabled, ppnExcludedCount, pphExcludedCount, unresolvedCount } =
+  const { categoryList, directCost, overheadNominal, profitNominal, profitPct, contingencyNominal, contingencyPct, markupNominal, markupPct, subtotalBeforeTax, ppnNominal, pphNominal, grandTotal, overheadPct, ppnPct, pphPct, ppnEnabled, pphEnabled, ppnExcludedCount, pphExcludedCount, unresolvedCount } =
     useMemo(() => computeRekapSummary(items, currentProject), [items, currentProject]);
+
+  /* W1R-15: kontingensi & markup direksi adalah baris tangga kanonis
+   * (engine sudah mengekspos nominal/persen/subtotal) — kaki tabel
+   * wajib merendernya agar Σ baris tampil == grandTotal. Huruf baris
+   * dialokasikan dinamis sesudah A/B/C agar rumus TOTAL selalu sama
+   * dengan baris yang tampil; nominal 0 → baris tidak dirender dan
+   * tampilan lama utuh. */
+  const showContingency = contingencyNominal > 0;
+  const showMarkup = markupNominal > 0;
+  const showSubtotalBeforeTax = showContingency || showMarkup || ppnEnabled || pphEnabled;
+  let nextLetterCode = 68; // 'D'
+  const contingencyLetter = showContingency ? String.fromCharCode(nextLetterCode++) : null;
+  const markupLetter = showMarkup ? String.fromCharCode(nextLetterCode++) : null;
+  const ppnLetter = ppnEnabled ? String.fromCharCode(nextLetterCode++) : null;
+  const pphLetter = pphEnabled ? String.fromCharCode(nextLetterCode++) : null;
+  const preTaxLetters = [
+    'A',
+    'B',
+    'C',
+    ...(contingencyLetter ? [contingencyLetter] : []),
+    ...(markupLetter ? [markupLetter] : []),
+  ];
+  const totalLetters = [
+    ...preTaxLetters,
+    ...(ppnLetter ? [ppnLetter] : []),
+    ...(pphLetter ? [pphLetter] : []),
+  ];
 
   const colors = [
     "#2563EB", "#0D9488", "#F59E0B", "#8B5CF6", "#EC4899",
@@ -129,6 +158,7 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
           </div>
           <span style={{ fontSize: "11.5px", color: "rgba(255, 255, 255, 0.8)", marginTop: "4px", display: "block" }}>
             {ppnEnabled || pphEnabled ? "Termasuk overhead, keuntungan + pajak yang diaktifkan" : "Biaya langsung + overhead + keuntungan (pajak nonaktif)"}
+            {showContingency || showMarkup ? " + kontingensi/markup direksi" : ""}
           </span>
         </div>
       </div>
@@ -148,6 +178,8 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
             {onOpenExportModal && (
               <button
                 onClick={onOpenExportModal}
+                disabled={items.length === 0}
+                title={items.length === 0 ? 'Proyek ini belum punya item RAB — tambahkan item dulu sebelum mengekspor rekap.' : undefined}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -159,7 +191,8 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
                   color: "var(--ez-color-text-body)",
                   fontSize: "12.5px",
                   fontWeight: 600,
-                  cursor: "pointer",
+                  cursor: items.length === 0 ? "not-allowed" : "pointer",
+                  opacity: items.length === 0 ? 0.55 : 1,
                 }}
               >
                 <Download size={14} />
@@ -213,7 +246,12 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
               {categoryList.length === 0 ? (
                 <tr>
                   <td colSpan={5} style={{ padding: "36px", textAlign: "center", color: "#94A3B8" }}>
-                    Belum ada item pekerjaan di proyek ini.
+                    <div>Belum ada item pekerjaan di proyek ini.</div>
+                    {onOpenSpreadsheet && (
+                      <button type="button" onClick={onOpenSpreadsheet} style={{ marginTop: "12px", padding: "8px 16px", borderRadius: "8px", background: "var(--ez-color-primary)", color: "#fff", border: 0, fontSize: "13px", fontWeight: 650, cursor: "pointer" }}>
+                        Tambah Item RAB
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -269,10 +307,43 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
                   </td>
                   <td style={{ padding: "9px 14px", textAlign: "right", color: "#94A3B8" }}>—</td>
                 </tr>
+                {showContingency && (
+                <tr style={{ background: "var(--ez-color-surface)", borderTop: "1px solid var(--ez-color-surface-tertiary)", color: "var(--ez-color-text-slate)" }}>
+                  <td colSpan={3} style={{ padding: "9px 14px", textAlign: "right" }}>
+                    Kontingensi ({contingencyPct}%) ({contingencyLetter})
+                  </td>
+                  <td style={{ padding: "9px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                    {formatDisplay(contingencyNominal)}
+                  </td>
+                  <td style={{ padding: "9px 14px", textAlign: "right", color: "#94A3B8" }}>—</td>
+                </tr>
+                )}
+                {showMarkup && (
+                <tr style={{ background: "var(--ez-color-surface)", borderTop: "1px solid var(--ez-color-surface-tertiary)", color: "var(--ez-color-text-slate)" }}>
+                  <td colSpan={3} style={{ padding: "9px 14px", textAlign: "right" }}>
+                    Markup Direksi ({markupPct}%) ({markupLetter})
+                  </td>
+                  <td style={{ padding: "9px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                    {formatDisplay(markupNominal)}
+                  </td>
+                  <td style={{ padding: "9px 14px", textAlign: "right", color: "#94A3B8" }}>—</td>
+                </tr>
+                )}
+                {showSubtotalBeforeTax && (
+                <tr style={{ background: "var(--ez-color-surface-secondary)", borderTop: "1px solid var(--ez-color-border-line)", fontWeight: 700, color: "var(--ez-color-text-body)" }}>
+                  <td colSpan={3} style={{ padding: "9px 14px", textAlign: "right" }}>
+                    Subtotal sebelum pajak ({preTaxLetters.join(" + ")})
+                  </td>
+                  <td style={{ padding: "9px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                    {formatDisplay(subtotalBeforeTax)}
+                  </td>
+                  <td style={{ padding: "9px 14px", textAlign: "right", color: "#94A3B8" }}>—</td>
+                </tr>
+                )}
                 {ppnEnabled && (
                 <tr style={{ background: "var(--ez-color-surface)", borderTop: "1px solid var(--ez-color-surface-tertiary)", color: "var(--ez-color-text-slate)" }}>
                   <td colSpan={3} style={{ padding: "9px 14px", textAlign: "right" }}>
-                    Pajak Pertambahan Nilai (PPN {ppnPct}%) (D)
+                    Pajak Pertambahan Nilai (PPN {ppnPct}%) ({ppnLetter})
                     {ppnExcludedCount > 0 ? ` — ${ppnExcludedCount} item sudah termasuk PPN, tidak dihitung lagi` : ""}
                   </td>
                   <td style={{ padding: "9px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
@@ -284,7 +355,7 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
                 {pphEnabled && (
                 <tr style={{ background: "var(--ez-color-surface)", borderTop: "1px solid var(--ez-color-surface-tertiary)", color: "var(--ez-color-text-slate)" }}>
                   <td colSpan={3} style={{ padding: "9px 14px", textAlign: "right" }}>
-                    Pajak Penghasilan (PPh {pphPct}%) (E)
+                    Pajak Penghasilan (PPh {pphPct}%) ({pphLetter})
                     {pphExcludedCount > 0 ? ` — ${pphExcludedCount} item sudah termasuk PPh, tidak dihitung lagi` : ""}
                   </td>
                   <td style={{ padding: "9px 14px", textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
@@ -295,7 +366,7 @@ export const EstimatorRekapitulasiView: React.FC<EstimatorRekapitulasiViewProps>
                 )}
                 <tr style={{ background: "var(--ez-hue-blue-bg)", borderTop: "2px solid var(--ez-hue-blue-border)", fontWeight: 800, fontSize: "14px" }}>
                   <td colSpan={3} style={{ padding: "13px 14px", textAlign: "right", color: "var(--ez-hue-blue-text-deep)" }}>
-                    TOTAL BIAYA PROYEK (A + B + C{ppnEnabled ? " + D" : ""}{pphEnabled ? " + E" : ""})
+                    TOTAL BIAYA PROYEK ({totalLetters.join(" + ")})
                   </td>
                   <td style={{ padding: "13px 14px", textAlign: "right", color: "var(--ez-hue-blue-text)", fontVariantNumeric: "tabular-nums" }}>
                     {formatDisplay(grandTotal)}

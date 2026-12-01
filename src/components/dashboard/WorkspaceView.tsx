@@ -38,6 +38,7 @@ import {
   Menu,
 } from 'lucide-react';
 import { Project, RabItem } from '../../types';
+import { getProjectStatusKey } from '../projects/projectListMetrics';
 import { useRole } from '../../auth/RoleContext';
 import { useAuth } from '../../auth/AuthContext';
 import { logoutAll } from '../../auth/logoutAll';
@@ -144,6 +145,8 @@ import { TemplateRabCatalogView } from '../templates/TemplateRabCatalogView';
 import { HouseTypeCatalogItem } from '../../data/houseTypeCatalog';
 import { RabTemplateService } from '../../services/rabTemplateService';
 import { templateCategoryToBuildingType } from '../../services/rabTemplateCatalogAdapter';
+import { useToast } from '../onboarding/Toast';
+import { StorageRecoveryBanner } from '../storage/StorageRecoveryBanner';
 import { RabTemplate } from '../../types/rabTemplate';
 import { CreateProjectModal } from '../projects/CreateProjectModal';
 import { TenderDocumentsView } from '../document/TenderDocumentsView';
@@ -243,6 +246,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     currentProjectId,
     setCurrentProjectId,
     createProject,
+    updateProject,
     resetAllProductionData,
     projectRabItems,
     projectQtoItems,
@@ -251,6 +255,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     createRabItemDirect,
     bulkAddRabItems,
   } = useProject();
+  const { showToast } = useToast();
 
   /* Audit 2026-10-31 (F-2.2): CoAssistant floating sebelumnya menerima
    * userRole="SUPER_ADMIN" hard-coded untuk SEMUA pengunjung. Kini peran
@@ -316,6 +321,21 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     // Semua jalur pindah menu (sidebar, breadcrumb, topbar, bottom nav,
     // panggilan onNavigateToTab dari view anak) lewat sini.
     if (tryoutMenuAccess(tryoutRole, menu) === 'lock') {
+      // m-10: proyek yang baru dibuat tidak boleh ditinggalkan tanpa
+      // jejak — arahkan ke Daftar Proyek (tidak terkunci) dan sebut
+      // bahwa proyeknya sudah dibuat.
+      if (projectId && projectId !== currentProjectId) {
+        setCurrentProjectId(projectId);
+        setActiveMenuState('proyek');
+        setMobileDrawerOpen(false);
+        resetMainScroll();
+        onNavigateMenu('proyek', projectId);
+        showTryoutToast(
+          tryoutDeniedMenuMessage(tryoutRole, menu) + ' Proyek sudah dibuat — lihat di Daftar Proyek.',
+          'denied'
+        );
+        return;
+      }
       showTryoutToast(tryoutDeniedMenuMessage(tryoutRole, menu), 'denied');
       return;
     }
@@ -323,7 +343,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     setMobileDrawerOpen(false);
     resetMainScroll();
     onNavigateMenu(menu, projectId);
-  }, [currentProjectId, onNavigateMenu, resetMainScroll, tryoutRole, showTryoutToast]);
+  }, [currentProjectId, onNavigateMenu, resetMainScroll, setCurrentProjectId, tryoutRole, showTryoutToast]);
 
   const routeProject = route.projectId ? projects.find((project) => project.id === route.projectId) : undefined;
   const hasRouteError = route.status === 'not-found' || (route.scope === 'project' && !routeProject);
@@ -364,6 +384,16 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
 
   // Modals state
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  // Identitas proyek-baru tertunda (M-06): identitas form Proyek
+  // Baru yang dibawa ke katalog template. Hidup hanya selama owner
+  // berada di menu template-rab; dibersihkan saat menu berpindah
+  // atau sesudah template berhasil diterapkan (konteks terpakai).
+  const [pendingTemplateIdentity, setPendingTemplateIdentity] = useState<Partial<Project> | null>(null);
+  useEffect(() => {
+    if (activeMenu !== 'template-rab' && pendingTemplateIdentity) {
+      setPendingTemplateIdentity(null);
+    }
+  }, [activeMenu, pendingTemplateIdentity]);
   const [magicAiModalOpen, setMagicAiModalOpen] = useState(false);
   // Legacy in-workspace onboarding modal — superseded by the App-level
   // OnboardingTour (src/components/onboarding/OnboardingTour.tsx), which is the
@@ -391,6 +421,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     window.addEventListener('ezrab:open-settings-tab', handler);
     return () => window.removeEventListener('ezrab:open-settings-tab', handler);
   }, [setActiveMenu]);
+
+  // Event global: buka modal buat proyek (wiring gelombang lain,
+  // mis. checklist/tur onboarding yang tidak punya akses langsung
+  // ke state modal workspace).
+  useEffect(() => {
+    const handler = () => setCreateModalOpen(true);
+    window.addEventListener('ezrab:open-create-project', handler);
+    return () => window.removeEventListener('ezrab:open-create-project', handler);
+  }, []);
 
   // Event global (Command Router 2026-10-26): set filter status proyek dari
   // Chat AI. Filter BUKAN parameter URL (parseWorkspaceRoute membuang
@@ -437,7 +476,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
       }
       const updatedTs = p.updatedAt ? Date.parse(p.updatedAt) : NaN;
       if (!isNaN(updatedTs) && p.updatedAt !== p.createdAt) {
-        const isDone = p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED';
+        // Audit Area A (2026-12-02): kunci status kanonis (sama
+        // dengan daftar proyek) — cek string lama melewatkan varian
+        // status selesai lain. Catatan: waktu peristiwa selesai
+        // memakai updatedAt (tidak ada field completedAt); edit
+        // sesudah selesai memunculkan lagi peristiwa ini.
+        const isDone = getProjectStatusKey(p) === 'selesai';
         events.push({
           text: isDone ? `Proyek "${p.name}" selesai` : `Proyek "${p.name}" diperbarui`,
           time: formatRelativeId(p.updatedAt as string),
@@ -697,6 +741,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
             }
           }}
           onLogout={handleWorkspaceLogout}
+          projects={projects}
+          onOpenProject={(id) => {
+            setCurrentProjectId(id);
+            setActiveMenu('rab-estimasi', id);
+          }}
+          onCreateProject={() => setCreateModalOpen(true)}
           tryoutRole={tryoutRole}
           onTryoutRoleChange={handleTryoutRoleChange}
         />
@@ -718,6 +768,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
             <span>{tryoutReadOnlyBanner(tryoutRole)}</span>
           </div>
         )}
+
+        {/* Pemberitahuan pemulihan storage (M-24): tampil di semua
+            menu agar data proyek yang tidak terbaca tidak hilang
+            diam-diam. */}
+        <StorageRecoveryBanner />
 
         {/* =========================================================================
             MAIN VIEW (PROYEK, DAFTAR PEKERJAAN, MAGIC AI, QTO, OR DASHBOARD)
@@ -929,6 +984,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
               initialCalcId={activeCalcId}
               initialQtoId={activeCalcQtoId || undefined}
               onNavigateToTab={(tab) => setActiveMenu(tab)}
+              onCreateProject={() => setCreateModalOpen(true)}
             />
           </main>
         ) : activeMenu === 'template-rab' ? (
@@ -936,10 +992,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
             <TemplateRabCatalogView
               currentProject={currentProject}
               projects={projects}
+              pendingNewProjectIdentity={pendingTemplateIdentity}
+              onClearPendingNewProjectIdentity={() => setPendingTemplateIdentity(null)}
               onNavigateToTab={(tab, projId) => setActiveMenu(tab, projId)}
               onApplyTemplate={(template, params, targetProjectId, newProjectMeta, detailLevel, selectedOptionalIds, adjustments) => {
                 const tplService = RabTemplateService.getInstance();
-                let effectiveProjectId = targetProjectId;
+                const meta: NonNullable<typeof newProjectMeta> = newProjectMeta ?? {};
+                const detail = detailLevel || 'PROFESSIONAL';
+                const optionals = selectedOptionalIds || [];
+                let effectiveProjectId: string | undefined = targetProjectId;
                 // D-29 (carry-through, OD-06 opsi (a)): penyesuaian yang
                 // dikutip konfigurator DITERAPKAN ke proyek yang dibuat.
                 // Proyek BARU dibuat dengan konfigurasi dari penyesuaian
@@ -949,13 +1010,71 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
                 const newProjectConfig = adjustments
                   ? adjustmentsToNewProjectConfig(adjustments)
                   : null;
-                if (!effectiveProjectId) {
+
+                const applyItems = (projectId: string, generatedItems: RabItem[]) => {
+                  // D-29: waste dibakar ke volume item non-HSP dengan
+                  // FUNGSI YANG SAMA dengan kuotasi konfigurator — item
+                  // yang masuk RAB adalah item yang dikutip.
+                  const itemsToAdd = adjustments
+                    ? applyWasteToItems(generatedItems, adjustments.wastePercent).items
+                    : generatedItems;
+                  bulkAddRabItems(itemsToAdd, projectId);
+                };
+                const saveMaterialSelections = (projectId: string, createdProject?: Project) => {
+                  // m-20: pilihan material konfigurator disimpan ke
+                  // proyek sebagai catatan spesifikasi (tidak mengubah
+                  // harga — harga mengikuti template/AHSP).
+                  const materialOverrides = meta.materialOverrides;
+                  if (!materialOverrides || Object.keys(materialOverrides).length === 0) return;
+                  const targetProject =
+                    createdProject ?? projects.find((p) => p.id === projectId);
+                  updateProject(projectId, {
+                    parameters: {
+                      ...(targetProject?.parameters || {}),
+                      materialSpecSelections: materialOverrides,
+                    },
+                  });
+                };
+
+                if (!targetProjectId) {
+                  // Target NEW (m-14): generate dulu TANPA proyek —
+                  // template 0 item tidak boleh melahirkan proyek
+                  // kosong diam-diam.
+                  const probe = tplService.generateRabFromTemplate(
+                    template,
+                    params,
+                    undefined,
+                    detail,
+                    optionals
+                  );
+                  if (!probe.items || probe.items.length === 0) {
+                    showToast(
+                      'Template tidak menghasilkan item RAB dengan parameter ini — proyek tidak dibuat. Sesuaikan parameter template.',
+                      'warning'
+                    );
+                    return;
+                  }
+                  // Identitas proyek baru (M-06/M-14): identitas form
+                  // menang; luas lahan tidak dikarang (kosong tetap
+                  // kosong); creationMethod 'template'.
+                  const identity = meta.identity;
                   const newProj = createProject({
-                    name: newProjectMeta?.name || template.name,
-                    buildingType: templateCategoryToBuildingType(template.category),
-                    buildingArea: newProjectMeta?.buildingArea || 100,
-                    landArea: (newProjectMeta?.buildingArea || 100) * 2,
-                    floorCount: newProjectMeta?.floorCount || 1,
+                    name: meta.name || template.name,
+                    buildingType:
+                      identity?.buildingType || templateCategoryToBuildingType(template.category),
+                    buildingArea:
+                      identity?.buildingArea && identity.buildingArea > 0
+                        ? identity.buildingArea
+                        : meta.buildingArea,
+                    landArea: identity?.landArea,
+                    floorCount: identity?.floorCount ?? meta.floorCount ?? 1,
+                    client: identity?.client,
+                    clientName: identity?.clientName,
+                    location: identity?.location,
+                    estimatedBudget: identity?.estimatedBudget,
+                    startDate: identity?.startDate,
+                    notes: identity?.notes,
+                    creationMethod: 'template',
                     status: 'draft',
                     ...(newProjectConfig
                       ? {
@@ -967,40 +1086,59 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
                       : {}),
                   });
                   effectiveProjectId = newProj.id;
+                  // Generate ulang dengan id proyek baru (otoritatif);
+                  // hasil probe menjadi cadangan bila generate ulang
+                  // kosong (bulkAdd menstempel projectId tujuan).
+                  const result = tplService.generateRabFromTemplate(
+                    template,
+                    params,
+                    effectiveProjectId,
+                    detail,
+                    optionals
+                  );
+                  applyItems(effectiveProjectId, result.items.length > 0 ? result.items : probe.items);
+                  saveMaterialSelections(effectiveProjectId, newProj);
+                  // Konteks proyek-baru terpakai oleh penerapan ini —
+                  // klik berikutnya di katalog kembali ke perilaku
+                  // mandiri (target proyek aktif = proyek baru ini,
+                  // dedupe P1 menjaga item tidak dobel).
+                  setPendingTemplateIdentity(null);
+                  setActiveMenu('rab-estimasi', effectiveProjectId);
+                  return {
+                    projectId: effectiveProjectId,
+                    projectName: newProj.name,
+                    createdNewProject: true,
+                  };
                 }
 
-                // Generate real deterministic items from template with detailLevel and optional works
+                const existingProjectId = targetProjectId;
+                const appliedProjectName =
+                  projects.find((p) => p.id === existingProjectId)?.name ??
+                  currentProject?.name ??
+                  'Proyek';
                 const result = tplService.generateRabFromTemplate(
                   template,
                   params,
-                  effectiveProjectId,
-                  detailLevel || 'PROFESSIONAL',
-                  selectedOptionalIds || []
+                  existingProjectId,
+                  detail,
+                  optionals
                 );
-                if (result.items && result.items.length > 0) {
-                  // D-29: waste dibakar ke volume item non-HSP dengan
-                  // FUNGSI YANG SAMA dengan kuotasi konfigurator — item
-                  // yang masuk RAB adalah item yang dikutip.
-                  const itemsToAdd = adjustments
-                    ? applyWasteToItems(result.items, adjustments.wastePercent).items
-                    : result.items;
-                  bulkAddRabItems(itemsToAdd, effectiveProjectId);
+                if (!result.items || result.items.length === 0) {
+                  showToast(
+                    'Template tidak menghasilkan item RAB dengan parameter ini — tidak ada item yang ditambahkan. Sesuaikan parameter template.',
+                    'warning'
+                  );
+                  return;
                 }
-                setActiveMenu('rab-estimasi', effectiveProjectId);
-              }}
-              onSelectTemplate={(template) => {
-                setActiveMenu('rab-estimasi', currentProject ? currentProject.id : null);
-              }}
-              onCreateProjectWithTemplate={(template) => {
-                const newProj = createProject({
-                  name: template.label || template.name,
-                  buildingType: 'Rumah Tinggal',
-                  buildingArea: template.area || 36,
-                  landArea: (template.area || 36) * 2,
-                  floorCount: template.defaultFloorCount || 1,
-                  status: 'draft',
-                });
-                setActiveMenu('rab-estimasi', newProj.id);
+                applyItems(existingProjectId, result.items);
+                saveMaterialSelections(existingProjectId);
+                setPendingTemplateIdentity(null);
+                setActiveMenu('rab-estimasi', existingProjectId);
+                return {
+                  projectId: existingProjectId,
+                  projectName: appliedProjectName,
+                  createdNewProject: false,
+                };
               }}
             />
           </main>
@@ -1181,7 +1319,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
           return newProj;
         }}
         onNavigateToTab={(tab, projId) => setActiveMenu(tab, projId)}
+        onOpenTemplateWithIdentity={(identity) => {
+          setPendingTemplateIdentity(identity);
+          setActiveMenu('template-rab', null);
+        }}
         activeProject={currentProject ? { id: currentProject.id, name: currentProject.name } : null}
+        existingProjectNames={projects.map((p) => p.name)}
         onOpenMagicAiWithPrompt={(prompt, projectId, projectName, options) => {
           // Opsi A (2026-11-11): "Mulai dengan AI" (Magic AI) membuka
           // percakapan KANONIS mode rab-generator; keputusan proyek +
@@ -1293,7 +1436,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
           panel terbuka menutupi kolom harga pada view data (Database, RAB,
           Laporan) di semua view non-dashboard. Progres tetap tersimpan dan
           checklist muncul lagi saat kembali ke Dashboard. */}
-      {activeMenu === 'dashboard' && <FirstProjectChecklist />}
+      {activeMenu === 'dashboard' && <FirstProjectChecklist onCreateProject={() => setCreateModalOpen(true)} />}
 
       {/* Toast try-out 5 peran (mockup): penolakan izin & konfirmasi masuk
           peran. Posisi bawah-tengah, hilang otomatis setelah 4,2 detik. */}

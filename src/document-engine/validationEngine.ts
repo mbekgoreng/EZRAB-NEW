@@ -1,6 +1,7 @@
 import type { DocumentData, DocumentDefinition, DocumentField, ValidationResult } from './types';
 import { classifyDocumentFields, buildTemplateContext } from './templateEngine';
 import type { DocumentSourceContext } from './documentData';
+import { hasMeaningfulRkkContent, hasMeaningfulJsaContent } from '../project-data/contentChecks';
 
 /**
  * Phase 6: Template-Specific Validation Engine
@@ -75,26 +76,38 @@ function checkSourceDependency(
     return { available: false, label: 'Data Schedule', missing: ['scheduleTasks'] };
   }
 
-  if ((lowerDep === 'kurva-s' || lowerDep === 'curve-s') && (!sourceContext?.scheduleTasks || sourceContext.scheduleTasks.length === 0)) {
-    return { available: false, label: 'Data Kurva-S (requires schedule)', missing: ['scheduleTasks'] };
+  if (lowerDep === 'kurva-s' || lowerDep === 'curve-s') {
+    // Kurva S butuh jadwal DAN bobot rencana positif: tugas berbobot nol
+    // menghasilkan kurva kosong (kurvaSHonesty NO_WEIGHTS) — dokumennya
+    // tidak boleh lolos sebagai "siap ekspor".
+    const tasks = sourceContext?.scheduleTasks || [];
+    const points = sourceContext?.kurvaSData || [];
+    const hasPositivePlan = points.some((p) => (p?.plannedWeeklyPercent || 0) > 0);
+    const hasWeightedTask = tasks.some((t) => (t?.weightPercent || 0) > 0 || !!t?.rabItemId || !!t?.category);
+    if (tasks.length === 0 || (!hasPositivePlan && points.length > 0) || (points.length === 0 && !hasWeightedTask)) {
+      return { available: false, label: 'Data Kurva-S (requires schedule)', missing: ['scheduleTasks'] };
+    }
   }
 
   if (lowerDep === 'ahsp' && (!sourceContext?.projectAhspItems || sourceContext.projectAhspItems.length === 0)) {
     return { available: false, label: 'Data AHSP', missing: ['projectAhspItems'] };
   }
 
-  if (lowerDep === 'rkk' && 
-      (!data.rkk || data.rkk.length === 0) &&
-      (!sourceContext?.projectRkk || sourceContext.projectRkk.length === 0) &&
-      (!sourceContext?.rkk || sourceContext.rkk.length === 0)) {
-    return { available: false, label: 'Data RKK', missing: [] };
+  // m-04: baris RKK/JSA kosong (kerangka tanpa isi) TIDAK dihitung tersedia.
+  if (lowerDep === 'rkk') {
+    const ok =
+      hasMeaningfulRkkContent((data.rkk || []) as unknown[]) ||
+      hasMeaningfulRkkContent((sourceContext?.projectRkk || []) as unknown[]) ||
+      hasMeaningfulRkkContent((sourceContext?.rkk || []) as unknown[]);
+    if (!ok) return { available: false, label: 'Data RKK', missing: [] };
   }
 
-  if (lowerDep === 'jsa' && 
-      (!data.jsa || data.jsa.length === 0) &&
-      (!sourceContext?.projectJsa || sourceContext.projectJsa.length === 0) &&
-      (!sourceContext?.jsa || sourceContext.jsa.length === 0)) {
-    return { available: false, label: 'Data JSA', missing: [] };
+  if (lowerDep === 'jsa') {
+    const ok =
+      hasMeaningfulJsaContent((data.jsa || []) as unknown[]) ||
+      hasMeaningfulJsaContent((sourceContext?.projectJsa || []) as unknown[]) ||
+      hasMeaningfulJsaContent((sourceContext?.jsa || []) as unknown[]);
+    if (!ok) return { available: false, label: 'Data JSA', missing: [] };
   }
 
   if (lowerDep === 'personnel' && 
@@ -134,15 +147,20 @@ export const validateDocument = (
 ): ValidationResult => {
   const errors: string[] = [];
   const warnings: string[] = [];
+  const errorSources: Array<{ source: string; label: string; message: string }> = [];
 
   // 1. Check template-specific source dependencies (not all documents need everything)
   const deps = (definition.dependencies || []).map((d) => d.toLowerCase());
   
   for (const dep of deps) {
     // Only validate dependency if this document actually uses it
+    // D-04 (Audit Area D): 'kurva-s'/'curve-s' wajib ikut divalidasi —
+    // sebelumnya tidak ada di daftar ini dan cek docUsesData memakai id
+    // 'kurva-s' padahal id registry adalah 'curve-s', sehingga dokumen
+    // Kurva-S lolos validasi tanpa jadwal sama sekali.
     const shouldValidate = [
       'project', 'rab', 'boq', 'schedule', 'ahsp',
-      'rkk', 'jsa', 'personnel', 'equipment',
+      'rkk', 'jsa', 'personnel', 'equipment', 'kurva-s', 'curve-s',
     ].includes(dep);
 
     if (shouldValidate) {
@@ -155,16 +173,24 @@ export const validateDocument = (
         
         const docUsesData = 
           (['rab', 'boq', 'ahsp'].includes(definition.id) && ['rab', 'boq'].includes(dep)) ||
-          (definition.id === 'kurva-s' && ['schedule', 'rab'].includes(dep)) ||
+          ((definition.id === 'curve-s' || definition.id === 'kurva-s') && ['schedule', 'kurva-s', 'curve-s', 'rab'].includes(dep)) ||
           (['rkk', 'jsa'].includes(definition.id) && hseDeps.includes(dep)) ||
           (definition.id === 'personnel-availability' && dep === 'personnel') ||
           (definition.id === 'equipment-availability' && dep === 'equipment') ||
+          // W3-03: Daftar Alat & Personil benar-benar merender kedua daftar
+          // itu, dan IBPR diturunkan dari identifikasi bahaya JSA di bawah
+          // payung RKK — tanpa baris ini kedua dokumen kosong lolos gerbang
+          // dan bisa diekspor berbranding tanpa isi.
+          (definition.id === 'personnel-list' && ['personnel', 'equipment'].includes(dep)) ||
+          (definition.id === 'ibpr' && ['jsa', 'rkk'].includes(dep)) ||
           (definition.id === 'schedule' && ['schedule'].includes(dep)) ||
           (definition.id === 'offer-letter' && ['project'].includes(dep)) ||
           (['execution-method', 'rab', 'boq'].includes(definition.id) && dep === 'project');
 
         if (docUsesData) {
-          errors.push(`${result.label} ${result.missing?.join(', ') || 'belum tersedia'}`);
+          const message = `${result.label} ${result.missing?.join(', ') || 'belum tersedia'}`;
+          errors.push(message);
+          errorSources.push({ source: dep, label: result.label, message });
         }
       }
     }
@@ -198,7 +224,9 @@ export const validateDocument = (
       }
 
       if (!String(val || contextValue).trim()) {
-        errors.push(`${field.label} belum diisi`);
+        const message = `${field.label} belum diisi`;
+        errors.push(message);
+        errorSources.push({ source: 'field', label: field.label, message });
       }
     }
   }
@@ -220,7 +248,9 @@ export const validateDocument = (
         val = field.defaultValue;
       }
       if (field.required && !String(val).trim()) {
-        errors.push(`${field.label} belum diisi`);
+        const message = `${field.label} belum diisi`;
+        errors.push(message);
+        errorSources.push({ source: 'field', label: field.label, message });
       }
     }
   }
@@ -238,6 +268,7 @@ export const validateDocument = (
     valid: errors.length === 0,
     errors,
     warnings,
+    errorSources,
   };
 };
 
@@ -255,8 +286,29 @@ export function validateDocumentAgainstTemplate(
     return validateDocument(definition, data, sourceContext, userValues);
   }
 
+  // W3-02: template ber-field TIDAK boleh melewati cek sumber. Jalur klik
+  // ekspor di DocumentWorkspace memakai fungsi ini; sebelumnya template
+  // ber-field hanya diperiksa field user-nya sehingga dokumen bersumber
+  // kosong (JSA/RKK/jadwal belum ada) lolos tanpa error sumber dan modal
+  // routing "Lengkapi {sumber}" tidak pernah terjangkau. Gabungkan error
+  // SUMBER dari validateDocument (errorSources non-'field', membawa source
+  // yang benar untuk routeToFix) dengan error field template di bawah;
+  // field tetap digerbangi template terpilih, bukan daftar generik.
+  const base = validateDocument(definition, data, sourceContext, userValues);
   const errors: string[] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = [...base.warnings];
+  const errorSources: Array<{ source: string; label: string; message: string }> = [];
+  const seenMessages = new Set<string>();
+  const pushError = (message: string, source: string, label: string) => {
+    if (seenMessages.has(message)) return;
+    seenMessages.add(message);
+    errors.push(message);
+    errorSources.push({ source, label, message });
+  };
+  for (const es of base.errorSources ?? []) {
+    if (es.source === 'field') continue;
+    pushError(es.message, es.source, es.label);
+  }
 
   // Check required user fields of this template
   for (const f of template.fields) {
@@ -275,7 +327,7 @@ export function validateDocumentAgainstTemplate(
       }
 
       if (!String(val || '').trim()) {
-        errors.push(`${f.label} belum diisi`);
+        pushError(`${f.label} belum diisi`, 'field', f.label);
       }
     } else if (f.type === 'CONDITIONAL' && f.condition) {
       // If conditional logic applies
@@ -283,7 +335,7 @@ export function validateDocumentAgainstTemplate(
       if (shouldCheck) {
         const val = userValues?.[f.id] ?? sourceContext?.userFieldValues?.[f.id];
         if (!String(val || '').trim()) {
-          errors.push(`${f.label} belum diisi`);
+          pushError(`${f.label} belum diisi`, 'field', f.label);
         }
       }
     }
@@ -293,6 +345,7 @@ export function validateDocumentAgainstTemplate(
     valid: errors.length === 0,
     errors,
     warnings,
+    errorSources,
   };
 }
 

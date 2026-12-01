@@ -58,6 +58,13 @@ export function estimateCredits(featureKey) {
     min: t.min ?? estimate,
     tariffVersion: EZRAB_DRAFT_TARIFFS.version,
     isCalibratedDraft: true,
+    // Audit Area E (2026-12-02, E-10): status tarif eksplisit agar
+    // konsumen endpoint tidak membaca estimasi draft sebagai tarif
+    // terkalibrasi/produksi. `isCalibratedDraft` dipertahankan untuk
+    // kompatibilitas bentuk lama; field ini yang otoritatif untuk
+    // kejujuran label (tarif Phase 1 BELUM dikalibrasi ke biaya
+    // aktual dan belum diratifikasi sebagai tarif produksi).
+    tariffStatus: 'DRAFT_BELUM_TERKALIBRASI',
     label: 'Estimasi',
   };
 }

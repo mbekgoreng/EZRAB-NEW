@@ -18,12 +18,14 @@ interface EstimatorKurvaSViewProps {
   currentProject: Project | null;
   items: RabItem[];
   onOpenExportModal?: () => void;
+  onOpenSchedule?: () => void;
 }
 
 export const EstimatorKurvaSView: React.FC<EstimatorKurvaSViewProps> = ({
   currentProject,
   items,
   onOpenExportModal,
+  onOpenSchedule,
 }) => {
   const { formatDisplay } = useCurrency();
   // Model bersama (state + derivasi + geometri) — diekstrak verbatim ke
@@ -150,6 +152,11 @@ export const EstimatorKurvaSView: React.FC<EstimatorKurvaSViewProps> = ({
                   ? 'Item RAB ditemukan, tetapi total biaya rencana masih nol — belum ada item dengan biaya (volume × harga satuan) lebih dari nol. Kurva rencana memerlukan item berharga dan jadwal tahapan agar dapat dihitung dari data nyata.'
                   : 'Data Kurva S dari engine jadwal belum tersedia untuk proyek ini. Kurva tidak digambar daripada menampilkan angka karangan.'}
           </div>
+          {onOpenSchedule && (
+            <button type="button" onClick={onOpenSchedule} style={{ marginTop: "6px", padding: "8px 16px", borderRadius: "8px", background: "var(--ez-color-primary)", color: "#fff", border: 0, fontSize: "13px", fontWeight: 650, cursor: "pointer" }}>
+              Buka Jadwal
+            </button>
+          )}
         </div>
       ) : (
       <>
@@ -198,8 +205,24 @@ export const EstimatorKurvaSView: React.FC<EstimatorKurvaSViewProps> = ({
 
           <div style={{ fontSize: "12px", color: "#64748B" }}>
             Total Biaya Rencana: <strong style={{ color: "var(--ez-color-text-primary)" }}>{formatDisplay(totalAmount)}</strong>
+            {totalAmount === 0 && (
+              <span style={{ display: "block", fontSize: "11px", color: "var(--ez-color-text-muted)" }}>
+                Belum ada item RAB berharga — bobot kurva dari tahapan jadwal manual.
+              </span>
+            )}
           </div>
         </div>
+
+        {/* D-06 (Audit Area D): Σ bobot tahapan ≠ 100% diperingatkan seperti
+            di Manajemen — tanpa ini footer total biaya tampak berbeda dari
+            jumlah baris Biaya tanpa penjelasan. */}
+        {Math.abs(categorySchedule.reduce((s, c) => s + c.weight, 0) - 100) > 0.5 && (
+          <div role="alert" style={{ padding: "10px 14px", borderRadius: "10px", background: "var(--ez-hue-amber-bg-deep)", border: "1px solid var(--ez-hue-amber-border)", fontSize: "12.5px", color: "var(--ez-hue-amber-text-dark)", lineHeight: 1.5, marginBottom: "12px" }}>
+            <strong>Total bobot tahapan {categorySchedule.reduce((s, c) => s + c.weight, 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })}% (belum 100%)</strong> —
+            kurva rencana berakhir di angka tersebut dan jumlah Biaya per tahapan adalah {categorySchedule.reduce((s, c) => s + c.weight, 0).toLocaleString("id-ID", { maximumFractionDigits: 2 })}% dari Total Biaya Rencana.
+            Sesuaikan bobot tahapan di menu Manajemen Proyek atau sinkronkan tahapan dari RAB agar total bobot menjadi 100%.
+          </div>
+        )}
 
         {/* SVG Curve Display */}
         <div style={{ width: "100%", overflowX: "auto" }}>

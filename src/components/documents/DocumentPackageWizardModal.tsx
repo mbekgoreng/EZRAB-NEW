@@ -39,6 +39,9 @@ import { ConsistencyEngine } from '../../document-engine/consistencyEngine';
 import { formatRupiah } from '../../document-engine/templateEngine';
 import { computeSourceHash } from '../../document-engine/sourceChangeDetector';
 import { brandingClient } from '../../services/brandingClient';
+import { ProjectDataRepository } from '../../project-data/repository';
+import { getProjectAhspRepo } from '../../project-data/ahspBridge';
+import { hasMeaningfulRkkContent, hasMeaningfulJsaContent } from '../../project-data/contentChecks';
 import {
   EMPTY_MASTER_DATA,
   type ProjectMasterData,
@@ -56,6 +59,8 @@ export interface DocumentPackageWizardModalProps {
   kurvaSData?: any[];
   onCompletePackage?: (createdDocIds: string[]) => void;
   onNavigateToTab?: (tab: string) => void;
+  /** Buka drawer sumber proyek (personil/peralatan/JSA/RKK/AHSP) untuk melengkapi data. */
+  onOpenProjectSource?: (tab: 'personnel' | 'equipment' | 'jsa' | 'rkk' | 'ahsp') => void;
 }
 
 type WizardStep = 1 | 2 | 3 | 4 | 5;
@@ -78,6 +83,7 @@ export const DocumentPackageWizardModal: React.FC<DocumentPackageWizardModalProp
   kurvaSData = [],
   onCompletePackage,
   onNavigateToTab,
+  onOpenProjectSource,
 }) => {
   const [step, setStep] = useState<WizardStep>(1);
   const [activePreset, setActivePreset] = useState<TenderPresetKey | 'CUSTOM'>('ALL');
@@ -255,32 +261,73 @@ export const DocumentPackageWizardModal: React.FC<DocumentPackageWizardModalProp
       : parseFloat(String(masterData.contractValue).replace(/[^0-9.-]+/g, '')) || 0;
   }, [rabItems, masterData.contractValue, currentProject]);
 
-  // Evaluated Source Availability
+  // Evaluated Source Availability — dari data NYATA proyek (M-03): repo
+  // sumber proyek per pid; tanpa pid semua sumber proyek dianggap kosong.
+  // JSA/RKK hanya "tersedia" bila isinya bermakna (bukan baris kerangka).
   const sourceStatus: SourceStatus = useMemo(() => {
+    // Audit Area C 2026-12-02: kesiapan Kurva-S harus sama dengan
+    // syarat validationEngine (ada titik dengan persen rencana
+    // positif) — sebelumnya wizard bilang "siap" untuk titik-titik
+    // nol lalu validasi memblokir ekspor, dua permukaan bertentangan.
+    const curveSReady = kurvaSData.some((p: any) => (p?.plannedWeeklyPercent || 0) > 0);
+    const pid = currentProject?.id;
+    if (!pid) {
+      return getSourceStatus({
+        personnel: false,
+        equipment: false,
+        jsa: false,
+        rkk: false,
+        ahsp: false,
+        boq: rabItems.length > 0,
+        rab: rabItems.length > 0,
+        schedule: scheduleTasks.length > 0,
+        curveS: curveSReady,
+      });
+    }
     return getSourceStatus({
-      personnel: Boolean(masterData.projectManager || masterData.director),
-      // Audit 2026-11-03: peralatan tidak punya sumber data yang terhubung
-      // ke wizard ini — sebelumnya selalu dinyatakan siap ("Daftar alat
-      // standar tersedia") tanpa data apa pun.
-      equipment: false,
-      jsa: true,
-      rkk: true,
-      ahsp: rabItems.some((it) => it.ahspCode),
+      // W3-14: kesiapan personil mensyaratkan record personil NYATA di
+      // repository. Nama penandatangan/PM di masterData hanya info —
+      // mengetik nama PM saja tidak lagi membuat Personil "siap".
+      personnel: new ProjectDataRepository('personnel', pid).list().length > 0,
+      equipment: new ProjectDataRepository('equipment', pid).list().length > 0,
+      jsa: hasMeaningfulJsaContent(new ProjectDataRepository('jsa', pid).list() as unknown[]),
+      rkk: hasMeaningfulRkkContent(new ProjectDataRepository('rkk', pid).list() as unknown[]),
+      ahsp: rabItems.some((it) => it.ahspCode) || getProjectAhspRepo(pid).list().length > 0,
       boq: rabItems.length > 0,
       rab: rabItems.length > 0,
       schedule: scheduleTasks.length > 0,
-      curveS: kurvaSData.length > 0,
+      curveS: curveSReady,
     });
-  }, [masterData, rabItems, scheduleTasks, kurvaSData]);
+    // isOpen: segarkan tiap wizard dibuka agar data yang baru dilengkapi terbaca.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProject?.id, isOpen, masterData, rabItems, scheduleTasks, kurvaSData]);
+
+  // W3-14: jumlah record personil nyata untuk detail kartu sumber —
+  // kesiapan dan detail sama-sama berasal dari repository, bukan nama PM.
+  const personnelRecordCount = useMemo(() => {
+    const pid = currentProject?.id;
+    return pid ? new ProjectDataRepository('personnel', pid).list().length : 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProject?.id, isOpen]);
 
   // Sumber wajib yang belum lengkap + tujuan routing untuk melengkapinya
   // (audit F-DP-03, 2026-11-03): peringatan menyebut data yang kurang dan
   // setiap tombol mengantar langsung ke tempat data itu diisi — menggantikan
   // satu tombol umum "Lengkapi Data Sekarang" yang selalu ke RAB dan handler
   // induknya tidak meneruskan navigasi sama sekali.
-  const missingSources: Array<{ label: string; tab: string }> = [
+  const missingSources: Array<{
+    label: string;
+    tab?: string;
+    sourceTab?: 'personnel' | 'equipment' | 'jsa' | 'rkk' | 'ahsp';
+  }> = [
     ...(!sourceStatus.rab ? [{ label: 'RAB & Harga', tab: 'rab-estimasi' }] : []),
     ...(!sourceStatus.schedule ? [{ label: 'Jadwal & Schedule', tab: 'jadwal' }] : []),
+    ...(!sourceStatus.ahsp ? [{ label: 'Analisa Harga (AHSP)', tab: 'rab-analisa-harga' }] : []),
+    ...(sourceStatus.schedule && !sourceStatus.curveS ? [{ label: 'Kurva S', tab: 'rab-kurva-s' }] : []),
+    ...(!sourceStatus.personnel ? [{ label: 'Personil Proyek', sourceTab: 'personnel' as const }] : []),
+    ...(!sourceStatus.equipment ? [{ label: 'Peralatan Proyek', sourceTab: 'equipment' as const }] : []),
+    ...(!sourceStatus.jsa ? [{ label: 'JSA', sourceTab: 'jsa' as const }] : []),
+    ...(!sourceStatus.rkk ? [{ label: 'RKK', sourceTab: 'rkk' as const }] : []),
   ];
 
   // Presets handling
@@ -794,16 +841,18 @@ export const DocumentPackageWizardModal: React.FC<DocumentPackageWizardModalProp
 
               {/* SOURCE GRID */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', marginBottom: '20px' }}>
-                {[
+                {([
                   { name: 'Informasi Proyek', ready: Boolean(masterData.projectName), detail: `${masterData.projectName} (${masterData.location})` },
-                  { name: 'RAB & Harga', ready: sourceStatus.rab, detail: sourceStatus.rab ? `${rabItems.length} item RAB (${formatRupiah(calculatedRabTotal)})` : 'Belum ada item RAB' },
-                  { name: 'Daftar BOQ', ready: sourceStatus.boq, detail: sourceStatus.boq ? `${rabItems.length} item pekerjaan` : 'Belum ada item' },
-                  { name: 'AHSP Satuan', ready: sourceStatus.ahsp, detail: sourceStatus.ahsp ? 'AHSP terpetakan' : 'Sebagian item belum ada AHSP' },
-                  { name: 'Jadwal & Schedule', ready: sourceStatus.schedule, detail: sourceStatus.schedule ? `${scheduleTasks.length} aktivitas jadwal` : 'Jadwal belum disusun' },
-                  { name: 'Kurva-S Proyek', ready: sourceStatus.curveS, detail: sourceStatus.curveS ? `${kurvaSData.length} titik progress` : 'Kurva-S belum dibuat' },
-                  { name: 'Personil Inti Proyek', ready: sourceStatus.personnel, detail: `PM: ${masterData.projectManager || 'Belum diisi'}` },
-                  { name: 'Peralatan Konstruksi', ready: sourceStatus.equipment, detail: sourceStatus.equipment ? 'Daftar alat tersedia' : 'Belum ada data peralatan terhubung' },
-                ].map((src, idx) => (
+                  { name: 'RAB & Harga', ready: sourceStatus.rab, detail: sourceStatus.rab ? `${rabItems.length} item RAB (${formatRupiah(calculatedRabTotal)})` : 'Belum ada item RAB', fixLabel: 'Lengkapi RAB & Harga', tab: 'rab-estimasi' },
+                  { name: 'Daftar BOQ', ready: sourceStatus.boq, detail: sourceStatus.boq ? `${rabItems.length} item pekerjaan` : 'Belum ada item', fixLabel: 'Lengkapi RAB & Harga', tab: 'rab-estimasi' },
+                  { name: 'AHSP Satuan', ready: sourceStatus.ahsp, detail: sourceStatus.ahsp ? 'AHSP terpetakan' : 'Sebagian item belum ada AHSP', fixLabel: 'Lengkapi Analisa Harga (AHSP)', tab: 'rab-analisa-harga' },
+                  { name: 'Jadwal & Schedule', ready: sourceStatus.schedule, detail: sourceStatus.schedule ? `${scheduleTasks.length} aktivitas jadwal` : 'Jadwal belum disusun', fixLabel: 'Lengkapi Jadwal & Schedule', tab: 'jadwal' },
+                  { name: 'Kurva-S Proyek', ready: sourceStatus.curveS, detail: sourceStatus.curveS ? `${kurvaSData.length} titik progress` : 'Kurva-S belum dibuat', fixLabel: 'Lengkapi Kurva S', tab: 'rab-kurva-s' },
+                  { name: 'Personil Inti Proyek', ready: sourceStatus.personnel, detail: personnelRecordCount > 0 ? `${personnelRecordCount} personil terdaftar${masterData.projectManager ? ` · PM: ${masterData.projectManager}` : ''}` : 'belum ada data personil', fixLabel: 'Lengkapi Personil Proyek', sourceTab: 'personnel' as const },
+                  { name: 'Peralatan Konstruksi', ready: sourceStatus.equipment, detail: sourceStatus.equipment ? 'Daftar alat tersedia' : 'Belum ada data peralatan terhubung', fixLabel: 'Lengkapi Peralatan Proyek', sourceTab: 'equipment' as const },
+                  { name: 'JSA', ready: sourceStatus.jsa, detail: sourceStatus.jsa ? 'Data JSA tersedia' : 'Belum ada data JSA bermakna', fixLabel: 'Lengkapi JSA', sourceTab: 'jsa' as const },
+                  { name: 'RKK', ready: sourceStatus.rkk, detail: sourceStatus.rkk ? 'Data RKK tersedia' : 'Belum ada data RKK bermakna', fixLabel: 'Lengkapi RKK', sourceTab: 'rkk' as const },
+                ] as Array<{ name: string; ready: boolean; detail: string; fixLabel?: string; tab?: string; sourceTab?: 'personnel' | 'equipment' | 'jsa' | 'rkk' | 'ahsp' }>).map((src, idx) => (
                   <div
                     key={idx}
                     style={{
@@ -829,12 +878,24 @@ export const DocumentPackageWizardModal: React.FC<DocumentPackageWizardModalProp
                       </span>
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--ez-color-text-muted)' }}>{src.detail}</div>
+                    {!src.ready && (src.fixLabel) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (src.sourceTab) onOpenProjectSource?.(src.sourceTab);
+                          else if (src.tab) { onClose(); onNavigateToTab?.(src.tab); }
+                        }}
+                        style={{ marginTop: '8px', padding: '6px 10px', borderRadius: '6px', backgroundColor: 'var(--ez-color-surface)', color: 'var(--ez-hue-amber-text-dark)', border: '1px solid #FCD34D', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        {src.fixLabel}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
 
               {/* MISSING DATA WARNING & ACTIONS */}
-              {(!sourceStatus.rab || !sourceStatus.schedule) && (
+              {missingSources.length > 0 && (
                 <div
                   style={{
                     backgroundColor: 'var(--ez-hue-amber-bg)',
@@ -870,13 +931,12 @@ export const DocumentPackageWizardModal: React.FC<DocumentPackageWizardModalProp
                       >
                         Lewati Sementara (Tetap Lanjutkan)
                       </button>
-                      {onNavigateToTab &&
-                        missingSources.map((m) => (
+                      {missingSources.map((m) => (
                           <button
-                            key={m.tab}
+                            key={m.tab || m.sourceTab}
                             onClick={() => {
-                              onClose();
-                              onNavigateToTab(m.tab);
+                              if (m.sourceTab) onOpenProjectSource?.(m.sourceTab);
+                              else if (m.tab) { onClose(); onNavigateToTab?.(m.tab); }
                             }}
                             style={{
                               padding: '7px 14px',

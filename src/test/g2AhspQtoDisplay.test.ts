@@ -115,11 +115,16 @@ test('D-26: pin "MasukDaftar" tetap diperbaiki (G1/D-08) — tombol tidak berdem
 });
 test('D-26: pola yang disapu tetap ber-spasi (bukan konkatenasi)', () => {
   const rekap = readSrc('components/estimator/EstimatorRekapitulasiView.tsx');
-  // Rumus total: bagian kondisional " + D" / " + E" membawa spasi
-  // sendiri — bila spasi itu hilang, judul menjadi "…C+D+E".
-  assert(rekap.includes('A + B + C'), 'rekap formula base must keep spaced operators');
-  assert(rekap.includes('" + D"'), 'PPN part must carry its leading space');
-  assert(rekap.includes('" + E"'), 'PPh part must carry its leading space');
+  // RE-PIN nightly 2026-12-02 (W1R-15): rumus Rekap kini dinamis —
+  // huruf baris (termasuk Kontingensi/Markup Direksi) digabung dengan
+  // join(" + ") sehingga spasi operator terjamin konstruksi untuk
+  // kombinasi baris apa pun. Pin lama ('A + B + C', '" + D"') mengunci
+  // bentuk literal yang sudah tidak ada. Maksud D-26 tetap sama:
+  // judul rumus tidak boleh menjadi konkatenasi "…C+D+E".
+  assert(rekap.includes('preTaxLetters.join(" + ")'), 'subtotal formula must join letters with spaced operators');
+  assert(rekap.includes('totalLetters.join(" + ")'), 'grand total formula must join letters with spaced operators');
+  assert(!rekap.includes('.join("+")'), 'letters must never join without spaces');
+  assert(!rekap.includes('.join("")'), 'letters must never concatenate directly');
 });
 
 // --- D-53 (BLOCKED pin) ----------------------------------------------------
@@ -207,9 +212,17 @@ test('D-85: daftar proyek memakai total kanonis live (bukan cache totalRab)', ()
   assert(!src.includes('p.totalRab'), 'list must not read the stored totalRab cache');
 });
 test('D-85: anggaran pembuatan disimpan sebagai estimatedBudget, BUKAN totalRab', () => {
+  // B-13 (audit full 2026-12-02): bentuk berubah oleh program
+  // proyek-baru-fix — modal menyerahkan digit mentah
+  // (estimatedBudgetDigits) dan buildProjectFromFormRaw
+  // (pendingNewProject.ts) yang menulis estimatedBudget. Semantik
+  // D-85 sama: anggaran pembuatan tidak pernah menyamar totalRab.
   const modal = readSrc('components/projects/CreateProjectModal.tsx');
-  assert(modal.includes('estimatedBudget: budgetNumber'), 'creation budget must go to estimatedBudget');
+  assert(modal.includes('estimatedBudgetDigits'), 'modal must hand raw budget digits to the form builder');
   assert(!modal.includes('totalRab: budgetNumber'), 'creation budget must not pose as totalRab');
+  const builder = readSrc('services/pendingNewProject.ts');
+  assert(builder.includes('data.estimatedBudget = budgetNumber'), 'form builder must write creation budget to estimatedBudget');
+  assert(!builder.includes('totalRab: budgetNumber') && !builder.includes('data.totalRab = budgetNumber'), 'form builder must not pose budget as totalRab');
   const types = readSrc('types/index.ts');
   assert(types.includes('estimatedBudget?: number'), 'Project type must carry estimatedBudget');
   // Dokumen lapangan terbelah baris + penanda '*' komentar — kupas

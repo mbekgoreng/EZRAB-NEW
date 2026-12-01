@@ -42,7 +42,10 @@ function decodeEntities(s: string): string {
 }
 
 function stripTags(s: string): string {
-  return decodeEntities(s.replace(/<[^>]+>/g, '')).replace(/[ \t]+/g, ' ').trim();
+  // <br> adalah pemisah baris (mis. sel blok tanda tangan "PIHAK PERTAMA<br>
+  // ( Nama jelas )") — ganti spasi agar dua baris tidak menempel tanpa
+  // pemisah pada ekspor (audit W2).
+  return decodeEntities(s.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')).replace(/[ \t]+/g, ' ').trim();
 }
 
 function alignOf(attrs: string): PaperAlign | undefined {

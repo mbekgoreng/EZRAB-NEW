@@ -189,7 +189,7 @@ export const SHOPHOUSE_2_FLOOR_TEMPLATE: MasterBuildingTemplate = {
   limitations: [
     'Beban hidup lantai 2 dirancang maksimum 250 kg/m2 (SNI 1727).',
     'Tidak diperuntukkan untuk gudang logistik beban berat (> 500 kg/m2).',
-    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Sisa konstanta yang belum diskalakan: deduksi bukaan dinding 12 m² pada item dinding/plester/acian/cat masih tetap (belum diturunkan dari jadwal bukaan).',
+    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Deduksi bukaan dinding kini diturunkan dari jadwal bukaan per lantai (pintu utama + pintu kamar/KM + jendela) dan luas dinding/plester/acian/cat diskalakan per jumlah lantai (koreksi B-01+B-02, 2026-12-02).',
   ],
   sourceMetadata: {
     standardReference: 'SNI 2847-2019, SNI 1727-2013 (Beban Desain), PUPR Cipta Karya 2026',

@@ -114,7 +114,10 @@ check("workspace: tombol Lengkapi Data mengantar ke tab 'data' (form Data Dokume
 const validation = read('src/document-engine/validationEngine.ts');
 check(
   'pesan validasi menyebut nama field ("{label} belum diisi")',
-  validation.includes("errors.push(`${field.label} belum diisi`)"),
+  // Refaktor M-02 (2026-12-01): pesan dibangun sebagai `message` lalu
+  // di-push ke errors + errorSources; teksnya tidak berubah.
+  validation.includes('`${field.label} belum diisi`') &&
+    validation.includes('errors.push(message)'),
 );
 
 // ---------- 3. Drift token (perbaikan W4) ----------

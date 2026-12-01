@@ -105,11 +105,26 @@ export class BrandingClient {
     });
 
     // 2. Call backend endpoint to enforce subscription & binary magic bytes
-    const res = await fetch(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/branding/logo`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: base64Data, mime: file.type }),
-    });
+    // E-14 (audit full 2026-12-02): backend branding (localhost:3001)
+    // tidak ada di deployment — fetch melempar TypeError mentah
+    // ("Failed to fetch") yang tampil ke pengguna. Kegagalan jaringan
+    // kini jatuh ke penyimpanan lokal (pola getBranding/deleteLogo):
+    // logo pengguna tersimpan di browser ini dan tampil di ekspor.
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/branding/logo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: base64Data, mime: file.type }),
+      });
+    } catch {
+      const current = this.getLocalFallback(workspaceId);
+      current.logoUrl = base64Data;
+      current.logoFileName = file.name;
+      current.updatedAt = new Date().toISOString();
+      this.saveLocalFallback(workspaceId, current);
+      return { success: true, branding: current, logoUrl: base64Data };
+    }
 
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -153,6 +168,13 @@ export class BrandingClient {
    * Change subscription tier for testing & QA validation
    */
   public async setTestTier(workspaceId: string, plan: SubscriptionPlan): Promise<WorkspaceBranding> {
+    // E-14 (audit full 2026-12-02): pengalih tier uji hanya untuk
+    // pengembangan lokal. Di build produksi ia memberi hak paket
+    // berbayar (bebas watermark + unggah logo) tanpa pembayaran —
+    // tolak dan kembalikan keadaan apa adanya.
+    if (!(import.meta as any).env?.DEV) {
+      return this.getLocalFallback(workspaceId);
+    }
     try {
       const res = await fetch(`${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/subscription/test-tier`, {
         method: 'POST',

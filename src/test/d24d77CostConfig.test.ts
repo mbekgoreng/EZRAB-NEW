@@ -73,13 +73,28 @@ test('resolver: project field wins over costSummary', () => {
   eq(cfg.taxPercent, 10, 'field ppnPercent wins');
 });
 
-test('resolver: costSummary is the fallback when the field is absent (legacy)', () => {
+// RE-PIN nightly 2026-12-02 (W1R-13, audit full 2026-12-02): overhead
+// HANYA dari field proyek — penyelarasan owner 2026-10-27 + 2026-11-08,
+// sama dengan writer ProjectContext (field ?? undefined) dan pctGate
+// mesin. Persen ringkasan lama (5, default pembuatan proyek lama) bukan
+// konfigurasi: proyek tanpa field overhead = belum dikonfigurasi = 0%.
+// Sebelumnya resolver jatuh ke cs.overheadPercent sehingga Rekap/ekspor
+// menampilkan 5% sementara totalRab writer memakai 0% untuk proyek yang
+// sama. Profit/pajak TETAP jatuh ke costSummary (asimetri disengaja —
+// writer meneruskan cs.profitPercent/cs.taxPercent). Pin di bawah
+// mengunci doktrin baru itu, termasuk asimetrinya.
+test('resolver: overhead field-only; profit/tax fall back to costSummary (legacy)', () => {
   const cfg = resolveProjectCostConfig({
     costSummary: { overheadPercent: 7, profitPercent: 8, taxPercent: 10 } as ProjectCostSummary,
   } as Project);
-  eq(cfg.overheadPercent, 7, 'cs overhead');
+  eq(cfg.overheadPercent, 0, 'cs overhead diabaikan (field-only)');
   eq(cfg.profitPercent, 8, 'cs profit');
   eq(cfg.taxPercent, 10, 'cs taxPercent');
+  const withField = resolveProjectCostConfig({
+    overheadPercent: 7,
+    costSummary: { overheadPercent: 3 } as ProjectCostSummary,
+  } as Project);
+  eq(withField.overheadPercent, 7, 'field overhead dihormati');
 });
 
 test('resolver: NaN/Infinity fall through to the next source (hardening)', () => {
@@ -88,7 +103,7 @@ test('resolver: NaN/Infinity fall through to the next source (hardening)', () =>
     profitPercent: Infinity,
     costSummary: { overheadPercent: 5, profitPercent: 5, taxPercent: 11 } as ProjectCostSummary,
   } as Project);
-  eq(cfg.overheadPercent, 5, 'NaN overhead falls to cs');
+  eq(cfg.overheadPercent, 0, 'NaN overhead → 0 (field-only, bukan cs)');
   eq(cfg.profitPercent, 5, 'Infinity profit falls to cs');
 });
 
@@ -173,6 +188,11 @@ test('NEW-08: form config for the demo project is 5/5/11 (not 0 from ?? 0)', () 
   eq(form.ppnEnabled, true, 'form PPN enabled');
 });
 
+// RE-PIN nightly 2026-12-02: form legacy kini overhead 0 (field-only,
+// W1R-13) — sama dengan yang writer pakai untuk totalRab proyek legacy
+// yang sama, jadi simpan-tanpa-ubah tetap tidak menggeser total.
+// Profit/PPN legacy tetap ter-resolve dari costSummary (NEW-08 utuh
+// untuk kedua nilai itu; demo premium membawa overhead 5 di FIELD).
 test('NEW-08: legacy summary-only project resolves its form from costSummary', () => {
   const legacy = {
     costSummary: {
@@ -180,7 +200,7 @@ test('NEW-08: legacy summary-only project resolves its form from costSummary', (
     } as ProjectCostSummary,
   } as Project;
   const form = resolveProjectFormConfig(legacy);
-  eq(form.overheadPercent, 5, 'legacy form overhead');
+  eq(form.overheadPercent, 0, 'legacy form overhead (field-only)');
   eq(form.profitPercent, 5, 'legacy form profit');
   eq(form.ppnPercent, 11, 'legacy form PPN');
 });

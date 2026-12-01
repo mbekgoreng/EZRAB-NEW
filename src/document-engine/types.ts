@@ -175,6 +175,8 @@ export interface ValidationResult {
   valid: boolean;
   errors: string[];
   warnings: string[];
+  /** Sumber tiap error agar UI dapat merutekan tombol "Lengkapi …" per data yang kurang. */
+  errorSources?: Array<{ source: string; label: string; message: string }>;
 }
 
 export interface RenderedDocument {

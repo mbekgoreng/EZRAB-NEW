@@ -251,9 +251,11 @@ async function main(): Promise<void> {
   const kurvaSheet = wb.getWorksheet('13_Kurva_S');
   const a3 = String(kurvaSheet?.getCell('A3').value ?? '');
   check('sheet Kurva S: label baseline BUKAN "Terverifikasi"', !a3.includes('Terverifikasi'), `A3="${a3}"`);
+  // W3: tanpa tugas jadwal kurva TIDAK lagi disintesis dari seksi RAB —
+  // label menyatakan ketidaktersediaan secara eksplisit.
   check(
-    'sheet Kurva S: tanpa tugas jadwal → label estimasi jujur',
-    a3.includes('Baseline estimasi dari distribusi bobot seksi RAB'),
+    'sheet Kurva S: tanpa tugas jadwal → label tidak tersedia jujur',
+    a3.includes('Kurva S tidak tersedia') && a3.includes('tugas jadwal belum tersimpan'),
     `A3="${a3}"`
   );
 
@@ -267,6 +269,95 @@ async function main(): Promise<void> {
     `A3="${a3b}"`
   );
   check('jumlah sheet konsisten pada varian bertugas', wb2.worksheets.length === EXPECTED_SHEETS.length);
+
+  // -------------------------------------------------------------------------
+  // Rekonsiliasi 2026-12-02 — S-03 jalur modal Rab + D-16 label asumsi.
+  // Proyek berbentuk objek ekspor modal RabEstimasiView
+  // (exportProjectWithSchedule): rabItems + items + scheduleTasks
+  // turunan engine. Sebelum S-03 modal tidak melampirkan scheduleTasks
+  // sehingga sheet 13/14 menyatakan tidak tersedia.
+  // -------------------------------------------------------------------------
+  console.log('\n[5] S-03: workbook jalur modal Rab bertugas → Kurva S & Schedule terisi:');
+  const modalItems: any[] = [
+    { id: 'mi1', projectId: 'proj-modal', category: 'Umum', sectionName: 'Pekerjaan Beton', description: 'Beton K-250', code: 'B.1', volume: 10, unit: 'm3', unitPrice: 6_000_000, amount: 60_000_000, priceStatus: 'PRICE_RESOLVED' },
+    { id: 'mi2', projectId: 'proj-modal', category: 'Umum', sectionName: 'Pekerjaan Baja', description: 'Baja tulangan', code: 'B.2', volume: 4, unit: 'ton', unitPrice: 10_000_000, amount: 40_000_000, priceStatus: 'PRICE_RESOLVED' },
+  ];
+  const modalTasks: any[] = [
+    { id: 'mt1', projectId: 'proj-modal', name: 'Pekerjaan Beton', category: 'Pekerjaan Beton', weightPercent: 60, startWeek: 1, endWeek: 4, durationWeeks: 4, actualProgressPercent: 0, status: 'PENDING' },
+    { id: 'mt2', projectId: 'proj-modal', name: 'Pekerjaan Baja', category: 'Pekerjaan Baja', weightPercent: 40, startWeek: 5, endWeek: 8, durationWeeks: 4, actualProgressPercent: 0, status: 'PENDING' },
+  ];
+  const modalProject: any = {
+    id: 'proj-modal',
+    projectNumber: 'PRJ-MODAL-001',
+    name: 'Proyek Jalur Modal',
+    location: 'Jakarta',
+    clientName: 'Klien Uji',
+    status: 'draft',
+    startDate: '2026-09-01',
+    targetDate: '2026-10-27',
+    currentVersion: 'Rev 00',
+    rabItems: modalItems,
+    items: modalItems,
+    scheduleTasks: UnifiedProjectEngine.recalculateScheduleAndKurvaS(modalItems, modalTasks, 12, '2026-09-01', '2026-10-27').tasks,
+  };
+  const blobM = await exportRABToProfessionalExcel(modalProject as Project, sampleCompany(), { ...LAPORAN_EXCEL_OPTIONS } as any);
+  const wbM = new ExcelJS.Workbook();
+  await wbM.xlsx.load(Buffer.from(await blobM.arrayBuffer()));
+
+  const kurvaM = wbM.getWorksheet('13_Kurva_S');
+  let kurvaDataRows = 0;
+  let lastCum: number | null = null;
+  kurvaM?.eachRow((row, rowNum) => {
+    if (rowNum < 6) return;
+    const a = String(row.getCell(1).value ?? '');
+    if (/^W\d+$/.test(a)) {
+      kurvaDataRows += 1;
+      const f = row.getCell(6).value as any;
+      lastCum = typeof f === 'object' && f !== null ? f.result : f;
+    }
+  });
+  check('S-03: sheet 13_Kurva_S berisi baris data (8 pekan)', kurvaDataRows === 8, `rows=${kurvaDataRows}`);
+  check('S-03: kumulatif akhir sheet 13 = 100%', lastCum === 1, `lastCum=${lastCum}`);
+  const a3m = String(kurvaM?.getCell('A3').value ?? '');
+  check('S-03: label sheet 13 = baseline tugas jadwal', a3m.includes('Baseline dari tugas jadwal tersimpan'), `A3="${a3m}"`);
+
+  const schedM = wbM.getWorksheet('12_Schedule');
+  let spanCells = 0;
+  schedM?.eachRow((row) => {
+    row.eachCell((cell) => {
+      const fill: any = cell.fill;
+      if (fill?.fgColor?.argb && String(cell.value ?? '') !== '' && typeof cell.value === 'number' && cell.value > 0 && cell.value <= 1) {
+        spanCells += 1;
+      }
+    });
+  });
+  check('S-03: span Gantt 12_Schedule terisi dari tugas modal', spanCells > 0, `spanCells=${spanCells}`);
+
+  console.log('\n[6] D-16: label asumsi cashflow & Σ inflow = grandTotal:');
+  const cashM = wbM.getWorksheet('14_Cashflow');
+  const a3cash = String(cashM?.getCell('A3').value ?? '');
+  check('D-16: teks asumsi termin hadir di 14_Cashflow',
+    a3cash.includes('ASUMSI termin 20% uang muka / 30% termin tengah / 40% termin akhir / 10% retensi')
+    && a3cash.includes('bukan data termin proyek')
+    && a3cash.includes('fallback 65:35'),
+    `A3="${a3cash}"`);
+  let sumInflow = 0;
+  cashM?.eachRow((row, rowNum) => {
+    if (rowNum < 6) return;
+    const b = row.getCell(2).value;
+    if (typeof b === 'number') sumInflow += b;
+  });
+  // grandTotal proyek modal: directCost 100jt, tanpa konfigurasi
+  // overhead/profit/pajak pada fixture → grandTotal = 100jt.
+  check('D-16: Σ inflow = grandTotal (100jt)', sumInflow === 100_000_000, `Σinflow=${sumInflow}`);
+
+  console.log('\n[7] S-03: sheet 14 tanpa tugas → keterangan eksplisit:');
+  const cashNoTask = wb.getWorksheet('14_Cashflow');
+  const note14 = String(cashNoTask?.getCell('A6').value ?? '');
+  check('sheet 14_Cashflow tanpa tugas berisi baris keterangan',
+    note14.includes('Data arus kas tidak tersedia'), `A6="${note14}"`);
+  const a3cashEmpty = String(cashNoTask?.getCell('A3').value ?? '');
+  check('label asumsi tetap hadir walau kurva kosong', a3cashEmpty.includes('ASUMSI termin'));
 
   console.log(`\nHasil: ${passed} lolos, ${failed} gagal`);
   if (failed > 0) {

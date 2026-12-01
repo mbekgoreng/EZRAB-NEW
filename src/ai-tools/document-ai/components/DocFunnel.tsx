@@ -81,6 +81,12 @@ export interface DocFunnelProps {
   /** Gerbang paket (simulasi) — sama dengan gerbang mode AI form lama. */
   docAiAllowed: boolean;
   docAiLockedMsg: string;
+  /**
+   * Label data yang belum tersedia pada draf hasil generate (missingFields
+   * orchestrator) — ditampilkan di langkah Selesai agar pengguna tahu
+   * persis apa yang masih ditandai [ISI: ...] sebelum mengunduh (audit W2).
+   */
+  missingLabels?: string[];
 }
 
 const CATEGORY_ICONS: Record<FunnelCategoryId, React.ReactNode> = {
@@ -114,6 +120,7 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
   kopHeaderHtml,
   docAiAllowed,
   docAiLockedMsg,
+  missingLabels,
 }) => {
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState<FunnelCategoryId | null>(null);
@@ -304,7 +311,7 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
             <div className="docai-funnel-infocard">
               <Briefcase size={22} />
               <div>
-                <strong>Paket 18 dokumen tender</strong>
+                <strong>Paket 19 dokumen tender</strong>
                 <p>
                   Dokumen tender resmi — surat penawaran, kontrak, dan administrasi tender —
                   disusun dari data proyek &amp; RAB di Dokumen Proyek.
@@ -504,6 +511,12 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
               </p>
             </div>
           </div>
+          {missingLabels && missingLabels.length > 0 && (
+            <div className="docai-warn" role="alert" style={{ marginTop: 8 }}>
+              <strong>Data belum lengkap ({missingLabels.length}):</strong> {missingLabels.join('; ')}.
+              Bagian tersebut ditandai [ISI: ...] pada draf dan berkas unduhan ditandai DRAF — lengkapi di editor sebelum dokumen dipakai secara resmi.
+            </div>
+          )}
           <div className="docai-funnel-paperwrap" aria-label="Pratinjau dokumen">
             <div className="docai-funnel-paper">
               {kopHeaderHtml && (

@@ -475,8 +475,13 @@ console.log('=== Level HTTP (handleAiRequest + fetch stub deterministik) ===');
   check('HTTP gate OFF: content/mode sama; provider/model TERMASKING (alias, bukan nama asli)',
     resOff.body.content === 'HALO-DARI-CROWN' && resOff.body.provider === 'ezrab'
     && resOff.body.model === 'Ezrab-flash-v1' && resOff.body.mode === 'chat');
-  check('HTTP gate OFF: struktur respons persis {success,content,model,provider,mode,requestId,durationMs,usage,usageStatus} (tanpa attempts)',
-    JSON.stringify(Object.keys(resOff.body).sort()) === JSON.stringify(['content', 'durationMs', 'mode', 'model', 'provider', 'requestId', 'success', 'usage', 'usageStatus']));
+  // Audit Area E (2026-12-02, E-02): field aditif `truncated`
+  // (penanda finish_reason 'length') kini bagian dari struktur —
+  // pin diperbarui bersamaan dengan penambahan field-nya; attempts
+  // tetap TIDAK ada (masking utuh).
+  check('HTTP gate OFF: struktur respons persis {success,content,model,provider,mode,requestId,durationMs,usage,usageStatus,truncated} (tanpa attempts)',
+    JSON.stringify(Object.keys(resOff.body).sort()) === JSON.stringify(['content', 'durationMs', 'mode', 'model', 'provider', 'requestId', 'success', 'truncated', 'usage', 'usageStatus'])
+    && resOff.body.truncated === false);
   check('HTTP gate OFF: provider dipanggil sekali', fetchCalls.length === 1);
   {
     // Body OpenAI: messages[0] = system (kebijakan server + prompt klien),

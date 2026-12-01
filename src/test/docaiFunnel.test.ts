@@ -344,7 +344,9 @@ function main(): void {
   check('DocFunnel: langkah Selesai — Poles + Revisi lewat editor', funnelSrc.includes('Poles Dokumen (AI)') && funnelSrc.includes('Revisi dengan bahasa alami'));
   check('DocFunnel: pratinjau kertas (kop + HTML draf)', funnelSrc.includes('docai-funnel-paper') && funnelSrc.includes('kopHeaderHtml'));
   check('DocFunnel: kartu info tender → onNavigateToMenu(dokumen-tender)',
-    funnelSrc.includes("onNavigateToMenu('dokumen-tender')") && funnelSrc.includes('Paket 18 dokumen tender'));
+    // 19 = jumlah definisi DOCUMENT_REGISTRY / preset ALL (audit W2:
+    // angka 18 lama tidak cocok dengan registry).
+    funnelSrc.includes("onNavigateToMenu('dokumen-tender')") && funnelSrc.includes('Paket 19 dokumen tender'));
   check('DocFunnel: tautan analisis → onOpenAnalysis', funnelSrc.includes('onOpenAnalysis'));
   check('DocFunnel: gerbang paket — generate diblokir bila docAiAllowed false',
     funnelSrc.includes('!docAiAllowed') && funnelSrc.includes('docAiLockedMsg'));

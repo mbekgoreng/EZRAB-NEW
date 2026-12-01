@@ -27,6 +27,7 @@ import { masterBuildingTemplateRegistry } from '../../data/buildingTemplates/mas
 import { MasterBuildingTemplate, TemplateWorkItem } from '../../data/buildingTemplates/schema/types';
 import { resolveTemplatePickerPricing } from './templatePickerPricing';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
+import { parseIndonesianNumber } from '../rab/rabCellEdit';
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
 import { groupAhspCategories, ahspGroupKey } from './ahspCategoryGroups';
 import {
@@ -818,7 +819,18 @@ export const SmartAddWorkItemModal: React.FC<SmartAddWorkItemModalProps> = ({
   // ---------------------------------------------------------------------------
   const handleSaveCustomAhsp = () => {
     const priceRaw = customPriceRaw.trim();
-    const unitPrice = priceRaw === '' ? null : Number(priceRaw);
+    // Audit Area A (2026-12-02): parse format Indonesia — ketikan
+    // "1.250.000" dulu menjadi NaN lalu ditolak sebagai "tidak valid".
+    const parsedPrice = priceRaw === '' ? null : parseIndonesianNumber(priceRaw);
+    const unitPrice = parsedPrice == null ? null : parsedPrice;
+    if (priceRaw !== '' && parsedPrice == null) {
+      setCustomFormError('Harga satuan tidak terbaca. Gunakan angka, mis. 1250000 atau 1.250.000.');
+      return;
+    }
+    if (parsedPrice != null && parsedPrice < 0) {
+      setCustomFormError('Harga satuan tidak boleh negatif.');
+      return;
+    }
     const input = {
       code: customCode,
       name: customName,
@@ -988,6 +1000,13 @@ export const SmartAddWorkItemModal: React.FC<SmartAddWorkItemModalProps> = ({
     // R2: harga efektif — komponen menang atas lump-sum bila ada baris lengkap.
     const effectiveCode = manualCode.trim() || `MAN.${(existingItems.length + 1).toString().padStart(2, '0')}`;
     const effectiveUnitPrice = manualCompSummary.completeCount > 0 ? manualCompSummary.total : manualUnitPrice;
+    // Audit Area A (2026-12-02): harga lump-sum negatif tidak boleh
+    // tersimpan (amount negatif tampil di spreadsheet & total).
+    // Harga kosong tetap sah (item belum berharga).
+    if (Number.isFinite(effectiveUnitPrice) && effectiveUnitPrice < 0) {
+      setErrorMessage('Harga satuan tidak boleh negatif. Kosongkan bila harga belum diketahui.');
+      return;
+    }
     // R2: sambungan database — validasi SEBELUM simpan RAB, agar tabrakan
     // kode tidak membuat item RAB tersimpan tanpa jejak database-nya.
     let dbInput: { code: string; name: string; unit: string; unitPrice: number | null; category: string } | null = null;

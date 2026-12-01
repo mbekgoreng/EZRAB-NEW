@@ -3,6 +3,8 @@ import { AlertTriangle, Download, Trash2, X, ShieldAlert, CheckCircle2 } from 'l
 import { Project } from '../../types';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
 import { useI18n } from '../../i18n/I18nContext';
+import { useProject } from '../../context/ProjectContext';
+import { buildCanonicalRabValues, canonicalRabValue } from './projectListMetrics';
 
 export interface DeleteProjectModalProps {
   isOpen: boolean;
@@ -20,12 +22,18 @@ export const DeleteProjectModal: React.FC<DeleteProjectModalProps> = ({
   onBackupProject,
 }) => {
   const { t } = useI18n();
+  const { allRabItems } = useProject();
   const [downloaded, setDownloaded] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   if (!isOpen || !project) return null;
 
-  const totalCost = project.totalRab || project.costSummary?.grandTotal || 0;
+  // Audit Area A (2026-12-02): nilai yang ditampilkan sebelum hapus
+  // adalah nilai kanonis (sama dengan daftar proyek), bukan cache
+  // totalRab yang bisa basi.
+  const totalCost =
+    canonicalRabValue(buildCanonicalRabValues([project], allRabItems), project) ?? 0;
 
   const handleDownloadBackup = () => {
     try {
@@ -36,18 +44,27 @@ export const DeleteProjectModal: React.FC<DeleteProjectModalProps> = ({
         project,
       };
 
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(dataToSave, null, 2));
+      // Audit Area A (2026-12-02): unduh via Blob — data-URI rawan
+      // gagal diam-diam untuk backup besar (batas panjang URL).
+      const blob = new Blob([JSON.stringify(dataToSave, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const objectUrl = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute('href', dataStr);
+      downloadAnchor.setAttribute('href', objectUrl);
       const safeProjectName = (project.name || 'proyek').replace(/[^a-z0-9]/gi, '_').toLowerCase();
       downloadAnchor.setAttribute('download', `backup_proyek_${project.projectNumber || project.id}_${safeProjectName}.json`);
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 
       setDownloaded(true);
+      setDownloadError(null);
     } catch (err) {
       console.error('Gagal mengunduh backup proyek:', err);
+      // Kegagalan unduhan harus terlihat user sebelum ia menghapus.
+      setDownloadError('Unduhan backup gagal. Coba lagi sebelum menghapus proyek ini.');
     }
   };
 
@@ -231,6 +248,11 @@ export const DeleteProjectModal: React.FC<DeleteProjectModalProps> = ({
               {downloaded ? <CheckCircle2 size={14} /> : <Download size={14} />}
               <span>{downloaded ? t('proj.del.dl_ok') : t('proj.del.dl_btn')}</span>
             </button>
+            {downloadError && (
+              <p role="alert" style={{ margin: '8px 0 0', fontSize: '12.5px', fontWeight: 600, color: 'var(--ez-hue-red-text, #B91C1C)', lineHeight: 1.45 }}>
+                {downloadError}
+              </p>
+            )}
           </div>
 
           <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--ez-color-text-muted)', lineHeight: 1.45 }}>

@@ -67,7 +67,10 @@ export class SerperSearchProvider {
           q,
           gl: 'id',
           hl: 'id',
-          num: Math.min(query.limit || 10, 20),
+          // E-24: jepit [1, 20] di provider juga (pertahanan berlapis;
+          // handler sudah menjepit, pemanggil lain tidak boleh
+          // mengirim num negatif ke Serper).
+          num: Math.min(20, Math.max(1, Math.round(Number(query.limit) || 10))),
         }),
         signal: controller.signal,
       });
@@ -103,10 +106,21 @@ export class SerperSearchProvider {
         const isProductLike = /tokopedia\.com|shopee\.co\.id|bukalapak\.com|blibli\.com|mitra10|depobangunan|acehardware\.co\.id/i.test(link);
         if (!isProductLike) continue;
 
+        // Audit Area E (2026-12-02, E-24): satu link rusak dari SERP
+        // membuat new URL() melempar dan membunuh SELURUH hasil
+        // pencarian (tertangkap catch luar sebagai NETWORK_ERROR).
+        // Link rusak dilewati per kandidat.
+        let sellerName;
+        try {
+          sellerName = new URL(link).hostname.replace(/^www\./, '');
+        } catch {
+          continue;
+        }
+
         const price = extractIdrPrice(snippet + ' ' + title);
         candidates.push({
           productName: title.slice(0, 120),
-          sellerName: new URL(link).hostname.replace(/^www\./, ''),
+          sellerName,
           productUrl: link,
           listedPrice: price ?? 0, // 0 = tidak terdeteksi di snippet → NEEDS_REVIEW
           saleUnit: query.baseUnit, // satuan pasti hanya setelah buka halaman produk

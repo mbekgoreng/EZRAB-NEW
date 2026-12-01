@@ -123,10 +123,13 @@ group('4. Kloset duduk dipetakan (G2): 3.18.3.1, satuan buah — unit-gate lolos
   assert.strictEqual(item.unitPrice, 2015640);
 });
 
-group('5. Kesiapan pemetaan G2: 48/60 komponen rumah terverifikasi (80%)', () => {
+group('5. Kesiapan pemetaan G2: 49/61 komponen rumah terverifikasi (80%)', () => {
+  // Audit Area B (2026-12-02): push-15 Batch 1 perintilan menambah 1
+  // komponen rumah (60 -> 61, id unik semua); komponen baru ikut
+  // terverifikasi (48 -> 49) sehingga persen kesiapan tetap 80%.
   const readiness = svc.getTemplateMappingReadiness(house);
-  assert.strictEqual(readiness.totalComponents, 60, 'daftar rumah kini 60 komponen');
-  assert.strictEqual(readiness.verifiedCodeCount, 48, '48 kode terverifikasi kanonis + satuan cocok');
+  assert.strictEqual(readiness.totalComponents, 61, 'daftar rumah kini 61 komponen');
+  assert.strictEqual(readiness.verifiedCodeCount, 49, '49 kode terverifikasi kanonis + satuan cocok');
   assert.strictEqual(readiness.readinessPercent, 80);
 });
 

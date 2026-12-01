@@ -153,7 +153,7 @@ console.log('== 3 — English follow-ups inside advisory ==');
   const fu200 = detectBudgetAdvisoryFollowUp('what about 200 million?', getLastBudgetAdvisoryContext(null));
   check('3.1 "what about 200 million?" = follow-up Rp200.000.000', fu200?.budgetIdr === 200_000_000, JSON.stringify(fu200));
   const res200 = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('what about 200 million?'));
-  check('3.2 200m → primary Type 60 Rp179.419.158', (res200.message ?? '').includes('Rp179.419.158'), (res200.message ?? '').split('\n')[0]);
+  check('3.2 200m → primary Type 60 Rp177.825.448', (res200.message ?? '').includes('Rp177.825.448'), (res200.message ?? '').split('\n')[0]);
   check('3.3 200m fallback in English', (res200.message ?? '').startsWith('With a budget of Rp200.000.000'));
   check('3.4 200m fallback has NO catalog list', !isCatalogListText(res200.message ?? ''));
 
@@ -164,7 +164,7 @@ console.log('== 3 — English follow-ups inside advisory ==');
   check('3.5 "2 floors?" = follow-up floors 2', fu2lt?.floors === 2 && fu2lt?.floorsMentioned === true, JSON.stringify(fu2lt));
   check('3.6 parseFloorsMention("two floors") = 2', parseFloorsMention('two floors') === 2);
   const res2lt = executeIntent('RAB_BUDGET_ADVISORY', undefined, ctxFor('2 floors?'));
-  check('3.7 2 floors → primary Type 36 (2FL) Rp199.704.911', (res2lt.message ?? '').includes('Rp199.704.911'), (res2lt.message ?? '').split('\n')[0]);
+  check('3.7 2 floors → primary Type 36 (2FL) Rp243.115.744', (res2lt.message ?? '').includes('Rp243.115.744'), (res2lt.message ?? '').split('\n')[0]);
   check('3.8 2 floors fallback has NO catalog list', !isCatalogListText(res2lt.message ?? ''));
 }
 

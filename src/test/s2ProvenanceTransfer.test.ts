@@ -285,8 +285,14 @@ function testStage1(): { draft: UniversalDraft; ids: Record<string, string> } {
   // Rp1.165.937/m1, baked = HSP karena unit kanonis "Meter Panjang"
   // gagal gate) — item yang dulu 1 UNRESOLVED kini MARKET_REFERENCE.
   // Generasi nyata: 7 resmi + 4 pasar + 0 tak berharga.
-  eq('7 item resmi OFFICIAL_AHSP', official.length, 7);
-  eq('4 item pasar MARKET_REFERENCE', market.length, 4);
+  // RE-PIN nightly 2026-12-02 (W1 2026-12-01): alias satuan
+  // 'meterpanjang' → 'm' di UNIT_MAP menutup UNIT_MISMATCH semu —
+  // satuan kanonis Bina Marga "Meter Panjang" (G.166/G.167) memang
+  // meter lari = m1, jadi gerbang kini lolos sah dan G.166 menjadi
+  // OFFICIAL_AHSP (harga HSP sama persis Rp1.165.937,13; probe
+  // nightly probe-s2.log). Generasi nyata: 8 resmi + 3 pasar + 0.
+  eq('8 item resmi OFFICIAL_AHSP', official.length, 8);
+  eq('3 item pasar MARKET_REFERENCE', market.length, 3);
   eq('0 item UNRESOLVED', unpriced.length, 0);
   check('semua item berharga hasil generasi membawa bukti RESOLVED (kind resmi/pasar)',
     items.filter((i) => i.priceStatus === 'PRICE_RESOLVED').every((i) => hasResolvedPriceEvidence(i as any)));

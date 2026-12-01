@@ -85,7 +85,7 @@ const TUTORIALS: Record<string, FeatureTutorial> = {
   proyek: {
     id: 'proyek',
     title: 'Membuat Proyek Pertama',
-    description: 'Pelajari cara membuat proyek, memilih metode, mengisi identitas, dan membuka workspace.',
+    description: 'Pelajari cara membuat proyek, mengisi identitas, memilih metode, dan membuka workspace.',
     category: 'proyek',
     route: paths.projects(),
     menuId: 'proyek',
@@ -101,19 +101,25 @@ const TUTORIALS: Record<string, FeatureTutorial> = {
         target: '[data-tutorial="proyek-create"]',
         route: paths.projects(),
         title: 'Buat Proyek Baru',
-        body: 'Klik tombol "Buat Proyek" untuk memulai. Kamu akan diminta memilih metode pembuatan terlebih dahulu.',
+        body: 'Klik tombol "Buat Proyek" untuk membuka formulir proyek baru. Langkah pertamanya mengisi identitas proyek.',
+      },
+      {
+        target: '[data-tutorial="proyek-form-name"]',
+        route: paths.projects(),
+        title: 'Isi Identitas Proyek',
+        body: 'Isi nama proyek (wajib), lalu lengkapi jenis bangunan, lokasi, luas, dan informasi dasar lainnya bila sudah tahu. Identitas ini akan tampil di laporan dan dokumen.',
+      },
+      {
+        target: '[data-tutorial="proyek-form-next"]',
+        route: paths.projects(),
+        title: 'Lanjut ke Pilihan Metode',
+        body: 'Setelah identitas terisi, klik tombol "Lanjut: Pilih Cara Susun RAB" untuk memilih cara menyusun RAB proyek ini.',
       },
       {
         target: '[data-tutorial="proyek-method"]',
         route: paths.projects(),
         title: 'Pilih Metode Pembuatan',
-        body: 'Tersedia beberapa metode: Magic AI (dibantu AI), Manual (isi sendiri), Volume Calculation (dari hitungan volume), atau Template (dari template RAB). Pilih yang paling sesuai dengan kebutuhanmu.',
-      },
-      {
-        target: '[data-tutorial="proyek-method"]',
-        route: paths.projects(),
-        title: 'Isi Identitas Proyek',
-        body: 'Lengkapi nama proyek, klien, lokasi, dan informasi dasar lainnya. Identitas ini akan tampil di laporan dan dokumen.',
+        body: 'Tersedia beberapa metode: Magic AI (dibantu AI), Manual (buat proyek dan susun sendiri di Spreadsheet), Volume Calculation (dari hitungan volume), atau Template (dari template RAB). Pilih yang paling sesuai dengan kebutuhanmu.',
       },
       {
         target: '[data-tour="dashboard"]',
@@ -387,30 +393,44 @@ const TUTORIALS: Record<string, FeatureTutorial> = {
     available: true,
     steps: [
       {
-        target: '[data-tour="menu-ded-ai"]',
+        // Audit Area A (2026-12-02): menu yang benar adalah
+        // menu-dokumen-ai (sebelumnya menunjuk menu DED).
+        target: '[data-tour="menu-dokumen-ai"]',
         title: 'Buka AI Dokumen',
         body: 'AI Dokumen membantu mengelola dan menganalisis dokumen proyek. Buka melalui menu AI di sidebar.',
       },
       {
-        target: '[data-tutorial="dokumenai-main"]',
+        // Audit Area A (2026-12-02): jangkar dokumenai-main belum ada
+        // di view Dokumen AI (program paralel) — target kontainer utama
+        // agar langkah tidak dilewati diam-diam.
+        target: '[data-tour="dashboard"]',
         route: paths.dokumenAi(),
         title: 'Pustaka Dokumen',
         body: 'Tab Pustaka menyimpan semua dokumenmu (maksimal 50 dokumen). Dokumen tersimpan lokal di browser ini.',
       },
       {
-        target: '[data-tutorial="dokumenai-main"]',
+        // Audit Area A (2026-12-02): jangkar dokumenai-main belum ada
+        // di view Dokumen AI (program paralel) — target kontainer utama
+        // agar langkah tidak dilewati diam-diam.
+        target: '[data-tour="dashboard"]',
         route: paths.dokumenAi(),
         title: 'Analisis Dokumen',
         body: 'Pilih dokumen lalu buka tab Analisis untuk meminta AI membaca dan menyimpulkan isinya. Tab ini aktif setelah ada dokumen dipilih.',
       },
       {
-        target: '[data-tutorial="dokumenai-main"]',
+        // Audit Area A (2026-12-02): jangkar dokumenai-main belum ada
+        // di view Dokumen AI (program paralel) — target kontainer utama
+        // agar langkah tidak dilewati diam-diam.
+        target: '[data-tour="dashboard"]',
         route: paths.dokumenAi(),
         title: 'Buat Dokumen Baru',
         body: 'Tab Buat memungkinkanmu menyusun dokumen baru dengan bantuan AI, misalnya draft surat atau laporan.',
       },
       {
-        target: '[data-tutorial="dokumenai-main"]',
+        // Audit Area A (2026-12-02): jangkar dokumenai-main belum ada
+        // di view Dokumen AI (program paralel) — target kontainer utama
+        // agar langkah tidak dilewati diam-diam.
+        target: '[data-tour="dashboard"]',
         route: paths.dokumenAi(),
         title: 'Riwayat',
         body: 'Tab Riwayat mencatat aktivitas dokumenmu. Tinjau kembali pekerjaan sebelumnya kapan saja.',

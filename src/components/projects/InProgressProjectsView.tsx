@@ -11,6 +11,7 @@ import {
 import { Project } from '../../types';
 import { useProject } from '../../context/ProjectContext';
 import { useI18n } from '../../i18n/I18nContext';
+import { buildCanonicalRabValues, canonicalRabValue, getProjectStatusKey } from './projectListMetrics';
 
 interface InProgressProjectsViewProps {
   projects: Project[];
@@ -27,7 +28,7 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
   onNavigateToTab,
   onOpenProject,
 }) => {
-  const { updateProject } = useProject();
+  const { updateProject, allRabItems } = useProject();
   const { t, lang } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusSubFilter, setStatusSubFilter] = useState<'all' | 'on_track' | 'behind'>('all');
@@ -36,7 +37,9 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
   const [editingProgressProjId, setEditingProgressProjId] = useState<string | null>(null);
   const [newProgressVal, setNewProgressVal] = useState<number>(0);
 
-  const inProgressProjects = projects.filter((p) => p.status === 'in_progress');
+  // W1: klasifikasi bersama — proyek terarsip tidak ikut tampil di sini.
+  const inProgressProjects = projects.filter((p) => getProjectStatusKey(p) === 'berjalan');
+  const canonicalRabValues = buildCanonicalRabValues(projects, allRabItems);
 
   const formatRupiah = (val: number) => {
     return 'Rp ' + (val || 0).toLocaleString('id-ID');
@@ -66,8 +69,9 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
   const onTrackCount = scheduleStatuses.filter((s) => s.isAhead === true).length;
   const behindCount = scheduleStatuses.filter((s) => s.isAhead === false).length;
   const knownScheduleCount = scheduleStatuses.filter((s) => s.isAhead !== null).length;
+  // W1: nilai kanonis dari item nyata (sama dengan Semua Proyek).
   const totalActiveValue = inProgressProjects.reduce(
-    (acc, p) => acc + (p.totalRab || p.costSummary?.grandTotal || 0),
+    (acc, p) => acc + (canonicalRabValue(canonicalRabValues, p) ?? 0),
     0
   );
   const projectsWithProgress = inProgressProjects.filter((p) => typeof p.progress === 'number');
@@ -102,7 +106,9 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
 
   const handleSaveProgress = (projId: string) => {
     updateProject(projId, {
-      progress: newProgressVal,
+      // Audit Area A (2026-12-02): progres disimpan dalam rentang
+      // 0–100 (nilai lama di luar rentang tidak merusak bilah/rata-rata).
+      progress: Math.min(100, Math.max(0, Math.round(newProgressVal || 0))),
       updatedAt: new Date().toISOString(),
     });
     setEditingProgressProjId(null);
@@ -396,7 +402,7 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
         >
           {filteredProjects.map((proj) => {
             const { progress, planned, deviation, isAhead } = getProjectScheduleStatus(proj);
-            const totalCost = proj.totalRab || proj.costSummary?.grandTotal || 0;
+            const totalCost = canonicalRabValue(canonicalRabValues, proj);
 
             return (
               <div
@@ -470,13 +476,20 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
                     }}
                   >
                     {proj.name}
+                    {proj.isDemo && (
+                      <span style={{ marginLeft: '8px', fontSize: '10px', fontWeight: 800, letterSpacing: '0.05em', padding: '2px 8px', borderRadius: '99px', background: '#FEF3C7', color: '#92400E', verticalAlign: 'middle' }}>
+                        CONTOH
+                      </span>
+                    )}
                   </h4>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--ez-color-text-muted)', marginBottom: '14px' }}>
                     <MapPin size={12} color="var(--ez-color-text-faint)" />
-                    <span>{proj.location || t('proj.active.loc_default')}</span>
+                    {/* W1: lokasi/klien kosong tampil '—', bukan karangan
+                        'Indonesia'/'Klien Umum' dari kamus fallback. */}
+                    <span>{proj.location || '—'}</span>
                     <span>•</span>
-                    <span>{proj.clientName || proj.client || t('proj.active.client_default')}</span>
+                    <span>{proj.clientName || proj.client || '—'}</span>
                   </div>
 
                   {/* Dual Kurva S Progress Comparison Box */}
@@ -505,7 +518,7 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
                           left: 0,
                           top: 0,
                           bottom: 0,
-                          width: `${progress ?? 0}%`,
+                          width: `${Math.min(100, Math.max(0, progress ?? 0))}%`,
                           background: isAhead === true ? '#16A34A' : 'var(--ez-color-primary)',
                           borderRadius: 'var(--ez-radius-pill)',
                           zIndex: 2,
@@ -548,6 +561,9 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
                         onChange={(e) => setNewProgressVal(Number(e.target.value))}
                         style={{ width: '100%', cursor: 'pointer' }}
                       />
+                      <span style={{ fontSize: '11px', color: 'var(--ez-color-text-muted)', lineHeight: 1.4 }}>
+                        Progres manual untuk kartu proyek. Bila proyek memiliki tahapan di menu Jadwal/Manajemen Proyek, progres di sana mengikuti tahapan — perbarui progres tahapan agar kedua angka tetap sama.
+                      </span>
                       <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', marginTop: '2px' }}>
                         <button
                           onClick={() => setEditingProgressProjId(null)}
@@ -572,7 +588,7 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
                     <div>
                       <div style={{ fontSize: '10.5px', color: 'var(--ez-color-text-muted)' }}>{t('proj.active.value_t')}</div>
                       <div style={{ fontSize: '14.5px', fontWeight: 800, color: 'var(--ez-color-text-primary)' }}>
-                        {formatRupiah(totalCost)}
+                        {totalCost != null ? formatRupiah(totalCost) : t('proj.all.no_value')}
                       </div>
                     </div>
 

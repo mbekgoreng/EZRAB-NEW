@@ -325,8 +325,18 @@ function ratioMatchesTitle(a: string, b: string, title: string): boolean {
 }
 
 function gradeMatchesTitle(grade: string, title: string): boolean {
-  const normTitle = title.toLowerCase().replace(/[\s'\-]/g, '');
-  return normTitle.includes(grade);
+  // W1-AHSP (2026-12-01): pencocokan substring sesudah strip spasi
+  // melahirkan kecocokan semu — "jarak 25…" dan "uk 250…" mengandung
+  // "k250" sehingga gerbang jujur "K-250 tidak ada padanan langsung"
+  // tidak pernah menyala dan "beton K-250" mengembalikan item beton
+  // generik tanpa kualifikasi. Mutu kini dicocokkan sebagai token:
+  // K-grade wajib diawali batas kata dan tidak diikuti digit lain;
+  // f'c-grade wajib berbentuk f'c <angka> utuh.
+  const t = title.toLowerCase();
+  if (grade.startsWith('k')) {
+    return new RegExp(`(^|[^a-z0-9])k\\s*-?\\s*${grade.slice(1)}(?!\\d)`).test(t);
+  }
+  return new RegExp(`f\\s*'?\\s*c\\s*${grade.slice(2)}(?!\\d)`).test(t);
 }
 
 /**
@@ -573,12 +583,35 @@ export function searchChatAhsp(
       const gradeLabel = n.grade.startsWith('k')
         ? `K-${n.grade.slice(1)}`
         : `f'c ${n.grade.slice(2)} MPa`;
+      // W1-AHSP: beri padanan f'c terdekat sebagai petunjuk (konversi
+      // kubus→silinder ±0,83; dinyatakan sebagai kira-kira, bukan
+      // kesetaraan resmi) agar user tidak berhenti di jalan buntu.
+      let equivalenceHint = '';
+      if (n.grade.startsWith('k')) {
+        const kVal = Number(n.grade.slice(1));
+        const fcApprox = kVal * 0.0833;
+        const catalogFcs = new Set<number>();
+        for (const it of active as any[]) {
+          const m = String(it.title ?? it.name ?? '').match(/f\s*'?\s*c\s*(\d+(?:[.,]\d+)?)/i);
+          if (m) catalogFcs.add(Number(m[1].replace(',', '.')));
+        }
+        let nearest: number | null = null;
+        for (const fc of catalogFcs) {
+          if (nearest === null || Math.abs(fc - fcApprox) < Math.abs(nearest - fcApprox)) nearest = fc;
+        }
+        if (nearest !== null && Math.abs(nearest - fcApprox) <= 2.5) {
+          equivalenceHint =
+            ` Sebagai petunjuk, ${gradeLabel} kira-kira setara f'c ${String(nearest).replace('.', ',')} MPa — ` +
+            `coba cari "beton f'c ${String(nearest).replace('.', ',')}".`;
+        }
+      }
       return notFound(
         n.grade,
         `Notasi mutu ${gradeLabel} tidak memiliki padanan langsung di katalog AHSP 2026 — ` +
           'item beton di katalog memakai notasi f\'c (MPa), bukan K-xxx, dan tidak ditemukan ' +
           `item dengan notasi ${gradeLabel}. Sebutkan mutu f'c yang dimaksud (mis. f'c 20 MPa) ` +
-          'atau pekerjaan yang memakai beton tersebut (sloof/kolom/pelat), agar saya carikan item yang tepat.',
+          'atau pekerjaan yang memakai beton tersebut (sloof/kolom/pelat), agar saya carikan item yang tepat.' +
+          equivalenceHint,
       );
     }
   }

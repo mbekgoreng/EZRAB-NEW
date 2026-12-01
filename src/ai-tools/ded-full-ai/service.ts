@@ -699,7 +699,15 @@ export class FullAiDedService {
         totalOutputTokens += groupAiResult.usage?.outputTokens ?? 0;
         totalCachedTokens += groupAiResult.usage?.cachedTokens ?? 0;
         let parsedGroup: any;
+        // W2-DED (2026-12-01): respons terpotong plafon token
+        // (truncated, gateway E-02) diperlakukan seperti JSON
+        // malformed — rencana yang ter-parse bisa saja diam-diam
+        // tidak lengkap (model berhenti di tengah daftar item),
+        // jadi kelompok dipecah dan dijalankan ulang, bukan diterima
+        // sebagai rencana utuh.
+        const groupTruncated = groupAiResult.truncated === true;
         try {
+          if (groupTruncated) throw new Error('TRUNCATED_RESPONSE');
           parsedGroup = aiToolsProviderClient.extractJson(groupAiResult.content);
         } catch {
           if (depth < MAX_GROUP_SPLIT_DEPTH && group.pages.length > 1) {
@@ -713,17 +721,27 @@ export class FullAiDedService {
             }
             totalGroupsPlanned += 1; // 1 induk → 2 anak = +1 bersih
             warnings.push(
-              `Kelompok halaman ${formatPageRanges(groupPages)} mengembalikan keluaran bukan JSON valid; ` +
-              `kelompok dipecah dua dan dijalankan ulang.`,
+              groupTruncated
+                ? `Kelompok halaman ${formatPageRanges(groupPages)} mengembalikan keluaran terpotong batas token; ` +
+                  `kelompok dipecah dua dan dijalankan ulang.`
+                : `Kelompok halaman ${formatPageRanges(groupPages)} mengembalikan keluaran bukan JSON valid; ` +
+                  `kelompok dipecah dua dan dijalankan ulang.`,
             );
             continue;
           }
           failedGroups.push({
             pages: groupPages,
-            code: 'INVALID_JSON',
-            message: 'Respons AI bukan JSON valid',
+            code: groupTruncated ? 'TRUNCATED_RESPONSE' : 'INVALID_JSON',
+            message: groupTruncated
+              ? 'Respons AI terpotong batas token dan kelompok tidak dapat dipecah lagi'
+              : 'Respons AI bukan JSON valid',
           });
-          lastGroupError = { code: 'INVALID_JSON', message: 'Respons AI bukan JSON valid' };
+          lastGroupError = {
+            code: groupTruncated ? 'TRUNCATED_RESPONSE' : 'INVALID_JSON',
+            message: groupTruncated
+              ? 'Respons AI terpotong batas token dan kelompok tidak dapat dipecah lagi'
+              : 'Respons AI bukan JSON valid',
+          };
           continue;
         }
         const groupItems = Array.isArray(parsedGroup?.items) ? parsedGroup.items : [];

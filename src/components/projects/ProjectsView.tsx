@@ -16,6 +16,7 @@ import { InProgressProjectsView } from './InProgressProjectsView';
 import { CompletedProjectsView } from './CompletedProjectsView';
 import { ArchivedProjectsView } from './ArchivedProjectsView';
 import { TutorialHelpButton } from '../onboarding/tutorials/TutorialHelpButton';
+import { countProjectsByStatus } from './projectListMetrics';
 
 interface ProjectsViewProps {
   projects: Project[];
@@ -53,12 +54,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     if (onFilterChange) onFilterChange(val);
   };
 
-  // Counts for each tab
-  const totalProjects = projects.length;
-  const draftCount = projects.filter((p) => p.status === 'draft' || !p.status || p.status === 'DRAFT').length;
-  const inProgressCount = projects.filter((p) => p.status === 'in_progress').length;
-  const completedCount = projects.filter((p) => p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED').length;
-  const archiveCount = projects.filter((p) => p.status === 'archived' || p.isArchived).length;
+  // Counts for each tab — W1: klasifikasi saling eksklusif bersama
+  // (arsip menang) agar badge tab sama dengan isi tab & permukaan lain.
+  const statusCounts = countProjectsByStatus(projects);
+  const totalProjects = statusCounts.total;
+  const draftCount = statusCounts.draft;
+  const inProgressCount = statusCounts.berjalan;
+  const completedCount = statusCounts.selesai;
+  const archiveCount = statusCounts.arsip;
 
   const tabs = [
     { id: 'Semua Proyek', label: t('proj.tab_all'), count: totalProjects, icon: Folder },

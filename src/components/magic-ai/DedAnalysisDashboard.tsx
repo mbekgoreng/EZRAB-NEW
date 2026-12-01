@@ -1378,6 +1378,43 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
               </div>
             </div>
 
+            {/* C-12 (audit full 2026-12-02): pesan peringatan hasil analisis
+                ditampilkan sebagai daftar, bukan hanya hitungan di kartu
+                metrik — peringatan cakupan lembar (PAGE_COVERAGE),
+                lembar tak terbaca (PAGE_READ_INCOMPLETE), dan tahap harga
+                harus terbaca user agar tahu apa yang perlu ditinjau. */}
+            {outputResult.warnings.length > 0 && (
+              <div className="ez-bg-surface border border-[var(--ez-color-border-line)] rounded-[12px] shadow-2xs p-4">
+                <div className="text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
+                  {t('ai.ded.dash.metric_review')} ({outputResult.warnings.length})
+                </div>
+                <div className="mt-2 max-h-56 overflow-y-auto space-y-1.5 text-[12px] leading-relaxed">
+                  {outputResult.warnings.map((w, i) => (
+                    <div key={i} className="flex gap-2">
+                      <span
+                        className={
+                          w.level === 'CRITICAL'
+                            ? 'text-[#B91C1C] font-bold shrink-0'
+                            : w.level === 'WARNING'
+                              ? 'text-[#92400E] font-bold shrink-0'
+                              : 'text-[#64748B] font-bold shrink-0'
+                        }
+                      >
+                        •
+                      </span>
+                      <span className="text-[var(--ez-color-text-primary)]">
+                        {w.itemName ? <span className="font-semibold">{w.itemName}: </span> : null}
+                        {w.message}
+                        {w.suggestedAction ? (
+                          <span className="text-[#64748B]"> {w.suggestedAction}</span>
+                        ) : null}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 3. RAB / Estimate Table */}
             <div className="ez-bg-surface border border-[var(--ez-color-border-line)] rounded-[12px] shadow-2xs space-y-4 deddash-x29">
               {/* Filter & Search Bar */}

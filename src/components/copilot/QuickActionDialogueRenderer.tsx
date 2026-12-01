@@ -239,7 +239,7 @@ export const QuickActionDialogueRenderer: React.FC<QuickActionDialogueRendererPr
               className="ezrab-wizard-btn-calculate"
             >
               <Calculator className="h-3.5 w-3.5" />
-              <span>Hitung Hasil QTO</span>
+              <span>Lanjut</span>
             </button>
           </div>
         </form>

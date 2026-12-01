@@ -440,6 +440,20 @@ function partialNote(o: AdvisoryOption, language: ChatLanguage = 'id'): string {
   );
 }
 
+/**
+ * Sisa budget dihitung dari total opsi; bila total itu PARSIAL, sisanya
+ * ikut sementara (dapat berkurang sesudah harga item sisanya masuk) —
+ * tanpa penanda ini angka sisa tampil seolah final padahal totalnya
+ * sendiri sudah ditandai PARSIAL (audit Area C 2026-12-02).
+ */
+function remainingProvisionalNote(o: AdvisoryOption, language: ChatLanguage = 'id'): string {
+  if (o.unpricedCount <= 0) return '';
+  if (language === 'en') {
+    return ' (provisional — based on the PARTIAL total above; it may shrink once the remaining item prices come in)';
+  }
+  return ' (sementara — dihitung dari total PARSIAL di atas; dapat berkurang sesudah harga item sisanya masuk)';
+}
+
 function optionLine(o: AdvisoryOption, language: ChatLanguage = 'id'): string {
   const size = o.viaAreaAdaptation
     ? `${o.areaM2} m² (basis Type ${o.basisType})`
@@ -504,7 +518,7 @@ function formatBudgetAdvisoryMessageEn(comp: BudgetAdvisoryComputation): string 
   if (primary.costPerM2 != null) {
     lines.push(`• Cost per m²: ±${formatRupiah(primary.costPerM2)}/m².`);
   }
-  lines.push(`• Remaining budget: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}.`);
+  lines.push(`• Remaining budget: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}${remainingProvisionalNote(primary, 'en')}.`);
   const alternatives = comp.fitting.filter((o) => o !== primary).slice(0, 2);
   if (alternatives.length > 0) {
     lines.push('', 'Other alternatives that also fit:');
@@ -585,7 +599,7 @@ export function formatBudgetAdvisoryMessage(comp: BudgetAdvisoryComputation, lan
   if (primary.costPerM2 != null) {
     lines.push(`• Biaya per m²: ±${formatRupiah(primary.costPerM2)}/m².`);
   }
-  lines.push(`• Sisa budget: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}.`);
+  lines.push(`• Sisa budget: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}${remainingProvisionalNote(primary)}.`);
   const alternatives = comp.fitting.filter((o) => o !== primary).slice(0, 2);
   if (alternatives.length > 0) {
     lines.push('', 'Alternatif lain yang juga muat:');
@@ -685,7 +699,7 @@ function buildBudgetAdvisoryFullAiPromptEn(comp: BudgetAdvisoryComputation, user
       if (primary.costPerM2 != null) {
         data.push(`Cost per m² of the main recommendation: ±${formatRupiah(primary.costPerM2)}/m².`);
       }
-      data.push(`Remaining budget if using the main recommendation: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}.`);
+      data.push(`Remaining budget if using the main recommendation: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}${remainingProvisionalNote(primary, 'en')}.`);
       const alternatives = comp.fitting.filter((o) => o !== primary).slice(0, 2);
       if (alternatives.length > 0) {
         data.push('Other alternatives that also fit the budget:');
@@ -774,7 +788,7 @@ export function buildBudgetAdvisoryFullAiPrompt(comp: BudgetAdvisoryComputation,
       if (primary.costPerM2 != null) {
         data.push(`Biaya per m² rekomendasi utama: ±${formatRupiah(primary.costPerM2)}/m².`);
       }
-      data.push(`Sisa budget bila memakai rekomendasi utama: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}.`);
+      data.push(`Sisa budget bila memakai rekomendasi utama: ${formatRupiah(comp.budgetIdr - primary.totalRabCost)}${remainingProvisionalNote(primary)}.`);
       const alternatives = comp.fitting.filter((o) => o !== primary).slice(0, 2);
       if (alternatives.length > 0) {
         data.push('Alternatif lain yang juga muat di budget:');

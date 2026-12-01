@@ -77,12 +77,31 @@ const UL_RE = /^\s*[-*•]\s+(.+)$/;
 const OL_RE = /^\s*\d{1,3}[.)]\s+(.+)$/;
 const SEPARATOR_CELL_RE = /^:?-{1,}:?$/;
 
-/** Pecah satu baris tabel pipa menjadi sel-sel (pipa tepi opsional). */
+/**
+ * Pecah satu baris tabel pipa menjadi sel-sel (pipa tepi opsional).
+ * Pipa ter-escape `\|` (ditulis cellToMd untuk sel yang memuat "|")
+ * BUKAN pemisah kolom — tanpa ini sel "A | B" terbelah menjadi dua
+ * kolom dan tabel rusak pada round-trip revisi/terjemahan (audit W2).
+ */
 function splitRow(line: string): string[] {
   let s = line.trim();
   if (s.startsWith('|')) s = s.slice(1);
-  if (s.endsWith('|')) s = s.slice(0, -1);
-  return s.split('|').map((c) => c.trim());
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (s[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += s[i];
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 /** Baris pemisah tabel markdown? (semua sel berupa strip minus/titik dua) */

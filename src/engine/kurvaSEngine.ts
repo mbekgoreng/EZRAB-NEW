@@ -74,120 +74,90 @@ export function generateKurvaSData(
   projectTargetDate?: string,
   tasks?: ScheduleTask[]
 ): KurvaSDataPoint[] {
-  if (grandTotal <= 0) grandTotal = 1;
+  // W3 sinkronisasi: engine ekspor ini WAJIB menghasilkan angka yang sama
+  // dengan engine konteks (UnifiedProjectEngine.recalculateScheduleAndKurvaS)
+  // untuk tugas yang sama. Dua penyimpangan lama dihapus:
+  // 1) Normalisasi Σ bobot → 100% (Σ 20% dulu digambar berakhir 100% di
+  //    ekspor tetapi 20% di aplikasi).
+  // 2) CASE 2 "logical sequencing" dari seksi RAB: tanpa tugas jadwal,
+  //    kurva mingguan adalah tebakan — kini [] (tidak ada basis jadwal),
+  //    sama dengan engine konteks dan aturan kurvaSHonesty.
+  // grandTotal ≤ 0 tidak lagi diganti 1: biaya rencana 0 adalah jujur.
+  const basisTotal = Number.isFinite(grandTotal) && grandTotal > 0 ? grandTotal : 0;
 
-  const startDateStr = projectStartDate || '2026-09-01';
-  const targetDateStr = projectTargetDate || '2026-12-01';
+  // D-15: tanggal default karangan ('2026-09-01'/'2026-12-01') DIHAPUS.
+  // Jumlah pekan mengikuti aturan yang sama persis dengan engine
+  // konteks: totalWeeks = max(maxEndWeek, weeksFromDates) bila kedua
+  // tanggal valid, selain itu maxEndWeek. Tanpa tanggal mulai valid,
+  // label tanggal pekan berlabuh pada hari ini (sama seperti engine
+  // konteks) — jumlah pekannya tidak dikarang dari tanggal default.
+  const parsedStart = projectStartDate ? new Date(projectStartDate) : null;
+  const parsedEnd = projectTargetDate ? new Date(projectTargetDate) : null;
+  const startValid = !!parsedStart && !Number.isNaN(parsedStart.getTime());
+  const endValid = !!parsedEnd && !Number.isNaN(parsedEnd.getTime());
+  const start = startValid ? (parsedStart as Date) : new Date();
+  const weeksFromDates = startValid && endValid
+    ? Math.ceil(Math.max(1, Math.ceil(Math.abs((parsedEnd as Date).getTime() - (parsedStart as Date).getTime()) / (1000 * 60 * 60 * 24))) / 7)
+    : 0;
 
-  const start = new Date(startDateStr);
-  const end = new Date(targetDateStr);
-  const diffTime = Math.max(86400000, Math.abs(end.getTime() - start.getTime()));
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-  let totalWeeks = Math.max(4, Math.min(52, Math.ceil(diffDays / 7)));
+  const validTasks = (tasks ?? []).filter((t) => (t.durationWeeks || 0) > 0 || (t.endWeek && t.startWeek));
+  if (validTasks.length === 0) return [];
 
-  // CASE 1: Real ScheduleTasks are available with defined weeks
-  if (tasks && tasks.length > 0) {
-    const validTasks = tasks.filter((t) => (t.durationWeeks || 0) > 0 || (t.endWeek && t.startWeek));
-    if (validTasks.length > 0) {
-      const maxEnd = Math.max(...validTasks.map((t) => t.endWeek || 1), totalWeeks);
-      totalWeeks = maxEnd;
+  const maxEndWeek = Math.max(...validTasks.map((t) => t.endWeek || 1), 1);
+  const totalWeeks = Math.max(maxEndWeek, weeksFromDates);
 
-      const weeklyDistribution = new Array(totalWeeks).fill(0);
-      const totalTaskWeight = validTasks.reduce((s, t) => s + (t.weightPercent || 0), 0) || 100;
+  const weeklyDistribution = new Array(totalWeeks).fill(0);
+  const weeklyActual = new Array(totalWeeks).fill(0);
+  const clampPct = (v: number) => Math.min(100, Math.max(0, Number.isFinite(v) ? v : 0));
 
-      validTasks.forEach((t) => {
-        const startW = Math.max(1, t.startWeek || 1);
-        const endW = Math.max(startW, t.endWeek || startW);
-        const duration = Math.max(1, endW - startW + 1);
-        // Normalize weight to 100% scale
-        const normalizedWeight = ((t.weightPercent || 0) / totalTaskWeight) * 100;
-        const weeklyPct = normalizedWeight / duration;
+  validTasks.forEach((t) => {
+    const startW = Math.max(1, t.startWeek || 1);
+    const endW = Math.max(startW, t.endWeek || startW);
+    const duration = Math.max(1, endW - startW + 1);
+    const weight = Math.max(0, Number.isFinite(t.weightPercent) ? t.weightPercent : 0);
+    const weeklyPct = weight / duration;
+    const actualWeekly = (weight * (clampPct(t.actualProgressPercent || 0) / 100)) / duration;
 
-        for (let w = startW - 1; w < endW && w < totalWeeks; w++) {
-          weeklyDistribution[w] += weeklyPct;
-        }
-      });
-
-      const kurvaSData: KurvaSDataPoint[] = [];
-      let cumulativePercent = 0;
-      let cumulativeCost = 0;
-
-      for (let i = 0; i < totalWeeks; i++) {
-        const weekNum = i + 1;
-        let weeklyPct = Math.round(weeklyDistribution[i] * 100) / 100;
-
-        if (weekNum === totalWeeks) {
-          weeklyPct = Math.max(0, Math.round((100 - cumulativePercent) * 100) / 100);
-          cumulativePercent = 100.0;
-          cumulativeCost = grandTotal;
-        } else {
-          cumulativePercent = Math.min(100, Math.round((cumulativePercent + weeklyPct) * 100) / 100);
-          const weeklyCost = Math.round((weeklyPct / 100) * grandTotal);
-          cumulativeCost = Math.min(grandTotal, cumulativeCost + weeklyCost);
-        }
-
-        const wStart = new Date(start.getTime() + i * 7 * 86400000);
-        const wEnd = new Date(start.getTime() + (i + 1) * 7 * 86400000 - 86400000);
-
-        kurvaSData.push({
-          weekIndex: weekNum,
-          weekLabel: `M${weekNum}`,
-          startDate: wStart.toISOString().substring(0, 10),
-          endDate: wEnd.toISOString().substring(0, 10),
-          plannedWeeklyPercent: weeklyPct,
-          cumulativePlannedPercent: cumulativePercent,
-          plannedWeeklyCost: Math.round((weeklyPct / 100) * grandTotal),
-          cumulativePlannedCost: cumulativeCost,
-        });
-      }
-
-      return kurvaSData;
-    }
-  }
-
-  // CASE 2: Logical Construction Sequencing based on WBS sections
-  // Maps divisions in real construction order (Persiapan -> Struktur -> Arsitektur -> MEP)
-  const totalDirectCost = sections.reduce((s, sec) => s + (sec.subtotal || 0), 0) || grandTotal;
-  const numSections = Math.max(sections.length, 1);
-  const weeklyWeights = new Array(totalWeeks).fill(0);
-
-  // Distribute staggered divisions across all weeks so that the last division completes at totalWeeks
-  sections.forEach((sec, idx) => {
-    const secWeight = ((sec.subtotal || 0) / totalDirectCost) * 100;
-    const startWeek = Math.max(1, Math.floor((idx / numSections) * (totalWeeks - 2)) + 1);
-    const endWeek = idx === numSections - 1 ? totalWeeks : Math.min(totalWeeks, Math.max(startWeek + 2, Math.floor(((idx + 1.8) / numSections) * totalWeeks)));
-    const duration = Math.max(1, endWeek - startWeek + 1);
-    const weeklyRate = secWeight / duration;
-
-    for (let w = startWeek - 1; w < endWeek && w < totalWeeks; w++) {
-      weeklyWeights[w] += weeklyRate;
+    for (let w = startW - 1; w < endW && w < totalWeeks; w++) {
+      weeklyDistribution[w] += weeklyPct;
+      weeklyActual[w] += actualWeekly;
     }
   });
 
-  // Normalize to exact 100.00%
-  const sumWeights = weeklyWeights.reduce((s, w) => s + w, 0) || 1;
-  const normalizedWeekly = weeklyWeights.map((w) => (w / sumWeights) * 100);
+  // D-14: snap hanya galat pembulatan (|Σ − 100| ≤ 0,5) — aturan yang
+  // sama persis dengan engine konteks. Σ di luar itu tampil apa adanya.
+  const weeklyRounded = weeklyDistribution.map((v) => Math.round(v * 100) / 100);
+  const sumWeekly = Math.round(weeklyRounded.reduce((s, v) => s + v, 0) * 100) / 100;
+  if (Math.abs(sumWeekly - 100) <= 0.5 && sumWeekly !== 100) {
+    const delta = Math.round((100 - sumWeekly) * 100) / 100;
+    let target = totalWeeks - 1;
+    for (let i = totalWeeks - 1; i >= 0; i--) {
+      if (weeklyRounded[i] > 0) { target = i; break; }
+    }
+    weeklyRounded[target] = Math.round((weeklyRounded[target] + delta) * 100) / 100;
+  }
 
   const kurvaSData: KurvaSDataPoint[] = [];
   let cumulativePercent = 0;
-  let cumulativeCost = 0;
+  let cumulativeActual = 0;
+  let sumWeeklyCost = 0;
 
   for (let i = 0; i < totalWeeks; i++) {
     const weekNum = i + 1;
-    let weeklyPct = Math.round(normalizedWeekly[i] * 100) / 100;
-
-    if (weekNum === totalWeeks) {
-      weeklyPct = Math.max(0, Math.round((100 - cumulativePercent) * 100) / 100);
-      cumulativePercent = 100.0;
-      cumulativeCost = grandTotal;
-    } else {
-      cumulativePercent = Math.min(100, Math.round((cumulativePercent + weeklyPct) * 100) / 100);
-      const weeklyCost = Math.round((weeklyPct / 100) * grandTotal);
-      cumulativeCost = Math.min(grandTotal, cumulativeCost + weeklyCost);
-    }
+    const weeklyPct = weeklyRounded[i];
+    cumulativePercent = Math.round((cumulativePercent + weeklyPct) * 100) / 100;
+    cumulativeActual = Math.round((cumulativeActual + weeklyActual[i]) * 100) / 100;
 
     const wStart = new Date(start.getTime() + i * 7 * 86400000);
     const wEnd = new Date(start.getTime() + (i + 1) * 7 * 86400000 - 86400000);
+
+    const cumulativePlannedCost = Math.round((cumulativePercent / 100) * basisTotal);
+    // Biaya mingguan pekan terakhir menyerap sisa pembulatan rupiah
+    // agar Σ biaya mingguan = biaya kumulatif akhir persis.
+    const plannedWeeklyCost = i === totalWeeks - 1
+      ? cumulativePlannedCost - sumWeeklyCost
+      : Math.round((weeklyPct / 100) * basisTotal);
+    sumWeeklyCost += plannedWeeklyCost;
 
     kurvaSData.push({
       weekIndex: weekNum,
@@ -196,8 +166,9 @@ export function generateKurvaSData(
       endDate: wEnd.toISOString().substring(0, 10),
       plannedWeeklyPercent: weeklyPct,
       cumulativePlannedPercent: cumulativePercent,
-      plannedWeeklyCost: Math.round((weeklyPct / 100) * grandTotal),
-      cumulativePlannedCost: cumulativeCost,
+      plannedWeeklyCost,
+      cumulativePlannedCost,
+      actualProgressPercent: cumulativeActual > 0 ? cumulativeActual : undefined,
     });
   }
 

@@ -239,7 +239,7 @@ const VERIFIED_AHSP_PRICES: Record<string, { code: string; name: string; unit: s
 const HOUSE_TEMPLATE_ASSUMPTIONS: string[] = [
   'Item beton (sloof, kolom, balok, plat, tangga, footplate) memakai kode AHSP kanonis 2.2.1.4.5/2.2.1.4.6 yang hanya mencakup beton f\'c 20/21 MPa (cor); tulangan dan bekisting dihitung pada item sendiri (c-tulangan-*, c-bek-*) — bukan harga all-in "beton bertulang" seperti seed lama.',
   'Koefisien volume baru adalah asumsi teknik tipikal rumah tinggal (tulangan 120 kg/m3 beton; bekisting kolom 0,9 / balok 1,1 m2 per m2 luas lantai; urugan kembali 2/3 galian; pipa 12 m/KM bersih, 8 m/KM kotor, 4 m/KM vent + jalur utama) — lihat priceNote tiap komponen.',
-  'Luas bangunan (building_area) mengikuti konvensi template ini: luas per lantai untuk rumah 2 lantai (bukan total) — volume struktur/finishing dihitung dari angka itu.',
+  'Luas bangunan (building_area) adalah TOTAL luas lantai seluruh lantai (bukan per lantai): koefisien volume dihitung per m2 luas lantai total, dan luas tapak diturunkan sebagai building_area / num_floors (mis. plat antar-lantai = building_area × (lantai−1)/lantai). Type 36 2 lantai berarti total 36 m2 di atas tapak ±18 m2. (W1 2026-12-01: teks lama menyatakan konvensi per-lantai yang bertentangan dengan rumus komponen — diperbaiki.)',
   'Item marmer foyer (c-marmer, Premium) adalah aksen pada sub-area distinct, BUKAN pengganti granit; bila dimaksudkan sebagai pengganti, kurangi volume granit (c-keramik) secara manual.',
   'Pipa vent (c-pipa-vent) berharga via komposisi kustom dari master harga 2026 (SE 47/2026), basis DIRECT_COST tanpa O&P — bukan harga resmi AHSP.'
 ];
@@ -316,7 +316,7 @@ export class RabTemplateService {
       badge?: string;
     }> = [
       { id: 'HOUSE-T36-1FL', code: 'T36_1FL', name: 'Rumah Type 36 (1 Lantai)', area: 36, floors: 1, bedrooms: 2, bathrooms: 1, description: 'Luas bangunan ±36 m², 1 lantai (2 KT, 1 KM, Dapur, R. Tamu)', badge: 'Populer' },
-      { id: 'HOUSE-T36-2FL', code: 'T36_2FL', name: 'Rumah Type 36 (2 Lantai)', area: 36, floors: 2, bedrooms: 2, bathrooms: 2, description: 'Luas bangunan ±36 m² per lantai (total 72 m²), 2 lantai', badge: '2 Lantai' },
+      { id: 'HOUSE-T36-2FL', code: 'T36_2FL', name: 'Rumah Type 36 (2 Lantai)', area: 36, floors: 2, bedrooms: 2, bathrooms: 2, description: 'Luas bangunan total ±36 m², 2 lantai (tapak ±18 m² per lantai)', badge: '2 Lantai' },
       { id: 'HOUSE-T45-1FL', code: 'T45_1FL', name: 'Rumah Type 45', area: 45, floors: 1, bedrooms: 2, bathrooms: 1, description: 'Luas bangunan ±45 m², 1 lantai (2 KT, 1 KM, Carport)' },
       { id: 'HOUSE-T54-1FL', code: 'T54_1FL', name: 'Rumah Type 54', area: 54, floors: 1, bedrooms: 3, bathrooms: 1, description: 'Luas bangunan ±54 m², 1 lantai (3 KT, 1 KM, Carport)' },
       { id: 'HOUSE-T60-1FL', code: 'T60_1FL', name: 'Rumah Type 60', area: 60, floors: 1, bedrooms: 3, bathrooms: 2, description: 'Luas bangunan ±60 m², 1 lantai (3 KT, 2 KM, R. Makan)' },
@@ -447,7 +447,7 @@ export class RabTemplateService {
         { id: 'c-wiremesh', name: 'Wiremesh M8 Penguat Plat Beton Rigid (Lapis Tunggal M8-150)', category: '02. PEKERJAAN JALAN', unit: 'kg', calculationRule: 'road_length * road_width * 2.6', variables: ['road_length', 'road_width'], ahspCode: '2.2.1.1.5', detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.2.1.1.5 wiremesh M6-M10. Koefisien 2,6 kg/m2 = lapis tunggal M8-150 (asumsi tipikal, validasi QS).' },
         { id: 'c-shoulder', name: 'Bahu Jalan Agregat Kelas S Kiri & Kanan (L=1 m per sisi)', category: '02. PEKERJAAN JALAN', unit: 'm3', calculationRule: 'road_length * 2 * 0.15', variables: ['road_length'], ahspCode: 'BM.5.1.2', unitPrice: 320000, detailLevel: 'STANDARD', priceNote: 'G7 2026-11-30: agregat Kelas S tidak ada kode kanonisnya (hanya Kelas A E.1; E.3 Kelas B pun tidak ada) — tetap REFERENCE. Kode BM.5.1.2 adalah kode lama non-kanonis.' },
         { id: 'c-kerb-rigid', name: 'Pemasangan Kerb Beton Pracetak 10x20x40 cm + Kupingan (Kanstin)', category: '03. PEKERJAAN PELENGKAP', unit: 'm1', calculationRule: 'road_length * 2', variables: ['road_length'], ahspCode: '7.1.2.1', unitPrice: 95000, detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 7.1.2.1 kanstin 10x20x40 cm dengan kupingan jalan lingkungan. Harga lama Rp95.000 dipertahankan sebagai fallback.' },
-        { id: 'c-drain-rigid', name: 'Saluran Drainase Samping Pasangan Batu Belah 1:4 (Penampang 0,30 m3/m\')', category: '03. PEKERJAAN PELENGKAP', unit: 'm3', calculationRule: 'road_length * 2 * 0.3', variables: ['road_length'], ahspCode: '2.2.2.1.4', unitPrice: 1091502, detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: tidak ada kode kanonis dinding pasangan batu kali khusus; padanan terdekat 2.2.2.1.4 pondasi batu belah mortar S 12,5 (teknik & material sama) — preseden DRN-STORM-CULVERT katalog-180. Penampang asumsi 0,30 m3 per m\' saluran (2 sisi x 0,15 m2). Fallback = HSP kanonis (satuan berubah m1 -> m3).' },
+        { id: 'c-drain-rigid', name: 'Saluran Drainase Samping Pasangan Batu Belah 1:4 (Penampang 0,30 m3/m\')', category: '03. PEKERJAAN PELENGKAP', unit: 'm3', calculationRule: 'road_length * 2 * 0.3', variables: ['road_length'], ahspCode: '2.2.2.1.4', unitPrice: 1091502, detailLevel: 'PROFESSIONAL', condition: 'has_drainage === true', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: tidak ada kode kanonis dinding pasangan batu kali khusus; padanan terdekat 2.2.2.1.4 pondasi batu belah mortar S 12,5 (teknik & material sama) — preseden DRN-STORM-CULVERT katalog-180. Penampang asumsi 0,30 m3 per m\' saluran (2 sisi x 0,15 m2). Fallback = HSP kanonis (satuan berubah m1 -> m3). W1 (2026-12-01): dikondisikan pada parameter has_drainage (sebelumnya parameter BOOLEAN tidak terhubung — drainase tetap ditagih walau dimatikan).' },
         { id: 'c-geotextile', name: 'Geotekstil Pemisah Subgrade (Tipis, Manual)', category: '02. PEKERJAAN JALAN', unit: 'm2', calculationRule: 'road_length * road_width', variables: ['road_length', 'road_width'], ahspCode: '1.5.1', detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.5.1 geotekstil tipis. Asumsi: tanah dasar lunak / CBR rendah — bila tanah dasar baik, item ini tidak perlu.' },
         { id: 'c-curing', name: 'Perawatan Beton Rigid (Penggenangan 4 Hari)', category: '02. PEKERJAAN JALAN', unit: 'm2', calculationRule: 'road_length * road_width', variables: ['road_length', 'road_width'], ahspCode: '2.2.1.9.1', detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.2.1.9.1 perawatan beton penggenangan 4 hari.' },
         { id: 'c-dowel', name: 'Dowel & Tie Bar Sambungan Plat Beton (Baja Siku Las)', category: '02. PEKERJAAN JALAN', unit: 'kg', calculationRule: 'road_length * road_width * 1.9', variables: ['road_length', 'road_width'], ahspCode: '2.3.1.5', detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.3.1.5 baja profil siku. Koefisien 1,9 kg/m2 mengikuti pola PAV-CONCRETE-YARD katalog-180 (dowel + tie bar sambungan plat).' },
@@ -457,7 +457,7 @@ export class RabTemplateService {
         { id: 'c-guardrail-rigid', name: 'Pagar Pengaman Jalan (Guardrail W-Beam Galvanis) per 50 m', category: '03. PEKERJAAN PELENGKAP', unit: 'm1', calculationRule: 'road_length * 0.2', variables: ['road_length'], unitPrice: 285000, detailLevel: 'COMPREHENSIVE', isOptional: true, priceNote: 'G7 2026-11-30: guardrail W-beam terpasang tidak ada kode kanonisnya; SMKK.0065 hanya material pagar pengaman sederhana tanpa upah pasang (ditolak G4 sebagai padanan) — tetap REFERENCE dengan harga paket lama. Kode SMKK.0065 SENGAJA TIDAK dipasang: resolver akan menghargainya resmi pada HSP material-only sehingga total menjadi tidak jujur (underprice).' },
         { id: 'c-patok-rigid', name: 'Patok Pengarah / Delineator Reflektif per 25 m', category: '03. PEKERJAAN PELENGKAP', unit: 'buah', calculationRule: 'Math.ceil(road_length / 25)', variables: ['road_length'], ahspCode: 'SMKK.0139', unitPrice: 150000, detailLevel: 'COMPREHENSIVE', isOptional: true, mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: SMKK.0139 patok pengarah/delineator.' },
         { id: 'c-rambu-rigid', name: 'Rambu Petunjuk Pengaturan Lalu Lintas', category: '03. PEKERJAAN PELENGKAP', unit: 'buah', calculationRule: 'Math.ceil(road_length / 500)', variables: ['road_length'], ahspCode: 'I.89', unitPrice: 2277365, detailLevel: 'COMPREHENSIVE', isOptional: true, mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: I.89 rambu petunjuk pengaturan lalu lintas.' },
-        { id: 'c-bak-rigid', name: 'Bak Kontrol Saluran Tepi Pas. Bata 45x45 cm T=50 cm', category: '03. PEKERJAAN PELENGKAP', unit: 'buah', calculationRule: 'Math.ceil(road_length / 100)', variables: ['road_length'], ahspCode: '6.3.2', unitPrice: 829946, detailLevel: 'COMPREHENSIVE', isOptional: true, mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 6.3.2 bak kontrol pas. bata 45x45 cm T=50 cm, 1 per 100 m saluran.' },
+        { id: 'c-bak-rigid', name: 'Bak Kontrol Saluran Tepi Pas. Bata 45x45 cm T=50 cm', category: '03. PEKERJAAN PELENGKAP', unit: 'buah', calculationRule: 'Math.ceil(road_length / 100)', variables: ['road_length'], ahspCode: '6.3.2', unitPrice: 829946, detailLevel: 'COMPREHENSIVE', isOptional: true, condition: 'has_drainage === true', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 6.3.2 bak kontrol pas. bata 45x45 cm T=50 cm, 1 per 100 m saluran. W1: bak kontrol saluran tepi mengikuti has_drainage.' },
         { id: 'c-papan-rigid', name: 'Papan Nama Proyek 0,8x1,2 m', category: '01. PEKERJAAN PERSIAPAN', unit: 'buah', calculationRule: '1', variables: [], ahspCode: '1.1.2.1', unitPrice: 1909085, detailLevel: 'COMPREHENSIVE', isOptional: true, mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.1.2.1 papan nama proyek — lingkup standar paket pekerjaan umum.' }
       ],
       assumptions: ['Pembersihan lahan dihitung 1,2x luas perkerasan (bahu + area kerja).', 'Subgrade diasumsikan perlu timbris 20 cm; bila CBR tanah dasar sudah >= 6%, item ini tidak perlu.', 'Beton rigid Sc 3,8 MPa setara Fc 30 MPa ~ K-350; FS-45 adalah kuat lentur. Seri kanonis 7.2.2.x berhenti di Sc 3,8 MPa.', 'Penampang saluran samping 0,30 m3/m\' (2 sisi x 0,15 m2) — asumsi tipikal, validasi DED.', 'Wiremesh lapis tunggal M8-150 (2,6 kg/m2); dowel & tie bar 1,9 kg/m2 — koefisien tipikal, validasi QS.', 'Geotekstil hanya bila tanah dasar lunak; marka 3 garis x 12 cm; PJU solar cell adalah paket vendor (bukan instalasi jaringan listrik).'],
@@ -541,7 +541,7 @@ export class RabTemplateService {
         { id: 'c-shoulder', name: 'Bahu Jalan Agregat Kelas S Dipadatkan', category: '13. PEKERJAAN PERKERASAN', unit: 'm3', calculationRule: 'road_length * (shoulder_width * 2) * 0.15', variables: ['road_length', 'shoulder_width'], ahspCode: 'BM.5.1.2', unitPrice: 380000, detailLevel: 'STANDARD' },
         // Professional additions
         { id: 'c-kerb-macadam', name: 'Kanstin Beton Pembatas Tepi K-250 15x30x40 cm', category: '13. PEKERJAAN PERKERASAN', unit: 'm1', calculationRule: 'road_length * 2', variables: ['road_length'], ahspCode: 'A.4.4.3.8', unitPrice: 95000, detailLevel: 'PROFESSIONAL' },
-        { id: 'c-drain-macadam', name: 'Saluran Drainase Samping Saluran Terbuka Pasangan Batu', category: '14. PEKERJAAN DRAINASE', unit: 'm1', calculationRule: 'road_length * 2', variables: ['road_length'], ahspCode: 'SDA.2.1.2', unitPrice: 185000, detailLevel: 'PROFESSIONAL' },
+        { id: 'c-drain-macadam', name: 'Saluran Drainase Samping Saluran Terbuka Pasangan Batu', category: '14. PEKERJAAN DRAINASE', unit: 'm1', calculationRule: 'road_length * 2', variables: ['road_length'], ahspCode: 'SDA.2.1.2', unitPrice: 185000, detailLevel: 'PROFESSIONAL', condition: 'has_drainage === true', priceNote: 'W1 (2026-12-01): dikondisikan pada parameter has_drainage (sebelumnya parameter BOOLEAN tidak terhubung ke komponen mana pun).' },
         // Comprehensive additions
         { id: 'c-marka-macadam', name: 'Marka Jalan Garis Putih Termoplastik 12 cm', category: '13. PEKERJAAN PERKERASAN', unit: 'm1', calculationRule: 'road_length', variables: ['road_length'], ahspCode: 'BM.6.1.4', unitPrice: 35000, detailLevel: 'COMPREHENSIVE', isOptional: true },
         { id: 'c-pju-macadam', name: 'Penerangan Jalan Umum (PJU) Solar Cell per 50 m', category: '11. PEKERJAAN ELEKTRIKAL', unit: 'titik', calculationRule: 'Math.ceil(road_length / 50)', variables: ['road_length'], ahspCode: 'A.6.1.2.1', unitPrice: 4500000, detailLevel: 'COMPREHENSIVE', isOptional: true },
@@ -655,17 +655,35 @@ export class RabTemplateService {
       ],
       components: [
         { id: 'c-uitzet', name: 'Pengukuran & Pematokan Saluran (Uitzet/Bowplank)', category: '01. GALIAN TANAH', unit: 'm1', calculationRule: 'channel_length', variables: ['channel_length'], ahspCode: '1.1.4.2', unitPrice: 171528, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.1.4.2 pemasangan bowplank. Item baru — selaras master template-uditch-drainage (7 item).' },
-        { id: 'c-excav', name: 'Galian Tanah Saluran Drainase', category: '01. GALIAN TANAH', unit: 'm3', calculationRule: 'channel_length * 0.8 * 0.8', variables: ['channel_length'], ahspCode: '1.2.1.1.1', unitPrice: 90860, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.2.1.1.1 galian tanah biasa vol <= 200 m3. Penampang galian 0,8 x 0,8 m mengikuti U-ditch 40x40 + ruang kerja. Harga lama Rp88.500 dipertahankan sebagai fallback.' },
-        { id: 'c-sandbed', name: 'Urugan Pasir Alas Bawah U-Ditch t=5 cm', category: '02. PASIR ALAS', unit: 'm3', calculationRule: 'channel_length * 0.6 * 0.05', variables: ['channel_length'], ahspCode: 'A.2.3.1.11', unitPrice: 185000, detailLevel: 'STANDARD', priceNote: 'G7 2026-11-30: pasir alas tidak ada kode kanonisnya (hanya penggalian pasir 1.2.2.1.x — preseden G2) — tetap REFERENCE dengan harga pasar lama.' },
-        { id: 'c-lantai-kerja', name: 'Lantai Kerja Beton f\'c 7,5 MPa t=5 cm', category: '03. PEMASANGAN U-DITCH', unit: 'm3', calculationRule: 'channel_length * 0.6 * 0.05', variables: ['channel_length'], ahspCode: '2.2.1.4.1', unitPrice: 928002, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.2.1.4.1 beton f\'c 7,5 MPa. Item baru — selaras master template-uditch-drainage (lantai kerja di bawah U-ditch). Fallback = HSP kanonis.' },
-        { id: 'c-uditch', name: 'Pemasangan Saluran Beton Precast U-Ditch Komplit Joint Mortar', category: '03. PEMASANGAN U-DITCH', unit: 'm1', calculationRule: 'channel_length', variables: ['channel_length'], ahspCode: '8.1.1.1', unitPrice: 680000, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 8.1.1.1 U-ditch 30x30x120 + lantai kerja fc 10 — komposisi PARTIAL 6/7 (terhitung terverifikasi untuk readiness); harga memakai fallback Rp680.000/m1. Bila DED menetapkan 40x40/60x60, pakai 8.1.1.3 (Rp585.000 referensi sibling) / 8.1.1.4.' },
+        // W1 (2026-12-01): parameter uditch_width kini MENGIKAT rumus &
+        // kode (sebelumnya tidak terhubung — 30x30/40x40/60x60 menghasilkan
+        // total identik dan default 40x40 dihargai kode 30x30). Penampang
+        // galian = (lebar + 0,4 ruang kerja) × (tinggi + 0,4); lebar alas
+        // = lebar + 0,2. Harga U-ditch per ukuran dari sibling katalog-180
+        // (30x30 Rp465.000 preseden AGR drain-limbah 8.1.1.1; 40x40
+        // Rp585.000 preseden DRN 8.1.1.3; 60x60 Rp898.014 = HSP DHSP
+        // 8.1.1.9 sebagai fallback referensi karena komposisi PARTIAL).
+        { id: 'c-excav-30', name: 'Galian Tanah Saluran Drainase (U-Ditch 30x30)', category: '01. GALIAN TANAH', unit: 'm3', calculationRule: 'channel_length * 0.7 * 0.7', variables: ['channel_length'], ahspCode: '1.2.1.1.1', unitPrice: 90860, detailLevel: 'STANDARD', condition: "uditch_width === '30x30'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.2.1.1.1 galian tanah biasa vol <= 200 m3. Penampang galian 0,7 x 0,7 m (U-ditch 30x30 + ruang kerja 0,4).' },
+        { id: 'c-excav-40', name: 'Galian Tanah Saluran Drainase (U-Ditch 40x40)', category: '01. GALIAN TANAH', unit: 'm3', calculationRule: 'channel_length * 0.8 * 0.8', variables: ['channel_length'], ahspCode: '1.2.1.1.1', unitPrice: 90860, detailLevel: 'STANDARD', condition: "uditch_width === '40x40'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.2.1.1.1 galian tanah biasa vol <= 200 m3. Penampang galian 0,8 x 0,8 m mengikuti U-ditch 40x40 + ruang kerja. Harga lama Rp88.500 dipertahankan sebagai fallback.' },
+        { id: 'c-excav-60', name: 'Galian Tanah Saluran Drainase (U-Ditch 60x60)', category: '01. GALIAN TANAH', unit: 'm3', calculationRule: 'channel_length * 1.0 * 1.0', variables: ['channel_length'], ahspCode: '1.2.1.1.1', unitPrice: 90860, detailLevel: 'STANDARD', condition: "uditch_width === '60x60'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.2.1.1.1 galian tanah biasa vol <= 200 m3. Penampang galian 1,0 x 1,0 m (U-ditch 60x60 + ruang kerja 0,4).' },
+        { id: 'c-sandbed-30', name: 'Urugan Pasir Alas Bawah U-Ditch 30x30 t=5 cm', category: '02. PASIR ALAS', unit: 'm3', calculationRule: 'channel_length * 0.5 * 0.05', variables: ['channel_length'], ahspCode: 'A.2.3.1.11', unitPrice: 185000, detailLevel: 'STANDARD', condition: "uditch_width === '30x30'", priceNote: 'G7 2026-11-30: pasir alas tidak ada kode kanonisnya (hanya penggalian pasir 1.2.2.1.x — preseden G2) — tetap REFERENCE dengan harga pasar lama. Lebar alas = lebar U-ditch + 0,2.' },
+        { id: 'c-sandbed-40', name: 'Urugan Pasir Alas Bawah U-Ditch 40x40 t=5 cm', category: '02. PASIR ALAS', unit: 'm3', calculationRule: 'channel_length * 0.6 * 0.05', variables: ['channel_length'], ahspCode: 'A.2.3.1.11', unitPrice: 185000, detailLevel: 'STANDARD', condition: "uditch_width === '40x40'", priceNote: 'G7 2026-11-30: pasir alas tidak ada kode kanonisnya (hanya penggalian pasir 1.2.2.1.x — preseden G2) — tetap REFERENCE dengan harga pasar lama. Lebar alas = lebar U-ditch + 0,2.' },
+        { id: 'c-sandbed-60', name: 'Urugan Pasir Alas Bawah U-Ditch 60x60 t=5 cm', category: '02. PASIR ALAS', unit: 'm3', calculationRule: 'channel_length * 0.8 * 0.05', variables: ['channel_length'], ahspCode: 'A.2.3.1.11', unitPrice: 185000, detailLevel: 'STANDARD', condition: "uditch_width === '60x60'", priceNote: 'G7 2026-11-30: pasir alas tidak ada kode kanonisnya (hanya penggalian pasir 1.2.2.1.x — preseden G2) — tetap REFERENCE dengan harga pasar lama. Lebar alas = lebar U-ditch + 0,2.' },
+        { id: 'c-lantai-kerja-30', name: 'Lantai Kerja Beton f\'c 7,5 MPa t=5 cm (U-Ditch 30x30)', category: '03. PEMASANGAN U-DITCH', unit: 'm3', calculationRule: 'channel_length * 0.5 * 0.05', variables: ['channel_length'], ahspCode: '2.2.1.4.1', unitPrice: 928002, detailLevel: 'STANDARD', condition: "uditch_width === '30x30'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.2.1.4.1 beton f\'c 7,5 MPa. Lebar lantai kerja = lebar U-ditch + 0,2. Fallback = HSP kanonis.' },
+        { id: 'c-lantai-kerja-40', name: 'Lantai Kerja Beton f\'c 7,5 MPa t=5 cm (U-Ditch 40x40)', category: '03. PEMASANGAN U-DITCH', unit: 'm3', calculationRule: 'channel_length * 0.6 * 0.05', variables: ['channel_length'], ahspCode: '2.2.1.4.1', unitPrice: 928002, detailLevel: 'STANDARD', condition: "uditch_width === '40x40'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.2.1.4.1 beton f\'c 7,5 MPa. Item baru — selaras master template-uditch-drainage (lantai kerja di bawah U-ditch). Fallback = HSP kanonis.' },
+        { id: 'c-lantai-kerja-60', name: 'Lantai Kerja Beton f\'c 7,5 MPa t=5 cm (U-Ditch 60x60)', category: '03. PEMASANGAN U-DITCH', unit: 'm3', calculationRule: 'channel_length * 0.8 * 0.05', variables: ['channel_length'], ahspCode: '2.2.1.4.1', unitPrice: 928002, detailLevel: 'STANDARD', condition: "uditch_width === '60x60'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.2.1.4.1 beton f\'c 7,5 MPa. Lebar lantai kerja = lebar U-ditch + 0,2. Fallback = HSP kanonis.' },
+        { id: 'c-uditch-30', name: 'Pemasangan Saluran Beton Precast U-Ditch 30x30x120 Komplit Joint Mortar', category: '03. PEMASANGAN U-DITCH', unit: 'm1', calculationRule: 'channel_length', variables: ['channel_length'], ahspCode: '8.1.1.1', unitPrice: 465000, detailLevel: 'STANDARD', condition: "uditch_width === '30x30'", mappingStatus: 'MAPPED_UNPRICED', priceNote: 'W1 (2026-12-01): 8.1.1.1 U-ditch 30x30x120 + lantai kerja fc 10 — komposisi PARTIAL 6/7; fallback referensi Rp465.000/m1 preseden sibling AGR-LIVESTOCK-BARN drain-limbah (kode sama).' },
+        { id: 'c-uditch-40', name: 'Pemasangan Saluran Beton Precast U-Ditch 40x40x120 Komplit Joint Mortar', category: '03. PEMASANGAN U-DITCH', unit: 'm1', calculationRule: 'channel_length', variables: ['channel_length'], ahspCode: '8.1.1.3', unitPrice: 585000, detailLevel: 'STANDARD', condition: "uditch_width === '40x40'", mappingStatus: 'MAPPED_UNPRICED', priceNote: 'W1 (2026-12-01): 8.1.1.3 U-ditch 40x40x120 + lantai kerja fc 10 — komposisi PARTIAL 6/7; fallback referensi Rp585.000/m1 preseden sibling katalog-180 DRN (8.1.1.3 terpasang). Sebelumnya default 40x40 dihargai kode 30x30 (8.1.1.1) Rp680.000.' },
+        { id: 'c-uditch-60', name: 'Pemasangan Saluran Beton Precast U-Ditch 60x60x120 Komplit Joint Mortar', category: '03. PEMASANGAN U-DITCH', unit: 'm1', calculationRule: 'channel_length', variables: ['channel_length'], ahspCode: '8.1.1.9', unitPrice: 898014, detailLevel: 'STANDARD', condition: "uditch_width === '60x60'", mappingStatus: 'MAPPED_UNPRICED', priceNote: 'W1 (2026-12-01): 8.1.1.9 U-ditch 60x60x120 + lantai kerja fc 10 — komposisi PARTIAL 6/7; fallback = HSP DHSP 8.1.1.9 Rp898.014/m1 dipakai sebagai referensi (label referensi, bukan resmi, karena komposisi belum FULL).' },
         { id: 'c-cover', name: 'Pemasangan Tutup Cover U-Ditch Beton Pracetak', category: '03. PEMASANGAN U-DITCH', unit: 'm1', calculationRule: 'channel_length', variables: ['channel_length'], unitPrice: 385000, detailLevel: 'STANDARD', priceNote: 'G7 2026-11-30: tutup U-ditch tidak ada kode kanonis per m1 — tetap REFERENCE. Harga Rp385.000/m1 dari template katalog-180 DRN-UDITCH-COVER (tutup beton pracetak HD termasuk rangka angkur).' },
-        { id: 'c-backfill', name: 'Urugan Tanah Kembali Samping Saluran & Pemadatan', category: '04. URUGAN KEMBALI', unit: 'm3', calculationRule: 'channel_length * 0.3 * 0.6', variables: ['channel_length'], ahspCode: '1.3.1.1', unitPrice: 60500, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.3.1.1 urugan kembali galian. Harga lama Rp32.000 dipertahankan sebagai fallback (HSP 60.500).' },
+        { id: 'c-backfill-30', name: 'Urugan Tanah Kembali Samping Saluran & Pemadatan (U-Ditch 30x30)', category: '04. URUGAN KEMBALI', unit: 'm3', calculationRule: 'channel_length * 0.3 * 0.5', variables: ['channel_length'], ahspCode: '1.3.1.1', unitPrice: 60500, detailLevel: 'STANDARD', condition: "uditch_width === '30x30'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.3.1.1 urugan kembali galian. Volume proporsional lebar galian per ukuran (W1). Harga lama Rp32.000 dipertahankan sebagai fallback (HSP 60.500).' },
+        { id: 'c-backfill-40', name: 'Urugan Tanah Kembali Samping Saluran & Pemadatan (U-Ditch 40x40)', category: '04. URUGAN KEMBALI', unit: 'm3', calculationRule: 'channel_length * 0.3 * 0.6', variables: ['channel_length'], ahspCode: '1.3.1.1', unitPrice: 60500, detailLevel: 'STANDARD', condition: "uditch_width === '40x40'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.3.1.1 urugan kembali galian. Harga lama Rp32.000 dipertahankan sebagai fallback (HSP 60.500).' },
+        { id: 'c-backfill-60', name: 'Urugan Tanah Kembali Samping Saluran & Pemadatan (U-Ditch 60x60)', category: '04. URUGAN KEMBALI', unit: 'm3', calculationRule: 'channel_length * 0.3 * 0.8', variables: ['channel_length'], ahspCode: '1.3.1.1', unitPrice: 60500, detailLevel: 'STANDARD', condition: "uditch_width === '60x60'", mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 1.3.1.1 urugan kembali galian. Volume proporsional lebar galian per ukuran (W1). Harga lama Rp32.000 dipertahankan sebagai fallback (HSP 60.500).' },
         { id: 'c-bak', name: 'Bak Kontrol Pas. Bata 45x45 cm T=50 cm', category: '04. URUGAN KEMBALI', unit: 'buah', calculationRule: 'Math.ceil(channel_length / 50)', variables: ['channel_length'], ahspCode: '6.3.2', unitPrice: 829946, detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 6.3.2 bak kontrol pas. bata 45x45 cm T=50 cm, 1 per 50 m saluran.' },
         { id: 'c-grill', name: 'Grill Penutup Saluran, Besi Siku+Plat Strip (Inlet)', category: '04. URUGAN KEMBALI', unit: 'm1', calculationRule: 'Math.ceil(channel_length / 50)', variables: ['channel_length'], ahspCode: '8.1.3.11', unitPrice: 268785, detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 8.1.3.11 grill penutup saluran besi siku + plat strip, 1 m per bak kontrol (inlet).' },
         { id: 'c-outfall', name: 'Beton Kepala Outfall ke Saluran Penerima f\'c 15 MPa', category: '03. PEMASANGAN U-DITCH', unit: 'm3', calculationRule: '6.0', variables: [], ahspCode: '2.2.1.4.3', unitPrice: 1355000, detailLevel: 'COMPREHENSIVE', isOptional: true, mappingStatus: 'VERIFIED', priceNote: 'G7 2026-11-30: 2.2.1.4.3 beton f\'c 15 MPa. Volume 6 m3 mengikuti pola sibling DRN-UDITCH-COVER katalog-180.' }
       ],
-      assumptions: ['Rumus memakai penampang galian 0,8 x 0,8 m (U-ditch 40x40 + ruang kerja) — parameter uditch_width (30x30/40x40/60x60) saat ini tidak mengikat rumus; bila DED menetapkan ukuran lain, ganti kode U-ditch ke 8.1.1.3 (40x40) / 8.1.1.4 (50x50) / ukuran setara.', 'Isi template ini diselaraskan dengan master template-uditch-drainage (7 item: uitzet, galian, pasir alas, lantai kerja, U-ditch, cover, urugan kembali) + bak kontrol, grill inlet, dan outfall.', 'Bak kontrol 1 per 50 m; grill 1 m per bak kontrol.'],
+      assumptions: ['Parameter uditch_width (30x30/40x40/60x60) mengikat penampang galian (lebar+0,4 × tinggi+0,4), lebar alas/lantai kerja (lebar+0,2), volume urugan kembali, dan kode+harga U-ditch per ukuran (8.1.1.1/8.1.1.3/8.1.1.9) — W1 2026-12-01; sebelumnya parameter tidak mengikat rumus. Tutup cover memakai satu harga referensi per m1 untuk semua ukuran (data per ukuran tidak tersedia).', 'Isi template ini diselaraskan dengan master template-uditch-drainage (7 item: uitzet, galian, pasir alas, lantai kerja, U-ditch, cover, urugan kembali) + bak kontrol, grill inlet, dan outfall.', 'Bak kontrol 1 per 50 m; grill 1 m per bak kontrol.'],
       exclusions: ['Pasir alas — tidak ada kode kanonis; harga referensi.', 'Tutup cover U-ditch — tidak ada kode kanonis per m1; harga referensi sibling katalog-180.', 'Pembebasan lahan jalur saluran dan gorong-gorong silang di luar lingkup template ini.'],
       metadata: { source: 'EZRAB_OFFICIAL', version: '2.1.0', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-09-25T00:00:00Z' }
     });
@@ -2245,7 +2263,10 @@ export class RabTemplateService {
   // 2. HELPER: Build standard house components with Detail Levels
   // =========================================================================
   private buildStandardHouseComponents(area: number, floors: number, bathrooms: number): ConstructionComponentTemplate[] {
-    const isMultiFloor = floors > 1;
+    // W1 (2026-12-01): argumen floors/bathrooms seed tidak lagi terpaku
+    // ke komponen — varian 1/2 lantai dipilih condition num_floors dan
+    // kuantitas kamar mandi mengikuti parameter num_bathrooms saat
+    // generate. Argumen dipertahankan untuk kompatibilitas pemanggil.
     return [
       // STANDARD (Core Essential Structure & Envelope)
       // G2 (2026-11-30): kode AHSP dipetakan ulang ke katalog AHSP 2026
@@ -2262,12 +2283,24 @@ export class RabTemplateService {
       // bekisting kini item sendiri (c-tulangan-*, c-bek-*) agar lingkup
       // harga resmi tidak menggelembung diam-diam. K-225 ≈ f\'c 18,7 MPa
       // → f\'c 20 terdekat; K-250 ≈ f\'c 20,7 MPa → f\'c 21 terdekat.
-      { id: 'c-pondasi', name: isMultiFloor ? 'Pondasi Footplate Beton K-250 (f\'c 21 MPa)' : 'Pondasi Batu Kali Belah 1:5', category: '02. PEKERJAAN TANAH DAN PONDASI', unit: 'm3', calculationRule: isMultiFloor ? 'building_area * 0.10' : 'building_area * 0.35', variables: ['building_area'], ahspCode: isMultiFloor ? '2.2.1.4.6' : '2.2.2.1.4', unitPrice: isMultiFloor ? 4700000 : 980000, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED' },
+      // W1 (2026-12-01): pondasi dipisah per condition num_floors (pola
+      // tulangan 1FL/2FL) — sebelumnya jenis pondasi terpaku pada
+      // floors argumen seed (isMultiFloor) sehingga template 1 lantai
+      // dengan num_floors=2 mendapat tulangan footplate tanpa beton
+      // footplate, dan sebaliknya. Pada default seed hasilnya identik.
+      { id: 'c-pondasi-batukali', name: 'Pondasi Batu Kali Belah 1:5', category: '02. PEKERJAAN TANAH DAN PONDASI', unit: 'm3', calculationRule: 'building_area * 0.35', variables: ['building_area'], ahspCode: '2.2.2.1.4', unitPrice: 980000, detailLevel: 'STANDARD', condition: 'num_floors < 2', mappingStatus: 'VERIFIED' },
+      { id: 'c-pondasi-footplate', name: 'Pondasi Footplate Beton K-250 (f\'c 21 MPa)', category: '02. PEKERJAAN TANAH DAN PONDASI', unit: 'm3', calculationRule: 'building_area * 0.10', variables: ['building_area'], ahspCode: '2.2.1.4.6', unitPrice: 4700000, detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED' },
       { id: 'c-sloof', name: 'Beton Sloof K-225 (15/20) f\'c 20 MPa', category: '03. PEKERJAAN STRUKTUR', unit: 'm3', calculationRule: 'building_area * 0.055', variables: ['building_area'], ahspCode: '2.2.1.4.5', unitPrice: 4200000, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED' },
       { id: 'c-kolom', name: 'Beton Kolom K-225 f\'c 20 MPa', category: '03. PEKERJAAN STRUKTUR', unit: 'm3', calculationRule: 'building_area * 0.065', variables: ['building_area'], ahspCode: '2.2.1.4.5', unitPrice: 4850000, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED' },
       { id: 'c-ringbalk', name: 'Beton Balok Gantung & Ringbalk K-225 f\'c 20 MPa', category: '03. PEKERJAAN STRUKTUR', unit: 'm3', calculationRule: 'building_area * 0.045', variables: ['building_area'], ahspCode: '2.2.1.4.5', unitPrice: 4950000, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED' },
-      { id: 'c-plat-lantai', name: 'Pelat Lantai Beton Bondek t=12 cm Lantai 2 (f\'c 21 MPa)', category: '03. PEKERJAAN STRUKTUR', unit: 'm3', calculationRule: 'building_area * 0.45 * 0.12', variables: ['building_area'], ahspCode: '2.2.1.4.6', unitPrice: 4650000, detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED' },
-      { id: 'c-tangga', name: 'Beton Tangga K-250 (f\'c 21 MPa)', category: '03. PEKERJAAN STRUKTUR', unit: 'm3', calculationRule: '2.5', variables: [], ahspCode: '2.2.1.4.6', unitPrice: 4900000, detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED' },
+      // W1 (2026-12-01): koefisien antar-lantai sadar num_floors —
+      // sebelumnya terpaku untuk 2 lantai sehingga num_floors 3–4
+      // (rentang sah parameter, max 4) dihargai persis seperti 2
+      // lantai. Bentuk baru identik pada num_floors=2: plat
+      // 0,45×0,12 = ((2−1)/2)×0,108 (0,108 = 0,12 × 0,9 faktor void
+      // tangga); tangga 2,5 m3 per transisi antar-lantai.
+      { id: 'c-plat-lantai', name: 'Pelat Lantai Beton Bondek t=12 cm Lantai 2+ (f\'c 21 MPa)', category: '03. PEKERJAAN STRUKTUR', unit: 'm3', calculationRule: 'building_area * ((num_floors - 1) / num_floors) * 0.108', variables: ['building_area', 'num_floors'], ahspCode: '2.2.1.4.6', unitPrice: 4650000, detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED' },
+      { id: 'c-tangga', name: 'Beton Tangga K-250 (f\'c 21 MPa)', category: '03. PEKERJAAN STRUKTUR', unit: 'm3', calculationRule: '2.5 * (num_floors - 1)', variables: ['num_floors'], ahspCode: '2.2.1.4.6', unitPrice: 4900000, detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED' },
       { id: 'c-dinding', name: 'Pasangan Dinding Bata Ringan t=10 cm', category: '04. PEKERJAAN DINDING', unit: 'm2', calculationRule: 'building_area * 2.2', variables: ['building_area'], ahspCode: '3.6.4.2', unitPrice: 145000, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED' },
       { id: 'c-plester', name: 'Plesteran Dinding Mortar 1:4 Tebal 15 mm (2 Sisi)', category: '04. PEKERJAAN DINDING', unit: 'm2', calculationRule: 'building_area * 4.4', variables: ['building_area'], ahspCode: '3.7.4', unitPrice: 56784, detailLevel: 'STANDARD', mappingStatus: 'VERIFIED' },
       { id: 'c-aci', name: 'Acian Dinding Semen Instan Halus (2 Sisi)', category: '04. PEKERJAAN DINDING', unit: 'm2', calculationRule: 'building_area * 4.4', variables: ['building_area'], ahspCode: '3.7.8', unitPrice: 42000, detailLevel: 'PROFESSIONAL', mappingStatus: 'VERIFIED' },
@@ -2335,10 +2368,10 @@ export class RabTemplateService {
       // tidak mendukung ternary): 1FL = sloof+kolom+balok (0,165 m3/m2);
       // 2FL = + plat (0,054) + tangga (2,5 m3) + footplate (0,10).
       { id: 'c-tulangan-1fl', name: 'Penulangan Sloof, Kolom & Balok BjTP <12 mm (Manual)', category: '03. PEKERJAAN STRUKTUR', unit: 'kg', calculationRule: 'building_area * 19.8', variables: ['building_area'], ahspCode: '2.2.1.1.3', detailLevel: 'STANDARD', condition: 'num_floors < 2', mappingStatus: 'VERIFIED', priceNote: 'Koefisien 19,8 kg/m2 = 0,165 m3 beton/m2 × 120 kg/m3 (tipikal rumah tinggal).' },
-      { id: 'c-tulangan-2fl', name: 'Penulangan Sloof, Kolom, Balok, Plat, Tangga & Footplate BjTP <12 mm', category: '03. PEKERJAAN STRUKTUR', unit: 'kg', calculationRule: '(building_area * 0.319 + 2.5) * 120', variables: ['building_area'], ahspCode: '2.2.1.1.3', detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED', priceNote: 'Koefisien 120 kg/m3 beton tipikal; 0,319 = 0,055 sloof + 0,065 kolom + 0,045 balok + 0,054 plat + 0,10 footplate (per m2 luas lantai).' },
+      { id: 'c-tulangan-2fl', name: 'Penulangan Sloof, Kolom, Balok, Plat, Tangga & Footplate BjTP <12 mm', category: '03. PEKERJAAN STRUKTUR', unit: 'kg', calculationRule: '(building_area * (0.265 + 0.108 * (num_floors - 1) / num_floors) + 2.5 * (num_floors - 1)) * 120', variables: ['building_area', 'num_floors'], ahspCode: '2.2.1.1.3', detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED', priceNote: 'Koefisien 120 kg/m3 beton tipikal; W1: sadar-lantai — 0,265 = 0,055 sloof + 0,065 kolom + 0,045 balok + 0,10 footplate; suku plat 0,108×(lantai−1)/lantai (= 0,054 pada 2 lantai, identik dengan koefisien lama 0,319 total); tangga 2,5 m3 per transisi.' },
       { id: 'c-bek-kolom', name: 'Bekisting Kolom (3x Pakai)', category: '03. PEKERJAAN STRUKTUR', unit: 'm2', calculationRule: 'building_area * 0.9', variables: ['building_area'], ahspCode: '2.2.1.3.3', detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'Luas bekisting asumsi 0,9 m2 per m2 luas lantai (kolom 20/20, tinggi 3,5 m, ±12 titik per 36 m2).' },
       { id: 'c-bek-balok', name: 'Bekisting Sloof, Balok & Ringbalk (3x Pakai)', category: '03. PEKERJAAN STRUKTUR', unit: 'm2', calculationRule: 'building_area * 1.1', variables: ['building_area'], ahspCode: '2.2.1.3.4', detailLevel: 'STANDARD', mappingStatus: 'VERIFIED', priceNote: 'Luas bekisting asumsi 1,1 m2 per m2 luas lantai (sloof + balok gantung + ringbalk).' },
-      { id: 'c-bek-plat', name: 'Bekisting Plat Lantai & Tangga (3x Pakai)', category: '03. PEKERJAAN STRUKTUR', unit: 'm2', calculationRule: 'building_area + 8', variables: ['building_area'], ahspCode: '2.2.1.3.5', detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED', priceNote: 'Soffit plat = luas lantai + ±8 m2 bekisting tangga.' },
+      { id: 'c-bek-plat', name: 'Bekisting Plat Lantai & Tangga (3x Pakai)', category: '03. PEKERJAAN STRUKTUR', unit: 'm2', calculationRule: 'building_area * ((num_floors - 1) / num_floors) * 0.9 + 8 * (num_floors - 1)', variables: ['building_area', 'num_floors'], ahspCode: '2.2.1.3.5', detailLevel: 'STANDARD', condition: 'num_floors >= 2', mappingStatus: 'VERIFIED', priceNote: 'W1 (2026-12-01): soffit bekisting = luas plat antar-lantai (tapak × (lantai−1), faktor void 0,9 selaras rumus plat c-plat-lantai) + ±8 m2 bekisting tangga per transisi. Rumus lama (building_area + 8) menghitung soffit sebesar SELURUH luas lantai total — 2,4× luas plat aktual pada T36-2FL (44 vs 24,2 m2) dan tidak konsisten dengan rumus platnya sendiri maupun pola bek-plat template kantor (area×(lantai−1)/lantai).' },
       // Instalasi air perpipaan (sebelumnya hanya fixture): air bersih
       // memakai kode kanonis; air kotor memakai referensi arsip (tidak
       // ada pipa limbah PVC skala rumah di kanonis — yang ada hanya pipa
@@ -2371,7 +2404,7 @@ export class RabTemplateService {
       { id: 'c-rumput', name: 'Penanaman Rumput Gajah Mini & Tanah Subur Halaman', category: '12. PEKERJAAN TAMBAHAN EKSTERIOR', unit: 'm2', calculationRule: 'building_area * 0.5', variables: ['building_area'], ahspCode: '4.1.6.2', unitPrice: 45000, detailLevel: 'COMPREHENSIVE', mappingStatus: 'VERIFIED', priceNote: 'Fallback referensi arsip A.8.1.1.1 (rumput taman, Rp45.000).' },
       { id: 'c-sumur-resapan', name: 'Sumur Resapan Air Hujan Diameter 80 cm t=100 cm', category: '12. PEKERJAAN TAMBAHAN EKSTERIOR', unit: 'buah', calculationRule: '1', variables: [], ahspCode: '6.6.1.1', detailLevel: 'COMPREHENSIVE', mappingStatus: 'VERIFIED' },
       { id: 'c-lampu-taman', name: 'Instalasi Titik Lampu Taman / Luar (Kabel NYM)', category: '09. PEKERJAAN INSTALASI LISTRIK', unit: 'titik', calculationRule: '4', variables: [], ahspCode: '5.3.1.34', detailLevel: 'COMPREHENSIVE', mappingStatus: 'VERIFIED' },
-      { id: 'c-drainase-halaman', name: 'Saluran U-Ditch 30x30x120 cm Tepi Halaman + Lantai Kerja', category: '12. PEKERJAAN TAMBAHAN EKSTERIOR', unit: 'm1', calculationRule: 'Math.sqrt(building_area) * 4', variables: ['building_area'], ahspCode: '8.1.1.1', unitPrice: 480000, detailLevel: 'COMPREHENSIVE', mappingStatus: 'VERIFIED', priceNote: 'Komposisi kanonis 8.1.1.1 PARTIAL sehingga harga resmi tidak dipakai; fallback referensi template jalan lingkungan c-r-pracetak (U-Ditch 30x30, Rp480.000). Readiness tetap terhitung (kode + satuan cocok).' }
+      { id: 'c-drainase-halaman', name: 'Saluran U-Ditch 30x30x120 cm Tepi Halaman + Lantai Kerja', category: '12. PEKERJAAN TAMBAHAN EKSTERIOR', unit: 'm1', calculationRule: 'Math.sqrt(building_area) * 4', variables: ['building_area'], ahspCode: '8.1.1.1', unitPrice: 480000, detailLevel: 'COMPREHENSIVE', mappingStatus: 'MAPPED_UNPRICED', priceNote: 'Komposisi kanonis 8.1.1.1 PARTIAL sehingga harga resmi tidak dipakai; fallback referensi template jalan lingkungan c-r-pracetak (U-Ditch 30x30, Rp480.000). Readiness tetap terhitung (kode + satuan cocok). W1: mappingStatus deklarasi dikoreksi VERIFIED → MAPPED_UNPRICED (komposisi PARTIAL, bukan FULL).' }
     ];
   }
 
@@ -2490,23 +2523,79 @@ export class RabTemplateService {
     detailLevel: DetailLevel = 'PROFESSIONAL',
     selectedOptionalItemIds: string[] = []
   ): GeneratedTemplateRabResult {
+    // Audit Area B B-06: normalisasi detailLevel di pintu engine.
+    // Pemanggil JS/chat bisa mengirim label di luar himpunan sah
+    // ('BASIC', 'PREMIUM', huruf kecil); tanpa normalisasi filter
+    // komponen jatuh ke "semua non-opsional" dan tier tak dikenal
+    // menjadi lebih mahal dari PROFESSIONAL. Alias mengikuti label
+    // UI: Premium = COMPREHENSIVE, Basic = STANDARD; sisanya
+    // PROFESSIONAL (default terdokumentasi).
+    detailLevel = ((): DetailLevel => {
+      const raw = String(detailLevel ?? '').trim().toUpperCase();
+      if (raw === 'STANDARD' || raw === 'BASIC') return 'STANDARD';
+      if (raw === 'COMPREHENSIVE' || raw === 'PREMIUM') return 'COMPREHENSIVE';
+      return 'PROFESSIONAL';
+    })();
     // 1. Merge default parameter values with user parameters
     const evaluatedParams: Record<string, any> = {};
     // Fase E: parameter wajib tanpa nilai pengguna DAN tanpa default dinyatakan
     // hilang secara eksplisit — tidak diisi dimensi karangan.
     const missingRequiredParams: string[] = [];
+    // W1 (2026-12-01): validasi parameter di ENGINE (bukan hanya UI
+    // konfigurator) — jalur chat/API yang memanggil generate langsung
+    // sebelumnya menerima dimensi 0/negatif/NaN/Infinity dan nilai
+    // SELECT di luar opsi, lalu menghasilkan total karangan berstatus
+    // COMPLETE (audit W1: 183/183 template menghasilkan total >0 pada
+    // dimensi utama = 0). Parameter tidak valid ditandai eksplisit dan
+    // generationStatus menjadi INVALID_PARAMS; nilai di luar rentang
+    // min/max terdeklarasi (tetapi positif & finite) ditandai
+    // outOfRangeParams tanpa memblokir (ekstrapolasi linear tetap sah,
+    // mis. gudang 96 m² di bawah min 100 pada contoh multi-gedung).
+    const invalidParams: string[] = [];
+    const outOfRangeParams: string[] = [];
     for (const p of template.parameters) {
       if (p.required && userParams[p.key] === undefined && p.defaultValue === undefined) {
         missingRequiredParams.push(p.key);
       }
-      const val = userParams[p.key] !== undefined && userParams[p.key] !== ''
+      const provided = userParams[p.key] !== undefined && userParams[p.key] !== '';
+      const val = provided
         ? userParams[p.key]
         : (p.defaultValue !== undefined ? p.defaultValue : 0);
 
       if (p.type === 'NUMBER') {
-        evaluatedParams[p.key] = Number(val) || 0;
+        const num = Number(val);
+        if (provided && !Number.isFinite(num)) {
+          invalidParams.push(p.key);
+          evaluatedParams[p.key] = 0;
+        } else if (provided && num < 0 && (p.min === undefined || p.min >= 0)) {
+          invalidParams.push(p.key);
+          evaluatedParams[p.key] = 0;
+        } else if (provided && num === 0 && p.min !== undefined && p.min > 0) {
+          invalidParams.push(p.key);
+          evaluatedParams[p.key] = 0;
+        } else {
+          evaluatedParams[p.key] = Number.isFinite(num) ? num : 0;
+          if (provided && ((p.min !== undefined && num < p.min) || (p.max !== undefined && num > p.max))) {
+            outOfRangeParams.push(p.key);
+          }
+        }
       } else if (p.type === 'BOOLEAN') {
         evaluatedParams[p.key] = val === true || val === 'true';
+        if (provided && val !== true && val !== false && val !== 'true' && val !== 'false') {
+          outOfRangeParams.push(p.key);
+        }
+      } else if ((p.type === 'SELECT' || p.type === 'MULTI_SELECT') && provided && p.options && p.options.length > 0) {
+        const validValues = p.options.map(o => o.value);
+        if (!validValues.includes(val)) {
+          // Nilai di luar opsi: pakai default terdeklarasi agar generate
+          // tetap deterministik, tetapi tandai INVALID_PARAMS supaya
+          // konsumen memblokir penerapan (sebelumnya item kondisional
+          // hilang diam-diam, mis. atap AGR-LIVESTOCK-BARN).
+          invalidParams.push(p.key);
+          evaluatedParams[p.key] = p.defaultValue !== undefined ? p.defaultValue : val;
+        } else {
+          evaluatedParams[p.key] = val;
+        }
       } else {
         evaluatedParams[p.key] = val;
       }
@@ -2623,8 +2712,21 @@ export class RabTemplateService {
       traceability,
       generatedAt: new Date().toISOString(),
       priceSummary,
-      generationStatus: missingRequiredParams.length > 0 ? 'INCOMPLETE_MISSING_PARAMS' : 'COMPLETE',
-      missingRequiredParams
+      // B-07: item bervolume INVALID (formula rusak) menurunkan status
+      // dari COMPLETE — totalnya parsial walau parameter sah.
+      invalidVolumeItemCount: finalItems.filter(
+        (item) => item.notes && item.notes.includes('Volume: INVALID'),
+      ).length,
+      generationStatus: invalidParams.length > 0
+        ? 'INVALID_PARAMS'
+        : missingRequiredParams.length > 0
+          ? 'INCOMPLETE_MISSING_PARAMS'
+          : finalItems.some((item) => item.notes && item.notes.includes('Volume: INVALID'))
+            ? 'PARTIAL_INVALID_VOLUME'
+            : 'COMPLETE',
+      missingRequiredParams,
+      invalidParams,
+      outOfRangeParams
     };
   }
 
@@ -2646,7 +2748,14 @@ export class RabTemplateService {
     // Context dictionary for formula variable substitutions
     const context: Record<string, any> = {};
     for (const [k, v] of Object.entries(params)) {
-      if (typeof v === 'number') {
+      // W1 (2026-12-01): boolean dipertahankan sebagai boolean —
+      // sebelumnya Number(true)=1 membuat kondisi 'has_drainage === true'
+      // terevaluasi '1 === true' → false sehingga komponen drainase
+      // jalan rigid hilang pada parameter default (golden RIGID turun
+      // Rp654,9 jt). Kondisi boolean lain di katalog mengalami hal sama.
+      if (typeof v === 'boolean') {
+        context[k] = v;
+      } else if (typeof v === 'number') {
         context[k] = v;
       } else if (!isNaN(Number(v))) {
         context[k] = Number(v);
@@ -2714,18 +2823,26 @@ export class RabTemplateService {
           volume = this.evaluateFormula(comp.calculationRule, context);
         }
       } catch {
-        volume = 1.0;
+        // W1: pengecualian evaluator = volume tak valid (ditandai
+        // INVALID di guard bawah), bukan kuantitas 1 karangan.
+        volume = NaN;
       }
 
       // Fase E guard: NaN/Infinity/negatif tidak pernah lolos sebagai volume.
       // Nilai tak valid ditandai INVALID dan volumenya dinolkan secara terlihat
       // (bukan diklem diam-diam menjadi angka karangan).
+      // W1 (2026-12-01): clamp Math.max(0.01, volume) DIHAPUS — volume
+      // hasil rumus 0 (mis. dimensi 0) sebelumnya dinaikkan diam-diam
+      // menjadi 0,01 sehingga item berharga menghasilkan total karangan
+      // (jalan panjang 0 m → Rp57.768). Volume 0 yang sah kini tetap 0
+      // (amount 0); tidak ada volume sah <0,01 pada default katalog
+      // (probe W1: 0 item bervolume 0,01 pada parameter default).
       if (!Number.isFinite(volume) || volume < 0) {
         volumeValid = false;
         volume = 0;
       } else {
         // Safe rounding to 2 decimal places
-        volume = SafeDecimalEngine.safeRound(Math.max(0.01, volume), 2);
+        volume = SafeDecimalEngine.safeRound(volume, 2);
       }
 
       // W7 (§7/S3-6 + G7, 2026-11-22) — trace QTO terstruktur per item,
@@ -2808,6 +2925,71 @@ export class RabTemplateService {
       const unitPrice = resolution.unitPrice;
       const total = unitPrice == null ? null : SafeDecimalEngine.safeMultiply(volume, unitPrice, 0);
 
+      // W1 (2026-12-01) — kontrak rincian harga: materialPrice +
+      // laborPrice + equipmentPrice HARUS berjumlah unitPrice (kontrak
+      // RabItem yang diasumsikan konsumen rincian AHSP; formulaEngine &
+      // rabCostAuditEngine bahkan menghitung ulang unitPrice dari
+      // jumlah rincian). Sebelumnya cabang OFFICIAL_AHSP menyimpan
+      // rincian BIAYA LANGSUNG komposisi master sedangkan unitPrice
+      // adalah DHSP (termasuk overhead) — 1.967 item rincian< harga dan
+      // 121 item rincian>harga pada probe W1, sehingga rincian AHSP
+      // yang ditampilkan tidak pernah berjumlah HSP-nya. Rincian kini
+      // dialokasikan proporsional terhadap unitPrice (rasio komponen
+      // master dipertahankan; overhead DHSP terdistribusi proporsional
+      // dan dinyatakan di priceSourceExplanation). Bila biaya langsung
+      // master MELEBIHI DHSP (overhead negatif — anomali data DHSP,
+      // mis. 3.18.1.1 wastafel 1,65×, 5.4.3.6 controller 63×), item
+      // ditandai isPartial + peringatan agar anomali tidak tertutup
+      // alokasi. Tanpa rincian komposisi, alokasi 70/25/5 dipertahankan
+      // tetapi kini dinyatakan sebagai proporsi standar di penjelasan.
+      let displaySplits: { material: number; labor: number; equipment: number } | null = null;
+      let splitWarning: string | null = null;
+      if (unitPrice != null && unitPrice > 0) {
+        if (resolution.splits) {
+          const directSum = resolution.splits.material + resolution.splits.labor + resolution.splits.equipment;
+          if (directSum > 0) {
+            const scale = unitPrice / directSum;
+            const raw = {
+              material: resolution.splits.material * scale,
+              labor: resolution.splits.labor * scale,
+              equipment: resolution.splits.equipment * scale
+            };
+            const floored = {
+              material: Math.floor(raw.material),
+              labor: Math.floor(raw.labor),
+              equipment: Math.floor(raw.equipment)
+            };
+            // Sisa pembulatan ke komponen pecahan terbesar agar jumlah
+            // persis unitPrice (target integer bila unitPrice integer).
+            const target = Math.round(unitPrice);
+            let remainder = target - (floored.material + floored.labor + floored.equipment);
+            const order = (Object.keys(raw) as Array<keyof typeof raw>)
+              .sort((a, b) => (raw[b] - floored[b]) - (raw[a] - floored[a]));
+            for (const k of order) {
+              if (remainder <= 0) break;
+              floored[k] += 1;
+              remainder -= 1;
+            }
+            displaySplits = floored;
+            if (directSum > unitPrice + 3) {
+              splitWarning = `Komposisi biaya langsung master (Rp${Math.round(directSum).toLocaleString('id-ID')}) melebihi harga satuan yang dipakai (Rp${Math.round(unitPrice).toLocaleString('id-ID')}) untuk kode ${comp.ahspCode || '-'} — rincian dialokasikan proporsional; verifikasi data DHSP/komposisi.`;
+            } else if (directSum < unitPrice * 0.8) {
+              // Overhead DHSP wajar 10–15% (rasio langsung/HSP ≥ 0,87);
+              // di bawah 0,8 komposisi master hanya mencakup sebagian
+              // harga (mis. F.46 makadam: komponen peralatan saja).
+              splitWarning = `Komposisi master (Rp${Math.round(directSum).toLocaleString('id-ID')}) hanya mencakup ${Math.round((directSum / unitPrice) * 100)}% harga satuan (Rp${Math.round(unitPrice).toLocaleString('id-ID')}) untuk kode ${comp.ahspCode || '-'} — rincian dialokasikan proporsional dan bersifat parsial.`;
+            }
+          } else {
+            displaySplits = { material: 0, labor: 0, equipment: 0 };
+            splitWarning = `Kode ${comp.ahspCode || '-'} berharga tanpa rincian komponen (komposisi kosong) — rincian bahan/upah/alat tidak tersedia.`;
+          }
+        } else {
+          const material = Math.round(unitPrice * 0.7);
+          const labor = Math.round(unitPrice * 0.25);
+          displaySplits = { material, labor, equipment: Math.round(unitPrice) - material - labor };
+        }
+      }
+
       rabItems.push({
         id: `rab-${Date.now()}-${itemIndex}`,
         projectId: projectId || '',
@@ -2822,9 +3004,10 @@ export class RabTemplateService {
         sourceComponentId: comp.id,
         qtoTrace,
         ...(ruleText ? { calculationFormula: ruleText } : {}),
-        materialPrice: unitPrice == null ? undefined : (resolution.splits ? Math.round(resolution.splits.material) : Math.round(unitPrice * 0.7)),
-        laborPrice: unitPrice == null ? undefined : (resolution.splits ? Math.round(resolution.splits.labor) : Math.round(unitPrice * 0.25)),
-        equipmentPrice: unitPrice == null ? undefined : (resolution.splits ? Math.round(resolution.splits.equipment) : Math.round(unitPrice * 0.05)),
+        materialPrice: displaySplits ? displaySplits.material : undefined,
+        laborPrice: displaySplits ? displaySplits.labor : undefined,
+        equipmentPrice: displaySplits ? displaySplits.equipment : undefined,
+        ...(splitWarning ? { isPartial: true, priceValidationWarnings: [splitWarning] } : {}),
         unitPrice,
         amount: total,
         totalPrice: total,
@@ -2912,7 +3095,7 @@ export class RabTemplateService {
                 unitPrice: composition.hspPrice,
                 kind: 'OFFICIAL_AHSP',
                 label: 'Harga Resmi AHSP 2026',
-                explanation: `Kode ${comp.ahspCode} terverifikasi di katalog AHSP 2026 kanonis; komposisi resolver FULL (${composition.resolvedComponents}/${composition.totalComponents} komponen). Harga DHSP termasuk overhead & profit (SE DJBK No. 47/SE/Dk/2026).`,
+                explanation: `Kode ${comp.ahspCode} terverifikasi di katalog AHSP 2026 kanonis; komposisi resolver FULL (${composition.resolvedComponents}/${composition.totalComponents} komponen). Harga DHSP termasuk overhead & profit (SE DJBK No. 47/SE/Dk/2026). Rincian bahan/upah/alat dialokasikan proporsional terhadap HSP DHSP (rasio komponen master dipertahankan).`,
                 sourceName: composition.provenanceSource || 'SE DJBK No. 47/SE/Dk/2026',
                 sourceSupplier: null,
                 sourceDate: null,
@@ -2980,7 +3163,7 @@ export class RabTemplateService {
         unitPrice: materialReferencePrice,
         kind: 'MARKET_REFERENCE',
         label: 'Harga Referensi Material',
-        explanation: 'Harga dari ekosistem material tertaut komponen — harga referensi, bukan harga resmi AHSP.',
+        explanation: 'Harga dari ekosistem material tertaut komponen — harga referensi, bukan harga resmi AHSP. Rincian bahan/upah/alat adalah alokasi proporsi standar 70/25/5, bukan rincian AHSP.',
         sourceName: materialMeta?.supplier ?? null,
         sourceSupplier: materialMeta?.supplier ?? null,
         sourceDate: materialMeta?.effectiveDate ?? null,
@@ -2995,8 +3178,8 @@ export class RabTemplateService {
         kind: 'MARKET_REFERENCE',
         label: 'Harga Referensi',
         explanation: comp.ahspCode
-          ? `Kode ${comp.ahspCode} belum terpetakan ke katalog AHSP 2026 kanonis (status: ${mappingStatus}); harga yang dipakai adalah harga referensi template, BUKAN harga resmi AHSP.`
-          : 'Komponen tanpa kode AHSP; harga referensi template, bukan harga resmi AHSP.',
+          ? `Kode ${comp.ahspCode} belum terpetakan ke katalog AHSP 2026 kanonis (status: ${mappingStatus}); harga yang dipakai adalah harga referensi template, BUKAN harga resmi AHSP. Rincian bahan/upah/alat adalah alokasi proporsi standar 70/25/5, bukan rincian AHSP.`
+          : 'Komponen tanpa kode AHSP; harga referensi template, bukan harga resmi AHSP. Rincian bahan/upah/alat adalah alokasi proporsi standar 70/25/5, bukan rincian AHSP.',
         sourceName: null,
         sourceSupplier: null,
         sourceDate: null,
@@ -3063,10 +3246,22 @@ export class RabTemplateService {
     for (const [key, val] of Object.entries(context)) {
       const reg = new RegExp(`\\b${key}\\b`, 'g');
       if (typeof val === 'string') {
-        expr = expr.replace(reg, `'${val}'`);
+        // W1 (2026-12-01): escape kutip/backslash — nilai parameter
+        // string (mis. dari teks chat) sebelumnya disisipkan mentah ke
+        // Function() sehingga kutip tunggal di dalam nilai dapat
+        // mengubah ekspresi yang dievaluasi (injeksi ekspresi).
+        const escaped = val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        expr = expr.replace(reg, `'${escaped}'`);
       } else {
         expr = expr.replace(reg, String(val));
       }
+    }
+
+    // W1: whitelist charset ekspresi perbandingan (identifier, angka,
+    // string berkutip tunggal, operator perbandingan/aritmetika/logika).
+    // Di luar itu (backtick, titik koma, kurung siku, $) → gagal tertutup.
+    if (!/^[A-Za-z0-9_'"\s<>=!&|+\-*/%().]+$/.test(expr)) {
+      return false;
     }
 
     try {
@@ -3074,7 +3269,12 @@ export class RabTemplateService {
       const fn = new Function(`return Boolean(${expr});`);
       return Boolean(fn());
     } catch {
-      return true; // Default to true if condition expression cannot be resolved
+      // W1: gagal tertutup — kondisi yang tidak dapat dievaluasi
+      // mengecualikan item (sebelumnya default true memasukkan item
+      // berlingkup karangan). Seluruh kondisi katalog terevaluasi
+      // bersih pada parameter default (probe W1: 0 throw), sehingga
+      // perilaku default tidak berubah.
+      return false;
     }
   }
 
@@ -3091,30 +3291,45 @@ export class RabTemplateService {
       }
     }
 
-    // Handle Math.sqrt(x) and Math.ceil(x)
-    if (expr.includes('Math.sqrt')) {
-      expr = expr.replace(/Math\.sqrt\(([^)]+)\)/g, (_, inner) => {
+    // Handle Math.sqrt(x), Math.ceil(x), Math.round(x), Math.floor(x)
+    // W1 (2026-12-01): pemindaian kurung seimbang — regex [^)]+ lama
+    // berhenti di ')' pertama sehingga Math.ceil((a + b) / 12) gagal
+    // evaluasi (sebelumnya tertutup fallback volume 1.0 karangan pada
+    // BLD-SHOWROOM-AUTO, BLD-BALLROOM, BRG-PEDESTRIAN-STEEL).
+    for (const fnName of ['sqrt', 'ceil', 'round', 'floor'] as const) {
+      let guard = 0;
+      while (expr.includes(`Math.${fnName}(`) && guard++ < 20) {
+        const start = expr.indexOf(`Math.${fnName}(`);
+        const open = start + `Math.${fnName}`.length;
+        let depth = 0;
+        let end = -1;
+        for (let i = open; i < expr.length; i++) {
+          if (expr[i] === '(') depth++;
+          else if (expr[i] === ')') { depth--; if (depth === 0) { end = i; break; } }
+        }
+        if (end < 0) break;
+        const inner = expr.slice(open + 1, end);
         const num = this.evaluateFormula(inner, context);
-        return String(Math.sqrt(num));
-      });
-    }
-    if (expr.includes('Math.ceil')) {
-      expr = expr.replace(/Math\.ceil\(([^)]+)\)/g, (_, inner) => {
-        const num = this.evaluateFormula(inner, context);
-        return String(Math.ceil(num));
-      });
+        expr = expr.slice(0, start) + String(Math[fnName](num)) + expr.slice(end + 1);
+      }
     }
 
     // Safely evaluate simple arithmetic expressions (+, -, *, /, parentheses)
     const sanitized = expr.replace(/[^0-9+\-*/(). ]/g, '');
-    if (!sanitized.trim()) return 1.0;
+    // W1 (2026-12-01): kegagalan evaluasi mengembalikan NaN (pemanggil
+    // menandai volume INVALID + 0), BUKAN 1.0 karangan. Sebelumnya
+    // Math.sqrt(negatif) → "NaN" → tersanitasi kosong → volume 1.0
+    // berharga, dan rumus rusak/bervariabel tak dikenal diam-diam
+    // menjadi kuantitas 1. Rumus kosong ditangani pemanggil sebelum
+    // fungsi ini (volume 1.0 eksplisit untuk komponen tanpa rule).
+    if (!sanitized.trim()) return NaN;
 
     try {
       const fn = new Function(`return (${sanitized});`);
       const val = Number(fn());
-      return isNaN(val) ? 1.0 : val;
+      return isNaN(val) ? NaN : val;
     } catch {
-      return 1.0;
+      return NaN;
     }
   }
 }

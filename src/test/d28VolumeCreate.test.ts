@@ -114,10 +114,14 @@ test('literal nama karangan lama hilang dari modal', () => {
 test('langkah volume_calculation ada: blok tanya + form penamaan', () => {
   contains(modalSrc, "activeStep === 'volume_calculation'", 'cabang render langkah volume');
   contains(modalSrc, '{volumeAskChoice && activeProject && (', 'blok tanya hanya bila ada proyek aktif');
-  contains(modalSrc, 'Hitung di proyek aktif', 'tombol pakai-ulang');
-  contains(modalSrc, 'Buat proyek baru', 'tombol buat baru');
+  // Label diselaraskan 2026-12-01 (program audit menu): pilihan
+  // proyek-baru dari form menjadi tombol utama blok tanya volume.
+  // Label menjadi kunci kamus 2026-12-01 (m-19 program audit menu);
+  // teks Indonesianya hidup di dictionaries.ts.
+  contains(modalSrc, "t('proj.create.ask_reuse')", 'tombol pakai-ulang');
+  contains(modalSrc, "t('proj.create.ask_new')", 'tombol buat baru');
   contains(modalSrc, 'volumeName', 'state nama proyek volume');
-  contains(modalSrc, 'Buat & Buka Kalkulator', 'tombol submit volume');
+  contains(modalSrc, "t('proj.create.volume_create')", 'tombol submit volume');
 });
 test('nama proyek wajib sebelum membuat', () => {
   contains(modalSrc, 'disabled={isSubmitting || !volumeName.trim()}', 'submit nonaktif bila nama kosong');
@@ -153,15 +157,18 @@ test('batal/kembali dari langkah volume tidak membuat apa pun', () => {
 // --- 3. Tepat empat metode ------------------------------------------------
 console.log('\n[3] Empat metode pembuatan proyek dipertahankan:');
 test('KickoffMethod berisi tepat 4 metode + select', () => {
+  // 'template' dihapus dari union 2026-12-01 (m-21): bukan langkah
+  // modal (jalur Template bernavigasi ke katalog, bukan activeStep).
   contains(
     modalSrc,
-    "export type KickoffMethod = 'select' | 'magic_ai' | 'manual' | 'volume_calculation' | 'template';",
-    'tipe KickoffMethod tidak berubah',
+    "export type KickoffMethod = 'select' | 'magic_ai' | 'manual' | 'volume_calculation';",
+    'tipe KickoffMethod tanpa nilai mati template',
   );
 });
 test('tepat 4 kartu metode dirender (satu per metode)', () => {
   contains(modalSrc, "onClick={() => setActiveStep('magic_ai')}", 'kartu Magic AI');
-  contains(modalSrc, "onClick={() => setActiveStep('manual')}", 'kartu Manual RAB Builder');
+  // Kartu Manual membuat proyek langsung sejak M-11 (2026-12-01).
+  contains(modalSrc, 'onClick={createManualProject}', 'kartu Manual RAB Builder');
   contains(modalSrc, 'onClick={handleVolumeCalcPathway}', 'kartu Volume Calculation');
   contains(modalSrc, 'onClick={handleTemplatePathway}', 'kartu Template RAB');
 });

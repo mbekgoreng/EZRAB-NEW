@@ -17,6 +17,8 @@ export const ProjectPersonnelView: React.FC<ProjectPersonnelViewProps> = ({
   const [items, setItems] = useState<ProjectPersonnel[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState<ProjectPersonnel | null>(null);
+  // m-09: kegagalan simpan/hapus ditampilkan, tidak ditelan.
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Form states
   const [name, setName] = useState('');
@@ -41,6 +43,7 @@ export const ProjectPersonnelView: React.FC<ProjectPersonnelViewProps> = ({
   }, [projectId]);
 
   const handleOpenAdd = () => {
+    setSaveError(null);
     setEditingItem(null);
     setName('');
     setPosition('');
@@ -51,6 +54,7 @@ export const ProjectPersonnelView: React.FC<ProjectPersonnelViewProps> = ({
   };
 
   const handleOpenEdit = (item: ProjectPersonnel) => {
+    setSaveError(null);
     setEditingItem(item);
     setName(item.name || '');
     setPosition(item.position || '');
@@ -62,27 +66,43 @@ export const ProjectPersonnelView: React.FC<ProjectPersonnelViewProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !position.trim()) return;
-
-    if (editingItem) {
-      repo.update(editingItem.id, {
-        name: name.trim(),
-        position: position.trim(),
-        qualification: qualification.trim(),
-        experience: experience.trim(),
-        responsibility: responsibility.trim(),
-      });
-    } else {
-      const newEntity = createProjectEntity<ProjectPersonnel>(projectId, {
-        name: name.trim(),
-        position: position.trim(),
-        qualification: qualification.trim(),
-        experience: experience.trim(),
-        responsibility: responsibility.trim(),
-      });
-      repo.save(newEntity);
+    // W3-12: whitespace-only lolos `required` native — guard trim wajib
+    // bersuara menyebut field-nya, bukan return diam.
+    if (!name.trim()) {
+      setSaveError('Nama lengkap wajib diisi.');
+      return;
+    }
+    if (!position.trim()) {
+      setSaveError('Jabatan / posisi wajib diisi.');
+      return;
     }
 
+    try {
+      if (editingItem) {
+        repo.update(editingItem.id, {
+          name: name.trim(),
+          position: position.trim(),
+          qualification: qualification.trim(),
+          experience: experience.trim(),
+          responsibility: responsibility.trim(),
+        });
+      } else {
+        const newEntity = createProjectEntity<ProjectPersonnel>(projectId, {
+          name: name.trim(),
+          position: position.trim(),
+          qualification: qualification.trim(),
+          experience: experience.trim(),
+          responsibility: responsibility.trim(),
+        });
+        repo.save(newEntity);
+      }
+    } catch (err) {
+      // m-09: simpan gagal → modal TETAP terbuka, pesan gagal tampil.
+      setSaveError(err instanceof Error ? err.message : 'Perubahan tidak tersimpan.');
+      return;
+    }
+
+    setSaveError(null);
     setShowModal(false);
     loadData();
     onDataChanged?.();
@@ -90,7 +110,13 @@ export const ProjectPersonnelView: React.FC<ProjectPersonnelViewProps> = ({
 
   const handleDelete = (id: string) => {
     if (window.confirm('Hapus personil ini dari daftar proyek?')) {
-      repo.remove(id);
+      try {
+        repo.remove(id);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Penghapusan tidak tersimpan.');
+        return;
+      }
+      setSaveError(null);
       loadData();
       onDataChanged?.();
     }
@@ -130,6 +156,12 @@ export const ProjectPersonnelView: React.FC<ProjectPersonnelViewProps> = ({
           <Plus size={16} /> Tambah Personil
         </button>
       </div>
+
+      {saveError && !showModal && (
+        <div role="alert" style={{ padding: '10px 14px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600, marginBottom: 14 }}>
+          {saveError}
+        </div>
+      )}
 
       {/* Table / Empty State */}
       {items.length === 0 ? (
@@ -303,6 +335,11 @@ export const ProjectPersonnelView: React.FC<ProjectPersonnelViewProps> = ({
                   style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--ez-hue-slate-border)', fontSize: 13, resize: 'vertical' }}
                 />
               </div>
+              {saveError && (
+                <div role="alert" style={{ padding: '9px 12px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600 }}>
+                  {saveError}
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
                 <button
                   type="button"

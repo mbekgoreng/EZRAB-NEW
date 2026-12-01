@@ -115,7 +115,7 @@ function templateChoice(templateId: string): FunnelChoice | null {
  * - QC: Checklist QC saja.
  * - Rapat: Notulen Rapat saja.
  * - Penawaran dan Tender: TIDAK ada pilihan template — kategori ini
- *   menampilkan kartu info "Paket 18 dokumen tender" yang mengarah ke
+ *   menampilkan kartu info "Paket 19 dokumen tender" yang mengarah ke
  *   wizard Tender yang sudah ada (Dokumen Proyek).
  * - Dokumen bebas: template `bebas`.
  */

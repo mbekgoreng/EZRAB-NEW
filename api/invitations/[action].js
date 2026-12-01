@@ -43,5 +43,17 @@ export default async function handler(req, res) {
       message: 'Endpoint undangan tidak ditemukan.',
     });
   }
-  return defaultHandlers[action](req, res);
+  try {
+    return await defaultHandlers[action](req, res);
+  } catch {
+    // Audit Area E (2026-12-02, E-05): jaring pengaman dispatcher —
+    // handler lib sudah membungkus dirinya (wrapSafe), ini lapis
+    // terakhir agar tidak ada lemparan yang menjadi 500 tanpa JSON.
+    if (res.headersSent) return undefined;
+    return res.status(500).json({
+      success: false,
+      error: 'INVITATION_BACKEND_ERROR',
+      message: 'Layanan undangan sedang tidak tersedia. Coba lagi nanti.',
+    });
+  }
 }

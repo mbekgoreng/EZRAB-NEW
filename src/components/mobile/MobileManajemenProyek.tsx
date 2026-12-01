@@ -42,6 +42,10 @@ export interface MobileManajemenProyekProps {
   initialSection?: 'jadwal' | 'kurva-s';
   onAddTask: () => void;
   onSyncFromRab: () => void;
+  /** S-01: tampilkan tombol sinkron bila masih ada pekerjaan sinkronisasi
+   * (kategori baru/duplikat/yatim/migrasi legacy), bukan hanya saat
+   * tugas kosong. Default: perilaku lama (tugas kosong). */
+  showSyncFromRab?: boolean;
   onEditTask: (task: ScheduleTask) => void;
   onDeleteTask: (taskId: string) => void;
 }
@@ -67,6 +71,7 @@ export const MobileManajemenProyek: React.FC<MobileManajemenProyekProps> = ({
   initialSection,
   onAddTask,
   onSyncFromRab,
+  showSyncFromRab,
   onEditTask,
   onDeleteTask,
 }) => {
@@ -127,7 +132,7 @@ export const MobileManajemenProyek: React.FC<MobileManajemenProyekProps> = ({
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
-        {rabItemCount > 0 && tasks.length === 0 && (
+        {(showSyncFromRab ?? (rabItemCount > 0 && tasks.length === 0)) && (
           <button type="button" className="mnw-action-btn" onClick={onSyncFromRab}>
             <RefreshCw size={15} /> Sinkronkan dari RAB ({rabItemCount} item)
           </button>

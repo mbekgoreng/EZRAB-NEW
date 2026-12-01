@@ -19,6 +19,9 @@ import {
   projectStatusMeta,
   setProyekPhotos,
   projectPhoto,
+  summarizeRabHeader,
+  resolveRabHeaderTotal,
+  sortProjectsByRecent,
 } from './mobileV3Utils';
 import {
   Bell,
@@ -64,6 +67,8 @@ import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
 import { CREDIT_PLAN_LABELS } from '../../ai-credits/featureGate';
 import { openEzrabAI } from '../../ai-tools/aiNavigation';
 import { exportItemAmount } from '../../export/priceIntegrity';
+import { useProject } from '../../context/ProjectContext';
+import { buildCanonicalRabValues, canonicalRabValue } from '../projects/projectListMetrics';
 
 import photoHero from '../../assets/mobile-v3/photo-hero.jpg';
 import photoProyekA from '../../assets/mobile-v3/photo-proyek-a.jpg';
@@ -470,7 +475,19 @@ export const MobileHomeV3: React.FC<MobileHomeV3Props> = ({
   // aktif punya 213 item. Selaras dengan stat sebelahnya yang
   // mempercayai cache turunan `totalRab`.
   const totalItems = projects.reduce((acc, p) => acc + (p.itemsCount || 0), 0);
-  const totalRab = projects.reduce((acc, p) => acc + (p.totalRab || 0), 0);
+  // W4-Mobile (2026-12-01): nilai RAB beranda mobile dari item nyata
+  // (kanonis, sama dengan desktop D-02) — cache `p.totalRab` bisa basi
+  // sesudah edit item di permukaan lain sehingga HP dan desktop
+  // menampilkan angka berbeda untuk proyek yang sama.
+  const { allRabItems } = useProject();
+  const canonicalValues = useMemo(
+    () => buildCanonicalRabValues(projects, allRabItems),
+    [projects, allRabItems],
+  );
+  const totalRab = projects.reduce(
+    (acc, p) => acc + (canonicalRabValue(canonicalValues, p) ?? 0),
+    0,
+  );
   const activeCount = projects.filter((p) => p.status === 'in_progress').length;
   const doneCount = projects.filter((p) => p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED').length;
   const progressPct = totalProjects > 0 ? Math.round((doneCount / totalProjects) * 100) : 0;
@@ -515,6 +532,12 @@ export const MobileHomeV3: React.FC<MobileHomeV3Props> = ({
           </button>
         </div>
       </section>
+
+      {projects.length === 0 && (
+        <button type="button" className="mv3-empty-cta" onClick={onCreateProject}>
+          + Buat proyek pertama Anda
+        </button>
+      )}
 
       {/* 4 statistik ringkas dari data nyata */}
       <section className="mv3-stats" aria-label="Ringkasan">
@@ -595,7 +618,9 @@ export const MobileHomeV3: React.FC<MobileHomeV3Props> = ({
             </button>
           </div>
           <section className="mv3-home-projects">
-            {projects.slice(0, 3).map((p, i) => (
+            {/* E-09: "Proyek Terbaru" diurutkan dari yang paling baru
+                diubah, bukan urutan penyimpanan. */}
+            {sortProjectsByRecent(projects).slice(0, 3).map((p, i) => (
               <MobileProjectCard
                 key={p.id}
                 project={p}
@@ -607,11 +632,6 @@ export const MobileHomeV3: React.FC<MobileHomeV3Props> = ({
         </>
       )}
 
-      {projects.length === 0 && (
-        <button type="button" className="mv3-empty-cta" onClick={onCreateProject}>
-          + Buat proyek pertama Anda
-        </button>
-      )}
     </div>
   );
 };
@@ -628,6 +648,13 @@ interface MobileProjectCardProps {
  * proyek asli), titik status berwarna, nilai + progres dari data nyata. */
 export const MobileProjectCard: React.FC<MobileProjectCardProps> = ({ project: p, index, onOpen }) => {
   const meta = projectStatusMeta(p);
+  // W4-Mobile: nilai kartu dari item nyata (kanonis), bukan cache
+  // totalRab — konsisten dengan Beranda/Sidebar/Semua Proyek desktop.
+  const { allRabItems } = useProject();
+  const rabValue = useMemo(
+    () => canonicalRabValue(buildCanonicalRabValues([p], allRabItems), p),
+    [p, allRabItems],
+  );
   const progress = typeof p.progress === 'number' ? Math.max(0, Math.min(100, p.progress)) : null;
   const dateStr = p.updatedAt || p.createdAt
     ? new Date((p.updatedAt || p.createdAt) as string).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -648,7 +675,7 @@ export const MobileProjectCard: React.FC<MobileProjectCardProps> = ({ project: p
           </span>
         )}
         <span className="mv3-project-value">
-          <span className="mv3-project-amount">{p.totalRab ? formatRpFull(p.totalRab) : 'Belum ada RAB'}</span>
+          <span className="mv3-project-amount">{rabValue ? formatRpFull(rabValue) : 'Belum ada RAB'}</span>
           {dateStr && <span className="mv3-project-date">{dateStr}</span>}
         </span>
       </span>
@@ -718,7 +745,16 @@ export const MobileProjectsV3: React.FC<MobileProjectsV3Props> = ({
         {filtered.length === 0 ? (
           <div className="mv3-empty">
             <FolderKanban size={26} color="#94A3B8" />
-            <p>Tidak ada proyek pada filter ini.</p>
+            {projects.length === 0 ? (
+              <>
+                <p>Belum ada proyek</p>
+                <button type="button" className="mv3-create-btn" onClick={onCreateProject}>
+                  Buat Proyek Baru
+                </button>
+              </>
+            ) : (
+              <p>Tidak ada proyek pada filter ini.</p>
+            )}
           </div>
         ) : (
           filtered.map((p, i) => (
@@ -755,25 +791,28 @@ export const MobileRabQtoHeader: React.FC<MobileRabQtoHeaderProps> = ({
   rabItems,
   onOpenRelatedProject,
 }) => {
-  const { total, divisions } = useMemo(() => {
+  const { summary, divisions } = useMemo(() => {
     const map = new Map<string, number>();
-    let sum = 0;
+    const amounts: Array<number | null> = [];
     for (const item of rabItems) {
-      const amount = exportItemAmount(item as unknown as Parameters<typeof exportItemAmount>[0]) ?? 0;
-      sum += amount;
+      const amount = exportItemAmount(item as unknown as Parameters<typeof exportItemAmount>[0]);
+      amounts.push(amount);
       const key = (item as unknown as { sectionName?: string; category?: string }).sectionName ||
         (item as unknown as { category?: string }).category || 'Lainnya';
-      map.set(key, (map.get(key) || 0) + amount);
+      map.set(key, (map.get(key) || 0) + (amount ?? 0));
     }
     const divs = Array.from(map.entries())
       .map(([name, value]) => ({ name, value }))
       .filter((d) => d.value > 0)
       .sort((a, b) => b.value - a.value)
       .slice(0, 7);
-    return { total: sum, divisions: divs };
+    return { summary: summarizeRabHeader(amounts), divisions: divs };
   }, [rabItems]);
 
-  const displayTotal = rabItems.length > 0 ? total : currentProject?.totalRab || 0;
+  // E-04: kartu TOTAL RAB menampilkan grand total proyek (sama
+  // dengan Rekapitulasi, termasuk overhead/profit/PPN terkonfigurasi);
+  // jumlah langsung item hanya cadangan tanpa proyek aktif.
+  const displayTotal = resolveRabHeaderTotal(currentProject, summary.sum);
   const maxDiv = divisions.length > 0 ? divisions[0].value : 0;
 
   return (
@@ -807,7 +846,11 @@ export const MobileRabQtoHeader: React.FC<MobileRabQtoHeaderProps> = ({
             </div>
             <div className="mv3-total-value">{formatRpFull(displayTotal)}</div>
             <div className="mv3-total-sub">
-              {rabItems.length > 0 ? `${rabItems.length} item terhitung` : 'Belum ada item RAB pada proyek aktif'}
+              {summary.totalCount === 0
+                ? 'Belum ada item RAB pada proyek aktif'
+                : summary.pricedCount < summary.totalCount
+                  ? `${summary.pricedCount} dari ${summary.totalCount} item berharga — ${summary.totalCount - summary.pricedCount} item belum berharga`
+                  : `${summary.totalCount} item berharga`}
             </div>
           </div>
           {divisions.length > 1 && maxDiv > 0 && (

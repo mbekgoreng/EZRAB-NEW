@@ -332,19 +332,27 @@ export const AhspExplorerView: React.FC<AhspExplorerViewProps> = ({ routeParams,
         if (comp.pricingStatus !== priceStatusFilter) return false;
       }
 
-      // Query Search
+      // Query Search — W1-AHSP (2026-12-01): kueri multi-kata kini
+      // dicocokkan per token (AND) terhadap haystack gabungan, dengan
+      // normalisasi apostrof/tanda hubung di kedua sisi. Sebelumnya
+      // substring utuh membuat "beton fc 21" tidak pernah cocok dengan
+      // "beton mutu sedang f'c 21 MPa" dan "pondasi batu kali" gagal
+      // total. Kueri satu token berperilaku sama seperti sebelumnya.
       if (qClean) {
-        const matchCode = item.code.toLowerCase().includes(qClean) || item.codeNormalized.toLowerCase().includes(qClean) || (item.standardCode || '').toLowerCase().includes(qClean);
-        const matchName = item.name.toLowerCase().includes(qClean);
-        const matchCat = (item.category || '').toLowerCase().includes(qClean);
-        const matchSub = (item.subDomain || '').toLowerCase().includes(qClean);
-        
-        // Search inside resources
-        const matchResource = item.laborComponents.some(l => l.name.toLowerCase().includes(qClean)) ||
-                              item.materialComponents.some(m => m.name.toLowerCase().includes(qClean)) ||
-                              item.equipmentComponents.some(e => e.name.toLowerCase().includes(qClean));
-
-        if (!matchCode && !matchName && !matchCat && !matchSub && !matchResource) {
+        const norm = (v: string) => v.toLowerCase().replace(/['\-]/g, '');
+        const hay = norm([
+          item.code,
+          item.codeNormalized,
+          item.standardCode || '',
+          item.name,
+          item.category || '',
+          item.subDomain || '',
+          ...item.laborComponents.map((l) => l.name),
+          ...item.materialComponents.map((m) => m.name),
+          ...item.equipmentComponents.map((e) => e.name),
+        ].join(' '));
+        const tokens = norm(qClean).split(/\s+/).filter(Boolean);
+        if (!tokens.every((t) => hay.includes(t))) {
           return false;
         }
       }

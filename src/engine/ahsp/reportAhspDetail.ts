@@ -108,7 +108,11 @@ export function buildReportAhspDetails(rabItems: readonly RabItem[] | null | und
         name: matchedMaster.name,
         unit: matchedMaster.unit,
         regulationSource: matchedMaster.regulationSource,
-        overheadPct: 10,
+        // W3 Laporan: persen overhead item proyek menang atas default
+        // analisa 10% (selaras cabang snapshot) — sebelumnya cabang
+        // master selalu 10% sehingga HSP laporan bisa berbeda dari
+        // harga satuan item yang memakai persen tercatat lain.
+        overheadPct: rItem.overheadPercent ?? 10,
         materials: (matchedMaster.materialComponents || []).map((m) => ({
           code: m.code,
           name: m.name,

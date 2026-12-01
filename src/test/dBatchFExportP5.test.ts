@@ -138,7 +138,13 @@ async function main(): Promise<void> {
     eq('item tanpa pemetaan menampilkan "Tidak terpetakan"', unmappedTrace, 'Tidak terpetakan');
   }
 
-  console.log('\n[P5-O4] Divergensi kontingensi/markup — dikuantifikasi (OD-11 terbuka, TIDAK disatukan):');
+  console.log('\n[P5-O4] Kontingensi/markup jalur ekspor — kini SATU dengan aplikasi (pin diperbarui 2026-12-02 rekonsiliasi):');
+  // Pin lama mengkarakterisasi divergensi P5-O4 (ekspor mengecualikan
+  // kontingensi+markup, selisih Rp70.000). Penyatuan W1R-09 (run audit
+  // 2026-12-01) membuat computeCostSummaryFromSections memakai tangga yang
+  // sama dengan recalculateCostSummary; probe 2026-12-02 membuktikan
+  // divergensi = Rp0. Pin di bawah kini menegaskan perilaku tersatukan itu
+  // (L-01: satu total kanonis di semua permukaan), bukan divergensi lama.
   const probeItem = createRabItemRecord(
     {
       description: 'Item probe P5-O4',
@@ -175,18 +181,18 @@ async function main(): Promise<void> {
   eq('jalur aplikasi: subtotalBeforeTax termasuk keduanya', appSummary.subtotalBeforeTax, 1070000);
   eq('jalur aplikasi: grandTotal', appSummary.grandTotal, 1070000);
   eq('jalur ekspor: directCost', exportSummary.directCost, 1000000);
-  eq('jalur ekspor: contingencyAmount HANYA digemakan (tersimpan)', exportSummary.contingencyAmount, 50000);
-  eq('jalur ekspor: directorMarkupTotal di-hardcode 0', exportSummary.directorMarkupTotal, 0);
-  eq('jalur ekspor: subtotalBeforeTax MENGECUALIKAN keduanya', exportSummary.subtotalBeforeTax, 1000000);
-  eq('jalur ekspor: grandTotal', exportSummary.grandTotal, 1000000);
+  eq('jalur ekspor: contingencyAmount 5% (sama dengan aplikasi)', exportSummary.contingencyAmount, 50000);
+  eq('jalur ekspor: directorMarkupTotal 2% (sama dengan aplikasi)', exportSummary.directorMarkupTotal, 20000);
+  eq('jalur ekspor: subtotalBeforeTax termasuk keduanya (sama dengan aplikasi)', exportSummary.subtotalBeforeTax, 1070000);
+  eq('jalur ekspor: grandTotal', exportSummary.grandTotal, 1070000);
   eq(
-    'DIVERGENSI grand total = Rp70.000 (kontingensi 50.000 + markup 20.000)',
+    'DIVERGENSI grand total = Rp0 (jalur ekspor = aplikasi)',
     appSummary.grandTotal - exportSummary.grandTotal,
-    70000,
+    0,
   );
   check(
-    'inkonsistensi internal jalur ekspor: contingencyAmount 50.000 tidak masuk subtotal-nya sendiri',
-    exportSummary.contingencyAmount === 50000 && exportSummary.subtotalBeforeTax === 1000000,
+    'konsistensi internal jalur ekspor: contingencyAmount masuk subtotal-nya sendiri',
+    exportSummary.contingencyAmount === 50000 && exportSummary.subtotalBeforeTax === 1070000,
   );
 
   console.log('\n[P5-O5] Tanpa ekspor CSV (OD-12 terbuka):');

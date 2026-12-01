@@ -9,6 +9,9 @@ import { mapRkkRows } from './integrations/rkkIntegration';
 import { mapJsaRows } from './integrations/jsaIntegration';
 import { mapPersonnelRows } from './integrations/personnelIntegration';
 import { mapEquipmentRows } from './integrations/equipmentIntegration';
+import { UnifiedProjectEngine } from '../engine/unifiedProjectEngine';
+import { buildLaporanKurvaS } from '../lib/kurvaSHonesty';
+import { loadProgressHistory } from '../lib/progressHistory';
 import type { ProjectAhspItem, ProjectEquipment, ProjectJsaItem, ProjectPersonnel, ProjectRkkData } from '../project-data';
 
 export interface DocumentSourceContext {
@@ -38,8 +41,33 @@ export const buildDocumentData = (
 ): DocumentData => {
   const rab = mapRabRows(context.rabItems || []);
   const boq = mapBoqRows(context.rabItems || []);
-  const schedule = mapScheduleRows(context.scheduleTasks || []);
-  const curveS = mapKurvaSData(context.kurvaSData || []);
+  // D-03 (Audit Area D): jadwal & Kurva S dokumen diturunkan ulang dari
+  // RAB + tugas tersimpan dengan engine yang sama seperti aplikasi —
+  // bobot tersimpan bisa basi sesudah RAB berubah, dan titik kurva
+  // konteks membawa actualProgressPercent hasil penyebaran progres
+  // terkini (seri waktu karangan). Aktual dokumen hanya dari riwayat
+  // laporan mingguan (buildLaporanKurvaS), sama seperti Laporan.
+  const derivedSchedule = UnifiedProjectEngine.recalculateScheduleAndKurvaS(
+    (context.rabItems || []) as RabItem[],
+    context.scheduleTasks || [],
+    12,
+    context.master.startDate || undefined,
+    context.master.endDate || undefined
+  );
+  const schedule = mapScheduleRows(derivedSchedule.tasks);
+  const honestCurve = buildLaporanKurvaS(
+    derivedSchedule.kurvaS,
+    derivedSchedule.tasks,
+    loadProgressHistory(context.master.projectNumber || '')
+  );
+  const curveS = honestCurve.available
+    ? honestCurve.weeks.map((w) => ({
+        period: w.week,
+        plannedProgress: w.planWeekly,
+        cumulativeProgress: w.planCum,
+        actualProgress: w.actCum,
+      }))
+    : mapKurvaSData([]);
   const ahsp = mapAhspRows(context.ahsp || context.projectAhspItems || []);
   const rkk = mapRkkRows(context.rkk || context.projectRkk || []);
   const jsa = mapJsaRows(context.jsa || context.projectJsa || []);

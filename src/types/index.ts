@@ -594,6 +594,11 @@ export interface Project {
   // sebelumnya hanya diakses lewat cast `(p as any)` — kini terdeklarasi.
   ppnEnabled?: boolean;
   ppnPercent?: number;
+  /** W4 penutupan audit (2026-12-01): PPh opt-in sejajar PPN —
+   * resolver (projectCostConfig) sudah membaca field ini di level
+   * proyek; tanpa deklarasi tipe, salinan duplikat proyek gagal tsc. */
+  pphEnabled?: boolean;
+  pphPercent?: number;
 
   // Konfigurasi biaya tingkat proyek: field inilah "konfigurasi" menurut
   // penyelarasan owner 2026-10-27 (nilai di costSummary hanyalah default
@@ -638,6 +643,8 @@ export interface Project {
   sections: RABSection[];
   costSummary: ProjectCostSummary;
   kurvaSData?: KurvaSDataPoint[];
+  /** Tugas jadwal terlampir khusus payload ekspor (sumber kanonis tetap store jadwal konteks). */
+  scheduleTasks?: ScheduleTask[];
   documents?: ProjectDocument[];
   detections?: AIDetectionItem[];
   versions?: ProjectVersion[];

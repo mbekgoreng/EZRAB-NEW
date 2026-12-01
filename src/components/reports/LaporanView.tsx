@@ -53,6 +53,7 @@ import { exportProjectToPDF } from '../../export/pdfExporter';
 import { brandingClient } from '../../services/brandingClient';
 import { ExportProjectPackageModal } from '../export/ExportProjectPackageModal';
 import { checkKurvaSRequirements } from '../../engine/kurvaSEngine';
+import { UnifiedProjectEngine } from '../../engine/unifiedProjectEngine';
 import { computeLaporanSummary, resolveItemAmount } from '../../lib/laporanSummary';
 import { computeSeedCostSummary } from '../../lib/demoSeed';
 import { buildLaporanKurvaS } from '../../lib/kurvaSHonesty';
@@ -210,7 +211,10 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
     const colors = ['var(--ez-color-primary)', '#F59E0B', '#10B981', '#EF4444', '#38BDF8', '#EC4899', '#F97316', '#8B5CF6', '#14B8A6', '#6366F1'];
 
     initialRabItems.forEach((item) => {
-      const catName = item.category || 'Pekerjaan Utama';
+      // D-02 (Audit Area D): kunci kategori kanonis spreadsheet/Rekapitulasi
+      // (sectionName || category) — sebelumnya category-saja membuat total
+      // per kategori Laporan berbeda dari Rekapitulasi untuk item yang sama.
+      const catName = (item as any).sectionName || item.category || 'Pekerjaan Persiapan & Umum';
       const amt = resolveItemAmount(item);
       const existing = catMap.get(catName);
       if (existing) {
@@ -252,6 +256,25 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
     Math.abs((projectSummary.directCost ?? 0) - totalRekapValue) <= 1;
   const grandTotalValue = summaryMatchesItems ? projectSummary!.grandTotal : totalRekapValue;
 
+  // W3: bobot tugas hasil derivasi engine agar basis realisasi sama
+  // dengan basis rencana (bobot tersimpan bisa basi sesudah RAB berubah).
+  // D-10 (Audit Area D): derivasi dihitung SEBELUM ringkasan KPI agar
+  // progres Laporan memakai bobot turunan yang sama dengan Manajemen &
+  // Kurva S — sebelumnya ringkasan memakai bobot tersimpan mentah,
+  // sehingga % progres Laporan bisa berbeda dari Manajemen sesudah
+  // harga RAB berubah.
+  const derivedSchedule = useMemo(
+    () => UnifiedProjectEngine.recalculateScheduleAndKurvaS(
+      initialRabItems ?? [],
+      projectScheduleTasks ?? [],
+      12,
+      activeProject?.startDate,
+      activeProject?.targetDate
+    ),
+    [initialRabItems, projectScheduleTasks, activeProject?.startDate, activeProject?.targetDate]
+  );
+  const derivedScheduleTasks = derivedSchedule.tasks;
+
   // Ringkasan jujur untuk kartu KPI (definisi metrik: lib/laporanSummary).
   // Field progress hanya diteruskan bila ada proyek nyata — objek fallback
   // 'Proyek Baru' bukan proyek, progress-nya tidak boleh tampil sebagai fakta.
@@ -260,10 +283,10 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
     () =>
       computeLaporanSummary(
         initialRabItems ?? [],
-        projectScheduleTasks ?? [],
+        derivedScheduleTasks,
         hasRealProject ? activeProject.progress : undefined
       ),
-    [initialRabItems, projectScheduleTasks, activeProject.progress, hasRealProject]
+    [initialRabItems, derivedScheduleTasks, activeProject.progress, hasRealProject]
   );
 
   // BOQ Detailed Dataset derived from real items
@@ -272,7 +295,8 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
 
     const grouped: Record<string, { categoryCode: string; categoryName: string; items: any[] }> = {};
     initialRabItems.forEach((item) => {
-      const cat = item.category || 'PEKERJAAN UTAMA';
+      // D-02: kunci yang sama dengan rekap di atas (sectionName || category).
+      const cat = (item as any).sectionName || item.category || 'Pekerjaan Persiapan & Umum';
       if (!grouped[cat]) {
         grouped[cat] = {
           categoryCode: cat.charAt(0).toUpperCase(),
@@ -387,9 +411,11 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
     setProgressHistory(loadProgressHistory(activeProject?.id ?? ''));
   }, [activeProject?.id]);
   const [reportWeek, setReportWeek] = useState<number>(1);
+  // Kurva bertanggal proyek (kurva konteks berlabuh pada hari ini).
+  const datedKurvaSData = derivedSchedule.kurvaS.length > 0 ? derivedSchedule.kurvaS : projectKurvaSData;
   const laporanKurvaS = useMemo(
-    () => buildLaporanKurvaS(projectKurvaSData, projectScheduleTasks, progressHistory),
-    [projectKurvaSData, projectScheduleTasks, progressHistory]
+    () => buildLaporanKurvaS(datedKurvaSData, derivedScheduleTasks, progressHistory),
+    [datedKurvaSData, derivedScheduleTasks, progressHistory]
   );
   const sCurveWeeks = laporanKurvaS.weeks;
   const handleRecordProgress = () => {
@@ -404,9 +430,29 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
   // dari item RAB (durasi 14 hari, W1–W2, progress 0 untuk semua item);
   // item RAB tidak memiliki data jadwal, jadi fabrikasi itu dihapus.
   // Kosong bila proyek belum memiliki tugas jadwal → empty state jujur.
+  // D-01 (Audit Area D): Gantt memakai tugas hasil derivasi engine —
+  // bobot tersimpan bisa basi sesudah RAB berubah, dan Tab Kurva S di
+  // view yang sama sudah memakai bobot turunan. Dua tab tidak boleh
+  // menampilkan bobot berbeda untuk tugas yang sama.
   const ganttTasks = useMemo(() => {
-    return buildGanttTasks(projectScheduleTasks);
-  }, [projectScheduleTasks]);
+    return buildGanttTasks(derivedScheduleTasks);
+  }, [derivedScheduleTasks]);
+  // Kolom pekan mengikuti rentang tugas nyata (sebelumnya tetap 12 —
+  // tugas pekan 13+ terpotong diam-diam dari Gantt).
+  const ganttWeekCount = useMemo(
+    () => Math.max(1, ...ganttTasks.map((t) => t.startWeekIdx + t.weekSpan)),
+    [ganttTasks]
+  );
+  // Pekan berjalan dihitung dari tanggal mulai proyek terhadap hari ini;
+  // null bila proyek belum mulai / sudah lewat / tanpa tanggal mulai.
+  // (Sebelumnya kolom W5 selalu disorot seolah pekan berjalan.)
+  const ganttCurrentWeekIdx = useMemo(() => {
+    if (!activeProject?.startDate) return null;
+    const start = new Date(activeProject.startDate);
+    if (Number.isNaN(start.getTime())) return null;
+    const idx = Math.floor((Date.now() - start.getTime()) / (7 * 86400000));
+    return idx >= 0 && idx < ganttWeekCount ? idx : null;
+  }, [activeProject?.startDate, ganttWeekCount]);
 
   // Handle Photo File Upload
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -452,6 +498,13 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
 
   const handleExportPdf = async () => {
     if (isExportingPdf) return;
+    // W3 Laporan: tanpa proyek nyata, activeProject adalah fallback
+    // 'Proyek Baru' (p-1) — ekspor akan menghasilkan dokumen untuk
+    // proyek yang tidak ada. Tolak jujur.
+    if (!hasRealProject) {
+      showToast('Pilih proyek terlebih dahulu sebelum mengekspor laporan.');
+      return;
+    }
     setIsExportingPdf(true);
     try {
       const branding = await brandingClient.getBranding('ws-default-ezrab');
@@ -521,6 +574,10 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
         sections: exportSections,
         rabItems: initialRabItems || [],
         items: initialRabItems || [],
+        // W3: tugas jadwal nyata ikut diekspor (sebelumnya tidak pernah
+        // dilampirkan sehingga lembar Jadwal/Kurva S ekspor selalu
+        // memakai sintesis, mengabaikan jadwal tersimpan).
+        scheduleTasks: derivedScheduleTasks,
       };
 
       await exportProjectToPDF(exportProj, company, {
@@ -545,6 +602,12 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
   // header desktop agar tombol Excel mobile memakai jalur yang sama
   // (termasuk override Pengaturan Laporan lewat excelButtonRef).
   const handleExportExcel = async () => {
+    // W3 Laporan: gerbang yang sama dengan PDF — tanpa proyek nyata
+    // tidak ada dokumen untuk diekspor.
+    if (!hasRealProject) {
+      showToast('Pilih proyek terlebih dahulu sebelum mengekspor laporan.');
+      return;
+    }
               try {
                 // Identitas perusahaan dari branding workspace (JUJUR —
                 // resolveHonestCompany; tanpa branding, field kosong).
@@ -578,6 +641,10 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
 
                 const exportProj: Project = {
                   ...activeProject,
+                  // W3: lampirkan tugas jadwal hasil derivasi (bobot sinkron
+                  // RAB) agar lembar Jadwal/Kurva S/Cashflow ekspor memakai
+                  // jadwal tersimpan, bukan sintesis dari seksi.
+                  scheduleTasks: derivedScheduleTasks,
                   sections: boqData.map((b) => ({
                     id: `sec-${b.categoryCode}`,
                     code: b.categoryCode,
@@ -790,6 +857,10 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
             ...exportProject,
             rabItems: projectRabItems,
             items: projectRabItems,
+            // W3 Laporan: tugas jadwal turunan ikut ke modal ekspor —
+            // tanpa ini lembar Jadwal/Kurva S paket ekspor kosong
+            // padahal proyek punya jadwal tersimpan.
+            scheduleTasks: derivedScheduleTasks,
           } as any}
           onToast={showToast}
           estimateVersions={projectEstimateVersions}
@@ -1130,7 +1201,8 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
 
           <button
             onClick={handleExportPdf}
-            disabled={isExportingPdf}
+            disabled={isExportingPdf || !hasRealProject}
+            title={hasRealProject ? 'Ekspor laporan PDF' : 'Pilih proyek terlebih dahulu'}
             style={{
               height: '38px',
               padding: '0 16px',
@@ -1170,6 +1242,8 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
           <button
             ref={excelButtonRef}
             onClick={handleExportExcel}
+            disabled={!hasRealProject}
+            title={hasRealProject ? 'Ekspor laporan Excel' : 'Pilih proyek terlebih dahulu'}
             style={{
               height: '38px',
               padding: '0 18px',
@@ -1239,7 +1313,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
                   }}
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                    <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.88)' }}>Total Nilai RAB</span>
+                    <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'rgba(255, 255, 255, 0.88)' }}>Total Biaya Langsung RAB</span>
                     <div style={{ fontSize: laporanSummary.totalRabValue === null ? '15px' : '20px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em' }}>
                       {laporanSummary.totalRabValue === null
                         ? 'Belum dapat dihitung'
@@ -1252,7 +1326,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
                           ? `${laporanSummary.totalItems} item belum memiliki harga`
                           : laporanSummary.rabTotalState === 'PARTIAL'
                             ? `dari ${laporanSummary.pricedItemCount} dari ${laporanSummary.totalItems} item berharga`
-                            : `Terakumulasi ${laporanSummary.categoryCount} kategori`}
+                            : `Terakumulasi ${laporanSummary.categoryCount} kategori · sebelum overhead, profit & pajak`}
                     </span>
                   </div>
 
@@ -2154,7 +2228,9 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
                     onChange={(e) => setReportWeek(Number(e.target.value))}
                     style={{ fontSize: '12.5px', padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--ez-color-border-line)', background: 'var(--ez-color-surface)' }}
                   >
-                    {(projectKurvaSData ?? []).map((p) => (
+                    {/* Opsi pekan dari kurva bertanggal yang sama dengan grafik
+                        (sebelumnya dari kurva konteks berlabuh hari ini). */}
+                    {datedKurvaSData.map((p) => (
                       <option key={p.weekIndex} value={p.weekIndex}>{p.weekLabel}</option>
                     ))}
                   </select>
@@ -2170,6 +2246,16 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
                       ? `Realisasi tercatat sampai minggu ke-${laporanKurvaS.lastReportedWeek}. Perbarui progres tugas di menu Jadwal terlebih dahulu, lalu catat sebagai laporan minggu berjalan.`
                       : 'Membekukan progres aktual tugas saat ini sebagai laporan akhir minggu terpilih. Kerjakan ini setiap akhir minggu agar deviasi terbaca.'}
                   </span>
+                </div>
+              )}
+
+              {/* D-06 (Audit Area D): Σ bobot ≠ 100% diperingatkan di tab ini
+                  juga (Manajemen & Estimator sudah) — kurva berakhir di
+                  Σ bobot jujur, bukan diam-diam dibaca sebagai 100%. */}
+              {laporanKurvaS.available && Math.abs(derivedScheduleTasks.reduce((s, t) => s + (t.weightPercent || 0), 0) - 100) > 0.5 && (
+                <div role="alert" style={{ background: 'var(--ez-hue-amber-bg)', border: '1px solid var(--ez-hue-amber-border)', borderRadius: 'var(--ez-radius-control)', padding: '12px 16px', fontSize: '12.5px', color: 'var(--ez-hue-amber-text-dark)', lineHeight: 1.5 }}>
+                  <strong>Total bobot tahapan {derivedScheduleTasks.reduce((s, t) => s + (t.weightPercent || 0), 0).toLocaleString('id-ID', { maximumFractionDigits: 2 })}% (belum 100%)</strong> —
+                  kurva rencana berakhir di angka tersebut. Sesuaikan bobot tahapan di menu Jadwal agar total bobot menjadi 100%.
                 </div>
               )}
 
@@ -2740,16 +2826,17 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
                       <th style={{ padding: '10px 8px', textAlign: 'center', width: '60px' }}>Durasi</th>
                       <th style={{ padding: '10px 8px', textAlign: 'center', width: '60px' }}>Bobot</th>
                       <th style={{ padding: '10px 8px', textAlign: 'center', width: '80px' }}>Status</th>
-                      {/* 12 Timeline Columns */}
-                      {Array.from({ length: 12 }).map((_, i) => (
+                      {/* Timeline Columns — dinamis mengikuti rentang tugas;
+                          sorotan = pekan berjalan nyata dari tanggal proyek. */}
+                      {Array.from({ length: ganttWeekCount }).map((_, i) => (
                         <th
                           key={i}
                           style={{
                             padding: '10px 4px',
                             textAlign: 'center',
                             width: '42px',
-                            background: i === 4 ? 'var(--ez-hue-blue-bg)' : 'var(--ez-color-surface-secondary)',
-                            color: i === 4 ? 'var(--ez-color-primary)' : 'var(--ez-color-text-muted)',
+                            background: i === ganttCurrentWeekIdx ? 'var(--ez-hue-blue-bg)' : 'var(--ez-color-surface-secondary)',
+                            color: i === ganttCurrentWeekIdx ? 'var(--ez-color-primary)' : 'var(--ez-color-text-muted)',
                             borderLeft: '1px solid var(--ez-color-border-line)',
                           }}
                         >
@@ -2780,8 +2867,8 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
                           </span>
                         </td>
 
-                        {/* 12 Timeline Cells with Gantt Bar Placement */}
-                        {Array.from({ length: 12 }).map((_, weekIdx) => {
+                        {/* Timeline Cells with Gantt Bar Placement */}
+                        {Array.from({ length: ganttWeekCount }).map((_, weekIdx) => {
                           const isTaskInWeek = weekIdx >= t.startWeekIdx && weekIdx < t.startWeekIdx + t.weekSpan;
                           const isStart = weekIdx === t.startWeekIdx;
                           const isEnd = weekIdx === t.startWeekIdx + t.weekSpan - 1;
@@ -2792,7 +2879,7 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
                               style={{
                                 padding: '6px 2px',
                                 borderLeft: '1px solid var(--ez-color-surface-tertiary)',
-                                background: weekIdx === 4 ? 'var(--ez-color-surface-secondary)' : 'transparent',
+                                background: weekIdx === ganttCurrentWeekIdx ? 'var(--ez-color-surface-secondary)' : 'transparent',
                                 position: 'relative',
                               }}
                             >

@@ -4,7 +4,10 @@ import { Project } from '../../types';
 import { RabItem } from '../../types';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
 import { computeProjectInfoTotal } from '../../services/projectInfoTotal';
+import { resolveProjectIdentity } from '../../lib/projectIdentity';
 import { RegionCascade } from './RegionCascade';
+import { parseIndonesianNumber } from '../rab/rabCellEdit';
+import { exportItemAmount } from '../../export/priceIntegrity';
 
 /** Kunci kode wilayah Kemendagri yang menyertai field Lokasi. */
 const REGION_CODE_KEYS = ['provinceCode', 'regencyCode', 'districtCode', 'villageCode'] as const;
@@ -48,7 +51,7 @@ type StrKey =
   | 'contractType'
   | 'fundingSource';
 
-type NumKey = 'contractValue' | 'budgetYear' | 'landArea' | 'buildingArea' | 'floors';
+type NumKey = 'contractValue' | 'budgetYear' | 'landArea' | 'buildingArea' | 'floors' | 'estimatedBudget';
 
 interface TextFieldDef {
   key: StrKey | NumKey | 'startDate' | 'targetDate';
@@ -100,6 +103,7 @@ const SECTIONS: Array<{ title: string; hint: string; fields: TextFieldDef[] }> =
       { key: 'contractType', label: 'Jenis Kontrak', kind: 'text', placeholder: 'cth. Harga Satuan / Lump Sum' },
       { key: 'fundingSource', label: 'Sumber Dana', kind: 'text', placeholder: 'cth. APBD / APBN / Swasta' },
       { key: 'contractValue', label: 'Nilai Kontrak', kind: 'number', placeholder: '0', unit: 'Rp' },
+      { key: 'estimatedBudget', label: 'Budget Maksimal (Batas Atas)', kind: 'number', unit: 'Rp', placeholder: 'cth. 300000000' },
       { key: 'budgetYear', label: 'Tahun Anggaran', kind: 'number', placeholder: 'cth. 2026' },
     ],
   },
@@ -142,6 +146,10 @@ function formatDuration(startDate: string, targetDate: string): string {
 export const ProjectInfoTab: React.FC<ProjectInfoTabProps> = ({ currentProject, items, onSave }) => {
   const [values, setValues] = useState<Record<string, string>>({});
   const [isSaved, setIsSaved] = useState(false);
+  // Audit Area A (2026-12-02): pesan penolakan simpan (nama kosong,
+  // tanggal terbalik, angka tak terbaca) — simpan tidak lagi diam-diam
+  // merusak data.
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const readProject = (p: Project | null): Record<string, string> => {
     if (!p) return {};
@@ -155,6 +163,16 @@ export const ProjectInfoTab: React.FC<ProjectInfoTabProps> = ({ currentProject, 
       const v = anyP[k];
       out[k] = v === undefined || v === null ? '' : String(v);
     }
+    // M-01: identitas dibaca dari resolver kanonis — proyek lama yang
+    // hanya punya clientName/location/floorCount tampil sama seperti
+    // proyek yang ditulis lewat form ini (ownerName/cityRegency/floors).
+    const resolved = resolveProjectIdentity(
+      p as unknown as Partial<Project> & Record<string, unknown>
+    );
+    out.ownerName = resolved.ownerName;
+    out.floors = resolved.floorCount !== undefined ? String(resolved.floorCount) : '';
+    out.cityRegency = resolved.cityRegencyDisplay;
+    out.province = resolved.province;
     return out;
   };
 
@@ -179,11 +197,40 @@ export const ProjectInfoTab: React.FC<ProjectInfoTabProps> = ({ currentProject, 
   const missingLabels = missingRequired.map((k) => ALL_FIELDS.find((f) => f.key === k)?.label ?? k);
 
   const handleSave = () => {
+    // Audit Area A (2026-12-02): validasi sebelum simpan.
+    // 1) Nama proyek wajib tidak kosong (nama blank merusak seluruh
+    //    daftar/dokumen). 2) Tanggal target tidak boleh sebelum mulai
+    //    (peringatan lama tetap menyimpan). 3) Angka di-parse format
+    //    Indonesia ("300.000.000" dulu menjadi NaN) dan tidak boleh
+    //    negatif/tak-finite; ketikan tak terbaca mempertahankan nilai
+    //    tersimpan, bukan menulis NaN.
+    if (!(values.name ?? '').trim()) {
+      setSaveError('Nama proyek wajib diisi — simpan dibatalkan agar nama proyek tidak kosong.');
+      return;
+    }
+    const startRaw = (values.startDate ?? '').trim();
+    const targetRaw = (values.targetDate ?? '').trim();
+    if (startRaw && targetRaw && new Date(targetRaw) < new Date(startRaw)) {
+      setSaveError('Target selesai tidak boleh sebelum tanggal mulai — perbaiki tanggal lalu simpan lagi.');
+      return;
+    }
     const fields: Record<string, unknown> = {};
     for (const f of ALL_FIELDS) {
       const raw = (values[f.key] ?? '').trim();
       if (f.kind === 'number') {
-        fields[f.key] = raw === '' ? undefined : Number(raw.replace(',', '.'));
+        if (raw === '') {
+          fields[f.key] = undefined;
+        } else {
+          const parsed = parseIndonesianNumber(raw);
+          if (parsed == null || !Number.isFinite(parsed)) {
+            // Tak terbaca: pertahankan nilai proyek saat ini.
+            fields[f.key] = (currentProject as any)[f.key];
+          } else if (f.key === 'floors' || f.key === 'budgetYear') {
+            fields[f.key] = Math.max(0, Math.round(parsed));
+          } else {
+            fields[f.key] = Math.max(0, parsed);
+          }
+        }
       } else {
         fields[f.key] = raw;
       }
@@ -191,6 +238,7 @@ export const ProjectInfoTab: React.FC<ProjectInfoTabProps> = ({ currentProject, 
     for (const k of REGION_CODE_KEYS) {
       fields[k] = (values[k] ?? '').trim();
     }
+    setSaveError(null);
     onSave(fields);
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2500);
@@ -273,6 +321,23 @@ export const ProjectInfoTab: React.FC<ProjectInfoTabProps> = ({ currentProject, 
             <span style={{ fontWeight: 500 }}> — masih kosong: {missingLabels.join(', ')}</span>
           )}
         </div>
+        {saveError && (
+          <div
+            role="alert"
+            style={{
+              marginTop: '10px',
+              padding: '10px 14px',
+              borderRadius: '10px',
+              background: '#FEF2F2',
+              border: '1px solid #FECACA',
+              fontSize: '12.5px',
+              color: '#991B1B',
+              fontWeight: 600,
+            }}
+          >
+            {saveError}
+          </div>
+        )}
       </div>
 
       {/* Kartu-kartu field */}
@@ -379,6 +444,59 @@ export const ProjectInfoTab: React.FC<ProjectInfoTabProps> = ({ currentProject, 
             <div style={{ fontSize: '11.5px', color: '#94A3B8', marginTop: '2px' }}>
               Dari {info.itemCount} item · biaya langsung + overhead {info.overheadPercent}%{info.profit > 0 ? ` + profit ${info.profitPercent}%` : ''}
               {info.ppn > 0 ? ' + PPN' : ''}{info.pph > 0 ? ' + PPh' : ''} — sama seperti Rekapitulasi. Nilai tersimpan tetap IDR.
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* M-05: Budget Maksimal vs Total RAB — budget adalah BATAS ATAS,
+          bukan target; kartu ini hanya membandingkan, tidak mengubah RAB. */}
+      <div className="ez-projinfo-card" style={{ background: 'var(--ez-color-surface)', border: '1px solid var(--ez-color-border-line)', borderRadius: '14px', padding: '20px' }}>
+        <h4 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--ez-color-text-primary)', margin: 0 }}>
+          Budget Maksimal vs Total RAB
+        </h4>
+        <p style={{ fontSize: '11.5px', color: '#64748B', margin: '4px 0 14px 0' }}>
+          Budget maksimal adalah batas atas anggaran proyek — total RAB tidak boleh melewatinya tanpa penyesuaian lingkup.
+        </p>
+        {typeof currentProject.estimatedBudget === 'number' && currentProject.estimatedBudget > 0 ? (
+          (() => {
+            const budget = currentProject.estimatedBudget;
+            const total = info?.total ?? 0;
+            const over = total > budget;
+            const persen = ((total - budget) / budget) * 100;
+            return (
+              <div style={{ padding: '14px 16px', borderRadius: '12px', background: 'var(--ez-color-surface-secondary)', border: '1px solid var(--ez-color-border-line)' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '18px', fontVariantNumeric: 'tabular-nums' }}>
+                  <div>
+                    <div style={{ fontSize: '11.5px', color: '#64748B' }}>Budget Maksimal</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--ez-color-text-primary)' }}>
+                      {formatCurrencyIDR(budget)}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11.5px', color: '#64748B' }}>Total RAB Saat Ini</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--ez-color-text-primary)' }}>
+                      {formatCurrencyIDR(total)}
+                    </div>
+                  </div>
+                </div>
+                <div style={{ fontSize: '12.5px', fontWeight: 650, marginTop: '10px', color: over ? '#DC2626' : '#059669' }}>
+                  {/* Audit Area A (2026-12-02): tanpa item berharga,
+                      "sisa budget" penuh menyesatkan — nyatakan
+                      keadaannya apa adanya. */}
+                  {items.every((it: any) => exportItemAmount(it) == null)
+                    ? 'Belum ada item RAB berharga — perbandingan budget belum dapat dinilai.'
+                    : over
+                      ? `Melebihi budget maksimal sebesar ${formatCurrencyIDR(total - budget)} (${persen.toFixed(1).replace('.', ',')}%)`
+                      : `Masih di bawah budget — sisa ${formatCurrencyIDR(budget - total)}`}
+                </div>
+              </div>
+            );
+          })()
+        ) : (
+          <div style={{ padding: '14px 16px', borderRadius: '12px', background: 'var(--ez-color-surface-secondary)', border: '1px solid var(--ez-color-border-line)' }}>
+            <div style={{ fontSize: '13px', color: 'var(--ez-color-text-slate)' }}>
+              Budget maksimal belum diisi. Isi di bagian Kontrak &amp; Anggaran untuk memantau batas atas anggaran proyek ini.
             </div>
           </div>
         )}

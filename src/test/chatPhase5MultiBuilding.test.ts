@@ -279,6 +279,25 @@ async function main(): Promise<void> {
   // sebagai "Luas per Ruang Kelas" × 6 ruang = 1.440 m² lantai kelas
   // untuk gedung 240 m² — korupsi pemetaan yang kini ditolak). Kedua
   // kasus REVISE SAMA.
+  // RE-BASELINE nightly 2026-12-02 (salinan lama:
+  // golden-single-building.pre-nightly-2026-12-02.json): BUKAN
+  // re-baseline buta — diff --diff-only diverifikasi substansi SEBELUM
+  // menulis (evidence nightly 5b06-diff.log + probe-5b06.log); 11 dari
+  // 12 kasus berubah, semua terjelaskan oleh perbaikan 1–2 Des:
+  // (1) Pesan: sufiks pengungkapan "alokasi proporsi standar 70/25/5,
+  // bukan rincian AHSP" pada baris item referensi (kejujuran rincian).
+  // (2) Peringatan baru parameter di luar rentang acuan template
+  // (shoulder_width jalan, floor_area sekolah) — peringatan lama tetap
+  // ada. (3) Kandang item lantai: 140,76 m² UNRESOLVED → 7,04 m³
+  // OFFICIAL_AHSP Rp928.002 (beton f'c 7,5 DHSP; 140,76 × 0,05 = 7,04
+  // persis) — total Rp125.255.604,24 → Rp131.788.738,32 (Δ persis
+  // 7,04 × 928.002), status PARSIAL → ESTIMASI. (4) Drainase: item
+  // generik U-Ditch Rp680.000 → spesifik 40x40x120 Rp585.000 (kode
+  // 8.1.1.3, fallback referensi terpasang berlabel pasar) — total
+  // −Rp47.500.000 persis (500 × 95.000). NOL perubahan pada kasus
+  // kantor/gudang/kolam/pagar selain sufiks pesan (item, volume,
+  // harga, total identik). Golden terlindungi (Premium/multi-gedung/
+  // DED/weir) tidak bergerak. Buildings DIPERTAHANKAN dari golden lama.
   await check('5B-06 single-building: output identik dengan sebelum gate (golden)', () => {
     const goldenPath = `${process.cwd()}/../your_files/EZRAB-PHASE5-WORKFLOW-INTEGRATION-2026-11-12/repro/golden-single-building.json`;
     const golden = JSON.parse(readFileSync(goldenPath, 'utf-8')) as Record<string, any>;

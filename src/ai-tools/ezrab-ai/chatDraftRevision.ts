@@ -699,7 +699,16 @@ export function draftRevisionFallbackMessage(
  * applyDraftRevisionPlan sesudahnya (0 applied → fallback jujur
  * dengan alasan per item).
  */
-export function revisionReplyPassesGate(replyText: string, plan: DraftRevisionPlan | null): boolean {
+export function revisionReplyPassesGate(
+  replyText: string,
+  plan: DraftRevisionPlan | null,
+  truncated?: boolean,
+): boolean {
+  // E-02: rencana revisi terpotong plafon token bisa ter-parse sebagai
+  // JSON sah tetapi diam-diam tidak lengkap (model berhenti di tengah
+  // daftar change) — menerapkan sebagian revisi tanpa memberi tahu
+  // user adalah perubahan diam-diam. Jatuhkan ke fallback jujur.
+  if (truncated === true) return false;
   const text = replyText ?? '';
   if (!text.trim()) return false;
   if (isRevisionStallText(text)) return false;

@@ -8,6 +8,7 @@
 
 export type AiErrorCode =
   | 'PROJECT_CREATION_FAILED'
+  | 'VOLUME_PROJECT_CREATION_FAILED'
   | 'ACTIVE_PROJECT_NOT_FOUND'
   | 'AI_PROVIDER_TIMEOUT'
   | 'AI_CONTEXT_LIMIT_EXCEEDED'
@@ -22,6 +23,10 @@ export type AiErrorCode =
 export const AI_ERROR_MESSAGES: Record<AiErrorCode, string> = {
   PROJECT_CREATION_FAILED:
     'Proyek gagal dibuat. Periksa kembali deskripsi proyek Anda, lalu coba lagi.',
+  // m-19: langkah Volume tidak punya field deskripsi — pesan generik
+  // di atas menyesatkan di sana; kode ini menyebut nama proyek.
+  VOLUME_PROJECT_CREATION_FAILED:
+    'Proyek volume gagal dibuat. Periksa kembali nama proyek Anda lalu coba lagi.',
   ACTIVE_PROJECT_NOT_FOUND:
     'Tidak ada proyek aktif untuk operasi ini. Pilih atau buat proyek terlebih dahulu.',
   AI_PROVIDER_TIMEOUT:

@@ -197,11 +197,11 @@ eq(dTaxNoFlag.taxAmount, 0, '3.15 taxPercentage 11 TANPA flag → pajak 0 (flag 
 
 const t70 = buildDirectRab('buatkan rab rumah type 70 2 lantai');
 assert.ok(t70 !== null, 'buildDirectRab Type 70 non-null');
-// MP-B1 (2026-12-01): 217.382.220 -> 297.738.764. CATATAN: pin ini SUDAH
+// MP-B1 (2026-12-01): 217.382.220 -> 297.738.764. B-01+B-02 (2026-12-02): 297.738.764 -> 363.283.461 (dinding 2 lantai). CATATAN: pin ini SUDAH
 // usang sejak G2 (program harga pasar 2026-12-01 tidak menjangkau suite
 // ini — nilai HEAD pasca-G2 adalah 284.771.276); MP-B1 mem-pin ulang
 // ke nilai kini (284.771.276 + delta perintilan T70-2FL Rp12.967.488).
-eq(t70!.calc.totalRabCost, 297738764, '3.16 Type 70: total RAB = biaya langsung Rp297.738.764 (dulu Rp254.629.698)');
+eq(t70!.calc.totalRabCost, 363283461, '3.16 Type 70: total RAB = biaya langsung Rp363.283.461 (dulu Rp254.629.698)');
 eq(t70!.calc.totalRabCost, t70!.calc.totalDirectCost, '3.17 Type 70: selisih tangga parametrik vs kanonis proyek baru = Rp0 (celah P3B-O3 default tertutup)');
 
 console.log('\n== 4. [KARAKTERISASI] MARKET_REFERENCE ganda (S3-9) — TIDAK dipisah di W8 ==');

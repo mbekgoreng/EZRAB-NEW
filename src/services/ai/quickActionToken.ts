@@ -120,23 +120,280 @@ export function resolveQuickActionFromSuggestion(
  * Renderer menanganinya identik: judul + pilihan awal kontrak,
  * `canCancel` aktif, tanpa langkah mundur. Teks pesan hanya berisi
  * label manusia — tanpa token internal apa pun.
+ *
+ * E-12 (audit full 2026-12-02): sesi lokal kini TERDAFTAR di resolver
+ * lokal di bawah — sebelumnya pilihan pertama pengguna selalu jatuh ke
+ * fetch endpoint yang tidak ada dan dialog berakhir ERROR di langkah
+ * pertama (jalan buntu). Resolver berjalan murni dari kontrak:
+ * parameter wajib ditanyakan berurutan, Kembali/Batal bekerja, dan
+ * langkah akhir menyerahkan perintah eksekusi sebagai saran chip yang
+ * dikirim ke Chat AI (jalur eksekusi nyata) — dialog tidak pernah
+ * mengklaim aksi sudah dijalankan.
  */
 export function buildLocalQuickActionDialogue(
   contract: QuickActionContract,
 ): QuickActionDialogueData {
+  const sessionId = `qa_local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  localQaSessions.set(sessionId, {
+    actionId: contract.actionId,
+    collected: {},
+    history: [],
+  });
+  return localQaStepData(sessionId, true);
+}
+
+interface LocalQaSession {
+  actionId: string;
+  collected: Record<string, unknown>;
+  history: Array<{ name: string; value: unknown }>;
+}
+
+const localQaSessions = new Map<string, LocalQaSession>();
+
+function localQaContract(session: LocalQaSession): QuickActionContract | null {
+  return resolveQuickActionContract(session.actionId);
+}
+
+function localQaNextParam(
+  contract: QuickActionContract,
+  collected: Record<string, unknown>,
+) {
+  return contract.parametersSchema.find(
+    (p) => p.required && (collected[p.name] === undefined || collected[p.name] === ''),
+  );
+}
+
+function localQaDisplayValue(
+  contract: QuickActionContract,
+  name: string,
+  value: unknown,
+): string {
+  const param = contract.parametersSchema.find((p) => p.name === name);
+  if (param?.type === 'select') {
+    const opt = param.options?.find((o) => o.value === String(value) || o.id === String(value));
+    if (opt) return opt.label;
+  }
+  if (typeof value === 'boolean') return value ? 'Ya' : 'Tidak';
+  const base = String(value ?? '');
+  return param?.unit ? `${base} ${param.unit}` : base;
+}
+
+function localQaSummaryLines(
+  contract: QuickActionContract,
+  collected: Record<string, unknown>,
+): string[] {
+  return contract.parametersSchema
+    .filter((p) => collected[p.name] !== undefined && collected[p.name] !== '')
+    .map((p) => `${p.label}: ${localQaDisplayValue(contract, p.name, collected[p.name])}`);
+}
+
+function localQaExecutionPrompt(
+  contract: QuickActionContract,
+  collected: Record<string, unknown>,
+): string {
+  const lines = localQaSummaryLines(contract, collected);
+  return lines.length > 0
+    ? `${contract.initialPrompt} (${lines.join('; ')})`
+    : contract.initialPrompt;
+}
+
+function localQaFinalData(
+  sessionId: string,
+  session: LocalQaSession,
+  contract: QuickActionContract,
+  confirmed: boolean,
+): QuickActionDialogueData {
+  const lines = localQaSummaryLines(contract, session.collected);
+  const summaryText = lines.length > 0 ? lines.join('\n') : 'Tanpa parameter tambahan.';
+  if (contract.requiresConfirmation && !confirmed) {
+    return {
+      responseType: 'quick_action_dialogue',
+      actionId: contract.actionId,
+      sessionId,
+      currentState: 'AWAITING_CONFIRMATION',
+      title: contract.label,
+      message: `Periksa pilihan Anda untuk ${contract.label}:\n${summaryText}\n\nTekan "Terapkan Perubahan" untuk melanjutkan — perintahnya akan diserahkan ke Chat AI untuk dijalankan.`,
+      collectedParameters: { ...session.collected },
+      previewData: { summary: summaryText, requiresConfirmation: true },
+      followUpSuggestions: [],
+      canGoBack: session.history.length > 0,
+      canCancel: true,
+      requiresConfirmation: true,
+    };
+  }
   return {
     responseType: 'quick_action_dialogue',
     actionId: contract.actionId,
-    sessionId: `qa_local_${Date.now()}`,
+    sessionId,
+    currentState: 'COMPLETED',
+    title: contract.label,
+    message: `Pilihan Anda untuk ${contract.label} sudah lengkap:\n${summaryText}\n\nTekan tombol perintah di bawah untuk menjalankannya lewat Chat AI — hasilnya akan muncul sebagai jawaban chat.`,
+    collectedParameters: { ...session.collected },
+    followUpSuggestions: [localQaExecutionPrompt(contract, session.collected)],
+    canGoBack: false,
+    canCancel: false,
+  };
+}
+
+function localQaStepData(sessionId: string, isFirst = false): QuickActionDialogueData {
+  const session = localQaSessions.get(sessionId);
+  const contract = session ? localQaContract(session) : null;
+  if (!session || !contract) {
+    return {
+      responseType: 'quick_action_dialogue',
+      actionId: 'GENERAL',
+      sessionId,
+      currentState: 'ERROR',
+      title: 'Sesi Tidak Ditemukan',
+      message: 'Sesi dialog ini tidak ditemukan (mungkin halaman dimuat ulang), jadi permintaan tidak diproses. Silakan mulai lagi dari saran tindakan.',
+      collectedParameters: {},
+      followUpSuggestions: [],
+      canGoBack: false,
+      canCancel: false,
+    };
+  }
+  const param = localQaNextParam(contract, session.collected);
+  if (!param) return localQaFinalData(sessionId, session, contract, false);
+  const base: QuickActionDialogueData = {
+    responseType: 'quick_action_dialogue',
+    actionId: contract.actionId,
+    sessionId,
     currentState: 'ASKING_CLARIFICATION',
     title: contract.label,
-    message: `Siap, saya bantu memproses ${contract.label}. Silakan pilih opsi di bawah ini:`,
-    choices: contract.initialChoices || [],
+    message: '',
+    collectedParameters: { ...session.collected },
+    followUpSuggestions: [],
+    canGoBack: session.history.length > 0,
+    canCancel: true,
+  };
+  if (param.type === 'file') {
+    return {
+      ...base,
+      currentState: 'ERROR',
+      message: `Tindakan ${contract.label} membutuhkan unggahan berkas (${param.label}) yang belum dapat dilakukan lewat dialog ini, jadi permintaan tidak diproses. Gunakan menu terkait secara langsung.`,
+      canGoBack: session.history.length > 0,
+    };
+  }
+  if (param.type === 'select' && param.options && param.options.length > 0) {
+    return {
+      ...base,
+      message: isFirst
+        ? `Siap, saya bantu memproses ${contract.label}. Silakan pilih opsi di bawah ini:`
+        : `${param.label} — silakan pilih:`,
+      choices: param.options,
+    };
+  }
+  if (param.type === 'boolean') {
+    return {
+      ...base,
+      message: `${param.label} — silakan pilih:`,
+      choices: [
+        { id: 'true', label: 'Ya', value: 'true' },
+        { id: 'false', label: 'Tidak', value: 'false' },
+      ],
+    };
+  }
+  return {
+    ...base,
+    message: isFirst
+      ? `Siap, saya bantu memproses ${contract.label}. Isi data berikut:`
+      : `Isi ${param.label}:`,
+    parametersSchema: [
+      {
+        name: param.name,
+        label: param.label,
+        type: param.type === 'number' ? 'number' : 'string',
+        unit: param.unit,
+        required: param.required,
+        defaultValue: param.defaultValue,
+        validation: param.validation,
+      },
+    ],
+  };
+}
+
+/**
+ * E-12 — jawab satu langkah sesi lokal. Mengembalikan null bila sesi
+ * tidak terdaftar (pemanggil jatuh ke fallback jujur P9.1).
+ */
+export function resolveLocalQuickActionAnswer(
+  sessionId: string,
+  choiceId?: string,
+  parameters?: Record<string, unknown>,
+  textAnswer?: string,
+): QuickActionDialogueData | null {
+  const session = localQaSessions.get(sessionId);
+  if (!session) return null;
+  const contract = localQaContract(session);
+  if (!contract) return null;
+  const record = (name: string, value: unknown) => {
+    const param = contract.parametersSchema.find((p) => p.name === name);
+    const coerced = param?.type === 'boolean' ? value === true || value === 'true' : value;
+    session.collected[name] = coerced;
+    session.history.push({ name, value: coerced });
+  };
+  if (parameters && Object.keys(parameters).length > 0) {
+    for (const [name, value] of Object.entries(parameters)) {
+      if (value !== undefined && value !== '') record(name, value);
+    }
+  } else {
+    const param = localQaNextParam(contract, session.collected);
+    if (param) {
+      if (choiceId !== undefined) {
+        const opt = param.options?.find((o) => o.id === choiceId || o.value === choiceId);
+        record(param.name, opt ? opt.value : choiceId);
+      } else if (textAnswer !== undefined && textAnswer.trim() !== '') {
+        record(param.name, textAnswer.trim());
+      }
+    }
+  }
+  return localQaStepData(sessionId);
+}
+
+/** E-12 — mundur satu parameter pada sesi lokal; null bila tak terdaftar. */
+export function resolveLocalQuickActionBack(
+  sessionId: string,
+): QuickActionDialogueData | null {
+  const session = localQaSessions.get(sessionId);
+  if (!session) return null;
+  const last = session.history.pop();
+  if (last) delete session.collected[last.name];
+  return localQaStepData(sessionId);
+}
+
+/** E-12 — batalkan sesi lokal; null bila tak terdaftar. */
+export function resolveLocalQuickActionCancel(
+  sessionId: string,
+): QuickActionDialogueData | null {
+  const session = localQaSessions.get(sessionId);
+  if (!session) return null;
+  const contract = localQaContract(session);
+  localQaSessions.delete(sessionId);
+  return {
+    responseType: 'quick_action_dialogue',
+    actionId: session.actionId,
+    sessionId,
+    currentState: 'CANCELLED',
+    title: contract?.label ?? 'Tindakan',
+    message: 'Sesi tindakan telah dibatalkan. Tidak ada perubahan yang terjadi.',
     collectedParameters: {},
     followUpSuggestions: [],
     canGoBack: false,
-    canCancel: true,
+    canCancel: false,
   };
+}
+
+/** E-12 — konfirmasi sesi lokal; null bila tak terdaftar. */
+export function resolveLocalQuickActionConfirm(
+  sessionId: string,
+): QuickActionDialogueData | null {
+  const session = localQaSessions.get(sessionId);
+  if (!session) return null;
+  const contract = localQaContract(session);
+  if (!contract) return null;
+  const data = localQaFinalData(sessionId, session, contract, true);
+  localQaSessions.delete(sessionId);
+  return data;
 }
 
 /**

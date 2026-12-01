@@ -38,6 +38,7 @@ import { useI18n } from '../../i18n';
 import { RabTemplateService } from '../../services/rabTemplateService';
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
 import { EXPAND_SIDEBAR_SUBMENU_EVENT, type SidebarSubmenuId } from '../onboarding/sidebarSubmenuEvents';
+import { countProjectsByStatus, getProjectStatusKey } from '../projects/projectListMetrics';
 
 export interface SidebarProps {
   activeMenu: string;
@@ -248,14 +249,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => window.removeEventListener(EXPAND_SIDEBAR_SUBMENU_EVENT, onExpand);
   }, []);
 
-  // Counts for Project Statuses
-  const totalProjects = projects.length;
-  const draftCount = projects.filter((p) => p.status === 'draft' || !p.status || p.status === 'DRAFT').length;
-  const inProgressCount = projects.filter((p) => p.status === 'in_progress').length;
-  const completedCount = projects.filter(
-    (p) => p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED'
-  ).length;
-  const archivedCount = projects.filter((p) => p.status === 'archived' || p.isArchived).length;
+  // Counts for Project Statuses — W1: satu klasifikasi saling eksklusif
+  // (arsip menang) agar proyek selesai+terarsip tidak terhitung dua tab
+  // dan angka sidebar sama dengan Beranda/tab Proyek/Semua Proyek.
+  const statusCounts = countProjectsByStatus(projects);
+  const totalProjects = statusCounts.total;
+  const draftCount = statusCounts.draft;
+  const inProgressCount = statusCounts.berjalan;
+  const completedCount = statusCounts.selesai;
+  const archivedCount = statusCounts.arsip;
 
   // Real template count from RAB template registry (never hardcoded)
   const templateCount = RabTemplateService.getInstance().getAllTemplates().length;
@@ -605,9 +607,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <div style={{ minWidth: 0, flex: 1, marginRight: '6px' }}>
                           <div style={{ fontSize: '11.5px', fontWeight: 700, color: isSelected ? 'var(--ez-color-primary)' : 'var(--ez-color-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {proj.name}
+                            {proj.isDemo && (
+                              <span style={{ marginLeft: '6px', fontSize: '9px', fontWeight: 800, letterSpacing: '0.05em', padding: '1px 6px', borderRadius: '99px', background: '#FEF3C7', color: '#92400E' }}>
+                                CONTOH
+                              </span>
+                            )}
                           </div>
                           <div style={{ fontSize: '10px', color: 'var(--ez-color-text-muted)' }}>
-                            {proj.projectNumber || proj.id} • {proj.status === 'completed' ? t('nav.st_selesai') : proj.status === 'in_progress' ? t('nav.st_berjalan') : t('nav.st_draft')}
+                            {proj.projectNumber || proj.id} • {getProjectStatusKey(proj) === 'selesai' ? t('nav.st_selesai') : getProjectStatusKey(proj) === 'berjalan' ? t('nav.st_berjalan') : getProjectStatusKey(proj) === 'arsip' ? t('dashboard.status_arsip') : t('nav.st_draft')}
                           </div>
                         </div>
                         {isSelected && <Check size={14} color="var(--ez-color-primary)" style={{ flexShrink: 0 }} />}
@@ -958,6 +965,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 )}
               </div>
 
+              {/* W1: mode rel ikon — sub-menu RAB tetap bisa dijangkau
+                  sebagai ikon (dulu hanya induknya, 6 sub-menu tak
+                  terjangkau dari sidebar rel). */}
+              {railMode && rabSubItems.map((sub) => {
+                const isSubActive = sub.match(activeMenu);
+                const SubIcon = sub.icon;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    data-tour={`menu-${sub.id}`}
+                    onClick={() => onSelectMenu(sub.id)}
+                    onMouseEnter={(e) => handleMouseEnterItem(e, sub.label, sub.id)}
+                    onMouseLeave={handleMouseLeaveItem}
+                    aria-label={sub.label}
+                    style={{
+                      height: '32px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: '0',
+                      borderRadius: '8px',
+                      background: isSubActive ? 'var(--ez-color-sidebar-active)' : hoveredItemId === sub.id ? 'var(--ez-color-sidebar-hover)' : 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      width: '100%',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    <SubIcon size={16} color={isSubActive ? 'var(--ez-color-primary)' : 'var(--ez-color-text-muted)'} />
+                  </button>
+                );
+              })}
+
               {/* Sub-items RAB & Estimasi */}
               {(!railMode) && rabSubmenuOpen && (
                 <div
@@ -1169,6 +1210,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                       )}
                     </div>
+
+                    {/* W1: mode rel ikon — sub-menu Database sebagai ikon. */}
+                    {railMode && databaseSubItems.map((sub) => {
+                      const isSubActive = sub.match(activeMenu);
+                      const SubIcon = sub.icon;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          data-tour={`menu-${sub.id}`}
+                          onClick={() => onSelectMenu(sub.id)}
+                          onMouseEnter={(e) => handleMouseEnterItem(e, sub.label, sub.id)}
+                          onMouseLeave={handleMouseLeaveItem}
+                          aria-label={sub.label}
+                          style={{
+                            height: '32px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '0',
+                            borderRadius: '8px',
+                            background: isSubActive ? 'var(--ez-color-sidebar-active)' : hoveredItemId === sub.id ? 'var(--ez-color-sidebar-hover)' : 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                            width: '100%',
+                            transition: 'all 0.15s ease',
+                          }}
+                        >
+                          <SubIcon size={16} color={isSubActive ? 'var(--ez-color-primary)' : 'var(--ez-color-text-muted)'} />
+                        </button>
+                      );
+                    })}
 
                     {/* Expanded Database Submenu */}
                     {(!railMode) && databaseSubmenuOpen && (

@@ -167,7 +167,7 @@ import { buildRevealPlan, summarizeReveal, shouldRevealEntry, formatRupiah as fo
 import './streaming.css';
 import { looksLikeNeedsAnswer, parseFloorsMention } from './rabNeeds';
 import { detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext } from './budgetAdvisory';
-import { composedReplyPassesGate } from './composedReply';
+import { appendTruncationNote, composedReplyPassesGate } from './composedReply';
 import { detectChatLanguage, type ChatLanguage } from './chatLanguage';
 /* Revisi draft RAB chat yang dikerjakan AI (2026-11-29) — modul murni
  * chatDraftRevision.ts (BUKAN draftRevision.ts universal). */
@@ -238,6 +238,7 @@ import { CreditTopUpModal } from '../../ai-credits/components/CreditTopUpModal';
 // Perintah deterministik kelompok 1–5 (2026-11-17): callback ctx view.
 import { useI18n } from '../../i18n/I18nContext';
 import { exportProjectToExcel } from '../../export/excelExporter';
+import { UnifiedProjectEngine } from '../../engine/unifiedProjectEngine';
 import { exportProjectToPDF } from '../../export/pdfExporter';
 import { brandingClient } from '../../services/brandingClient';
 import { resolveHonestCompany } from '../../lib/scheduleHonesty';
@@ -656,7 +657,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
 
   /* ---- FASE 5A: project grounding + conversation persistence ---- */
   const {
-    currentProject, projectRabItems, bulkAddRabItems, getLastBulkAddOutcome,
+    currentProject, projectRabItems, projectScheduleTasks, bulkAddRabItems, getLastBulkAddOutcome,
     updateRabItemFull, updateRabItemUnitPrice, deleteRabItem, bulkDeleteRabItems,
     createVersionSnapshot, saveStatus,
     // Rename proyek (2026-11-17): updateProject + daftar konteks untuk
@@ -3774,8 +3775,27 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
                   defaultOverheadPercent: 5, defaultProfitPercent: 5,
                   defaultContingencyPercent: 0, defaultTaxPercent: 11,
                 };
-                if (format === 'pdf') await exportProjectToPDF(project, company, { subscriptionPlan: branding.subscriptionPlan });
-                else await exportProjectToExcel(project, company);
+                // D-11 (audit full 2026-12-02): lampirkan tugas jadwal
+                // turunan agar lembar Jadwal/Kurva S ekspor terisi —
+                // sebelumnya proyek mentah diteruskan tanpa scheduleTasks.
+                // Tugas konteks hanya milik proyek aktif; proyek ekspor
+                // yang berbeda tidak menerima tugas proyek lain.
+                const exportProj: any =
+                  currentProject && project.id === currentProject.id
+                    ? {
+                        ...project,
+                        rabItems: projectRabItems,
+                        scheduleTasks: UnifiedProjectEngine.recalculateScheduleAndKurvaS(
+                          projectRabItems,
+                          projectScheduleTasks,
+                          12,
+                          project.startDate,
+                          project.targetDate
+                        ).tasks,
+                      }
+                    : project;
+                if (format === 'pdf') await exportProjectToPDF(exportProj, company, { subscriptionPlan: branding.subscriptionPlan });
+                else await exportProjectToExcel(exportProj, company);
               } catch (err) {
                 const msg = `Gagal mengekspor ${format === 'pdf' ? 'PDF' : 'Excel'}: ${err instanceof Error ? err.message : 'kesalahan tidak dikenal'}. Coba lagi lewat menu Laporan.`;
                 void postLocalAssistantPaced(msg, { scope: scopeAtRequest, kind: 'local' });
@@ -4230,7 +4250,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         // data dan lolos gate dengan sendirinya (teruji di suite).
         // Dump katalog mentah ditangkap juga di sini (lapis kedua
         // sesudah composition turn di service): tidak pernah tampil.
-        if (!res.success || !composedReplyPassesGate(replyText, composedPending.figures) || heldReplyNotice) {
+        if (!res.success || !composedReplyPassesGate(replyText, composedPending.figures, res.truncated) || heldReplyNotice) {
           res.reply = composedPending.fallbackMessage;
           heldReplyNotice = null;
           composedFallback = true;
@@ -4264,7 +4284,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         const plan = parseDraftRevisionPlan(replyText);
         revisionActions =
           revisionPending.actions.length > 0 ? revisionPending.actions : undefined;
-        if (!res.success || heldReplyNotice || !revisionReplyPassesGate(replyText, plan)) {
+        if (!res.success || heldReplyNotice || !revisionReplyPassesGate(replyText, plan, res.truncated)) {
           res.reply = revisionPending.fallbackMessage;
           heldReplyNotice = null;
           revisionFallback = true;
@@ -4290,6 +4310,14 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
               `${intro}${formatDraftRevisionMessage(applied.revised, applied.applied, applied.unapplied, revisionPending.language)}`;
           }
         }
+      }
+      // E-02: balasan umum (tanpa payload tersusun/revisi) yang
+      // terpotong plafon token tidak punya fallback deterministik —
+      // prosa dipertahankan tetapi ditandai terpotong secara jujur,
+      // tidak pernah tampil seolah jawaban utuh. Jalur tersusun/revisi
+      // sudah jatuh ke fallback lewat gerbang di atas.
+      if (res.success && res.truncated && !composedFallback && !revisionFallback && !heldReplyNotice) {
+        res.reply = appendTruncationNote(res.reply ?? '', detectChatLanguage(content));
       }
       const assistantEntry: ChatEntry = {
         role: 'assistant',
@@ -4541,14 +4569,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         }]);
       }
       const resp = await quickActionService.answerStep(sessionId, choiceId, parameters, textAnswer);
-      // Sesi lokal (qa_local_*) tidak punya riwayat langkah di server —
-      // tombol Kembali pada respons fallback tidak punya tujuan (dan
-      // endpoint /api/ai/quick-action tidak ada di repo ini), jadi
-      // matikan canGoBack agar tidak ada tombol mati. Sesi server
-      // (bila kelak ada) tidak diubah.
-      const data: QuickActionDialogueData = sessionId.startsWith('qa_local_')
-        ? { ...resp, canGoBack: false }
-        : resp;
+      // E-12 (audit full 2026-12-02): sesi lokal kini punya riwayat
+      // langkah di resolver lokal — canGoBack dari respons apa adanya
+      // (sebelumnya dipaksa false karena tidak ada tujuan mundur).
+      const data: QuickActionDialogueData = resp;
       await postLocalAssistantPaced(data.message || '', { quickActionResponse: data, followUpSuggestions: data.followUpSuggestions, kind: 'local' });
     } catch (err: any) {
       await postLocalAssistantPaced('Terjadi kendala pada dialog: ' + (err?.message || 'Gagal memproses'), { isError: true, kind: 'local' });
@@ -4558,10 +4582,8 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
   };
 
   const handleQuickActionGoBack = async (sessionId: string): Promise<void> => {
-    // Sesi lokal tidak pernah menampilkan tombol Kembali (canGoBack
-    // dimatikan saat respons ditempel — lihat handleQuickActionAnswer)
-    // sehingga cabang ini hanya untuk sesi server bila kelak ada.
-    if (sessionId.startsWith('qa_local_')) return;
+    // E-12: sesi lokal mundur lewat resolver lokal di service (tanpa
+    // fetch); sesi server memakai endpoint bila kelak ada.
     setQaBusy(true);
     try {
       const resp = await quickActionService.goBack(sessionId);
@@ -7512,7 +7534,16 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
               <div className="ezchat2-row ai">
                 <img src={MASCOT_PNG} alt="Ezrab" className="ezchat2-avatar" />
                 <div className="ezchat2-col">
-                  <div className="ezchat2-bubble ai">
+                  {/* Audit Area C 2026-12-02: klik gelembung streaming =
+                      selesaikan reveal seketika (entry + tombol aksi
+                      langsung ditempel) — pacing tidak boleh menahan
+                      aksi pengguna yang sudah tahu mau menekan apa. */}
+                  <div
+                    className="ezchat2-bubble ai"
+                    onClick={finishStreamingRevealNow}
+                    title="Klik untuk menampilkan jawaban lengkap"
+                    style={{ cursor: 'pointer' }}
+                  >
                     <div className="ezchat2-text md-body" style={{ overflowX: 'auto', maxWidth: '100%' }}>
                       {renderStreamingContent(streaming.plan, streaming.step)}
                       <span className="ezstream-cursor" aria-hidden="true" />

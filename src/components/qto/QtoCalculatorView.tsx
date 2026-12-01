@@ -136,6 +136,8 @@ interface QtoCalculatorViewProps {
   initialCalcId?: string;
   initialQtoId?: string;
   onNavigateToTab?: (tab: string) => void;
+  /** Buka modal buat proyek langsung (m-17: label "Buat Proyek" benar-benar membuat). */
+  onCreateProject?: () => void;
 }
 
 /**
@@ -554,6 +556,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   initialCalcId,
   initialQtoId,
   onNavigateToTab,
+  onCreateProject,
 }) => {
   const {
     projects,
@@ -942,6 +945,20 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   };
   const hasIncompleteParams = activeSpec.parameters.some((p) => isParamTextIncomplete(p.id));
 
+  // W1 QTO (audit 2026-12-01): parameter di luar rentang spek [min, max]
+  // (termasuk 0/negatif dari ketikan atau paste Excel — stepper sudah
+  // meng-clamp, jalur teks tidak). Mesin hitung mengganti 0 dengan
+  // default (`inputs.X || default`) dan meloloskan negatif, sehingga
+  // hasil tampil bisa berupa angka karangan/negatif. Selama ada
+  // parameter di luar rentang, hasil numerik TIDAK ditampilkan sebagai
+  // fakta dan simpan/sinkron diblokir (isCalculationValid).
+  const outOfRangeParams = activeSpec.parameters.filter((p) => {
+    const val = inputs[p.id] ?? p.defaultValue;
+    return val < (p.min ?? 0) || val > (p.max ?? Number.POSITIVE_INFINITY);
+  });
+  const hasOutOfRangeParams = outOfRangeParams.length > 0;
+  const resultBlocked = hasIncompleteParams || hasOutOfRangeParams;
+
   // Perubahan teks kotak isian: teks mentah selalu disimpan agar kotak
   // bisa kosong; angka efektif hanya diperbarui bila teks sudah angka.
   // Satuan tampil dikonversi ke satuan dasar SEBELUM masuk mesin hitung
@@ -1014,13 +1031,12 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   // Validation Check
   const isCalculationValid = useMemo(() => {
     if (hasIncompleteParams) return false;
-    if (calculationResult.primaryQuantity <= 0) return false;
-    for (const p of activeSpec.parameters) {
-      const val = inputs[p.id] ?? p.defaultValue;
-      if (val < (p.min ?? 0)) return false;
-    }
+    if (hasOutOfRangeParams) return false;
+    // B-03: bentuk negasi agar NaN (bila suatu saat lolos mesin) ikut
+    // terblokir — `NaN <= 0` bernilai false.
+    if (!(calculationResult.primaryQuantity > 0)) return false;
     return true;
-  }, [calculationResult, activeSpec, inputs, hasIncompleteParams]);
+  }, [calculationResult, hasIncompleteParams, hasOutOfRangeParams]);
 
   // Handle Save Calculation Run & Create QTO Item
   const handleSaveToQTO = () => {
@@ -1563,27 +1579,50 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
         <p style={{ fontSize: '13px', color: 'var(--ez-color-text-muted)', maxWidth: '460px', margin: '0 auto 24px', lineHeight: 1.6 }}>
           Volume Calculator EZRAB beroperasi secara terintegrasi dengan database proyek. Setiap hasil kalkulasi menghasilkan snapshot CalculationRun yang terhubung langsung ke QTO dan Spreadsheet RAB.
         </p>
-        <button
-          onClick={() => onNavigateToTab?.('proyek')}
-          style={{
-            height: '42px',
-            padding: '0 20px',
-            borderRadius: '10px',
-            background: 'var(--ez-color-primary)',
-            color: '#FFFFFF',
-            fontSize: '13px',
-            fontWeight: 600,
-            border: 'none',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
-          }}
-        >
-          <FolderPlus size={16} />
-          <span>Pilih / Buat Proyek</span>
-        </button>
+        <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+          {onCreateProject && (
+            <button
+              onClick={() => onCreateProject?.()}
+              style={{
+                height: '42px',
+                padding: '0 20px',
+                borderRadius: '10px',
+                background: 'var(--ez-color-primary)',
+                color: '#FFFFFF',
+                fontSize: '13px',
+                fontWeight: 600,
+                border: 'none',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                boxShadow: '0 4px 12px rgba(37,99,235,0.25)',
+              }}
+            >
+              <FolderPlus size={16} />
+              <span>Buat Proyek Baru</span>
+            </button>
+          )}
+          <button
+            onClick={() => onNavigateToTab?.('proyek')}
+            style={{
+              height: '42px',
+              padding: '0 20px',
+              borderRadius: '10px',
+              background: 'var(--ez-color-surface)',
+              color: 'var(--ez-color-primary)',
+              fontSize: '13px',
+              fontWeight: 600,
+              border: '1px solid var(--ez-color-border-line)',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <span>Pilih Proyek</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -2364,6 +2403,10 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
 
   return (
     <div
+      // Audit Area A (2026-12-02): jangkar tutorial QTO — langkah
+      // "Pilih Jenis Perhitungan"/"Isi Dimensi" menarget qto-calc yang
+      // sebelumnya tidak ada sehingga langkah dilewati diam-diam.
+      data-tutorial="qto-calc"
       onPaste={handlePasteExcelData}
       style={{
         display: 'flex',
@@ -3379,7 +3422,13 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                       Hasil audit engine untuk kalkulator terpilih.
                     </p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      {calculationResult.formulaSteps.length === 0 ? (
+                      {resultBlocked ? (
+                        <div style={{ fontSize: '12px', color: '#94A3B8', fontStyle: 'italic' }}>
+                          {hasIncompleteParams
+                            ? 'Lengkapi parameter untuk melihat langkah perhitungan.'
+                            : `Parameter di luar rentang nilai spek: ${outOfRangeParams.map((p) => p.label).join(', ')}. Sesuaikan nilai agar hasil dapat dihitung.`}
+                        </div>
+                      ) : calculationResult.formulaSteps.length === 0 ? (
                         <div style={{ fontSize: '12px', color: '#94A3B8', fontStyle: 'italic' }}>
                           Belum ada langkah formula untuk kalkulator ini.
                         </div>
@@ -3638,8 +3687,8 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '4px' }}>
-                  <span style={{ fontSize: hasIncompleteParams ? '20px' : '30px', fontWeight: 800, fontFamily: "'Plus Jakarta Sans', sans-serif", color: 'var(--ez-color-text-primary)', letterSpacing: '-0.02em', lineHeight: 1 }}>
-                    {hasIncompleteParams ? 'Perlu dilengkapi' : formatNumberId(calculationResult.primaryQuantity, 2)}
+                  <span style={{ fontSize: resultBlocked ? '20px' : '30px', fontWeight: 800, fontFamily: "'Plus Jakarta Sans', sans-serif", color: 'var(--ez-color-text-primary)', letterSpacing: '-0.02em', lineHeight: 1 }}>
+                    {resultBlocked ? (hasIncompleteParams ? 'Perlu dilengkapi' : 'Di luar rentang') : formatNumberId(calculationResult.primaryQuantity, 2)}
                   </span>
                   {!hasIncompleteParams && (
                     <span style={{ fontSize: '16px', fontWeight: 700, color: 'var(--ez-color-text-slate)' }}>
@@ -3657,7 +3706,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
               </div>
 
               {/* Intermediate Breakdown Table */}
-              {Object.keys(calculationResult.breakdown).length > 0 && (
+              {!resultBlocked && Object.keys(calculationResult.breakdown).length > 0 && (
                 <div>
                   <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--ez-color-text-slate)', textTransform: 'uppercase', letterSpacing: '0.03em', marginBottom: '6px', fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
                     Rincian Volume Teknis
@@ -3708,7 +3757,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
               )}
 
               {/* Scope-based Cost Policy Banner (Phase 3 & UI Integration) */}
-              {scopeCost.hasMapping && (
+              {!resultBlocked && scopeCost.hasMapping && (
                 <div
                   style={{
                     background:
@@ -3863,11 +3912,13 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                       : 'Estimasi Biaya Referensi (Bina Konstruksi)'}
                   </div>
                   <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--ez-color-text-primary)', fontFamily: "'Plus Jakarta Sans', sans-serif", marginTop: '2px' }}>
-                    {scopeCost.hasMapping && scopeCost.summary?.grandTotal
-                      ? formatRupiah(scopeCost.summary.grandTotal)
-                      : priceBreakdown.grandTotal > 0
-                        ? formatRupiah(priceBreakdown.grandTotal)
-                        : 'Belum tersedia'}
+                    {resultBlocked
+                      ? 'Belum dapat dihitung'
+                      : scopeCost.hasMapping && scopeCost.summary?.grandTotal
+                        ? formatRupiah(scopeCost.summary.grandTotal)
+                        : priceBreakdown.grandTotal > 0
+                          ? formatRupiah(priceBreakdown.grandTotal)
+                          : 'Belum tersedia'}
                   </div>
                   {!(scopeCost.hasMapping && scopeCost.status === 'RESOLVED') && priceBreakdown.unresolvedRowCount > 0 && (
                     <div style={{ fontSize: '10.5px', color: 'var(--ez-hue-amber-text-dark)', marginTop: '2px', maxWidth: '260px', lineHeight: 1.4 }}>
@@ -3896,7 +3947,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
                   keyakinan INDEX_ONLY, dan penjelasan ekuivalensi sumber
                   tidak terlihat di titik keputusan harga. Tabel ini
                   menampilkannya apa adanya dari hasil resolver. */}
-              {SHOW_COMPONENT_PRICE_BREAKDOWN && priceBreakdown.allRows.length > 0 && (
+              {SHOW_COMPONENT_PRICE_BREAKDOWN && !resultBlocked && priceBreakdown.allRows.length > 0 && (
                 <div
                   className="ezrab-prov-wrap"
                   style={{
@@ -4046,8 +4097,8 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
             <div className="ezrab-result-stickybar-main">
               <span className="ezrab-result-stickybar-label">{activeSpec.primaryQuantityLabel}</span>
               <span className="ezrab-result-stickybar-value">
-                {hasIncompleteParams
-                  ? 'Perlu dilengkapi'
+                {resultBlocked
+                  ? (hasIncompleteParams ? 'Perlu dilengkapi' : 'Di luar rentang')
                   : `${formatNumberId(calculationResult.primaryQuantity, 2)} ${calculationResult.primaryUnit}`}
               </span>
             </div>

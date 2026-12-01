@@ -30,7 +30,9 @@ check('LAINNYA header', src.includes("t('nav.group_lainnya')") && dict.includes(
 check('floating pill toggle kept', src.includes('Floating pill toggle'));
 check('no hardcoded 36-300 badge', !src.includes("badge: '36-300'"));
 check('template count from real registry', src.includes('RabTemplateService.getInstance().getAllTemplates().length'));
-check('real project counts (no hardcode)', src.includes('projects.filter((p) => p.status'));
+// W1: hitungan kini lewat helper bersama countProjectsByStatus(projects)
+// (klasifikasi saling eksklusif) — tetap dari data proyek nyata, bukan hardcode.
+check('real project counts (no hardcode)', src.includes('projects.filter((p) => p.status') || src.includes('countProjectsByStatus(projects)'));
 check('all routes preserved (onSelectMenu calls)', (src.match(/onSelectMenu\(/g) || []).length >= 10);
 
 console.log(`\n${passed} PASSED, ${failed} FAILED`);

@@ -71,6 +71,9 @@ export const ExportProjectPackageModal: React.FC<ExportProjectPackageModalProps>
   initialPreset,
   estimateVersions,
 }) => {
+  // m-05: hitungan item dari proyek yang diteruskan pemanggil (rabItems/items).
+  const exportItemCount = ((currentProject as any).rabItems?.length ?? (currentProject as any).items?.length ?? 0) as number;
+  const hasNoItems = exportItemCount === 0;
   const [selectedPreset, setSelectedPreset] = useState<ExportPresetId>('COMPLETE_PACKAGE');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('excel');
   const [selectedAudience, setSelectedAudience] = useState<ExportAudience>('all');
@@ -270,20 +273,32 @@ export const ExportProjectPackageModal: React.FC<ExportProjectPackageModalProps>
         estimateVersions,
       };
 
-      if (exportFormat === 'excel' || exportFormat === 'both') {
-        // P6 (P5-O6): 'FIVE_SHEET_RAB' kini anggota ExportPresetId —
-        // cast P5 dihapus; nilai diteruskan apa adanya.
-        await exportRABToProfessionalExcel(
-          currentProject,
-          effectiveCompany,
-          useFiveSheetPreset
-            ? { ...exportOptions, preset: FIVE_SHEET_PRESET_ID }
-            : exportOptions
-        );
+      // Audit Area A (2026-12-02): lacak keberhasilan per format —
+      // kegagalan PDF sesudah Excel terunduh tidak lagi dilaporkan
+      // sebagai kegagalan total.
+      let excelDone = false;
+      try {
+        if (exportFormat === 'excel' || exportFormat === 'both') {
+          // P6 (P5-O6): 'FIVE_SHEET_RAB' kini anggota ExportPresetId —
+          // cast P5 dihapus; nilai diteruskan apa adanya.
+          await exportRABToProfessionalExcel(
+            currentProject,
+            effectiveCompany,
+            useFiveSheetPreset
+              ? { ...exportOptions, preset: FIVE_SHEET_PRESET_ID }
+              : exportOptions
+          );
+          excelDone = true;
+        }
+      } catch (excelErr: any) {
+        console.error('[Export Error]:', excelErr);
+        onToast?.(`Gagal mengekspor Excel: ${excelErr?.message || 'Silakan periksa data proyek dan coba lagi.'}`);
+        return;
       }
 
       if (exportFormat === 'pdf' || exportFormat === 'both') {
-        await exportProjectToPDF(currentProject, effectiveCompany, {
+        try {
+          await exportProjectToPDF(currentProject, effectiveCompany, {
           subscriptionPlan: workspaceBranding?.subscriptionPlan || 'free',
           isWatermarkRequired: workspaceBranding?.isWatermarkRequired ?? true,
           companyLogoUrl: workspaceBranding?.logoUrl,
@@ -293,7 +308,16 @@ export const ExportProjectPackageModal: React.FC<ExportProjectPackageModalProps>
           documentNumberOverride: (currentProject as any).projectNumber,
           revisionOverride: currentProject.currentVersion,
           estimateVersions,
-        });
+          });
+        } catch (pdfErr: any) {
+          console.error('[Export Error]:', pdfErr);
+          onToast?.(
+            excelDone
+              ? `Excel berhasil diunduh, tetapi PDF gagal: ${pdfErr?.message || 'Silakan coba ekspor PDF lagi.'}`
+              : `Gagal mengekspor PDF: ${pdfErr?.message || 'Silakan periksa data proyek dan coba lagi.'}`
+          );
+          return;
+        }
       }
 
       const formatMsg =
@@ -466,6 +490,12 @@ export const ExportProjectPackageModal: React.FC<ExportProjectPackageModalProps>
             2. MODAL BODY (Scrollable)
            =================================================================== */}
         <div style={{ flexGrow: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {hasNoItems && (
+            <div role="alert" style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', background: 'var(--ez-hue-amber-bg)', border: '1px solid var(--ez-hue-amber-border)', borderRadius: '10px', padding: '12px 14px', fontSize: '13px', color: 'var(--ez-hue-amber-text-dark)' }}>
+              <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '1px' }} />
+              <span>Proyek ini belum punya item RAB — tambahkan item dulu sebelum mengekspor paket. Tombol ekspor dinonaktifkan sampai proyek memiliki item.</span>
+            </div>
+          )}
 
           {/* SECTION A: QUICK PRESETS */}
           <div>
@@ -1101,7 +1131,7 @@ export const ExportProjectPackageModal: React.FC<ExportProjectPackageModalProps>
             <button
               type="button"
               onClick={handleDirectPdfExport}
-              disabled={isExporting}
+              disabled={isExporting || hasNoItems}
               title="Langsung unduh PDF tanpa memilih sheet"
               style={{
                 height: '38px',
@@ -1128,7 +1158,7 @@ export const ExportProjectPackageModal: React.FC<ExportProjectPackageModalProps>
               /* P6 (P5-O6): preset 5 sheet tidak memakai lembar 16-sheet
                * (sheets []) — tombol tetap aktif bila jalur 5 sheet
                * dipilih, selaras dengan guard di handleExecuteExport. */
-              disabled={isExporting || (activeSheetCount === 0 && !useFiveSheetPreset)}
+              disabled={isExporting || hasNoItems || (activeSheetCount === 0 && !useFiveSheetPreset)}
               style={{
                 height: '38px',
                 padding: '0 20px',

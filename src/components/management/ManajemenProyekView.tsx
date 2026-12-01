@@ -23,8 +23,11 @@ import {
 } from 'lucide-react';
 import { useProject } from '../../context/ProjectContext';
 import { computeScheduleProgress } from '../../lib/scheduleHonesty';
+import { loadProgressHistory, computeRealisasiSeries } from '../../lib/progressHistory';
+import { UnifiedProjectEngine } from '../../engine/unifiedProjectEngine';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
-import { exportItemAmount } from '../../export/priceIntegrity';
+import { canonicalDirectCost } from '../../engine/projectCostConfig';
+import { planCategorySync, needsCategorySync } from '../../lib/scheduleSync';
 import { ScheduleTask } from '../../types';
 import { scurveSmoothPath } from '../../lib/scurvePath';
 import { useNarrowMobile } from '../mobile/useNarrowMobile';
@@ -68,6 +71,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
     addScheduleTask,
     updateScheduleTask,
     deleteScheduleTask,
+    updateProject,
   } = useProject();
 
   // Gelombang Native 2: deteksi viewport sempit (mekanisme yang sama
@@ -86,35 +90,89 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
   const [editingTask, setEditingTask] = useState<ScheduleTask | null>(null);
   const [editProgress, setEditProgress] = useState<number>(0);
   const [editStatus, setEditStatus] = useState<ScheduleTask['status']>('ON_TRACK');
+  // W3: nama/bobot/rentang pekan tahapan kini dapat diubah (dulu hanya
+  // progres & status — kesalahan bobot/pekan hanya bisa diperbaiki
+  // dengan menghapus dan membuat ulang tahapan).
+  const [editName, setEditName] = useState('');
+  const [editWeight, setEditWeight] = useState<number>(0);
+  const [editStartWeek, setEditStartWeek] = useState<number>(1);
+  const [editEndWeek, setEditEndWeek] = useState<number>(1);
+  const [editFormError, setEditFormError] = useState<string | null>(null);
+  const openEditTask = (task: ScheduleTask) => {
+    setEditingTask(task);
+    setEditProgress(task.actualProgressPercent);
+    setEditStatus(task.status);
+    setEditName(task.name);
+    setEditWeight(task.weightPercent);
+    setEditStartWeek(task.startWeek || 1);
+    setEditEndWeek(task.endWeek || task.startWeek || 1);
+    setEditFormError(null);
+  };
 
-  // Calculate live project metrics from active project data — digating
-  // STATUS (priceIntegrity): item PRICE_UNRESOLVED dengan amount basi
-  // tidak ikut total.
+  // Calculate live project metrics from active project data — basis
+  // biaya langsung kanonis yang sama dengan engine/Rekap (S-01:
+  // canonicalDirectCost; item PRICE_UNRESOLVED & amount non-finite
+  // tidak ikut total).
   const totalDirectCost = useMemo(() => {
-    return projectRabItems.reduce((acc, item) => acc + (exportItemAmount(item as any) ?? 0), 0);
+    return canonicalDirectCost(projectRabItems as any);
   }, [projectRabItems]);
+
+  // Tugas hasil derivasi engine (bobot diturunkan ulang dari RAB) —
+  // basis bersama progres total, seri realisasi, peringatan Σ bobot, dan
+  // tabel tahapan (D-12: tabel menampilkan bobot turunan yang sama
+  // dengan kurva, bukan bobot tersimpan yang bisa basi). Kurva dihitung
+  // ulang di sini dengan tanggal proyek agar pekan berlabuh pada
+  // rentang tanggal proyek (D-15), sama seperti engine ekspor.
+  const derivedSchedule = useMemo(
+    () => UnifiedProjectEngine.recalculateScheduleAndKurvaS(
+      projectRabItems,
+      projectScheduleTasks,
+      12,
+      currentProject?.startDate,
+      currentProject?.targetDate
+    ),
+    [projectRabItems, projectScheduleTasks, currentProject?.startDate, currentProject?.targetDate]
+  );
+  const derivedTasks = derivedSchedule.tasks;
+  const localKurvaSData = derivedSchedule.kurvaS.length > 0 ? derivedSchedule.kurvaS : projectKurvaSData;
 
   // Progres aktual total DINORMALISASI terhadap total bobot tugas
   // (Σ bobot×progres / Σ bobot) — bukan asumsi Σ bobot = 100.
   const currentActualProgress = useMemo(() => {
-    const normalized = computeScheduleProgress(projectScheduleTasks);
+    // Bobot hasil derivasi engine agar progres total memakai bobot yang
+    // sama dengan kurva rencana (bobot tersimpan bisa basi sesudah RAB
+    // berubah). Fallback field proyek hanya bila belum ada tugas.
+    const normalized = computeScheduleProgress(derivedTasks);
     if (normalized != null) return normalized;
     return projectScheduleTasks.length === 0 ? currentProject?.progress || 0 : 0;
-  }, [projectScheduleTasks, currentProject?.progress]);
+  }, [derivedTasks, projectScheduleTasks.length, currentProject?.progress]);
 
   // Target rencana = kumulatif rencana AKHIR dari data Kurva S nyata
   // (dulu hardcode 100% begitu ada satu tugas).
   const currentPlannedProgress = useMemo(() => {
-    if (projectKurvaSData.length === 0) return null;
-    return projectKurvaSData[projectKurvaSData.length - 1].cumulativePlannedPercent;
-  }, [projectKurvaSData]);
+    if (localKurvaSData.length === 0) return null;
+    return localKurvaSData[localKurvaSData.length - 1].cumulativePlannedPercent;
+  }, [localKurvaSData]);
 
-  // Seri realisasi: HANYA titik Kurva S yang benar-benar membawa nilai aktual
-  // (dihitung engine dari progres tugas). Tanpa titik aktual → tidak ada garis.
-  const actualSeries = useMemo(
-    () => projectKurvaSData.filter((d) => d.actualProgressPercent != null),
-    [projectKurvaSData]
+  // Seri realisasi: HANYA dari riwayat laporan mingguan tersimpan
+  // (lib/progressHistory) — basis yang sama persis dengan Tab Kurva S
+  // Laporan. Sebelumnya seri ini memakai actualProgressPercent engine
+  // yang menyebar progres TERKINI ke seluruh rentang tugas, sehingga
+  // garis realisasi Manajemen berbeda dari Laporan untuk data yang sama.
+  // Bobot memakai tugas hasil derivasi engine (sama dengan basis rencana).
+  const totalTaskWeight = useMemo(
+    () => derivedTasks.reduce((s, t) => s + (t.weightPercent || 0), 0),
+    [derivedTasks]
   );
+  const actualSeries = useMemo(() => {
+    if (!currentProjectId || localKurvaSData.length === 0) return [];
+    const history = loadProgressHistory(currentProjectId);
+    const series = computeRealisasiSeries(derivedTasks, localKurvaSData, history);
+    if (!series) return [];
+    return localKurvaSData
+      .filter((d) => series.has(d.weekIndex))
+      .map((d) => ({ ...d, actualProgressPercent: series.get(d.weekIndex)!.actCum }));
+  }, [currentProjectId, derivedTasks, localKurvaSData]);
 
   // Deviasi pada pekan beraktual terakhir: aktual − rencana kumulatif pekan
   // yang sama. null bila belum ada data realisasi (dulu dibandingkan ke pekan
@@ -130,48 +188,78 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
 
   // Jalur halus Kurva S memakai scurveSmoothPath bersama (src/lib/scurvePath.ts).
 
-  // Auto-sync tasks from RAB Categories
+  // Auto-sync tasks from RAB Categories — S-01/S-04: rencana sinkron
+  // murni dari lib/scheduleSync (kunci kategori kanonis sectionName ||
+  // category, sama dengan engine kurva; basis canonicalDirectCost).
+  // Tugas legacy berkunci category lama termigrasi ke kunci kanonis
+  // (progres/status/rentang pekan dipertahankan), duplikat sekategori
+  // dan pola-sync yatim dibersihkan, klik berulang idempoten.
+  const [syncError, setSyncError] = useState<string | null>(null);
   const handleAutoSyncFromRab = () => {
     if (projectRabItems.length === 0) return;
-
-    const catMap = new Map<string, number>();
-    projectRabItems.forEach((itm) => {
-      const cat = itm.category || 'Pekerjaan Utama';
-      catMap.set(cat, (catMap.get(cat) || 0) + (exportItemAmount(itm as any) ?? 0));
-    });
-
-    const categories = Array.from(catMap.entries());
-    categories.forEach(([cat, amount], idx) => {
-      const weight = totalDirectCost > 0 ? Number(((amount / totalDirectCost) * 100).toFixed(2)) : 15;
-      const startWeek = Math.min(idx * 2 + 1, 10);
-      const endWeek = Math.min(startWeek + 3, 12);
-
-      addScheduleTask({
-        name: cat,
-        category: cat,
-        weightPercent: weight,
-        startDate: `Minggu ${startWeek}`,
-        endDate: `Minggu ${endWeek}`,
-        startWeek,
-        endWeek,
-        durationWeeks: endWeek - startWeek + 1,
-        actualProgressPercent: 0,
-        status: 'PENDING',
-      });
-    });
+    const plan = planCategorySync(projectRabItems as any, projectScheduleTasks);
+    // Validator konteks (validateScheduleTask) melempar untuk tugas
+    // invalid — kegagalan satu operasi tidak boleh menghentikan
+    // kategori lain. Setiap operasi dicoba sendiri; kegagalan
+    // dikumpulkan dan ditampilkan jujur, bukan crash diam-diam.
+    const failures: string[] = [];
+    const attempt = (label: string, fn: () => void) => {
+      try {
+        fn();
+      } catch (err) {
+        failures.push(`${label}: ${err instanceof Error ? err.message : 'kesalahan tidak dikenal'}`);
+      }
+    };
+    plan.remove.forEach((id) => attempt('Hapus duplikat/yatim', () => deleteScheduleTask(id)));
+    plan.update.forEach(({ id, patch }) => attempt(`Perbarui ${patch.category ?? 'tahapan'}`, () => updateScheduleTask(id, patch)));
+    plan.add.forEach((task) => attempt(`Buat ${task.category}`, () => addScheduleTask(task)));
+    setSyncError(
+      failures.length > 0
+        ? `Sinkronisasi selesai sebagian — ${failures.length} operasi gagal (${failures.join('; ')}). Kategori lain tetap tersinkron.`
+        : null
+    );
   };
+
+  // Tombol sinkron tampil bila masih ada pekerjaan sinkronisasi:
+  // belum ada tugas, ada kategori kanonis RAB tanpa tugas, ada
+  // duplikat/yatim pola-sync, atau tugas legacy menunggu migrasi
+  // kunci (sebelumnya tombol hilang begitu ada satu tugas apa pun,
+  // sehingga kategori baru RAB tidak pernah bisa disinkronkan).
+  const showSyncFromRab = useMemo(
+    () => needsCategorySync(projectRabItems as any, projectScheduleTasks),
+    [projectRabItems, projectScheduleTasks]
+  );
+
+  const [taskFormError, setTaskFormError] = useState<string | null>(null);
 
   const handleCreateTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskName.trim()) return;
 
-    const startW = Number(taskStartWeek) || 1;
-    const endW = Math.max(startW, Number(taskEndWeek) || startW + 2);
+    // Validasi eksplisit (atribut min/max input tidak cukup: nilai
+    // negatif/0/nol-pekan dulu lolos lewat `|| fallback`).
+    const weight = Number(taskWeightInput);
+    if (!Number.isFinite(weight) || weight <= 0 || weight > 100) {
+      setTaskFormError('Bobot pekerjaan harus lebih dari 0% dan maksimal 100%.');
+      return;
+    }
+    const startW = Math.floor(Number(taskStartWeek));
+    if (!Number.isFinite(startW) || startW < 1) {
+      setTaskFormError('Pekan mulai harus 1 atau lebih.');
+      return;
+    }
+    const endRaw = Math.floor(Number(taskEndWeek));
+    if (!Number.isFinite(endRaw) || endRaw < startW) {
+      setTaskFormError('Pekan selesai tidak boleh sebelum pekan mulai.');
+      return;
+    }
+    const endW = endRaw;
+    setTaskFormError(null);
 
     addScheduleTask({
       name: taskName,
       category: taskCategory,
-      weightPercent: Number(taskWeightInput) || 10,
+      weightPercent: weight,
       startDate: `Minggu ${startW}`,
       endDate: `Minggu ${endW}`,
       startWeek: startW,
@@ -189,10 +277,50 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
     e.preventDefault();
     if (!editingTask) return;
 
+    const weight = Number(editWeight);
+    const startW = Math.floor(Number(editStartWeek));
+    const endW = Math.floor(Number(editEndWeek));
+    if (!editName.trim()) {
+      setEditFormError('Nama tahapan tidak boleh kosong.');
+      return;
+    }
+    if (!Number.isFinite(weight) || weight <= 0 || weight > 100) {
+      setEditFormError('Bobot pekerjaan harus lebih dari 0% dan maksimal 100%.');
+      return;
+    }
+    if (!Number.isFinite(startW) || startW < 1 || !Number.isFinite(endW) || endW < startW) {
+      setEditFormError('Rentang pekan tidak valid: selesai tidak boleh sebelum mulai.');
+      return;
+    }
+    setEditFormError(null);
+
+    const progress = Math.min(100, Math.max(0, Number(editProgress) || 0));
     updateScheduleTask(editingTask.id, {
-      actualProgressPercent: Math.min(100, Math.max(0, Number(editProgress))),
-      status: editStatus,
+      name: editName.trim(),
+      weightPercent: weight,
+      startWeek: startW,
+      endWeek: endW,
+      startDate: `Minggu ${startW}`,
+      endDate: `Minggu ${endW}`,
+      durationWeeks: endW - startW + 1,
+      actualProgressPercent: progress,
+      // Status mengikuti progres bila bertentangan (100% tidak boleh
+      // PENDING; 0% tidak boleh COMPLETED).
+      status: progress >= 100 ? 'COMPLETED' : progress <= 0 && editStatus === 'COMPLETED' ? 'PENDING' : editStatus,
     });
+
+    // W3 sinkronisasi: tulis progres total hasil tahapan ke field
+    // proyek agar kartu proyek/dashboard (yang membaca project.progress)
+    // tidak tertinggal dari progres Manajemen/Laporan.
+    if (currentProjectId) {
+      const nextTasks = derivedTasks.map((t) =>
+        t.id === editingTask.id ? { ...t, actualProgressPercent: progress, weightPercent: weight } : t
+      );
+      const totalProgress = computeScheduleProgress(nextTasks);
+      if (totalProgress != null) {
+        updateProject(currentProjectId, { progress: totalProgress });
+      }
+    }
 
     setEditingTask(null);
   };
@@ -286,6 +414,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
                 />
               </div>
 
+              {taskFormError && <p role="alert" style={{ margin: 0, fontSize: '12px', fontWeight: 600, color: '#B91C1C' }}>{taskFormError}</p>}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '10px' }}>
                 <button
                   type="button"
@@ -316,6 +445,34 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
             </div>
 
             <form onSubmit={handleSaveProgress} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ez-color-text-slate)', display: 'block', marginBottom: '4px' }}>Nama Tahapan</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--ez-hue-slate-border)', fontSize: '13px', boxSizing: 'border-box', fontFamily: 'inherit' }}
+                  required
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ez-color-text-slate)', display: 'block', marginBottom: '4px' }}>Bobot (%)</label>
+                  <input type="number" step="0.1" min="0.1" max="100" value={editWeight} onChange={(e) => setEditWeight(Number(e.target.value))} style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--ez-hue-slate-border)', fontSize: '13px', boxSizing: 'border-box', fontFamily: 'inherit' }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ez-color-text-slate)', display: 'block', marginBottom: '4px' }}>Mulai Pekan</label>
+                  <input type="number" min="1" value={editStartWeek} onChange={(e) => setEditStartWeek(Number(e.target.value))} style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--ez-hue-slate-border)', fontSize: '13px', boxSizing: 'border-box', fontFamily: 'inherit' }} />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ez-color-text-slate)', display: 'block', marginBottom: '4px' }}>Selesai Pekan</label>
+                  <input type="number" min="1" value={editEndWeek} onChange={(e) => setEditEndWeek(Number(e.target.value))} style={{ width: '100%', height: '38px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--ez-hue-slate-border)', fontSize: '13px', boxSizing: 'border-box', fontFamily: 'inherit' }} />
+                </div>
+              </div>
+              {editingTask.rabItemId || projectRabItems.some((i) => (i.sectionName || i.category) === editingTask.category) ? (
+                <p style={{ margin: 0, fontSize: '11.5px', color: 'var(--ez-color-text-muted)' }}>Bobot tahapan ini diturunkan otomatis dari nilai RAB — perubahan bobot manual akan ditimpa derivasi RAB.</p>
+              ) : null}
+              {editFormError && <p role="alert" style={{ margin: 0, fontSize: '12px', fontWeight: 600, color: '#B91C1C' }}>{editFormError}</p>}
               <div>
                 <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ez-color-text-slate)', display: 'block', marginBottom: '4px' }}>Progres Realisasi Lapangan (%)</label>
                 <input
@@ -372,8 +529,8 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
           locationLabel={currentProject.location || '-'}
           totalRab={currentProject.totalRab || 0}
           rabItemCount={projectRabItems.length}
-          tasks={projectScheduleTasks}
-          kurvaSData={projectKurvaSData}
+          tasks={derivedTasks}
+          kurvaSData={localKurvaSData}
           actualSeries={actualSeries}
           deviasi={deviasi}
           currentPlannedProgress={currentPlannedProgress}
@@ -381,11 +538,8 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
           initialSection={initialSection}
           onAddTask={() => setIsAddModalOpen(true)}
           onSyncFromRab={handleAutoSyncFromRab}
-          onEditTask={(task) => {
-            setEditingTask(task);
-            setEditProgress(task.actualProgressPercent);
-            setEditStatus(task.status);
-          }}
+          showSyncFromRab={showSyncFromRab}
+          onEditTask={openEditTask}
           onDeleteTask={deleteScheduleTask}
         />
         {addTaskModal}
@@ -454,7 +608,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {projectRabItems.length > 0 && projectScheduleTasks.length === 0 && (
+          {showSyncFromRab && (
             <button
               onClick={handleAutoSyncFromRab}
               style={{
@@ -501,6 +655,10 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
         </div>
       </div>
 
+      {syncError && (
+        <p role="alert" style={{ margin: 0, fontSize: '12px', fontWeight: 600, color: '#B91C1C' }}>{syncError}</p>
+      )}
+
       {/* KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
         <div className="ez-stat" style={{ background: 'var(--ez-stat-sky)', borderRadius: 'var(--ez-radius-card)', padding: '20px', boxShadow: '0 4px 20px rgba(0,0,0,0.045)' }}>
@@ -516,7 +674,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
           <div style={{ fontSize: '11px', color: 'rgba(255, 255, 255, 0.8)', marginTop: '4px' }}>
             {projectScheduleTasks.length === 0
               ? 'Belum ada jadwal tahapan'
-              : `Kumulatif rencana akhir · ${projectKurvaSData.length} pekan · ${projectScheduleTasks.length} tahapan`}
+              : `Kumulatif rencana akhir · ${localKurvaSData.length} pekan · ${projectScheduleTasks.length} tahapan`}
           </div>
         </div>
 
@@ -590,7 +748,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
               </h2>
             </div>
             <p style={{ fontSize: '12px', color: 'var(--ez-color-text-muted)', margin: '4px 0 0' }}>
-              Grafik kumulatif bobot (%) pekerjaan selama {projectKurvaSData.length > 0 ? projectKurvaSData.length : '—'} pekan masa pelaksanaan
+              Grafik kumulatif bobot (%) pekerjaan selama {localKurvaSData.length > 0 ? localKurvaSData.length : '—'} pekan masa pelaksanaan
             </p>
           </div>
 
@@ -613,15 +771,26 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
           </div>
         </div>
 
+        {projectScheduleTasks.length > 0 && Math.abs(totalTaskWeight - 100) > 0.5 && (
+          <div role="alert" style={{
+            padding: '12px 16px', borderRadius: '12px', background: 'var(--ez-hue-amber-bg-deep)',
+            border: '1px solid var(--ez-hue-amber-border)', marginBottom: '16px',
+            fontSize: '12.5px', color: 'var(--ez-hue-amber-text-dark)', lineHeight: 1.5,
+          }}>
+            <strong>Total bobot tahapan {totalTaskWeight.toLocaleString('id-ID', { maximumFractionDigits: 2 })}% (belum 100%)</strong> —
+            kurva rencana berakhir di angka tersebut, bukan 100%. Sesuaikan bobot tahapan manual atau gunakan
+            Sinkronisasi dari RAB agar total bobot menjadi 100%.
+          </div>
+        )}
         {projectScheduleTasks.length > 0 && actualSeries.length === 0 && (
           <div style={{
             padding: '12px 16px', borderRadius: '12px', background: 'var(--ez-hue-amber-bg-deep)',
             border: '1px solid var(--ez-hue-amber-border)', marginBottom: '16px',
             fontSize: '12.5px', color: 'var(--ez-hue-amber-text-dark)', lineHeight: 1.5,
           }}>
-            <strong>Belum ada data realisasi mingguan</strong> — garis realisasi tidak digambar. Perbarui progres
-            aktual tahapan pelaksanaan; seri realisasi dihitung dari titik aktual Kurva S, bukan disebar dari satu
-            angka snapshot.
+            <strong>Belum ada data realisasi mingguan</strong> — garis realisasi tidak digambar. Catat laporan
+            progres mingguan dari menu Laporan (tombol Catat Progres pada Tab Kurva S); seri realisasi dihitung
+            dari snapshot mingguan tersimpan, bukan disebar dari satu angka snapshot.
           </div>
         )}
 
@@ -704,8 +873,8 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
             })}
 
             {/* X Axis Weeks */}
-            {projectKurvaSData.map((d, idx) => {
-              const x = 50 + (idx / Math.max(1, projectKurvaSData.length - 1)) * 920;
+            {localKurvaSData.map((d, idx) => {
+              const x = 50 + (idx / Math.max(1, localKurvaSData.length - 1)) * 920;
               return (
                 <text key={idx} x={x} y="195" textAnchor="middle" fontSize="10" fill="#64748B" fontWeight="600">
                   W{d.weekIndex}
@@ -717,8 +886,8 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
               <line x1="50" y1="180" x2="970" y2="180" stroke="var(--ez-hue-slate-border)" strokeWidth="2" strokeDasharray="6 6" />
             ) : (
               (() => {
-                const n = projectKurvaSData.length;
-                const pts = projectKurvaSData.map((d, idx) => ({
+                const n = localKurvaSData.length;
+                const pts = localKurvaSData.map((d, idx) => ({
                   x: 50 + (idx / Math.max(1, n - 1)) * 920,
                   y: 180 - (d.cumulativePlannedPercent / 100) * 160,
                   pct: d.cumulativePlannedPercent,
@@ -791,7 +960,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
                         <path
                           d={scurveSmoothPath(
                             actualSeries.map((d) => {
-                              const idx = projectKurvaSData.indexOf(d);
+                              const idx = localKurvaSData.indexOf(d);
                               return {
                                 x: 50 + (idx / Math.max(1, n - 1)) * 920,
                                 y: 180 - ((d.actualProgressPercent || 0) / 100) * 160,
@@ -804,7 +973,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
                           strokeLinecap="round"
                         />
                         {actualSeries.map((d, i) => {
-                          const idx = projectKurvaSData.indexOf(d);
+                          const idx = localKurvaSData.indexOf(d);
                           return (
                             <circle
                               key={i}
@@ -930,7 +1099,10 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
                 </tr>
               </thead>
               <tbody>
-                {projectScheduleTasks.map((task) => (
+                {/* D-12: tabel menampilkan tugas TURUNAN engine — bobot
+                    yang sama dengan kurva sesudah RAB berubah (edit/hapus
+                    tetap berbasis id yang sama). */}
+                {derivedTasks.map((task) => (
                   <tr key={task.id} style={{ borderBottom: '1px solid var(--ez-color-surface-tertiary)' }}>
                     <td style={{ padding: '12px 14px', fontWeight: 600, color: 'var(--ez-color-text-primary)' }}>
                       {task.name}
@@ -973,11 +1145,7 @@ export const ManajemenProyekView: React.FC<ManajemenProyekViewProps> = ({ projec
                     <td style={{ padding: '12px 14px', textAlign: 'right' }}>
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
                         <button
-                          onClick={() => {
-                            setEditingTask(task);
-                            setEditProgress(task.actualProgressPercent);
-                            setEditStatus(task.status);
-                          }}
+                          onClick={() => openEditTask(task)}
                           style={{
                             padding: '4px 10px',
                             background: 'var(--ez-pastel-sky)',

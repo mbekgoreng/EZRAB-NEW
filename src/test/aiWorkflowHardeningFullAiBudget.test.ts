@@ -119,13 +119,16 @@ console.log('== 1 — Budget awal selamat ke Full AI (path-c) ==');
     res.message.includes('| No | Uraian |') && res.fullAiPrompt == null);
   check('1.5 draft path-c budgetIdr 300.000.000 (teks sintetis tidak menelan budget)',
     d?.budgetIdr === 300_000_000, `dapat ${d?.budgetIdr}`);
-  check('1.6 total path-c TIDAK berubah: Rp267.298.502', d?.calc.totalDirectCost === 267298502,
+  // B-01+B-02 (2026-12-02): dinding 2 lantai kini dihargai 2 lantai —
+  // total SPEC 120 m² 2FL Rp267.298.502 -> Rp325.287.252; verdict vs
+  // Rp300jt BERBALIK dari DI BAWAH menjadi MELEBIHI Rp25.287.252.
+  check('1.6 total path-c TIDAK berubah: Rp325.287.252', d?.calc.totalDirectCost === 325287252,
     `dapat ${d?.calc.totalDirectCost}`);
   check('1.7 verdict membandingkan total vs anggaran',
-    res.message.includes('total estimasi Rp267.298.502 vs anggaran Rp300.000.000'),
+    res.message.includes('total estimasi Rp325.287.252 vs anggaran Rp300.000.000'),
     res.message.split('\n').filter((l) => l.includes('Penilaian kelayakan')).join(' | '));
-  check('1.8 verdict DI BAWAH + selisih Rp32.701.498',
-    res.message.includes('DI BAWAH anggaran sebesar Rp32.701.498'));
+  check('1.8 verdict MELEBIHI + selisih Rp25.287.252',
+    res.message.includes('MELEBIHI anggaran sebesar Rp25.287.252'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -137,8 +140,8 @@ console.log('== 2 — Budget selamat dari rekonstruksi sintetis (builder) ==');
   const specBuilt = buildSpecRab(synthetic, { budgetCap: 300_000_000 });
   check('2.1 buildSpecRab(sintetis, budgetCap) budgetIdr 300.000.000',
     specBuilt?.budgetIdr === 300_000_000, `dapat ${specBuilt?.budgetIdr}`);
-  check('2.2 buildSpecRab(sintetis, budgetCap) total tetap Rp267.298.502',
-    specBuilt?.calc.totalDirectCost === 267298502, `dapat ${specBuilt?.calc.totalDirectCost}`);
+  check('2.2 buildSpecRab(sintetis, budgetCap) total tetap Rp325.287.252',
+    specBuilt?.calc.totalDirectCost === 325287252, `dapat ${specBuilt?.calc.totalDirectCost}`);
   // buildDirectRab HANYA cocok untuk teks template terdaftar ("type 70");
   // teks "luas bangunan 120 m2 2 lantai" tanpa tipe TIDAK cocok dan
   // mengembalikan null (jalur spek yang mengambilnya — lihat §1/§2.1).
@@ -148,7 +151,7 @@ console.log('== 2 — Budget selamat dari rekonstruksi sintetis (builder) ==');
     over?.budgetIdr === 300_000_000, `dapat ${over?.budgetIdr}`);
   check('2.4 override TIDAK mengubah total (sama dengan tanpa override)',
     over?.calc.totalDirectCost === buildDirectRab(direct)?.calc.totalDirectCost &&
-    over?.calc.totalDirectCost === 297738764, `dapat ${over?.calc.totalDirectCost}`);
+    over?.calc.totalDirectCost === 363283461, `dapat ${over?.calc.totalDirectCost}`);
   const stale = buildDirectRab(`${direct} budget 500jt`, undefined, 300_000_000);
   check('2.5 terstruktur menang atas teks basi: override 300jt > "budget 500jt" di teks',
     stale?.budgetIdr === 300_000_000, `dapat ${stale?.budgetIdr}`);
@@ -191,11 +194,12 @@ console.log('== 3 — Budget selamat melewati klarifikasi ==');
   // G2 (2026-12-01): total 255.103.228 > anggaran terkoreksi 250jt —
   // verdict BERBALIK dari DI BAWAH menjadi MELEBIHI Rp5.103.228.
   // MP-B1 (2026-12-01): total 267.298.502 → MELEBIHI Rp17.298.502.
+  // B-01+B-02 (2026-12-02): total 325.287.252 → MELEBIHI Rp75.287.252.
   check('3.6 Full AI sesudah koreksi: verdict vs anggaran TERKOREKSI Rp250.000.000',
-    res.message.includes('total estimasi Rp267.298.502 vs anggaran Rp250.000.000'),
+    res.message.includes('total estimasi Rp325.287.252 vs anggaran Rp250.000.000'),
     res.message.split('\n').filter((l) => l.includes('Penilaian kelayakan')).join(' | '));
-  check('3.7 Full AI sesudah koreksi: MELEBIHI sebesar Rp17.298.502',
-    res.message.includes('MELEBIHI anggaran sebesar Rp17.298.502'));
+  check('3.7 Full AI sesudah koreksi: MELEBIHI sebesar Rp75.287.252',
+    res.message.includes('MELEBIHI anggaran sebesar Rp75.287.252'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -208,10 +212,12 @@ console.log('== 4 — Budget selamat sampai finalisasi (pin regresi fix-up) ==')
   const d = getLastDirectRab();
   check('4.1 finalisasi: draft RAB rumah disusun', fin.res.message.includes('Draft RAB rumah tinggal'));
   check('4.2 finalisasi: draft budgetIdr 300.000.000', d?.budgetIdr === 300_000_000, `dapat ${d?.budgetIdr}`);
-  check('4.3 finalisasi: total Rp270.944.716 (3 KT eksplisit, tidak berubah)',
-    d?.calc.totalDirectCost === 270944716, `dapat ${d?.calc.totalDirectCost}`);
-  check('4.4 finalisasi: verdict DI BAWAH + selisih Rp29.055.284',
-    fin.res.message.includes('DI BAWAH anggaran sebesar Rp29.055.284'));
+  // B-01+B-02 (2026-12-02): total finalisasi Rp270.944.716 ->
+  // Rp326.748.777; verdict vs Rp300jt BERBALIK menjadi MELEBIHI.
+  check('4.3 finalisasi: total Rp326.748.777 (3 KT eksplisit, tidak berubah)',
+    d?.calc.totalDirectCost === 326748777, `dapat ${d?.calc.totalDirectCost}`);
+  check('4.4 finalisasi: verdict MELEBIHI + selisih Rp26.748.777',
+    fin.res.message.includes('MELEBIHI anggaran sebesar Rp26.748.777'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -229,10 +235,12 @@ console.log('== 5 — Budget selamat di alur kartu pilihan (path-a) ==');
   const res = executeIntent('RAB_FULL_AI', (fullAi?.action as { param?: string } | undefined)?.param, ctxFor('') as never);
   const d = getLastDirectRab();
   check('5.4 Full AI dari kartu: draft budgetIdr 300.000.000', d?.budgetIdr === 300_000_000, `dapat ${d?.budgetIdr}`);
-  check('5.5 Full AI dari kartu: total Rp228.962.394 (tidak berubah)',
-    d?.calc.totalDirectCost === 228962394, `dapat ${d?.calc.totalDirectCost}`);
-  check('5.6 Full AI dari kartu: verdict DI BAWAH sebesar Rp71.037.606',
-    res.message.includes('DI BAWAH anggaran sebesar Rp71.037.606'),
+  // B-02 (2026-12-02): spek kartu 86 m² 1 lantai — deduksi bukaan
+  // jadwal lebih besar dari 12 m² lama → total turun Rp1.593.711.
+  check('5.5 Full AI dari kartu: total Rp227.368.683 (tidak berubah)',
+    d?.calc.totalDirectCost === 227368683, `dapat ${d?.calc.totalDirectCost}`);
+  check('5.6 Full AI dari kartu: verdict DI BAWAH sebesar Rp72.631.317',
+    res.message.includes('DI BAWAH anggaran sebesar Rp72.631.317'),
     res.message.split('\n').filter((l) => l.includes('Penilaian kelayakan')).join(' | '));
 }
 console.log('== 5b — Koreksi anggaran di kartu menang atas teks asal ==');
@@ -249,9 +257,9 @@ console.log('== 5b — Koreksi anggaran di kartu menang atas teks asal ==');
   const d = getLastDirectRab();
   check('5.9 Full AI dari kartu terkoreksi: draft budgetIdr 250.000.000 (BUKAN 300jt basi dari teks asal)',
     d?.budgetIdr === 250_000_000, `dapat ${d?.budgetIdr}`);
-  check('5.10 Full AI dari kartu terkoreksi: verdict vs Rp250.000.000, DI BAWAH Rp21.037.606',
-    res.message.includes('total estimasi Rp228.962.394 vs anggaran Rp250.000.000') &&
-    res.message.includes('DI BAWAH anggaran sebesar Rp21.037.606'),
+  check('5.10 Full AI dari kartu terkoreksi: verdict vs Rp250.000.000, DI BAWAH Rp22.631.317',
+    res.message.includes('total estimasi Rp227.368.683 vs anggaran Rp250.000.000') &&
+    res.message.includes('DI BAWAH anggaran sebesar Rp22.631.317'),
     res.message.split('\n').filter((l) => l.includes('Penilaian kelayakan')).join(' | '));
 }
 
@@ -264,13 +272,13 @@ console.log('== 6 — Verdict Full AI benar (OVER) ==');
   check('6.1 spek budget 100.000.000', getLastRabIntentSpec()?.budgetIdr === 100_000_000,
     `dapat ${getLastRabIntentSpec()?.budgetIdr}`);
   const res = fullAiAfterSummary();
-  check('6.2 OVER: total estimasi Rp267.298.502 vs anggaran Rp100.000.000',
-    res.message.includes('total estimasi Rp267.298.502 vs anggaran Rp100.000.000'));
-  check('6.3 OVER: MELEBIHI anggaran sebesar Rp167.298.502',
-    res.message.includes('MELEBIHI anggaran sebesar Rp167.298.502'),
+  check('6.2 OVER: total estimasi Rp325.287.252 vs anggaran Rp100.000.000',
+    res.message.includes('total estimasi Rp325.287.252 vs anggaran Rp100.000.000'));
+  check('6.3 OVER: MELEBIHI anggaran sebesar Rp225.287.252',
+    res.message.includes('MELEBIHI anggaran sebesar Rp225.287.252'),
     res.message.split('\n').filter((l) => l.includes('Penilaian kelayakan')).join(' | '));
   check('6.4 OVER: estimasi biaya TIDAK dipangkas ke budget (total tetap tampil)',
-    res.message.includes('Rp267.298.502'));
+    res.message.includes('Rp325.287.252'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -280,9 +288,11 @@ console.log('== 7 — Harga hilang ≠ keyakinan budget palsu ==');
 {
   houseFlow('300 juta');
   const res = fullAiAfterSummary();
-  check('7.1 draft LENGKAP (38/38 berharga) + budget → verdict DI BAWAH final (MP-B1: dulu PARSIAL + SEMENTARA)',
-    res.message.includes('total estimasi Rp267.298.502 vs anggaran Rp300.000.000') &&
-    res.message.includes('DI BAWAH anggaran sebesar Rp32.701.498') &&
+  // B-01+B-02 (2026-12-02): total 325.287.252 > Rp300jt — verdict
+  // final kini MELEBIHI (tetap final, bukan SEMENTARA/PARSIAL).
+  check('7.1 draft LENGKAP (38/38 berharga) + budget → verdict MELEBIHI final (MP-B1: dulu PARSIAL + SEMENTARA)',
+    res.message.includes('total estimasi Rp325.287.252 vs anggaran Rp300.000.000') &&
+    res.message.includes('MELEBIHI anggaran sebesar Rp25.287.252') &&
     !res.message.includes('SEMENTARA — total PARSIAL, ada item belum berharga'),
     res.message.split('\n').filter((l) => l.includes('Penilaian kelayakan')).join(' | '));
 }
@@ -346,21 +356,24 @@ console.log('== 8 — Total kanonis tidak berubah ==');
   // MP-B1 (2026-12-01, material perintilan): DIRECT T70-2FL
   // 284.771.276 -> 297.738.764; SPEC 120 m² 2FL 255.103.228 ->
   // 267.298.502; finalisasi 257.977.228 -> 270.944.716.
-  check('8.1 DIRECT template total Rp297.738.764 dengan ATAU tanpa override budget',
-    buildDirectRab('buatkan rab rumah type 70 2 lantai')?.calc.totalDirectCost === 297738764 &&
-    buildDirectRab('buatkan rab rumah type 70 2 lantai', undefined, 300_000_000)?.calc.totalDirectCost === 297738764);
-  check('8.2 SPEC total Rp267.298.502 dengan ATAU tanpa budgetCap',
-    buildSpecRab('buatkan rab rumah 2 lantai luas bangunan 120 m2')?.calc.totalDirectCost === 267298502 &&
-    buildSpecRab('buatkan rab rumah 2 lantai luas bangunan 120 m2', { budgetCap: 300_000_000 })?.calc.totalDirectCost === 267298502);
+  // B-01+B-02 (2026-12-02, koreksi dinding 2 lantai): DIRECT T70-2FL
+  // 297.738.764 -> 363.283.461; SPEC 120 m² 2FL 267.298.502 ->
+  // 325.287.252; finalisasi 270.944.716 -> 326.748.777.
+  check('8.1 DIRECT template total Rp363.283.461 dengan ATAU tanpa override budget',
+    buildDirectRab('buatkan rab rumah type 70 2 lantai')?.calc.totalDirectCost === 363283461 &&
+    buildDirectRab('buatkan rab rumah type 70 2 lantai', undefined, 300_000_000)?.calc.totalDirectCost === 363283461);
+  check('8.2 SPEC total Rp325.287.252 dengan ATAU tanpa budgetCap',
+    buildSpecRab('buatkan rab rumah 2 lantai luas bangunan 120 m2')?.calc.totalDirectCost === 325287252 &&
+    buildSpecRab('buatkan rab rumah 2 lantai luas bangunan 120 m2', { budgetCap: 300_000_000 })?.calc.totalDirectCost === 325287252);
   houseFlow('300 juta');
   const res = fullAiAfterSummary();
-  check('8.3 path-(c) total Rp267.298.502 (pin §1 — engine otoritatif)',
-    getLastDirectRab()?.calc.totalDirectCost === 267298502 &&
-    res.message.includes('Rp267.298.502'));
+  check('8.3 path-(c) total Rp325.287.252 (pin §1 — engine otoritatif)',
+    getLastDirectRab()?.calc.totalDirectCost === 325287252 &&
+    res.message.includes('Rp325.287.252'));
   const fin = submit('itu aja', { concept: false, needs: true });
-  check('8.4 finalisasi total Rp270.944.716 (pin §4 — engine otoritatif)',
-    getLastDirectRab()?.calc.totalDirectCost === 270944716 &&
-    fin.res.message.includes('Rp270.944.716'));
+  check('8.4 finalisasi total Rp326.748.777 (pin §4 — engine otoritatif)',
+    getLastDirectRab()?.calc.totalDirectCost === 326748777 &&
+    fin.res.message.includes('Rp326.748.777'));
 }
 
 console.log(`\n${failed === 0 ? 'SEMUA TES HARDENING FULL-AI BUDGET LULUS' : 'ADA TES GAGAL'} — lulus ${passed}, gagal ${failed}`);

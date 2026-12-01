@@ -36,8 +36,10 @@
      launcher tetap di 76px dan tertutup pil (temuan screenshot
      2026-11-08). Kini diangkat lewat rantai strukturnya yang stabil:
      satu-satunya div fixed langsung di dalam .pf-panel. */
-  .pf-panel > div[style*='position: fixed'],
-  .pf-panel > div[style*='position:fixed'] {
+  /* M-19: veil modal buat-proyek dikecualikan — ia fixed full-height,
+     bukan launcher; mengangkatnya 108px memotong header modal. */
+  .pf-panel > div[style*='position: fixed']:not(.ez-create-modal-veil),
+  .pf-panel > div[style*='position:fixed']:not(.ez-create-modal-veil) {
     bottom: 108px !important;
   }
 
@@ -641,7 +643,11 @@
   border: none;
   outline: none;
   font: inherit;
-  font-size: 12.5px;
+  /* Audit Area E (2026-12-02, E-08): 16px mencegah zoom otomatis
+     Safari iOS saat input difokus (font <16px memicu zoom yang
+     menggeser layout). Teks tampil sedikit lebih besar; layout
+     kartu tidak berubah karena input flex. */
+  font-size: 16px;
   color: #0F172A;
   background: transparent;
 }
@@ -867,7 +873,8 @@
   border: none;
   outline: none;
   font: inherit;
-  font-size: 13px;
+  /* E-08: 16px — anti zoom otomatis Safari iOS saat fokus. */
+  font-size: 16px;
   color: #0F172A;
   background: transparent;
 }

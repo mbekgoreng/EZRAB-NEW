@@ -5,7 +5,7 @@
  * putus. Item sumber tidak pernah diubah.
  */
 
-import type { QTOItem, QTOItemRABMapping, RabItem } from '../types';
+import type { QTOItem, QTOItemRABMapping, RabItem, ScheduleTask } from '../types';
 
 export type CloneIdFactory = (kind: 'rab' | 'qto' | 'mapping', oldId: string, index: number) => string;
 
@@ -70,4 +70,39 @@ export function cloneProjectItems(
     .filter((m): m is QTOItemRABMapping => m !== null);
 
   return { rabItems, qtoItems, mappings, rabIdMap, qtoIdMap };
+}
+
+export interface CloneScheduleResult {
+  tasks: ScheduleTask[];
+  taskIdMap: Map<string, string>;
+}
+
+/**
+ * D-18 (audit full 2026-12-02): salin tugas jadwal proyek sumber ke
+ * proyek tujuan — sebelumnya duplikat kehilangan jadwal/Kurva S
+ * diam-diam. Id tugas baru; `rabItemId` di-remap ke item RAB hasil
+ * kloning bila ada (tugas berkategori tanpa rabItemId tetap tersalin
+ * apa adanya karena derivasi bobot memakai kunci kategori).
+ */
+export function cloneScheduleTasks(
+  sourceTasks: ScheduleTask[],
+  sourceProjectId: string,
+  targetProjectId: string,
+  rabIdMap: ReadonlyMap<string, string>,
+  makeId: (kind: 'schedule', oldId: string, index: number) => string
+): CloneScheduleResult {
+  const taskIdMap = new Map<string, string>();
+  const tasks = sourceTasks
+    .filter((t) => t.projectId === sourceProjectId)
+    .map((t, idx) => {
+      const newId = makeId('schedule', t.id, idx);
+      taskIdMap.set(t.id, newId);
+      return {
+        ...t,
+        id: newId,
+        projectId: targetProjectId,
+        rabItemId: t.rabItemId ? rabIdMap.get(t.rabItemId) : t.rabItemId,
+      };
+    });
+  return { tasks, taskIdMap };
 }

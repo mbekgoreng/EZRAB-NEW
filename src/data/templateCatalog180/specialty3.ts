@@ -119,11 +119,11 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       comp('bongkar', 'Pembongkaran Kitchen Set & Peralatan Lama (Paket)', G.BONGKAR, 'unit', '1', [], { price: 1850000, priceNote: 'Referensi bongkar dapur lama per dapur termasuk buang puing.' }),
       comp('lantai', 'Keramik/Granit Lantai Dapur Baru', G.LANTAI, 'm2', 'kitchen_area', ['kitchen_area'], { code: '3.10.1.4' }),
       comp('wp-zona', 'Waterproofing Coating Zona Basah Dapur', G.ATAP, 'm2', 'kitchen_length * 1.1', ['kitchen_length'], { code: '3.4.2', level: 'PROFESSIONAL' }),
-      comp('meja-beton', 'Meja Beton Dapur & Dudukan Sink', G.DINDING, 'm1', 'kitchen_length', ['kitchen_length'], { code: '3.7.10' }),
+      comp('meja-beton', 'Meja Beton Dapur & Dudukan Sink', G.DINDING, 'm1', 'kitchen_length', ['kitchen_length'], { priceNote: 'W1 (2026-12-01): kode lama 3.7.10 adalah plesteran skoning per m2 (salah kode, unit-gate gagal). Tidak ada kode kanonis meja beton dan tidak ada harga arsip in-repo — item SENGAJA tanpa harga (berlabel, preseden G5 FIN-RETAIL meja kasir) sampai ada sumber harga.' }),
       comp('kitchen-set', 'Kitchen Set Baru per Meter (Blokboard Finishing Melamin/Duco + Top Granit Lokal)', G.DINDING, 'm1', 'kitchen_length', ['kitchen_length'], { price: 5850000, priceNote: 'Referensi kitchen set menengah per meter lari termasuk kabinet atas proporsional.' }),
-      comp('backsplash', 'Backsplash Keramik Subway/Mozaik', G.DINDING, 'm2', 'kitchen_length * 0.6', ['kitchen_length'], { code: '3.10.2.9', level: 'PROFESSIONAL' }),
+      comp('backsplash', 'Backsplash Keramik Subway/Mozaik (Keramik Artistik 10x20)', G.DINDING, 'm2', 'kitchen_length * 0.6', ['kitchen_length'], { code: '3.10.1.1', level: 'PROFESSIONAL', priceNote: 'W1 (2026-12-01): kode lama 3.10.2.9 TIDAK ADA di kanonis. Dipetakan ke dinding keramik artistik 10x20 kanonis 3.10.1.1 (format subway terdekat).' }),
       comp('sink', 'Sink Dapur Stainless & Keran (Bak Cuci setara Paket)', G.SANITASI, 'unit', '1', [], { price: 2450000, level: 'PROFESSIONAL', priceNote: 'Referensi sink dapur 1–2 bak + keran fleksibel terpasang.' }),
-      comp('titik-listrik', 'Titik Listrik Dapur Tambahan (Stop Kontak Peralatan)', G.ELEKTRIKAL, 'titik', '6', [], { code: '5.3.1.24', level: 'COMPREHENSIVE', priceNote: 'Jumlah titik acuan 6 per dapur — sesuaikan kebutuhan peralatan.' }),
+      comp('titik-listrik', 'Titik Listrik Dapur Tambahan (Stop Kontak Peralatan)', G.ELEKTRIKAL, 'unit', '6', [], { code: '5.1.5.13', level: 'COMPREHENSIVE', priceNote: 'Jumlah titik acuan 6 per dapur — sesuaikan kebutuhan peralatan. W1 (2026-12-01): kode lama 5.3.1.24 adalah fitting lampu emergency (salah kode, unit-gate gagal). Dipetakan ke instalasi titik stop kontak kanonis 5.1.5.13; satuan titik → unit mengikuti kanonis.' }),
       comp('cat', 'Cat Ulang Dinding & Plafon Dapur', G.FINISHING, 'm2', 'kitchen_area * 2.4', ['kitchen_area'], { code: '3.8.10.1', level: 'COMPREHENSIVE' })
     ],
     assumptions: ASUMSI,
@@ -175,12 +175,12 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       comp('bongkar-partisi', 'Pemasangan & Pembongkaran Dinding Partisi Gypsum Lama (Padanan Pembongkaran Setara)', G.BONGKAR, 'm3', 'unit_area * 0.05', ['unit_area'], { code: '2.2.2.1.9', priceNote: 'Item kanonis pasangan batu dipakai terbalik sebagai padanan volume bongkar partisi ringan — metode hitung dinyatakan; tarif bongkar aktual mengikuti kondisi.' }),
       comp('strip-out', 'Strip-Out Finishing Lama (Plafon, Lantai Vinyl/Keramik Sebagian)', G.BONGKAR, 'm2', 'unit_area * 0.92', ['unit_area'], { price: 48500, priceNote: 'Referensi pembongkaran finishing interior termasuk pengumpulan puing dalam unit.' }),
       comp('partisi-baru', 'Partisi Gypsum 1 Muka + Rangka Baru', G.DINDING, 'm2', 'partition_area', ['partition_area'], { code: '3.7.3', condition: 'partition_area > 0' }),
-      comp('plafon', 'Plafon Gypsum Baru + Rangka Hollow', G.DINDING, 'm2', 'unit_area * 0.95', ['unit_area'], { code: '3.9.3' }),
-      comp('vinyl', 'Lantai Vinyl Sheet Baru', G.LANTAI, 'm2', 'unit_area * 0.7', ['unit_area'], { code: '3.10.4' }),
+      comp('plafon', 'Plafon Gypsum Baru + Rangka Hollow', G.DINDING, 'm2', 'unit_area * 0.95', ['unit_area'], { code: '3.5.2.1', priceNote: 'W1 (2026-12-01): kode lama 3.9.3 TIDAK ADA di kanonis. Dipetakan ke plafon papan gypsum 9 mm kanonis 3.5.2.1 (preseden G5).' }),
+      comp('vinyl', 'Lantai Vinyl Tile 30x30 Baru (Sheet setara Tile)', G.LANTAI, 'm2', 'unit_area * 0.7', ['unit_area'], { code: '3.9.9.7', priceNote: 'W1 (2026-12-01): kode lama 3.10.4 TIDAK ADA di kanonis. Kanonis hanya vinyl tile 30x30 (3.9.9.7) — spesifikasi disesuaikan, validasi owner bila sheet wajib.' }),
       comp('keramik', 'Keramik Area Basah & Pantry Baru', G.LANTAI, 'm2', 'unit_area * 0.18', ['unit_area'], { code: '3.10.1.4', level: 'PROFESSIONAL' }),
       comp('cat', 'Cat Interior Total 2 Lapis (Tembok Lama)', G.FINISHING, 'm2', 'unit_area * 1.9', ['unit_area'], { code: '3.8.11.2' }),
-      comp('pintu', 'Penggantian Pintu Interior per Unit Ruang', G.KUSEN, 'buah', 'unit_area / 32', ['unit_area'], { code: '3.11.1.2', price: 1983073, level: 'PROFESSIONAL', priceNote: 'Komposisi resolver PARTIAL — fallback diselaraskan komposisi kanonis pintu panil.' }),
-      comp('listrik-baru', 'Titik Lampu & Saklar Interior Baru (Instalasi)', G.ELEKTRIKAL, 'titik', 'unit_area / 11', ['unit_area'], { code: '5.3.1.24', level: 'COMPREHENSIVE' }),
+      comp('pintu', 'Penggantian Pintu Interior per Unit Ruang', G.KUSEN, 'buah', 'unit_area / 32', ['unit_area'], { price: 1983073, level: 'PROFESSIONAL', priceNote: 'W1 (2026-12-01): kode lama 3.11.1.2 adalah rolling door aluminium per m2 (salah kode; unit-gate gagal). Tidak ada kode kanonis pintu interior per buah — kode dicabut, harga referensi Rp1.983.073/buah dipertahankan.' }),
+      comp('listrik-baru', 'Titik Lampu & Saklar Interior Baru (Instalasi)', G.ELEKTRIKAL, 'titik', 'unit_area / 11', ['unit_area'], { code: '5.3.1.1', level: 'COMPREHENSIVE', priceNote: 'W1 (2026-12-01): kode lama 5.3.1.24 adalah fitting lampu emergency per unit (unit-gate gagal). Dipetakan ke instalasi titik lampu kanonis 5.3.1.1.' }),
       comp('buang', 'Pembuangan Puing Renovasi (Angkut Dasar per m³)', G.BONGKAR, 'm3', 'unit_area * 0.07', ['unit_area'], { code: '1.4.1.1', level: 'COMPREHENSIVE' })
     ],
     assumptions: ASUMSI,
@@ -204,13 +204,13 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
     ],
     components: [
       comp('prep', 'Pembersihan & Pengupasan Lahan Greenhouse', G.PERSIAPAN, 'm2', 'greenhouse_area * 1.2', ['greenhouse_area'], { code: 'A.1.01.a.1' }),
-      comp('perataan', 'Pengolahan & Perataan Tanah Lantai Greenhouse', G.TANAH, 'm2', 'greenhouse_area', ['greenhouse_area'], { code: '4.1.8.1', price: 29500 }),
+      comp('perataan', 'Pengolahan & Perataan Tanah Lantai Greenhouse (Kedalaman Olah 30 cm)', G.TANAH, 'm3', 'greenhouse_area * 0.3', ['greenhouse_area'], { code: '4.1.8.2', priceNote: 'W1 (2026-12-01): kode lama 4.1.8.1 tidak terdaftar (unit-gate gagal terhadap m2). Dipetakan ke pengolahan tanah kanonis 4.1.8.2 per m3, kedalaman olah asumsi 30 cm.' }),
       comp('pondasi-titik', 'Pondasi Batu Belah Titik Kolom Greenhouse (Mortar M)', G.PONDASI, 'm3', 'greenhouse_area * 0.045', ['greenhouse_area'], { code: '2.2.2.1.4' }),
       comp('rangka', 'Rangka Galvanis Greenhouse Terpasang (Paket per m²)', G.STRUKTUR, 'm2', 'greenhouse_area', ['greenhouse_area'], { price: 485000, priceNote: 'Referensi rangka pipa galvanis lengkung + gording + bracing terpasang.' }),
       comp('plastik-uv', 'Penutup Plastik UV + Insect Net (Paket per m² Permukaan)', G.ATAP, 'm2', 'greenhouse_area * 1.35', ['greenhouse_area'], { price: 125000, priceNote: 'Referensi plastik UV 200 mikron + net 40 mesh terpasang (permukaan lengkung ±1,35x luas lantai).' }),
-      comp('lantai-kerja', 'Lantai Kerja Beton Tipis Gang Utama (Pasangan setara Lantai Beton 5 cm)', G.LANTAI, 'm2', 'greenhouse_area * 0.3', ['greenhouse_area'], { code: '3.10.10' }),
+      comp('lantai-kerja', 'Lantai Kerja Beton f\'c 7,5 MPa t=5 cm Gang Utama', G.LANTAI, 'm3', 'greenhouse_area * 0.3 * 0.05', ['greenhouse_area'], { code: '2.2.1.4.1', priceNote: 'W1 (2026-12-01): kode lama 3.10.10 TIDAK ADA di kanonis (item tidak berharga). Dipetakan ke beton f\'c 7,5 MPa kanonis 2.2.1.4.1 per m3 (volume = luas gang × tebal 5 cm), pola lantai kerja rumah.' }),
       comp('nft', 'Instalasi Hidroponik NFT per Meja Tanam (Gully, Pipa, Pompa Kecil)', G.SANITASI, 'unit', 'num_beds', ['num_beds'], { price: 2850000, level: 'PROFESSIONAL', priceNote: 'Referensi paket NFT per meja termasuk gully & distribusi nutrisi.' }),
-      comp('tangki-nutrisi', 'Tangki Nutrisi & Air Baku Fiberglass', G.SANITASI, 'buah', '2', [], { code: '6.1.1.1', level: 'PROFESSIONAL', priceNote: 'Jumlah acuan 2 tangki (nutrisi + air baku) per greenhouse standar.' }),
+      comp('tangki-nutrisi', 'Tangki Nutrisi & Air Baku Fiberglass Kap. 2 m3', G.SANITASI, 'unit', '2', [], { code: '6.1.1.1', level: 'PROFESSIONAL', priceNote: 'Jumlah acuan 2 tangki (nutrisi + air baku) per greenhouse standar. W1 (2026-12-01): satuan buah → unit mengikuti kanonis 6.1.1.1 (unit-gate lama gagal → tidak berharga; preseden G5 AGR-DRIP tangki).' }),
       comp('pompa', 'Pompa Sirkulasi Nutrisi Submersible 100 LPM', G.MEKANIKAL, 'unit', '2', [], { code: '6.2.2.3', level: 'COMPREHENSIVE' }),
       comp('shading', 'Paranet/Shading Tambahan Atap (Paket per m²)', G.ATAP, 'm2', 'greenhouse_area * 0.8', ['greenhouse_area'], { price: 38500, level: 'COMPREHENSIVE', optional: true, priceNote: 'Referensi paranet 55–65% terpasang untuk tanaman sensitif panas.' })
     ],
@@ -231,7 +231,7 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       num('row_spacing', 'Jarak Antar Baris Lateral', 1.6, { min: 0.6, max: 4, unit: 'm', group: 'specifications' })
     ],
     components: [
-      comp('survey', 'Pengolahan Tanah Awal Jalur Pipa & Stasiun Pompa', G.TANAH, 'm2', 'farm_area_ha * 220', ['farm_area_ha'], { code: '4.1.8.2', price: 30345, priceNote: 'Komposisi resolver PARTIAL — fallback diselaraskan komposisi kanonis pengolahan tanah.' }),
+      comp('survey', 'Pengolahan Tanah Awal Jalur Pipa & Stasiun Pompa (Kedalaman Olah 30 cm)', G.TANAH, 'm3', 'farm_area_ha * 220 * 0.3', ['farm_area_ha'], { code: '4.1.8.2', priceNote: 'W1 (2026-12-01): satuan m2 → m3 mengikuti kanonis 4.1.8.2 (unit-gate lama gagal; harga referensi Rp30.345/m2 diselaraskan komposisi). Volume = luas jalur × kedalaman olah asumsi 30 cm; harga kini DHSP resmi per m3.' }),
       comp('pipa-utama', 'Pipa Utama & Sub-Utama HDPE Terkubur (Paket per ha)', G.SANITASI, 'unit', 'farm_area_ha', ['farm_area_ha'], { price: 18500000, priceNote: 'Referensi jaringan pipa utama per hektar termasuk galian parit & fiting utama.' }),
       comp('drip-line', 'Drip Line Lateral per Meter', G.SANITASI, 'm1', 'farm_area_ha * 10000 / row_spacing', ['farm_area_ha', 'row_spacing'], { price: 8500, priceNote: 'Referensi drip line 16 mm emitter terpasang termasuk konektor baris.' }),
       comp('filter', 'Stasiun Filter & Fertigasi Dasar (Paket per Sistem)', G.MEKANIKAL, 'unit', 'Math.ceil(farm_area_ha / 8)', ['farm_area_ha'], { price: 38500000, level: 'PROFESSIONAL', priceNote: 'Referensi filter disc/screen + venturi fertigasi + pressure regulator per blok ±8 ha.' }),
@@ -261,7 +261,7 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       comp('galian-parit', 'Galian Parit Samping Jalan (Tanah Biasa)', G.DRAINASE, 'm3', 'road_length * 0.55', ['road_length'], { code: '1.2.1.1.3' }),
       comp('timbun', 'Timbunan Pilihan Badan Jalan Rendah (Urugan Liat setara)', G.TANAH, 'm3', 'road_length * road_width * 0.22', ['road_length', 'road_width'], { code: '1.3.1.5', price: 262900 }),
       comp('sirtu', 'Lapis Sirtu/Agregat Jalan Kebun t=15 cm Terhampar Padat', G.PERKERASAN, 'm3', 'road_length * road_width * 0.15', ['road_length', 'road_width'], { price: 285000, priceNote: 'Referensi sirtu lokal terhampar & dipadatkan (sumber material dekat kebun).' }),
-      comp('padat', 'Pemadatan Badan Jalan (Pengolahan Tanah setara Pemadatan Mekanis)', G.TANAH, 'm2', 'road_length * road_width', ['road_length', 'road_width'], { code: '4.1.8.1', price: 29500, level: 'PROFESSIONAL', priceNote: 'Item kanonis pengolahan tanah dipakai padanan perataan+padat permukaan jalan tanah.' }),
+      comp('padat', 'Pemadatan Badan Jalan Tanah per 20 cm (Timbris)', G.TANAH, 'm3', 'road_length * road_width * 0.2', ['road_length', 'road_width'], { code: '1.3.2.1', level: 'PROFESSIONAL', priceNote: 'W1 (2026-12-01): kode lama 4.1.8.1 (pengolahan tanah pertanian) salah lingkup untuk pemadatan badan jalan dan unit-gate gagal. Dipetakan ke pemadatan tanah per 20 cm kanonis 1.3.2.1 (volume = luas × tebal timbris 20 cm, pola jalan rigid).' }),
       comp('gorong', 'Gorong-gorong Pipa Beton dia. 60–80 Lintasan Parit', G.DRAINASE, 'unit', 'num_crossings', ['num_crossings'], { price: 4850000, condition: 'num_crossings > 0', level: 'PROFESSIONAL', priceNote: 'Referensi gorong pipa beton + headwall batu sederhana per lintasan.' }),
       comp('jembatan', 'Jembatan Kebun Kecil Beton/Baja Bentang 4–6 m (Paket per Unit)', G.STRUKTUR, 'unit', 'Math.ceil(num_crossings / 3)', ['num_crossings'], { price: 38500000, condition: 'num_crossings > 0', level: 'COMPREHENSIVE', optional: true, priceNote: 'Referensi jembatan kebun sederhana untuk lintasan sungai kecil terpilih.' }),
       comp('rambu', 'Patok & Rambu Jalan Kebun (Pekerjaan Galian Tiang setara Paket Kecil)', G.PERSIAPAN, 'unit', 'road_length / 250', ['road_length'], { price: 385000, level: 'COMPREHENSIVE', priceNote: 'Referensi patok kilometer & rambu sederhana jalan kebun.' })
@@ -305,12 +305,12 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       comp('atap-galvalum', 'Penutup Atap Galvalum Kandang', G.ATAP, 'm2', 'barn_area * 1.18', ['barn_area'], { code: '3.1.3.8', condition: "roof_material === 'galvalum'" }),
       comp('atap-asbes', 'Penutup Atap Asbes Kandang', G.ATAP, 'm2', 'barn_area * 1.18', ['barn_area'], { code: '3.1.2.1', condition: "roof_material === 'asbes'" }),
       comp('atap-genteng', 'Penutup Atap Genteng Kandang', G.ATAP, 'm2', 'barn_area * 1.18', ['barn_area'], { code: '3.1.1.2', condition: "roof_material === 'genteng'" }),
-      comp('lantai', 'Lantai Beton Kandang Miring Drainase (Pasangan Lantai Beton 5 cm + Screed)', G.LANTAI, 'm2', 'barn_area * 0.92', ['barn_area'], { code: '3.10.10' }),
+      comp('lantai', 'Lantai Beton f\'c 7,5 MPa t=5 cm Kandang Miring Drainase', G.LANTAI, 'm3', 'barn_area * 0.92 * 0.05', ['barn_area'], { code: '2.2.1.4.1', priceNote: 'W1 (2026-12-01): kode lama 3.10.10 TIDAK ADA di kanonis. Dipetakan ke beton f\'c 7,5 MPa kanonis 2.2.1.4.1 per m3 (luas × 5 cm); lapisan screed finishing miring tidak termasuk kode ini — validasi QS bila screed terpisah disyaratkan.' }),
       comp('drain-limbah', 'Saluran Drainase Limbah Kandang (Pemasangan U-Ditch Kecil Sebagian)', G.DRAINASE, 'm1', 'barn_area * 0.24', ['barn_area'], { code: '8.1.1.1', price: 465000, level: 'PROFESSIONAL' }),
       comp('pagar-kandang', 'Pagar Pembatas Kandang Besi Pipa & Kayu (Paket per m)', G.DINDING, 'm1', 'barn_area * 0.42', ['barn_area'], { price: 385000, level: 'PROFESSIONAL', priceNote: 'Referensi pagar kandang pipa galvanis + rel kayu per meter.' }),
-      comp('pakan', 'Tempat Pakan & Minum Beton Sepanjang Kandang (Meja Beton setara)', G.DINDING, 'm1', 'barn_area * 0.3', ['barn_area'], { code: '3.7.10', level: 'COMPREHENSIVE' }),
+      comp('pakan', 'Tempat Pakan & Minum Beton Sepanjang Kandang (Meja Beton setara)', G.DINDING, 'm1', 'barn_area * 0.3', ['barn_area'], { level: 'COMPREHENSIVE', priceNote: 'W1 (2026-12-01): kode lama 3.7.10 adalah plesteran skoning (salah kode). Tidak ada kode kanonis meja beton pakan dan tidak ada harga arsip in-repo — item SENGAJA tanpa harga (berlabel) sampai ada sumber harga.' }),
       comp('penampungan', 'Bak Penampungan Limbah & Kompos (Bak Kontrol Besar setara)', G.DRAINASE, 'buah', 'num_animals / 30', ['num_animals'], { code: '6.3.1', level: 'COMPREHENSIVE', priceNote: 'Padanan bak kontrol; bak limbah beton penuh dihitung desain peternakan.' }),
-      comp('listrik', 'Titik Lampu & Daya Kandang (Instalasi)', G.ELEKTRIKAL, 'titik', 'barn_area / 45', ['barn_area'], { code: '5.3.1.24', level: 'COMPREHENSIVE' })
+      comp('listrik', 'Titik Lampu & Daya Kandang (Instalasi)', G.ELEKTRIKAL, 'titik', 'barn_area / 45', ['barn_area'], { code: '5.3.1.1', level: 'COMPREHENSIVE', priceNote: 'W1 (2026-12-01): kode lama 5.3.1.24 adalah fitting lampu emergency per unit (unit-gate gagal). Dipetakan ke instalasi titik lampu kanonis 5.3.1.1.' })
     ],
     assumptions: ASUMSI,
     exclusions: [...EKSKLUSI, 'Tidak termasuk ternak & pakan, biogas digester, dan perizinan lingkungan peternakan.']
@@ -340,7 +340,7 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
     components: [
       comp('prep', 'Pembersihan & Pengupasan Tapak Fasilitas', G.PERSIAPAN, 'm2', '(warehouse_area + drying_area) * 1.15', ['warehouse_area', 'drying_area'], { code: 'A.1.01.a.1' }),
       comp('pondasi', 'Pondasi Batu Belah Gudang Mortar M', G.PONDASI, 'm3', 'warehouse_area * 0.12', ['warehouse_area'], { code: '2.2.2.1.4' }),
-      comp('lantai-gudang', 'Lantai Beton Gudang 5 cm + Plester Keras', G.LANTAI, 'm2', 'warehouse_area', ['warehouse_area'], { code: '3.10.10' }),
+      comp('lantai-gudang', 'Lantai Beton f\'c 7,5 MPa t=5 cm Gudang', G.LANTAI, 'm3', 'warehouse_area * 0.05', ['warehouse_area'], { code: '2.2.1.4.1', priceNote: 'W1 (2026-12-01): kode lama 3.10.10 TIDAK ADA di kanonis. Dipetakan ke beton f\'c 7,5 MPa kanonis 2.2.1.4.1 per m3 (luas × 5 cm); plester keras finishing tidak termasuk kode ini — validasi QS.' }),
       comp('dinding', 'Dinding Bata Gudang Plester 2 Muka', G.DINDING, 'm2', 'warehouse_area * 0.62', ['warehouse_area'], { code: '3.7.1', price: 260714 }),
       comp('rangka-atap', 'Rangka Atap Baja Ringan Gudang', G.ATAP, 'm2', 'warehouse_area * 1.12', ['warehouse_area'], { code: '2.1.1.2' }),
       comp('atap-spandek', 'Penutup Atap Spandek Gudang', G.ATAP, 'm2', 'warehouse_area * 1.14', ['warehouse_area'], { code: '3.1.3.8', condition: "roof_material === 'spandek'" }),
@@ -371,14 +371,14 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
     ],
     components: [
       comp('prep', 'Pembersihan & Pengupasan Tapak Lapangan', G.PERSIAPAN, 'm2', 'court_length * court_width * 1.25', ['court_length', 'court_width'], { code: 'C.37' }),
-      comp('grading', 'Pembentukan & Pemadatan Tanah Dasar Lapangan (Pengolahan Tanah)', G.TANAH, 'm2', 'court_length * court_width * 1.1', ['court_length', 'court_width'], { code: '4.1.8.1', price: 29500 }),
+      comp('grading', 'Pembentukan & Pemadatan Tanah Dasar Lapangan per 20 cm (Timbris)', G.TANAH, 'm3', 'court_length * court_width * 1.1 * 0.2', ['court_length', 'court_width'], { code: '1.3.2.1', priceNote: 'W1 (2026-12-01): kode lama 4.1.8.1 (pengolahan tanah pertanian) salah lingkup + unit-gate gagal. Dipetakan ke pemadatan tanah per 20 cm kanonis 1.3.2.1 (volume = luas × 1,1 × tebal 20 cm).' }),
       comp('base', 'Lapis Pondasi Agregat Bawah Lapangan', G.PERKERASAN, 'm3', 'court_length * court_width * 0.14', ['court_length', 'court_width'], { price: 325000 }),
       comp('pelat', 'Pelat Beton Dasar Lapangan K-175 (Beton fc 15 setara)', G.PERKERASAN, 'm3', 'court_length * court_width * 0.1', ['court_length', 'court_width'], { code: '2.2.1.4.3', price: 1355000 }),
       comp('wiremesh', 'Wiremesh Pelat Lapangan', G.PERKERASAN, 'kg', 'court_length * court_width * 3.1', ['court_length', 'court_width'], { code: '2.2.1.1.5', level: 'PROFESSIONAL' }),
       comp('permukaan', 'Permukaan Sintetis Futsal (Interlock/Vinyl Sport) per m²', G.LANTAI, 'm2', 'court_length * court_width', ['court_length', 'court_width'], { price: 325000, priceNote: 'Referensi permukaan sport interlock PP / vinyl terpasang termasuk marking garis.' }),
       comp('jaring', 'Jaring Pengaman Keliling & Atas (Paket per m Keliling)', G.DINDING, 'm1', '(court_length + court_width) * 2', ['court_length', 'court_width'], { price: 185000, level: 'PROFESSIONAL', priceNote: 'Referensi jaring pengaman PE + tiang pipa terpasang tinggi 4–6 m.' }),
       comp('gawang', 'Gawang Futsal & Jaring (Paket 1 Pasang)', G.KHUSUS, 'unit', '1', [], { price: 6850000, level: 'COMPREHENSIVE', priceNote: 'Referensi gawang futsal standar sepasang.' }),
-      comp('lampu', 'Penerangan Lapangan (Titik Sorot Lapangan Indoor setara)', G.ELEKTRIKAL, 'titik', '(court_length * court_width) / 95', ['court_length', 'court_width'], { code: '5.3.1.9', level: 'PROFESSIONAL' })
+      comp('lampu', 'Penerangan Lapangan (Lampu Sorot LED 100 W)', G.ELEKTRIKAL, 'unit', '(court_length * court_width) / 95', ['court_length', 'court_width'], { code: '5.3.1.9', level: 'PROFESSIONAL', priceNote: 'W1 (2026-12-01): satuan titik → unit mengikuti kanonis 5.3.1.9 lampu sorot LED 100 W (unit-gate lama gagal → tidak berharga).' })
     ],
     assumptions: ASUMSI,
     exclusions: [...EKSKLUSI, 'Tidak termasuk bangunan pendukung (tribun, toilet, kafe), atap indoor penuh (struktur terpisah), dan skor elektronik.']
@@ -404,7 +404,7 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       comp('ring-net', 'Ring Basket & Tiang Net Tenis per Lapangan (Paket)', G.KHUSUS, 'unit', 'num_courts', ['num_courts'], { price: 18500000, level: 'PROFESSIONAL', priceNote: 'Referensi paket peralatan lapangan per court (ring kompetisi lokal / tiang net + net).' }),
       comp('pagar', 'Pagar Lapangan Chainlink & Tiang (Paket per m Keliling)', G.DINDING, 'm1', 'court_area * 0.145', ['court_area'], { price: 385000, level: 'PROFESSIONAL', priceNote: 'Referensi pagar kawat harmonika tinggi 3–4 m terpasang (keliling diturunkan proporsional luas).' }),
       comp('drain', 'Drainase Tepi Lapangan (Bak Kontrol Kecil)', G.DRAINASE, 'buah', 'court_area / 280', ['court_area'], { code: '6.3.1', level: 'COMPREHENSIVE' }),
-      comp('lampu', 'Penerangan Lapangan Malam (Titik Sorot)', G.ELEKTRIKAL, 'titik', 'num_courts * 4', ['num_courts'], { code: '5.3.1.9', level: 'COMPREHENSIVE' })
+      comp('lampu', 'Penerangan Lapangan Malam (Lampu Sorot LED 100 W)', G.ELEKTRIKAL, 'unit', 'num_courts * 4', ['num_courts'], { code: '5.3.1.9', level: 'COMPREHENSIVE', priceNote: 'W1 (2026-12-01): satuan titik → unit mengikuti kanonis 5.3.1.9 (unit-gate lama gagal).' })
     ],
     assumptions: ASUMSI,
     exclusions: [...EKSKLUSI, 'Tidak termasuk tribun penonton, atap lapangan, dan permukaan kayu indoor gymnasium.']
@@ -424,13 +424,13 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
     ],
     components: [
       comp('prep', 'Pembersihan & Pengupasan Lapangan Lama/Tapak', G.PERSIAPAN, 'm2', 'field_length * field_width', ['field_length', 'field_width'], { code: 'A.1.01.a.1' }),
-      comp('grading', 'Pembentukan Profil Crown Lapangan (Pengolahan Tanah Mekanis)', G.TANAH, 'm2', 'field_length * field_width', ['field_length', 'field_width'], { code: '4.1.8.1', price: 29500 }),
+      comp('grading', 'Pembentukan Profil Crown & Pemadatan Tanah Dasar per 20 cm', G.TANAH, 'm3', 'field_length * field_width * 0.2', ['field_length', 'field_width'], { code: '1.3.2.1', priceNote: 'W1 (2026-12-01): kode lama 4.1.8.1 (pengolahan tanah pertanian) salah lingkup + unit-gate gagal. Dipetakan ke pemadatan tanah per 20 cm kanonis 1.3.2.1 (volume = luas × tebal 20 cm).' }),
       comp('drain-pipa', 'Pipa Drainase Perforasi Bawah Lapangan (Paket per m)', G.DRAINASE, 'm1', 'field_length * field_width / 5.2', ['field_length', 'field_width'], { price: 125000, priceNote: 'Referensi pipa perforasi HDPE + kerikil filter terpasang pola herringbone (jarak ±5 m).' }),
       comp('drain-utama', 'Saluran Utama Keliling & Outlet (Bak Kontrol setara per Titik Buang)', G.DRAINASE, 'buah', 'field_length / 18', ['field_length'], { code: '6.3.1', level: 'PROFESSIONAL', priceNote: 'Padanan bak kontrol untuk titik outlet drainase keliling.' }),
       comp('lapis-pasir', 'Lapisan Pasir Akar (Rootzone) 15 cm Terhampar Rata Laser', G.LANSKAP, 'm3', 'field_length * field_width * 0.15', ['field_length', 'field_width'], { price: 385000, priceNote: 'Referensi rootzone pasir medium tercuci termasuk perataan laser.' }),
       comp('rumput', 'Penanaman Rumput Lapangan (Stolon Zoysia/Bermuda) per m²', G.LANSKAP, 'm2', 'field_length * field_width', ['field_length', 'field_width'], { price: 68500, priceNote: 'Referensi penanaman stolon + topdress awal.' }),
-      comp('siram-awal', 'Penyiraman Pemeliharaan Awal Lapangan (Siram Pohon/Taman setara Proporsional)', G.LANSKAP, 'm2', 'field_length * field_width * 0.5', ['field_length', 'field_width'], { code: '4.1.11.1', price: 1184, level: 'COMPREHENSIVE', priceNote: 'Item kanonis penyiraman dipakai proporsional masa tumbuh awal.' }),
-      comp('sprinkler', 'Sprinkler Pop-Up Kepala Besar Lapangan (Zona Siram per Titik)', G.LANSKAP, 'titik', 'field_length * field_width / 420', ['field_length', 'field_width'], { code: '4.2.1.2', level: 'COMPREHENSIVE', priceNote: 'Item siram sprinkler kanonis sebagai padanan titik sprinkler lapangan.' }),
+      comp('siram-awal', 'Penyiraman Pemeliharaan Awal Lapangan (Siram Pohon/Taman setara Proporsional)', G.LANSKAP, 'm2', 'field_length * field_width * 0.5', ['field_length', 'field_width'], { price: 1184, level: 'COMPREHENSIVE', priceNote: 'W1 (2026-12-01): kode lama 4.1.11.1 adalah penyiraman per hari per pohon (basis hari/pohon, unit-gate gagal terhadap paket m2). Kode dicabut; harga referensi paket proporsional dipertahankan — durasi mengikuti kontrak pemeliharaan.' }),
+      comp('sprinkler', 'Sprinkler Pop-Up Kepala Besar Lapangan (Zona Siram per Titik)', G.LANSKAP, 'titik', 'field_length * field_width / 420', ['field_length', 'field_width'], { level: 'COMPREHENSIVE', priceNote: 'W1 (2026-12-01): kode lama 4.2.1.2 adalah penyiraman sprinkler per hari per m2 (basis pemeliharaan, bukan instalasi kepala sprinkler; unit-gate gagal). Tidak ada item instalasi sprinkler lapangan kanonis dan tidak ada harga arsip in-repo — item SENGAJA tanpa harga (berlabel) sampai ada sumber harga.' }),
       comp('garis-gawang', 'Garis Lapangan, Gawang & Bendera Sudut (Paket)', G.KHUSUS, 'unit', '1', [], { price: 28500000, level: 'COMPREHENSIVE', optional: true, priceNote: 'Referensi paket gawang aluminium standar + pengecatan garis awal.' })
     ],
     assumptions: [...ASUMSI, 'Ukuran acuan lapangan 105x68 m + run-off; standar kompetisi profesional memerlukan sertifikasi & sistem drainase lebih rinci.'],
@@ -481,13 +481,13 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
     ],
     components: [
       comp('prep', 'Pembersihan & Pengupasan Jalur Lintasan', G.PERSIAPAN, 'm2', 'track_length * (track_width + 1.4)', ['track_length', 'track_width'], { code: 'C.37' }),
-      comp('base', 'Lapis Pondasi Agregat & Pemadatan Jalur (Pengolahan Tanah)', G.PERKERASAN, 'm2', 'track_length * track_width', ['track_length', 'track_width'], { code: '4.1.8.1', price: 29500 }),
+      comp('base', 'Pemadatan Tanah Dasar Jalur Lari per 20 cm (Timbris)', G.PERKERASAN, 'm3', 'track_length * track_width * 0.2', ['track_length', 'track_width'], { code: '1.3.2.1', priceNote: 'W1 (2026-12-01): kode lama 4.1.8.1 (pengolahan tanah pertanian) salah lingkup + unit-gate gagal; nama lama menyebut lapis pondasi agregat yang tidak diwakili kode itu. Dipetakan ke pemadatan tanah dasar per 20 cm kanonis 1.3.2.1; lapis agregat jalur dihitung item perkerasan terpisah bila disyaratkan DED.' }),
       comp('aspal-dasar', 'Lapis Aspal Dasar Lintasan (Prime & Tack Coat setara Paket Dasar)', G.PERKERASAN, 'm2', 'track_length * track_width', ['track_length', 'track_width'], { price: 145000, priceNote: 'Referensi lapis dasar aspal/ATB tipis lintasan termasuk prime coat.' }),
       comp('epdm', 'Lapisan Karet EPDM/SBR Lintasan (Paket per m²)', G.LANTAI, 'm2', 'track_length * track_width', ['track_length', 'track_width'], { price: 485000, priceNote: 'Referensi sistem karet lapangan lari 13 mm terpasang termasuk sealer & marka dasar.' }),
       comp('marka', 'Pengecatan Garis Lintasan (Cat Jalan setara per m Garis)', G.FINISHING, 'm1', 'track_length * (track_width / 1.22)', ['track_length', 'track_width'], { price: 28500, level: 'PROFESSIONAL', priceNote: 'Referensi garis lintasan per lajur (lebar lajur standar 1,22 m).' }),
       comp('drain', 'Drainase Keliling Lintasan (Pemasangan Saluran Kecil Sebagian U-Ditch)', G.DRAINASE, 'm1', 'track_length * 0.85', ['track_length'], { code: '8.1.1.1', price: 465000, level: 'PROFESSIONAL' }),
       comp('kanstin', 'Kanstin & Tepi Beton Lintasan (Meja Beton Jalur setara Paket Tepi)', G.PERKERASAN, 'm1', 'track_length * 2', ['track_length'], { price: 95000, level: 'COMPREHENSIVE', priceNote: 'Referensi tepi beton/kanstin lintasan terpasang.' }),
-      comp('lampu', 'Penerangan Jalur Lari Taman (Lampu Taman Utama)', G.ELEKTRIKAL, 'titik', 'track_length / 28', ['track_length'], { code: '5.3.1.56', level: 'COMPREHENSIVE', optional: true })
+      comp('lampu', 'Penerangan Jalur Lari Taman (Lampu Taman LED 18 W + Tiang 3 m)', G.ELEKTRIKAL, 'buah', 'track_length / 28', ['track_length'], { code: '5.3.1.57', level: 'COMPREHENSIVE', optional: true, priceNote: 'W1 (2026-12-01): kode lama 5.3.1.56 per buah unit-gate gagal terhadap titik. Dipetakan ke lampu taman LED 18 W + tiang 3 m kanonis 5.3.1.57 per buah.' })
     ],
     assumptions: ASUMSI,
     exclusions: [...EKSKLUSI, 'Tidak termasuk lintasan standar IAAF 8 lajur bersertifikat, tribun, dan sistem timing elektronik.']
@@ -544,7 +544,7 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       comp('bongkar-pintu', 'Pelepasan Pintu & Kusen Interior (Pembersihan Setara Paket per m² Lantai)', G.BONGKAR, 'm2', 'floor_area * 0.1', ['floor_area'], { price: 45000, level: 'COMPREHENSIVE', priceNote: 'Referensi pelepasan pintu interior proporsional.' }),
       comp('proteksi', 'Proteksi Lift, Lobby & Area Bersama Selama Strip-Out (Paket per Lantai)', G.PERSIAPAN, 'unit', 'num_floors', ['num_floors'], { price: 6850000, level: 'PROFESSIONAL', priceNote: 'Referensi proteksi jalur angkut puing & area bersama gedung aktif.' }),
       comp('buang', 'Pembuangan Puing Strip-Out (Paket per m³)', G.BONGKAR, 'm3', 'floor_area * 0.16', ['floor_area'], { price: 165000, level: 'PROFESSIONAL', priceNote: 'Referensi angkut puing interior termasuk retribusi buang.' }),
-      comp('perataan', 'Pembersihan Akhir & Serah Terima Shell (Perata Screed Rusak Sebagian)', G.BONGKAR, 'm2', 'floor_area * 0.3', ['floor_area'], { code: '3.10.14', price: 95000, level: 'COMPREHENSIVE' })
+      comp('perataan', 'Pembersihan Akhir & Serah Terima Shell (Perata Screed Rusak Sebagian)', G.BONGKAR, 'm2', 'floor_area * 0.3', ['floor_area'], { price: 95000, level: 'COMPREHENSIVE', priceNote: 'W1 (2026-12-01): kode lama 3.10.14 TIDAK ADA di kanonis — dicabut, harga referensi dipertahankan.' })
     ],
     assumptions: ASUMSI,
     exclusions: [...EKSKLUSI, 'Tidak termasuk pembongkaran struktur/riser utama, penanganan material B3, dan biaya denda manajemen gedung.']
@@ -620,7 +620,7 @@ export const SPECIALTY_TEMPLATES_C: RabTemplate[] = [
       comp('bongkar-pondasi', 'Pembongkaran Sisa Pondasi Dangkal (Beton/Batu setara Beton)', G.BONGKAR, 'm3', 'site_area * old_footprint_ratio / 100 * 0.1', ['site_area', 'old_footprint_ratio'], { code: 'G.204', level: 'PROFESSIONAL' }),
       comp('bongkar-dinding-sisa', 'Pembongkaran Sisa Dinding & Pagar Lama', G.BONGKAR, 'm3', 'site_area * 0.018', ['site_area'], { code: 'G.205', level: 'PROFESSIONAL' }),
       comp('cabut-utilitas', 'Pencabutan Utilitas Tertanam Dangkal & Septic Lama (Paket per m² Tapak Lama)', G.BONGKAR, 'm2', 'site_area * old_footprint_ratio / 100', ['site_area', 'old_footprint_ratio'], { price: 28500, level: 'COMPREHENSIVE', priceNote: 'Referensi cabut pipa/tangki dangkal termasuk penutupan aman (utilitas aktif wajib diputus penyedia terlebih dahulu).' }),
-      comp('perataan', 'Perataan Awal Lahan Pasca Bongkar (Pengolahan Tanah)', G.TANAH, 'm2', 'site_area', ['site_area'], { code: '4.1.8.1', price: 29500 }),
+      comp('perataan', 'Perataan Awal Lahan Pasca Bongkar (Pengolahan Tanah, Kedalaman Olah 30 cm)', G.TANAH, 'm3', 'site_area * 0.3', ['site_area'], { code: '4.1.8.2', priceNote: 'W1 (2026-12-01): kode lama 4.1.8.1 tidak terdaftar (unit-gate gagal terhadap m2). Dipetakan ke pengolahan tanah kanonis 4.1.8.2 per m3, kedalaman olah asumsi 30 cm.' }),
       comp('buang', 'Pembuangan Seluruh Puing Lahan (Paket per m³ Longgar)', G.BONGKAR, 'm3', 'site_area * old_footprint_ratio / 100 * 0.3', ['site_area', 'old_footprint_ratio'], { price: 145000, level: 'PROFESSIONAL', priceNote: 'Referensi angkut puing campuran lahan termasuk retribusi.' }),
       comp('pagar-sementara', 'Pagar Pengaman Sementara Lahan Kosong (Seng Baja 1x)', G.PERSIAPAN, 'm1', 'site_area * 0.09', ['site_area'], { code: '1.1.1.4', level: 'COMPREHENSIVE', priceNote: 'Keliling lahan diturunkan proporsional akar luas (asumsi tapak mendekati bujur sangkar).' })
     ],

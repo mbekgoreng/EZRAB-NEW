@@ -48,7 +48,15 @@ export interface PaperExportInput {
   blocks: PaperBlock[];
   profile: CompanyProfile | null;
   orientation?: 'portrait' | 'landscape';
+  /**
+   * Dokumen belum disetujui final → footer ditandai "DRAF — belum
+   * disetujui" agar berkas ekspor tidak tampak seperti dokumen resmi
+   * final (audit W2). Pemanggil memasangnya dari status draf.
+   */
+  draftMark?: boolean;
 }
+
+const DRAFT_FOOTER_MARK = 'DRAF — belum disetujui';
 
 function safeFilename(title: string, ext: string): string {
   const base = (title || 'Dokumen AI').replace(/[^\w\- ]/g, '').trim().slice(0, 60) || 'Dokumen AI';
@@ -380,7 +388,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
 
   /* Footer + nomor halaman di semua halaman */
   const total = doc.getNumberOfPages();
-  const footLeft = [p?.name?.trim(), input.title].filter(Boolean).join(' • ');
+  const footLeft = [p?.name?.trim(), input.title, input.draftMark ? DRAFT_FOOTER_MARK : undefined].filter(Boolean).join(' • ');
   for (let i = 1; i <= total; i++) {
     doc.setPage(i);
     doc.setFont('helvetica', 'normal');
@@ -490,7 +498,7 @@ export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
       new Paragraph({
         alignment: AlignmentType.CENTER,
         children: [
-          new TextRun({ text: `${p?.name?.trim() ? `${p.name} • ` : ''}${input.title} — Halaman `, size: 17, color: '64748B', font: 'Calibri' }),
+          new TextRun({ text: `${p?.name?.trim() ? `${p.name} • ` : ''}${input.title}${input.draftMark ? ` • ${DRAFT_FOOTER_MARK}` : ''} — Halaman `, size: 17, color: '64748B', font: 'Calibri' }),
           new TextRun({ children: [PageNumber.CURRENT], size: 17, color: '64748B', font: 'Calibri' }),
           new TextRun({ text: ' dari ', size: 17, color: '64748B', font: 'Calibri' }),
           new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 17, color: '64748B', font: 'Calibri' }),
@@ -570,10 +578,13 @@ export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
       if (b.src.startsWith('data:')) {
         const { bytes, kind } = dataUrlToBytes(b.src);
         if (bytes.length) {
+          // Rasio ASLI gambar (sebelumnya tetap 453×300 — gambar terdistorsi).
+          const size = imageSizeFromBytes(bytes);
+          const ratio = size ? size.height / size.width : 300 / 453;
           children.push(
             new Paragraph({
               alignment: AlignmentType.CENTER,
-              children: [new ImageRun({ type: kind, data: bytes, transformation: { width: 453, height: 300 } })],
+              children: [new ImageRun({ type: kind, data: bytes, transformation: { width: 453, height: Math.max(1, Math.round(453 * ratio)) } })],
             }),
           );
         }

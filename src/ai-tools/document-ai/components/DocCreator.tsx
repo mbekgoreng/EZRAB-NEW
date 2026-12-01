@@ -74,6 +74,7 @@ import type { DraftRecord, HistoryEntry } from '../view';
 import { newId, formatDate } from '../view';
 import { draftFormat, toEditorHtml, toPlainText } from '../richText';
 import { markdownToHtml } from '../markdownHtml';
+import { scanIsiMarkers } from '../review';
 import { useProject } from '../../../context/ProjectContext';
 import { useI18n } from '../../../i18n/I18nContext';
 import { maskAiModelName } from '../../../services/aiModelMasking';
@@ -183,6 +184,8 @@ export const DocCreator: React.FC<{
   const [userTplVersion, setUserTplVersion] = useState(0);
   const [profileVersion, setProfileVersion] = useState(0);
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
+  /** Konfirmasi ekspor draf belum lengkap ([ISI: ...] masih ada) — audit W2. */
+  const [exportPending, setExportPending] = useState<{ kind: 'pdf' | 'docx'; isiCount: number } | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const userTemplates = useMemo(() => listUserTemplates(false), [userTplVersion]);
   const ALL_TEMPLATES = [
@@ -1019,17 +1022,31 @@ export const DocCreator: React.FC<{
       updatedAt: Date.now(),
     };
     onUpsertDraft(rec);
+    // Tulis LANGSUNG ke localStorage seperti jalur generate (audit W2):
+    // tanpa ini draf contoh hanya hidup di state dan bisa hilang bila
+    // komponen ter-unmount sebelum efek tulis-ulang view berjalan.
+    persistDraftDurable(rec);
     loadIntoEditor(rec);
   };
 
   /* ---------------- ekspor kertas & cetak (Fase B3) ---------------- */
 
-  const doExport = async (kind: 'pdf' | 'docx') => {
+  const doExport = async (kind: 'pdf' | 'docx', force = false) => {
     if (!draft || exporting) return;
+    // Gerbang kejujuran ekspor (audit W2): draf yang masih memuat penanda
+    // [ISI: ...] tidak diunduh diam-diam seolah dokumen resmi lengkap —
+    // pengguna mengonfirmasi dulu bahwa berkasnya draf belum lengkap
+    // (footer ekspornya pun ditandai DRAF selama belum final).
+    const isiCount = scanIsiMarkers(html).length;
+    if (isiCount > 0 && !force) {
+      setExportPending({ kind, isiCount });
+      return;
+    }
+    setExportPending(null);
     setExporting(kind);
     setError(null);
     try {
-      const input = { title: draft.title, blocks: htmlToPaperBlocks(html), profile: effectiveProfile };
+      const input = { title: draft.title, blocks: htmlToPaperBlocks(html), profile: effectiveProfile, draftMark: draft.status !== 'final' };
       if (kind === 'pdf') await exportPaperPdf(input);
       else await exportPaperDocx(input);
     } catch (e) {
@@ -1038,6 +1055,22 @@ export const DocCreator: React.FC<{
       setExporting(null);
     }
   };
+
+  /** Kotak konfirmasi ekspor draf belum lengkap (dipakai editor & funnel). */
+  const exportPendingBox = exportPending && (
+    <div className="docai-warn" role="alert" style={{ marginTop: 8 }}>
+      <AlertTriangle size={14} /> Dokumen ini masih memuat {exportPending.isiCount} penanda [ISI: ...] yang belum dilengkapi.
+      Berkas {exportPending.kind.toUpperCase()} yang diunduh adalah DRAF belum lengkap — lengkapi penandanya di editor sebelum dokumen dipakai secara resmi.
+      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+        <button type="button" className="docai-btn-primary" onClick={() => void doExport(exportPending.kind, true)}>
+          Tetap unduh sebagai draf
+        </button>
+        <button type="button" className="docai-btn-ghost" onClick={() => setExportPending(null)}>
+          Batal — lengkapi dulu
+        </button>
+      </div>
+    </div>
+  );
 
   const doPrint = () => {
     // Portal cetak: klon lembar aktif menjadi anak langsung <body> supaya
@@ -1290,10 +1323,12 @@ export const DocCreator: React.FC<{
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
           <CreditBalance compact showTopUp={false} />
         </div>
+        {exportPendingBox}
         <DocFunnel
           onGenerate={runFunnelGenerate}
           onEnhancePrompt={enhanceFunnelPromptAi}
           onExport={(kind) => void doExport(kind)}
+          missingLabels={genMissing.map((m) => m.label)}
           onOpenInEditor={() => { if (draft) setMode('editor'); }}
           onNavigateToMenu={onNavigateToMenu}
           onOpenAnalysis={onOpenAnalysis}
@@ -1823,6 +1858,7 @@ export const DocCreator: React.FC<{
           <button className="docai-btn-ghost" onClick={() => void doExport('docx')} disabled={!draft || exporting !== null}>
             {exporting === 'docx' ? <Loader2 size={15} className="spin" /> : <Download size={15} />} DOCX
           </button>
+          {exportPendingBox}
           <button
             className={`docai-btn-ghost ${previewMode ? 'is-active' : ''}`}
             onClick={() => setPreviewMode((v) => !v)}

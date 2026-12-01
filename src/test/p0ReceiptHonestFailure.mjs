@@ -29,7 +29,19 @@ await test('honest failure: no mock flag => success:false, no fabricated data', 
   const r = await analyzeReceipt({ projectId: 'P1', fileName: 'nota.jpg', fileData: 'dummy' });
   ok(r.success === false, 'must fail, got success=true');
   ok(!r.result, 'must not return a fabricated result');
-  ok(typeof r.error === 'string' && r.error.includes('tidak tersedia'), 'error must be honest, got: ' + r.error);
+  // E-13 (audit full 2026-12-02): OCR kini lewat gateway vision —
+  // kegagalan jujurnya bisa "layanan tidak tersedia" (gateway mati)
+  // ATAU "tidak menemukan baris terbaca" (model menjawab tapi berkas
+  // bukan nota terbaca). Invarian P0 sama: gagal jujur, tanpa data
+  // fabrikasi. Pin lama hanya menerima frasa pertama.
+  ok(
+    typeof r.error === 'string' &&
+      (r.error.includes('tidak tersedia') ||
+        r.error.includes('tidak menemukan baris') ||
+        r.error.includes('terpotong') ||
+        r.error.includes('tidak dapat dibaca')),
+    'error must be honest, got: ' + r.error,
+  );
 });
 
 await test('explicit test opt-in still yields mock structure for unit tests', async () => {

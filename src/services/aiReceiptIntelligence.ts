@@ -14,6 +14,7 @@
 
 import { ProjectFinanceRepository } from '../domain/finance/repository';
 import { Expense, ExpenseCategory } from '../domain/finance/types';
+import { aiToolsProviderClient } from '../ai-tools/providerClient';
 
 export type ReceiptConfidence = 'HIGH' | 'MEDIUM' | 'LOW';
 
@@ -250,74 +251,173 @@ export async function analyzeReceipt(request: ReceiptAnalysisRequest): Promise<R
       // ignore
     }
 
-    // Try live server OCR endpoint first (EZRAB Vision)
-    try {
-      const isPdf = request.fileName.toLowerCase().endsWith('.pdf') || filePayload.mimeType.includes('pdf');
-      const apiRes = await fetch('/api/ai/receipt/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: request.projectId,
-          fileName: request.fileName,
-          fileSize,
-          imageDataBase64: isPdf ? undefined : filePayload.base64,
-          imageMimeType: isPdf ? undefined : filePayload.mimeType,
-          pdfDataBase64: isPdf ? filePayload.base64 : undefined,
-        }),
-      });
-
-      if (apiRes.ok) {
-        const json = await apiRes.json();
-        if (json.success && json.result) {
-          const rawResult = json.result;
-          // Enrich line items with Master Price benchmarks
-          const enrichedLineItems: ReceiptLineItem[] = (rawResult.lineItems || []).map((item: any, idx: number) => {
-            const matched = matchItemWithMasterPrice(item.description, item.unitPrice, masterCatalog);
-            return {
-              id: item.id || `item-${idx + 1}`,
-              description: item.description,
-              quantity: item.quantity,
-              unit: item.unit,
-              unitPrice: item.unitPrice,
-              subtotal: item.subtotal,
-              categorySuggestion: item.categorySuggestion || 'Material',
-              matchedMasterItem: matched,
-              confidence: item.confidence || 'HIGH',
-            };
-          });
-
-          return {
-            success: true,
-            result: {
-              ...rawResult,
-              supplierName: request.customSupplier || rawResult.supplierName,
-              invoiceDate: request.customDate || rawResult.invoiceDate,
-              lineItems: enrichedLineItems,
-            },
-          };
-        }
-      }
-    } catch {
-      // Backend unavailable or running in offline / unit test environment
+    // TEST-ONLY opt-in (P0 2026-10-09): mock hanya bila eksplisit
+    // diminta suite — jalur produksi tidak pernah memasukinya.
+    if (request.__allowMockFallback === true) {
+      return { success: true, result: buildMockReceiptResultForTests(request, fileSize, masterCatalog) };
     }
 
-    // P0 data-integrity fix (2026-10-09): NEVER fabricate OCR results when the
-    // endpoint is unavailable. Previously this returned hardcoded mock supplier
-    // names, prices, and invoice numbers with confidence HIGH, which users
-    // could confirm straight into Keuangan Proyek as if they were real.
-    // Mock data is now ONLY available via explicit test opt-in.
-    if (request.__allowMockFallback !== true) {
+    // E-13 (audit full 2026-12-02): OCR nyata lewat gateway vision
+    // EZRAB (/api/ai/multi-provider/execute via providerClient) —
+    // endpoint lama /api/ai/receipt/scan tidak pernah ada sehingga
+    // fitur selalu gagal jujur. Hasil model divalidasi ketat di
+    // parseReceiptVisionResult: angka tak valid dibuang dengan
+    // peringatan, subtotal/total DIHITUNG ULANG (aritmetika model
+    // tidak dipercaya), dan kegagalan tetap jujur (tanpa fabrikasi).
+    const isPdf = request.fileName.toLowerCase().endsWith('.pdf') || filePayload.mimeType.includes('pdf');
+    if (isPdf) {
+      return {
+        success: false,
+        error: 'OCR nota saat ini menerima foto/gambar nota (JPG/PNG/WebP). Berkas PDF belum dapat dibaca — unggah foto nota atau catat manual di Keuangan Proyek.',
+      };
+    }
+    if (!filePayload.base64) {
+      return { success: false, error: 'Berkas nota tidak dapat dibaca. Coba unggah ulang foto nota.' };
+    }
+    try {
+      const aiResult = await aiToolsProviderClient.execute<Record<string, unknown>>({
+        productId: 'DOKUMEN_AI',
+        jsonMode: true,
+        maxTokens: 4000,
+        timeoutMs: 120000,
+        imageDataBase64: filePayload.base64,
+        imageMimeType: filePayload.mimeType,
+        systemPrompt:
+          'Anda adalah pembaca nota/invoice pembelian material konstruksi Indonesia. Baca gambar nota dan kembalikan HANYA JSON valid tanpa teks lain. Jangan mengarang: bila suatu field tidak terbaca, gunakan string kosong "" atau null. Angka dalam rupiah tanpa pemisah ribuan (mis. 65000).',
+        prompt: [
+          'Baca nota/invoice pada gambar ini dan kembalikan JSON dengan bentuk persis:',
+          '{"supplierName":"","supplierAddress":"","supplierPhone":"","invoiceNumber":"","invoiceDate":"YYYY-MM-DD","taxId":"","lineItems":[{"description":"","quantity":0,"unit":"","unitPrice":0,"subtotal":0,"categorySuggestion":"Material","confidence":"HIGH"}],"tax":0,"discount":0,"grandTotal":0}',
+          'Aturan: categorySuggestion salah satu dari Material, Tenaga Kerja, Subkon, Alat, Transport, Operasional, Pajak, Lainnya. confidence HIGH bila teks jelas, MEDIUM bila sebagian buram, LOW bila nyaris tidak terbaca. quantity/unitPrice/subtotal hanya dari yang tercetak di nota; bila tidak tercetak gunakan 0. invoiceDate format YYYY-MM-DD bila terbaca, selain itu "".',
+        ].join('\n'),
+      });
+      if (!aiResult.success) {
+        return {
+          success: false,
+          error: 'Layanan OCR tidak tersedia saat ini. Silakan catat pengeluaran secara manual di menu Keuangan Proyek.',
+        };
+      }
+      if (aiResult.truncated === true) {
+        return {
+          success: false,
+          error: 'Hasil pembacaan nota terpotong sebelum selesai. Coba foto nota yang lebih dekat/jelas, atau catat manual di Keuangan Proyek.',
+        };
+      }
+      const parsed = parseReceiptVisionResult(aiResult.structured, request, fileSize, masterCatalog);
+      if ('error' in parsed) return { success: false, error: parsed.error };
+      return { success: true, result: parsed };
+    } catch {
       return {
         success: false,
         error: 'Layanan OCR tidak tersedia saat ini. Silakan catat pengeluaran secara manual di menu Keuangan Proyek.',
       };
     }
-
-    return { success: true, result: buildMockReceiptResultForTests(request, fileSize, masterCatalog) };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Gagal memproses OCR nota / invoice.';
     return { success: false, error: message };
   }
+}
+
+/**
+ * E-13 (audit full 2026-12-02) — validasi ketat hasil vision OCR.
+ * Model hanya MEMBACA; angka akhir dihitung di sini:
+ * - baris tanpa deskripsi / angka tak hingga / negatif dibuang
+ *   dengan peringatan (tidak pernah ditebak);
+ * - subtotal baris = quantity × unitPrice (aritmetika model tidak
+ *   dipercaya; selisih dengan subtotal tercetak dicatat);
+ * - subtotal nota = Σ baris; grandTotal = subtotal + pajak −
+ *   diskon (pajak/diskon hanya bila model melaporkan angka ≥ 0);
+ *   selisih dengan total tercetak dicatat sebagai peringatan;
+ * - tanpa satu pun baris valid → gagal jujur.
+ */
+export function parseReceiptVisionResult(
+  raw: unknown,
+  request: ReceiptAnalysisRequest,
+  fileSize: number,
+  masterCatalog: MasterPriceReferenceItem[]
+): ReceiptOCRResult | { error: string } {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const asText = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+  const asNum = (v: unknown): number | null => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v.replace(/[^\d.,-]/g, '').replace(/\./g, '').replace(',', '.')) : NaN;
+    return Number.isFinite(n) ? n : null;
+  };
+  const warnings: string[] = [];
+  const rawItems = Array.isArray(rec.lineItems) ? rec.lineItems : [];
+  const lineItems: ReceiptLineItem[] = [];
+  const categories: ExpenseCategory[] = ['Material', 'Tenaga Kerja', 'Subkon', 'Alat', 'Transport', 'Operasional', 'Pajak', 'Lainnya'];
+  rawItems.forEach((item, idx) => {
+    const it = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    const description = asText(it.description);
+    const quantity = asNum(it.quantity);
+    const unitPrice = asNum(it.unitPrice);
+    if (!description || quantity === null || unitPrice === null || quantity < 0 || unitPrice < 0) {
+      warnings.push(`Baris #${idx + 1} tidak terbaca lengkap oleh OCR dan tidak dimasukkan — periksa nota fisik.`);
+      return;
+    }
+    const subtotal = Math.round(quantity * unitPrice);
+    const printedSubtotal = asNum(it.subtotal);
+    if (printedSubtotal !== null && Math.abs(printedSubtotal - subtotal) > 1) {
+      warnings.push(`Baris "${description}": subtotal tercetak Rp ${printedSubtotal.toLocaleString('id-ID')} berbeda dari qty × harga Rp ${subtotal.toLocaleString('id-ID')} — yang dipakai hasil hitung.`);
+    }
+    const confidence: ReceiptConfidence =
+      it.confidence === 'HIGH' || it.confidence === 'LOW' ? it.confidence : 'MEDIUM';
+    lineItems.push({
+      id: `item-${lineItems.length + 1}`,
+      description,
+      quantity,
+      unit: asText(it.unit) || 'ls',
+      unitPrice,
+      subtotal,
+      categorySuggestion: categories.includes(it.categorySuggestion as ExpenseCategory)
+        ? (it.categorySuggestion as ExpenseCategory)
+        : 'Material',
+      matchedMasterItem: matchItemWithMasterPrice(description, unitPrice, masterCatalog),
+      confidence,
+    });
+  });
+  if (lineItems.length === 0) {
+    return { error: 'OCR tidak menemukan baris item yang terbaca pada nota ini. Coba foto yang lebih jelas, atau catat manual di Keuangan Proyek.' };
+  }
+  const subtotal = lineItems.reduce((s, i) => s + i.subtotal, 0);
+  const taxRaw = asNum(rec.tax);
+  const discountRaw = asNum(rec.discount);
+  const tax = taxRaw !== null && taxRaw >= 0 ? Math.round(taxRaw) : 0;
+  const discount = discountRaw !== null && discountRaw >= 0 ? Math.round(discountRaw) : 0;
+  const grandTotal = subtotal + tax - discount;
+  const printedTotal = asNum(rec.grandTotal);
+  if (printedTotal !== null && printedTotal > 0 && Math.abs(printedTotal - grandTotal) > 1) {
+    warnings.push(`Total tercetak di nota Rp ${printedTotal.toLocaleString('id-ID')} berbeda dari hasil hitung baris Rp ${grandTotal.toLocaleString('id-ID')} — periksa sebelum konfirmasi.`);
+  }
+  const overallConfidence: ReceiptConfidence = lineItems.some((i) => i.confidence === 'LOW')
+    ? 'LOW'
+    : lineItems.some((i) => i.confidence === 'MEDIUM')
+      ? 'MEDIUM'
+      : 'HIGH';
+  const invoiceDateRaw = asText(rec.invoiceDate);
+  return {
+    id: `OCR-REC-${Date.now()}`,
+    projectId: request.projectId,
+    fileName: request.fileName || 'Nota_Material.jpg',
+    fileSize,
+    scanDate: new Date().toISOString(),
+    supplierName: request.customSupplier || asText(rec.supplierName),
+    supplierAddress: asText(rec.supplierAddress) || undefined,
+    supplierPhone: asText(rec.supplierPhone) || undefined,
+    invoiceNumber: asText(rec.invoiceNumber),
+    invoiceDate: request.customDate || (/^\d{4}-\d{2}-\d{2}$/.test(invoiceDateRaw) ? invoiceDateRaw : ''),
+    taxId: asText(rec.taxId) || undefined,
+    lineItems,
+    subtotal,
+    tax,
+    discount,
+    grandTotal,
+    overallConfidence,
+    confidenceNotes: [
+      `OCR vision membaca ${lineItems.length} baris item dari nota; subtotal dan total dihitung ulang dari baris.`,
+      'Periksa setiap baris sebelum konfirmasi — hasil OCR adalah draf, bukan catatan final.',
+    ],
+    warnings,
+  };
 }
 
 /**

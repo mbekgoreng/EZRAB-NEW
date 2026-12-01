@@ -323,10 +323,18 @@ check('3.3 pin sumber: view mendelegasikan ke computeRekapSummary → recalculat
   const rekapSrc = readFileSync(join(here, '../components/estimator/rekapSummary.ts'), 'utf8');
   assert.ok(viewSrc.includes("from \"./rekapSummary\""), 'view mengimpor computeRekapSummary');
   assert.ok(viewSrc.includes('computeRekapSummary(items, currentProject)'), 'view memakai computeRekapSummary');
-  assert.ok(rekapSrc.includes('recalculateCostSummary(items as never'), 'rekapSummary memakai engine kanonis');
+  // W1 RAB (2026-12-01): W3 Laporan menormalisasi amount ke jumlah
+  // kanonis sebelum masuk mesin (normalizedItems) — pin string
+  // mengikuti bentuk baru; delegasinya tetap ke engine kanonis yang sama.
+  assert.ok(rekapSrc.includes('recalculateCostSummary(normalizedItems as never'), 'rekapSummary memakai engine kanonis');
 });
 
-check('3.4 [P3B-O1 KARAKTERISASI] subtotal kategori memasukkan amount basi UNRESOLVED (selisih terukur Rp50.000)', () => {
+check('3.4 [P3B-O1 TERTUTUP] subtotal kategori mengecualikan amount basi UNRESOLVED (Σ kategori == directCost)', () => {
+  // W1 RAB (2026-12-01): P3B-O1 ditutup perbaikan W3 Laporan di tree
+  // yang sama — jumlah kategori kini memakai canonicalItemAmount
+  // (UNRESOLVED → 0). Pin karakterisasi lama mengukur selisih
+  // Rp50.000 sebagai temuan terbuka; kini pin mengunci perilaku benar:
+  // Σ kategori menjumlah tepat ke Biaya Langsung.
   const items = [
     mkRab({ id: 'a', amount: 100000, volume: 1, unitPrice: 100000, priceStatus: 'PRICE_RESOLVED', category: 'CAT-A', sectionName: 'CAT-A' }),
     // Item UNRESOLVED dengan amount basi nonzero (bukan record factory —
@@ -338,7 +346,7 @@ check('3.4 [P3B-O1 KARAKTERISASI] subtotal kategori memasukkan amount basi UNRES
   eq(r.directCost, 100000, 'tangga uang BENAR mengecualikan unresolved');
   eq(r.grandTotal, 100000, 'grandTotal benar');
   eq(r.unresolvedCount, 1, 'unresolved terhitung');
-  eq(catSum - r.directCost, 50000, 'SELISIH TERUKUR: Σ kategori memasukkan amount basi Rp50.000 — temuan terbuka P3B-O1, bukan perilaku yang diinginkan');
+  eq(catSum - r.directCost, 0, 'P3B-O1 TERTUTUP: Σ kategori tidak lagi memasukkan amount basi UNRESOLVED');
 });
 
 // ------------------------------------------------- 4. routing dua engine
@@ -354,12 +362,13 @@ check('4.1 rumah bertipe → parametrik: findDirectTemplate + buildDirectRab', (
   // (+Rp67.389.056: balok 2,97 m³ + pelat 8,4 m³ @ Rp4.478.641 +
   // tangga 2,5 m³ @ Rp6.586.763, BENCHMARK).
   // MP-B1 (2026-12-01, material perintilan): 284.771.276 -> 297.738.764
+  // B-01+B-02 (2026-12-02, koreksi dinding 2 lantai): 297.738.764 -> 363.283.461
   // (+Rp12.967.488: 7 item perintilan baru + kloset jongkok terisi;
   // T70 = 4 kamar + 2 KM vs T36 default 2 kamar + 1 KM).
-  eq(b!.calc.totalDirectCost, 297738764, 'direct cost parametrik Type 70');
+  eq(b!.calc.totalDirectCost, 363283461, 'direct cost parametrik Type 70');
   // Re-baseline W8/S3-14 (2026-11-22): default parametrik kini 0/0/0 per §14 master prompt
   // (dulu 5/5/11; total lama 254629698). Total RAB default == biaya langsung.
-  eq(b!.calc.totalRabCost, 297738764, 'total RAB parametrik Type 70 (default §14: 0/0/0 == biaya langsung)');
+  eq(b!.calc.totalRabCost, 363283461, 'total RAB parametrik Type 70 (default §14: 0/0/0 == biaya langsung)');
   eq(b!.calc.generationResult.overheadPercentage, 0, 'tangga parametrik default §14: OH 0%');
   eq(b!.calc.generationResult.profitPercentage, 0, 'tangga parametrik default §14: profit 0%');
   eq(b!.calc.generationResult.taxPercentage, 0, 'tangga parametrik default §14: pajak 0% (opt-in)');
@@ -425,7 +434,8 @@ check('4.6 [P3B-O3 TERTUTUP] tangga parametrik vs tangga kanonis proyek baru: se
     {} as never,
   );
   // MP-B1 (2026-12-01): 284.771.276 -> 297.738.764 (delta perintilan T70-2FL).
-  eq(canonicalFresh.grandTotal, 297738764, 'kanonis proyek baru (O&P 0/0, pajak mati) == biaya langsung');
+  // B-01+B-02 (2026-12-02): 297.738.764 -> 363.283.461 (dinding 2 lantai).
+  eq(canonicalFresh.grandTotal, 363283461, 'kanonis proyek baru (O&P 0/0, pajak mati) == biaya langsung');
   // Dulu selisih terukur 46087768 (temuan terbuka P3B-O3); ditutup W8/S3-14 (default 0/0/0).
   eq(b!.calc.totalRabCost - canonicalFresh.grandTotal, 0, 'SELISIH TERTUTUP: tangga parametrik default §14 (0/0/0) == tangga kanonis proyek baru');
 });

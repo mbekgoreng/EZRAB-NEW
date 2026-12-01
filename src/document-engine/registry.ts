@@ -596,7 +596,9 @@ Disetujui oleh,
     description: 'Tabel identifikasi bahaya, penilaian risiko, dan penetapan pengendalian.',
     requirement: 'CONDITIONAL',
     supportedFormats: ['PDF', 'XLSX'],
-    dependencies: ['project'],
+    // W3-03: IBPR diturunkan dari identifikasi bahaya JSA di bawah payung
+    // RKK — tanpa keduanya tabelnya kosong dan tidak boleh lolos gerbang.
+    dependencies: ['project', 'jsa', 'rkk'],
     fields: [
       autoField('projectName', 'Nama Proyek', '{{project.name}}'),
     ],

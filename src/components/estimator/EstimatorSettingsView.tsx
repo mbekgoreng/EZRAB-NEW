@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Settings,
   Save,
@@ -30,6 +30,13 @@ export const EstimatorSettingsView: React.FC<EstimatorSettingsViewProps> = ({
   const [overheadPercent, setOverheadPercent] = useState<number>(
     () => resolveProjectFormConfig(currentProject).overheadPercent
   );
+  // Audit Area A (2026-12-02): kartu "Overhead & Jasa Kontraktor"
+  // hanya punya input overhead — profit (jasa) tidak bisa diatur dari
+  // Pengaturan Estimasi padahal Rekapitulasi memisahkannya. Input
+  // profit ditambahkan dengan pola yang sama.
+  const [profitPercent, setProfitPercent] = useState<number>(
+    () => resolveProjectFormConfig(currentProject).profitPercent
+  );
   const [ppnPercent, setPpnPercent] = useState<number>(
     () => resolveProjectFormConfig(currentProject).ppnPercent
   );
@@ -50,13 +57,52 @@ export const EstimatorSettingsView: React.FC<EstimatorSettingsViewProps> = ({
   );
   const [isSaved, setIsSaved] = useState(false);
 
+  // W1 RAB (2026-12-01): komponen ini TIDAK di-remount saat proyek aktif
+  // berganti (RabEstimasiView merendernya tanpa key proyek), sehingga
+  // state useState di atas mempertahankan nilai proyek SEBELUMNYA.
+  // Menekan "Terapkan Perubahan" sesudah ganti proyek menulis overhead
+  // + flag pajak proyek lama ke proyek baru (kontaminasi lintas-proyek).
+  // Sinkronkan ulang setiap id proyek berubah — pola yang sama dengan
+  // UnifiedSettingsView. Ref mencegah sinkronisasi menimpa ketikan
+  // pengguna pada proyek yang sama (efek hanya jalan saat id berganti).
+  const syncedProjectIdRef = useRef<string | null>(currentProject?.id ?? null);
+  useEffect(() => {
+    const pid = currentProject?.id ?? null;
+    if (pid === syncedProjectIdRef.current) return;
+    syncedProjectIdRef.current = pid;
+    const cfg = resolveProjectFormConfig(currentProject);
+    setOverheadPercent(cfg.overheadPercent);
+    setProfitPercent(cfg.profitPercent);
+    setPpnPercent(cfg.ppnPercent);
+    setPpnEnabled(cfg.ppnEnabled);
+    setPphEnabled(cfg.pphEnabled);
+    setPphPercent(cfg.pphPercent);
+    setSelectedRegion((currentProject as any)?.region || "");
+    setIsSaved(false);
+  }, [currentProject]);
+
   const handleSave = () => {
+    // W1 RAB: atribut min/max input number tidak mengikat nilai KETIKAN
+    // (pengguna bisa mengetik -5 atau 999). Persen negatif mengurangi
+    // grand total di bawah biaya langsung tanpa label apa pun (probe
+    // W1 H1). Clamp ke rentang yang dinyatakan input itu sendiri.
+    const clampPct = (v: number, max: number) =>
+      Number.isFinite(v) ? Math.min(max, Math.max(0, v)) : 0;
+    const nextOverhead = clampPct(overheadPercent, 50);
+    const nextProfit = clampPct(profitPercent, 50);
+    const nextPpn = clampPct(ppnPercent, 25);
+    const nextPph = clampPct(pphPercent, 25);
+    setOverheadPercent(nextOverhead);
+    setProfitPercent(nextProfit);
+    setPpnPercent(nextPpn);
+    setPphPercent(nextPph);
     onUpdateSettings?.({
-      overheadPercent,
-      ppnPercent,
+      overheadPercent: nextOverhead,
+      profitPercent: nextProfit,
+      ppnPercent: nextPpn,
       ppnEnabled,
       pphEnabled,
-      pphPercent,
+      pphPercent: nextPph,
       region: selectedRegion,
     });
     setIsSaved(true);
@@ -160,6 +206,31 @@ export const EstimatorSettingsView: React.FC<EstimatorSettingsViewProps> = ({
               }}
             />
             <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--ez-color-text-slate)" }}>%</span>
+            <span style={{ fontSize: "11.5px", color: "#64748B" }}>Overhead</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "10px" }}>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              step={0.5}
+              value={profitPercent}
+              onChange={(e) => setProfitPercent(Number(e.target.value))}
+              aria-label="Profit / jasa kontraktor (%)"
+              style={{
+                width: "100px",
+                height: "38px",
+                padding: "0 12px",
+                borderRadius: "8px",
+                border: "1px solid var(--ez-hue-slate-border)",
+                fontSize: "14px",
+                fontWeight: 700,
+                color: "var(--ez-color-text-primary)",
+                outline: "none",
+              }}
+            />
+            <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--ez-color-text-slate)" }}>%</span>
+            <span style={{ fontSize: "11.5px", color: "#64748B" }}>Profit / jasa kontraktor</span>
           </div>
           <p style={{ fontSize: "11.5px", color: "#94A3B8", marginTop: "8px", margin: 0 }}>
             Standar umum PU / LKPP: 5% - 15% untuk pekerjaan konstruksi sipil & gedung.

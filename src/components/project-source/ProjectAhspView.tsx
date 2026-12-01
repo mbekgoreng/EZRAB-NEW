@@ -21,6 +21,10 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
   const [showCatalogModal, setShowCatalogModal] = useState(false);
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [editingItem, setEditingItem] = useState<ProjectAhspItem | null>(null);
+  // W3 audit (2026-12-01, pola m-09): kegagalan simpan/hapus & validasi
+  // ditampilkan ke user — view ini tertinggal dari perbaikan m-09 di
+  // view sumber proyek lain.
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Search in catalog modal
   const [catalogSearch, setCatalogSearch] = useState('');
@@ -60,6 +64,10 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
       const matchSearch =
         !catalogSearch ||
         item.code.toLowerCase().includes(catalogSearch.toLowerCase()) ||
+        // Audit Area B B-05: kode standar Bina Marga parenthesized
+        // (2.3.(21a) = B.38) harus ikut cocok — repository sudah
+        // memetakan standardCode (WB-04), pencarian katalog belum.
+        (item.standardCode ?? '').toLowerCase().includes(catalogSearch.toLowerCase()) ||
         item.name.toLowerCase().includes(catalogSearch.toLowerCase());
       const matchDomain = catalogDomain === 'ALL' || item.domain === catalogDomain;
       return matchSearch && matchDomain;
@@ -75,6 +83,11 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
     return items.filter(
       (item) =>
         (item.ahspCode || '').toLowerCase().includes(q) ||
+        // B-05: cocokkan juga kode standar Bina Marga (parenthesized)
+        // dari katalog untuk kode tersimpan.
+        (officialAhspRepository.getOfficialAhsp(item.ahspCode || '')?.standardCode ?? '')
+          .toLowerCase()
+          .includes(q) ||
         (item.description || '').toLowerCase().includes(q) ||
         (item.unit || '').toLowerCase().includes(q),
     );
@@ -88,7 +101,13 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
     // parsial (lihat badge di picker dan tabel tersimpan).
     const comp = priceResolver2026.resolveAhspUnitPrice(catItem);
     if (comp.pricingStatus === 'MISSING' || comp.unitPrice == null || comp.unitPrice <= 0) return;
-    saveProjectAhspFromCatalog(projectId, catItem);
+    try {
+      saveProjectAhspFromCatalog(projectId, catItem);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Perubahan tidak tersimpan.');
+      return;
+    }
+    setSaveError(null);
     setShowCatalogModal(false);
     loadData();
     onDataChanged?.();
@@ -118,6 +137,7 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
   };
 
   const handleOpenCustomAdd = () => {
+    setSaveError(null);
     setEditingItem(null);
     setAhspCode('');
     setDescription('');
@@ -130,6 +150,7 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
   };
 
   const handleOpenEdit = (item: ProjectAhspItem) => {
+    setSaveError(null);
     setEditingItem(item);
     setAhspCode(item.ahspCode || '');
     setDescription(item.description || '');
@@ -143,18 +164,49 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
 
   const handleSaveCustom = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ahspCode.trim() || !description.trim() || !projectId) return;
+    // W3-12: whitespace-only lolos `required` native — guard trim wajib
+    // bersuara menyebut field-nya, bukan return diam.
+    if (!ahspCode.trim()) {
+      setSaveError('Kode AHSP wajib diisi.');
+      return;
+    }
+    if (!description.trim()) {
+      setSaveError('Uraian analisa pekerjaan wajib diisi.');
+      return;
+    }
+    if (!projectId) return;
 
-    saveCustomProjectAhsp(projectId, {
-      ahspCode: ahspCode.trim(),
-      description: description.trim(),
-      unit: unit.trim(),
-      coefficients: Number(coefficients) || 1.0,
-      materialCost: Number(materialCost) || 0,
-      laborCost: Number(laborCost) || 0,
-      equipmentCost: Number(equipmentCost) || 0,
-    });
+    // W3 audit (2026-12-01): AHSP kustom tanpa biaya apa pun tersimpan
+    // sebagai harga satuan Rp0 final di dokumen. Total harus > 0 dan
+    // tidak ada komponen negatif.
+    const mat = Number(materialCost) || 0;
+    const lab = Number(laborCost) || 0;
+    const eqp = Number(equipmentCost) || 0;
+    if (mat < 0 || lab < 0 || eqp < 0) {
+      setSaveError('Biaya bahan, upah, dan alat tidak boleh negatif.');
+      return;
+    }
+    if (mat + lab + eqp <= 0) {
+      setSaveError('Isi minimal satu komponen biaya (bahan, upah, atau alat) — total harga satuan tidak boleh Rp0.');
+      return;
+    }
 
+    try {
+      saveCustomProjectAhsp(projectId, {
+        ahspCode: ahspCode.trim(),
+        description: description.trim(),
+        unit: unit.trim(),
+        coefficients: Number(coefficients) > 0 ? Number(coefficients) : 1.0,
+        materialCost: mat,
+        laborCost: lab,
+        equipmentCost: eqp,
+      });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Perubahan tidak tersimpan.');
+      return;
+    }
+
+    setSaveError(null);
     setShowCustomModal(false);
     loadData();
     onDataChanged?.();
@@ -162,7 +214,13 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
 
   const handleDelete = (id: string) => {
     if (window.confirm('Hapus analisa AHSP ini dari proyek?')) {
-      removeProjectAhspItem(projectId, id);
+      try {
+        removeProjectAhspItem(projectId, id);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Penghapusan tidak tersimpan.');
+        return;
+      }
+      setSaveError(null);
       loadData();
       onDataChanged?.();
     }
@@ -225,6 +283,12 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
       </div>
 
       {/* Table / Empty State */}
+      {saveError && !showCustomModal && (
+        <div role="alert" style={{ padding: '10px 14px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600, marginBottom: 14 }}>
+          {saveError}
+        </div>
+      )}
+
       {items.length === 0 ? (
         <div
           style={{
@@ -651,6 +715,11 @@ export const ProjectAhspView: React.FC<ProjectAhspViewProps> = ({
                 </span>
               </div>
 
+              {saveError && (
+                <div role="alert" style={{ padding: '9px 12px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600 }}>
+                  {saveError}
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
                 <button
                   type="button"

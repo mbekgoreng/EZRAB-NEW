@@ -157,6 +157,8 @@ export const UNIT_SHAPE: Record<string, QuantityShape> = {
   "m'": 'LENGTH',
   m1: 'LENGTH',
   m: 'LENGTH',
+  cm: 'LENGTH',
+  mm: 'LENGTH',
   unit: 'COUNT',
   bh: 'COUNT',
   set: 'COUNT',
@@ -174,8 +176,34 @@ export const UNIT_SHAPE: Record<string, QuantityShape> = {
  * diam-diam (attemptQuantityFromDimensionString('m²', '6 x 10 m')
  * → null, padahal 'm2' → 60).
  */
+/**
+ * Audit Area C 2026-12-02: ejaan satuan bentuk kata dari model
+ * ("meter", "meter kubik", "Meter Persegi") sebelumnya tidak dikenal
+ * UNIT_SHAPE sehingga jatuh ke COUNT — dan COUNT melewati seluruh
+ * penolakan bentuk di validateQuantity (kolom dalam "meter" lolos ke
+ * total). Alias kata → satuan kanonis menutup bypass ejaan itu;
+ * satuan hitung diskret (buah/pcs) tetap COUNT seperti sebelumnya.
+ */
+const UNIT_ALIASES: Record<string, string> = {
+  meter: 'm',
+  mtr: 'm',
+  meterlari: 'm',
+  meterkubik: 'm3',
+  kubik: 'm3',
+  meterpersegi: 'm2',
+  persegi: 'm2',
+  buah: 'bh',
+  pcs: 'bh',
+  pc: 'bh',
+  liter: 'l',
+  kilogram: 'kg',
+  ls: 'unit',
+  lumpsum: 'unit',
+};
+
 export function normalizeUnit(unit: string | undefined | null): string {
-  return (unit ?? '').toLowerCase().replace(/\s+/g, '').replace(/²/g, '2').replace(/³/g, '3');
+  const base = (unit ?? '').toLowerCase().replace(/\s+/g, '').replace(/²/g, '2').replace(/³/g, '3').replace(/\.$/, '');
+  return UNIT_ALIASES[base] ?? base;
 }
 
 export function shapeForUnit(unit: string): QuantityShape {

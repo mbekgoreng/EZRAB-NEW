@@ -14,6 +14,7 @@ import {
 import { SafeDecimalEngine } from './safeDecimalEngine';
 import { loadVersioned } from './storage/hardenedStorage';
 import { exportItemAmount } from '../export/priceIntegrity';
+import { canonicalItemAmount, resolveProjectCostConfig } from './projectCostConfig';
 
 /**
  * Basis biaya harga satuan item — SATU-SATUNYA penentu pengecualian O&P
@@ -118,8 +119,13 @@ export class UnifiedProjectEngine {
     // (backward compatible).
     const unresolved = items.filter((itm) => itm.priceStatus === 'PRICE_UNRESOLVED');
     const pricedItems = items.filter((itm) => itm.priceStatus !== 'PRICE_UNRESOLVED');
-    // W7 FU3: amount negatif/non-finite berkontribusi 0 (validAmountForTotal).
-    const directCost = pricedItems.reduce((acc, itm) => acc + validAmountForTotal(itm.amount), 0);
+    // W7 FU3 + W1R-10 (2026-12-01): jumlah kanonis per item —
+    // amount negatif/non-finite berkontribusi 0, dan item berharga
+    // legacy tanpa amount tersimpan diturunkan dari volume × harga
+    // (sebelumnya engine mengabaikannya sehingga writer totalRab/kartu
+    // menyimpang dari Rekap yang menormalisasi). Item terpelihara
+    // (amount = volume × harga) tidak berubah.
+    const directCost = pricedItems.reduce((acc, itm) => acc + canonicalItemAmount(itm), 0);
     /* Fallback overhead/profit 0% (keputusan owner 2026-11-08,
      * menggantikan fallback 10%/5% dari 2026-10-27):
      * berlaku bila pemanggil tidak memberi persen SAMA SEKALI
@@ -129,11 +135,17 @@ export class UnifiedProjectEngine {
      * pemanggil jalur proyek (ProjectContext) selalu memberi nilai dari
      * field proyek bila ada, sehingga fallback ini hanya menyentuh
      * proyek yang memang belum dikonfigurasi. */
-    const overheadPercent = currentSummary?.overheadPercent ?? 0;
-    const profitPercent = currentSummary?.profitPercent ?? 0;
-    const taxPercent = currentSummary?.taxPercent ?? 11;
-    const contingencyPercent = currentSummary?.contingencyPercent ?? 0;
-    const directorMarkupPercent = currentSummary?.directorMarkupPercent ?? 0;
+    // W1R-13: persen digating finite + clamp ≥ 0 — `?? 0` lama tidak
+    // menangkap NaN sehingga persen NaN menghasilkan grandTotal NaN.
+    const pctGate = (v: unknown, dflt: number): number => {
+      const n = typeof v === 'number' && Number.isFinite(v) ? v : dflt;
+      return n > 0 ? n : 0;
+    };
+    const overheadPercent = pctGate(currentSummary?.overheadPercent, 0);
+    const profitPercent = pctGate(currentSummary?.profitPercent, 0);
+    const taxPercent = pctGate(currentSummary?.taxPercent, 11);
+    const contingencyPercent = pctGate(currentSummary?.contingencyPercent, 0);
+    const directorMarkupPercent = pctGate(currentSummary?.directorMarkupPercent, 0);
 
     /* PENGECUALIAN O&P §17.1 opsi (b): item ber-basis HSP/DHSP (harganya
      * SUDAH mengandung overhead & profit ±10% dari SE DJBK 47/2026)
@@ -145,7 +157,7 @@ export class UnifiedProjectEngine {
      * 0%/0% tidak berubah (basis apa pun × 0% = 0); proyek O&P
      * terkonfigurasi berhenti menagih O&P dua kali atas item DHSP. */
     const hspExemptDirect = pricedItems.reduce(
-      (acc, itm) => acc + (isHspPricedItem(itm as unknown as PriceCostBasisLike) ? validAmountForTotal(itm.amount) : 0),
+      (acc, itm) => acc + (isHspPricedItem(itm as unknown as PriceCostBasisLike) ? canonicalItemAmount(itm) : 0),
       0
     );
     const overheadProfitBase = directCost - hspExemptDirect;
@@ -172,8 +184,12 @@ export class UnifiedProjectEngine {
      *   yang ditambahkan di atas subtotal. */
     const ppnEnabled = currentSummary?.ppnEnabled === true;
     const pphEnabled = currentSummary?.pphEnabled === true;
-    const pphPercent = currentSummary?.pphPercent ?? 0;
-    const itemAmount = (itm: RabItem) => validAmountForTotal(itm.amount);
+    const pphPercent = pctGate(currentSummary?.pphPercent, 0);
+    // W1R-09: basis pajak memakai jumlah kanonis yang sama dengan
+    // directCost — item legacy tanpa amount sebelumnya masuk
+    // directCost tetapi hilang dari basis pajak (faktor proporsional
+    // menyimpang dari jalur seksi ekspor).
+    const itemAmount = (itm: RabItem) => canonicalItemAmount(itm);
     const taxableDirect = (flag: 'taxIncludedPpn' | 'taxIncludedPph') =>
       pricedItems
         .filter((itm) => (itm as any)?.[flag] !== true)
@@ -219,19 +235,64 @@ export class UnifiedProjectEngine {
 
   /**
    * Normalizes project sections.
-   * If project.sections is non-empty, validates and returns it.
-   * Otherwise reconstructs sections from provided rabItems, project.rabItems,
-   * project.items, or browser localStorage.
-   * If completely empty, generates standard construction divisions with sensible fallbacks.
+   * Item pasokan pemanggil (providedRabItems / project.rabItems /
+   * project.items) otoritatif: seksi direkonstruksi darinya. Tanpa item
+   * pasokan, project.sections dipakai dengan totalPrice ternormalisasi;
+   * tanpa keduanya, fallback storage per-proyek. Kosong berarti kosong
+   * (tidak ada divisi karangan).
    */
   static normalizeSections(project: Project, providedRabItems?: RabItem[]): RABSection[] {
-    if (project.sections && Array.isArray(project.sections) && project.sections.length > 0) {
-      return project.sections;
+    // W1R-12 (rekonsiliasi 2026-12-02): item pasokan pemanggil
+    // OTORITATIF atas project.sections. Sebelumnya sections tersimpan
+    // selalu menang (early return) sehingga ekspor bisa memakai seksi
+    // basi sementara spreadsheet menampilkan item live yang berbeda.
+    // Aturan kini:
+    // - Pemanggil memasok item (callerSuppliedItems DAN daftar
+    //   non-kosong) → rekonstruksi seksi dari item pasokan itu.
+    // - Pemanggil tidak memasok item (tanpa daftar, atau daftar
+    //   kosong) → project.sections dipakai, dengan totalPrice
+    //   dinormalisasi exportItemAmount (sama dengan jalur
+    //   rekonstruksi). Daftar kosong eksplisit tetap memblokir
+    //   fallback storage (tidak ada kebangkitan item terhapus).
+    const suppliedItems: any[] | undefined =
+      providedRabItems !== undefined
+        ? providedRabItems
+        : Array.isArray((project as any).rabItems)
+          ? (project as any).rabItems
+          : Array.isArray((project as any).items)
+            ? (project as any).items
+            : undefined;
+    const callerSuppliedItems = suppliedItems !== undefined;
+    const hasSuppliedItems = callerSuppliedItems && (suppliedItems as any[]).length > 0;
+
+    if (!hasSuppliedItems && project.sections && Array.isArray(project.sections) && project.sections.length > 0) {
+      // Jalur seksi tersimpan: totalPrice basi (item UNRESOLVED ber-total
+      // nonzero, negatif, non-finite) dinormalisasi lewat gerbang yang
+      // sama dengan rekonstruksi; subtotal seksi ber-item dihitung ulang
+      // dari total ternormalisasi. Seksi tanpa item mempertahankan
+      // subtotal tersimpan (total manual tanpa rincian).
+      return project.sections.map((sec) => {
+        if (!sec.items || sec.items.length === 0) return sec;
+        const items = sec.items.map((it) => ({
+          ...it,
+          totalPrice: exportItemAmount(it as any) ?? 0,
+        }));
+        return {
+          ...sec,
+          items,
+          subtotal: items.reduce((acc, it) => acc + it.totalPrice, 0),
+        };
+      });
     }
 
-    let rawItems: any[] = providedRabItems || (project as any).rabItems || (project as any).items || [];
+    let rawItems: any[] = suppliedItems ?? [];
 
-    if (rawItems.length === 0 && typeof window !== 'undefined') {
+    // W1R-12: fallback storage HANYA bila pemanggil tidak memasok item
+    // sama sekali. Bila pemanggil memasok daftar (termasuk kosong =
+    // proyek memang tanpa item), daftar itu otoritatif — membaca
+    // storage di jendela debounce 400 ms bisa membangkitkan item yang
+    // baru dihapus ke dalam ekspor.
+    if (!callerSuppliedItems && rawItems.length === 0 && typeof window !== 'undefined') {
       try {
         const result = loadVersioned<any[]>('ezrab_prod_rab_items');
         if (result.ok && Array.isArray(result.data) && result.data.length > 0) {
@@ -261,7 +322,8 @@ export class UnifiedProjectEngine {
     // Group flat items by category
     const groups = new Map<string, any[]>();
     rawItems.forEach((item) => {
-      const cat = item.category || item.sectionName || 'Pekerjaan Utama';
+      // W1R-17: kunci grup sama dengan spreadsheet (sectionName || category).
+      const cat = item.sectionName || item.category || 'Pekerjaan Utama';
       if (!groups.has(cat)) groups.set(cat, []);
       groups.get(cat)!.push(item);
     });
@@ -297,7 +359,9 @@ export class UnifiedProjectEngine {
           laborPrice: Number(it.laborPrice) || 0,
           equipmentPrice: Number(it.equipmentPrice) || 0,
           unitPrice: Number(it.unitPrice) || 0,
-          totalPrice: Number(it.amount || it.totalPrice) || (Number(it.volume) * Number(it.unitPrice)) || 0,
+          // W1R-17: total baris digating status (exportItemAmount) —
+          // rumus `||` lama membangkitkan total basi item UNRESOLVED.
+          totalPrice: exportItemAmount(it as any) ?? 0,
           // Fast Track H-08 (directive §7 — never fabricate verification
           // status): cerminkan aturan default factory — harga manual /
           // estimasi / belum terurai BUKAN harga terverifikasi, jadi item
@@ -371,6 +435,13 @@ export class UnifiedProjectEngine {
           // di atas) tanpa pemetaan ini.
           ...((it as any).location ? { location: (it as any).location } : {}),
           ...((it as any).drawingRef ? { drawingRef: (it as any).drawingRef } : {}),
+          // W1R-17: flag sudah-termasuk-pajak + penanda parsial diteruskan
+          // — tanpa ini basis pajak ekspor menagih pajak ganda dan label
+          // PARSIAL ekspor bisa hilang pada seksi rekonstruksi.
+          ...((it as any).taxIncludedPpn === true ? { taxIncludedPpn: true } : {}),
+          ...((it as any).taxIncludedPph === true ? { taxIncludedPph: true } : {}),
+          ...((it as any).isPartial === true ? { isPartial: true } : {}),
+          ...((it as any).unresolvedComponentCount ? { unresolvedComponentCount: (it as any).unresolvedComponentCount } : {}),
         })),
       });
       secIdx++;
@@ -447,13 +518,25 @@ export class UnifiedProjectEngine {
       return sum;
     }, 0);
     const overheadProfitBase = directCost - hspExemptDirect;
-    const overheadPercent = typeof pj?.overheadPercent === 'number' ? pj.overheadPercent : 0;
+    // W1R-09: SATU resolver konfigurasi (sama dengan Rekap di layar) —
+    // sebelumnya profit hanya dibaca dari costSummary (field proyek
+    // diabaikan), persen NaN lolos typeof-check, dan kontingensi +
+    // markup direksi berada di luar subtotal sehingga grandTotal
+    // ekspor menyimpang dari engine/Rekap.
+    const cfg = resolveProjectCostConfig(project as any);
+    const overheadPercent = cfg.overheadPercent;
     const overheadAmount = Math.round(overheadProfitBase * (overheadPercent / 100));
 
-    const profitPercent = typeof cost.profitPercent === 'number' ? cost.profitPercent : 0;
+    const profitPercent = cfg.profitPercent;
     const profitAmount = Math.round(overheadProfitBase * (profitPercent / 100));
 
-    const subtotalBeforeTax = directCost + overheadAmount + profitAmount;
+    const contingencyPercent = cfg.contingencyPercent;
+    const contingencyAmount = Math.round(directCost * (contingencyPercent / 100));
+    const directorMarkupPercent = cfg.directorMarkupPercent;
+    const directorMarkupTotal = Math.round(directCost * (directorMarkupPercent / 100));
+
+    const subtotalBeforeTax =
+      directCost + overheadAmount + profitAmount + contingencyAmount + directorMarkupTotal;
 
     /* Seksi tanpa item memakai subtotal tersimpan (tidak ada flag pajak
      * yang bisa dibaca) sehingga nilainya sepenuhnya masuk basis pajak;
@@ -461,17 +544,17 @@ export class UnifiedProjectEngine {
     const taxableDirect = (flag: string) =>
       sections.reduce((sum, s: any) => {
         if (s?.items && s.items.length > 0) {
-          return sum + s.items.filter((it: any) => it?.[flag] !== true).reduce((a: number, it: any) => a + (exportItemAmount(it as any) ?? 0), 0);
+          return sum + s.items.filter((it: any) => it?.[flag] !== true).reduce((a: number, it: any) => a + validAmountForTotal(exportItemAmount(it as any)), 0);
         }
-        return sum + (s?.subtotal || 0);
+        return sum + validAmountForTotal(s?.subtotal);
       }, 0);
     const taxableSubtotal = (flag: string) =>
       directCost > 0 ? (subtotalBeforeTax * taxableDirect(flag)) / directCost : 0;
-    const taxPercent = typeof pj?.ppnPercent === 'number' ? pj.ppnPercent : (typeof cost.taxPercent === 'number' ? cost.taxPercent : 11);
-    const ppnEnabled = pj?.ppnEnabled === true || cost.ppnEnabled === true;
+    const taxPercent = cfg.taxPercent;
+    const ppnEnabled = cfg.ppnEnabled;
     const taxAmount = ppnEnabled ? Math.round((taxableSubtotal('taxIncludedPpn') * taxPercent) / 100) : 0;
-    const pphPercent = typeof pj?.pphPercent === 'number' ? pj.pphPercent : (typeof cost.pphPercent === 'number' ? cost.pphPercent : 0);
-    const pphEnabled = pj?.pphEnabled === true || cost.pphEnabled === true;
+    const pphPercent = cfg.pphPercent;
+    const pphEnabled = cfg.pphEnabled;
     const pphAmount = pphEnabled ? Math.round((taxableSubtotal('taxIncludedPph') * pphPercent) / 100) : 0;
 
     const grandTotal = subtotalBeforeTax + taxAmount + pphAmount;
@@ -482,11 +565,11 @@ export class UnifiedProjectEngine {
       overheadAmount,
       profitPercent,
       profitAmount,
-      contingencyPercent: cost.contingencyPercent ?? 0,
-      contingencyAmount: cost.contingencyAmount ?? 0,
-      directorMarkupPercent: cost.directorMarkupPercent ?? 0,
-      directorMarkupNominal: 0,
-      directorMarkupTotal: 0,
+      contingencyPercent,
+      contingencyAmount,
+      directorMarkupPercent,
+      directorMarkupNominal: directorMarkupTotal,
+      directorMarkupTotal,
       showMarkupToEditor: cost.showMarkupToEditor ?? false,
       showMarkupToClient: cost.showMarkupToClient ?? false,
       subtotalBeforeTax,
@@ -557,9 +640,10 @@ export class UnifiedProjectEngine {
    * Computes item weight % for all RAB items against direct cost
    */
   static computeItemWeights(items: RabItem[]): RabItem[] {
-    const directCost = items.reduce((acc, itm) => acc + (itm.amount ?? 0), 0);
+    // W1R-16: bobot dari jumlah kanonis (UNRESOLVED/negatif tidak ikut).
+    const directCost = items.reduce((acc, itm) => acc + canonicalItemAmount(itm), 0);
     return items.map((itm) => {
-      const weight = directCost > 0 ? ((itm.amount ?? 0) / directCost) * 100 : 0;
+      const weight = directCost > 0 ? (canonicalItemAmount(itm) / directCost) * 100 : 0;
       return {
         ...itm,
         weight: Number(weight.toFixed(2)),
@@ -584,7 +668,15 @@ export class UnifiedProjectEngine {
     missingFields: string[];
     reason?: string;
   } {
-    const directCost = rabItems.reduce((acc, itm) => acc + (itm.amount || 0), 0);
+    // W3 sinkronisasi: basis biaya kurva digating status harga — definisi
+    // yang sama dengan exportItemAmount/resolveItemAmount (item
+    // PRICE_UNRESOLVED ber-amount basi TIDAK ikut; amount finite dipakai,
+    // selain itu volume × unitPrice). Sebelumnya amount mentah dijumlah
+    // sehingga basis kurva berbeda dari spreadsheet/manajemen/laporan.
+    // W1R-16: satu definisi jumlah kanonis (amount negatif finite
+    // sebelumnya lolos ke basis kurva).
+    const gatedAmount = (itm: RabItem): number => canonicalItemAmount(itm);
+    const directCost = rabItems.reduce((acc, itm) => acc + gatedAmount(itm), 0);
 
     if (!existingTasks || existingTasks.length === 0) {
       return {
@@ -596,22 +688,100 @@ export class UnifiedProjectEngine {
       };
     }
 
-    // Recalculate weights of tasks against directCost
+    // Recalculate weights of tasks against directCost.
+    // W3 sinkronisasi — tiga jalur derivasi, urutan prioritas:
+    // 1) Tugas tertaut item (rabItemId): bobot dari amount item itu.
+    //    Item terhapus → bobot 0 (tugas tidak menggantung dengan bobot
+    //    basi; sebelumnya fallback ke weightPercent lama membuat Σ bobot
+    //    bisa 140% dan kurva berakhir di atas 100%).
+    // 2) Tugas kategori (pola auto-sync Manajemen: tanpa rabItemId,
+    //    category = nama kategori RAB): bobot dari total kategori
+    //    (sectionName || category, kunci yang sama dengan Rekapitulasi)
+    //    sehingga perubahan harga/kuantitas RAB menggerakkan bobot.
+    //    Sebelumnya tugas kategori tidak pernah diturunkan ulang.
+    // 3) Tugas manual tanpa kaitan RAB: bobot tersimpan (diklamp ≥ 0).
+    const categoryTotals = new Map<string, number>();
+    rabItems.forEach((itm) => {
+      const cat = (itm as any).sectionName || itm.category || 'Pekerjaan Persiapan & Umum';
+      categoryTotals.set(cat, (categoryTotals.get(cat) || 0) + gatedAmount(itm));
+    });
+    const clampPct = (v: number) => Math.min(100, Math.max(0, Number.isFinite(v) ? v : 0));
+    const round2 = (v: number) => Number(v.toFixed(2));
+    const storedWeight = (t: ScheduleTask) =>
+      Math.max(0, Number.isFinite(t.weightPercent) ? t.weightPercent : 0);
+
+    // S-01 celah derivasi: tugas-tugas yang berbagi kategori yang sama
+    // TIDAK masing-masing menerima bobot kategori penuh (sebelumnya dua
+    // tugas sekategori menggandakan bobot kategori → Σ > 100%). Bobot
+    // kategori dibagi proporsional menurut weightPercent tersimpan
+    // tugas-tugas sekategori (Σ tersimpan 0 → bagi rata) sehingga Σ
+    // hasil = bobot kategori persis (sisa pembulatan 0,01 diserap tugas
+    // terakhir grup).
+    const categoryWeights = new Map<string, number>();
+    const categoryGroups = new Map<string, ScheduleTask[]>();
+    existingTasks.forEach((t) => {
+      if (!t.rabItemId && t.category && categoryTotals.has(t.category)) {
+        const group = categoryGroups.get(t.category) ?? [];
+        group.push(t);
+        categoryGroups.set(t.category, group);
+      }
+    });
+    categoryGroups.forEach((group, cat) => {
+      const catWeight = directCost > 0 ? ((categoryTotals.get(cat) || 0) / directCost) * 100 : 0;
+      const storedSum = group.reduce((s, t) => s + storedWeight(t), 0);
+      const shares = group.map((t) =>
+        round2(catWeight * (storedSum > 0 ? storedWeight(t) / storedSum : 1 / group.length))
+      );
+      const drift = round2(round2(catWeight) - shares.reduce((s, v) => s + v, 0));
+      if (drift !== 0 && shares.length > 0) {
+        shares[shares.length - 1] = Math.max(0, round2(shares[shares.length - 1] + drift));
+      }
+      group.forEach((t, i) => categoryWeights.set(t.id, shares[i]));
+    });
+
     const tasks = existingTasks.map((t) => {
-      let taskAmount = 0;
+      let weight: number;
       if (t.rabItemId) {
         const matched = rabItems.find((r) => r.id === t.rabItemId);
-        if (matched) taskAmount = matched.amount ?? 0;
+        const taskAmount = matched ? gatedAmount(matched) : 0;
+        weight = directCost > 0 ? Number(((taskAmount / directCost) * 100).toFixed(2)) : 0;
+      } else if (t.category && categoryTotals.has(t.category)) {
+        weight = categoryWeights.get(t.id) ?? 0;
+      } else if (t.category && t.name === t.category) {
+        // S-02 cabang yatim: tugas pola-sync (name === category) yang
+        // kategorinya sudah tidak ada di RAB berbobot 0 — sebelumnya
+        // jatuh ke bobot tersimpan sehingga kategori terhapus tetap
+        // menyumbang (Σ 140% untuk kategori B terhapus). Tugas manual
+        // sejati (name ≠ category) tetap memakai bobot tersimpan.
+        weight = 0;
+      } else {
+        weight = storedWeight(t);
       }
-      const weight = directCost > 0 && taskAmount > 0 ? Number(((taskAmount / directCost) * 100).toFixed(2)) : t.weightPercent;
       return {
         ...t,
         weightPercent: weight,
+        actualProgressPercent: clampPct(t.actualProgressPercent || 0),
       };
     });
 
     const maxEndWeek = Math.max(...tasks.map((t) => t.endWeek || 1), 1);
-    const totalWeeks = explicitTotalWeeks || Math.max(maxEndWeek, 8);
+    // D-15 (keputusan koordinator): jumlah pekan mengikuti RENTANG
+    // TANGGAL proyek — totalWeeks = max(maxEndWeek, weeksFromDates)
+    // bila kedua tanggal valid, selain itu maxEndWeek. explicitTotalWeeks
+    // TIDAK lagi menjadi lantai (pemanggil lama mengirim 12 sehingga
+    // proyek 8 pekan tampil 12 titik di aplikasi tetapi 8 di ekspor);
+    // parameter dipertahankan demi kompatibilitas pemanggil. Aturan yang
+    // sama persis di engine ekspor (kurvaSEngine.generateKurvaSData).
+    void explicitTotalWeeks;
+    const weeksFromDates = (() => {
+      if (!projectStartDate || !projectTargetDate) return 0;
+      const s = new Date(projectStartDate);
+      const e = new Date(projectTargetDate);
+      if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 0;
+      const diffDays = Math.max(1, Math.ceil(Math.abs(e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)));
+      return Math.ceil(diffDays / 7);
+    })();
+    const totalWeeks = Math.max(maxEndWeek, weeksFromDates);
 
     const weeklyPlannedPercent = new Array(totalWeeks).fill(0);
     const weeklyActualPercent = new Array(totalWeeks).fill(0);
@@ -633,27 +803,49 @@ export class UnifiedProjectEngine {
       }
     });
 
-    // Check sum of weekly planned percent to normalize to 100% on final week if needed
+    // D-14: snap HANYA untuk galat pembulatan — kumulatif akhir dalam
+    // ±0,5 dari 100 disnap ke 100 dan persen mingguan pekan aktif
+    // terakhir disesuaikan sebesar selisih snap, sehingga Σ mingguan =
+    // kumulatif akhir persis. Σ di luar itu (mis. 96% / 104%) tampil apa
+    // adanya (sebelumnya jendela 95–105 menyembunyikan kekurangan bobot
+    // nyata: Σ96 digambar berakhir 100).
+    const weeklyPlanRounded = weeklyPlannedPercent.map((v) => Number(v.toFixed(2)));
+    const sumWeeklyPlan = Number(weeklyPlanRounded.reduce((s, v) => s + v, 0).toFixed(2));
+    if (Math.abs(sumWeeklyPlan - 100) <= 0.5 && sumWeeklyPlan !== 100) {
+      const delta = Number((100 - sumWeeklyPlan).toFixed(2));
+      let target = totalWeeks - 1;
+      for (let i = totalWeeks - 1; i >= 0; i--) {
+        if (weeklyPlanRounded[i] > 0) { target = i; break; }
+      }
+      weeklyPlanRounded[target] = Number((weeklyPlanRounded[target] + delta).toFixed(2));
+    }
+
     let cumulativePlan = 0;
     let cumulativeActual = 0;
+    let sumWeeklyCost = 0;
     const kurvaS: KurvaSDataPoint[] = [];
 
-    const baseStart = projectStartDate ? new Date(projectStartDate) : new Date();
+    // Tanggal pekan berlabuh pada tanggal mulai proyek bila diberikan;
+    // tanpa itu (jalur konteks lama) berlabuh pada hari ini — konsumen
+    // yang memiliki tanggal proyek WAJIB meneruskannya agar tanggal
+    // kurva tidak bergeser setiap hari.
+    const parsedStart = projectStartDate ? new Date(projectStartDate) : null;
+    const baseStart = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : new Date();
 
     for (let i = 0; i < totalWeeks; i++) {
-      const weeklyPlan = Number(weeklyPlannedPercent[i].toFixed(2));
+      const weeklyPlan = weeklyPlanRounded[i];
       cumulativePlan = Number((cumulativePlan + weeklyPlan).toFixed(2));
-
-      // At the final active week, snap cumulativePlan to 100% if all tasks are completed
-      if (i === totalWeeks - 1 && cumulativePlan > 95 && cumulativePlan < 105) {
-        cumulativePlan = 100.0;
-      }
 
       const weeklyAct = Number(weeklyActualPercent[i].toFixed(2));
       cumulativeActual = Number((cumulativeActual + weeklyAct).toFixed(2));
 
-      const plannedWeeklyCost = Math.round(directCost * (weeklyPlan / 100));
       const cumulativePlannedCost = Math.round(directCost * (cumulativePlan / 100));
+      // Biaya mingguan pekan terakhir menyerap sisa pembulatan rupiah
+      // agar Σ biaya mingguan = biaya kumulatif akhir persis.
+      const plannedWeeklyCost = i === totalWeeks - 1
+        ? cumulativePlannedCost - sumWeeklyCost
+        : Math.round(directCost * (weeklyPlan / 100));
+      sumWeeklyCost += plannedWeeklyCost;
 
       const wStart = new Date(baseStart.getTime() + i * 7 * 86400000);
       const wEnd = new Date(baseStart.getTime() + (i + 1) * 7 * 86400000 - 86400000);

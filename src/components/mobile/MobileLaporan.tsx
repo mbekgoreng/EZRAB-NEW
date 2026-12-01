@@ -166,7 +166,7 @@ export const MobileLaporan: React.FC<MobileLaporanProps> = ({
       <div className="mnw-kpi-grid" style={{ marginTop: 14 }}>
         <div className="mnw-kpi-card">
           <span className="mnw-kpi-label">
-            <FileText size={13} /> Total Nilai RAB
+            <FileText size={13} /> Total Biaya Langsung RAB
           </span>
           <span className="mnw-kpi-value small">
             {summary.totalRabValue === null ? 'Belum dapat dihitung' : formatCurrencyIDR(summary.totalRabValue)}

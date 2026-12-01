@@ -641,6 +641,23 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
     if (e) e.preventDefault();
 
     if (scope === 'PROJECT' && activeProject) {
+      // W1 RAB (2026-12-01): atribut min/max input tidak mengikat
+      // ketikan — persen negatif/999 lolos ke proyek dan mengurangi
+      // grand total di bawah biaya langsung (probe W1 H1). Clamp ke
+      // rentang yang dinyatakan input (overhead/profit ≤ 50,
+      // PPN/PPh ≤ 25) sebelum simpan, sama seperti EstimatorSettingsView.
+      const clampPct = (v: unknown, max: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : 0;
+      };
+      const nextOverhead = clampPct(projOverhead, 50);
+      const nextProfit = clampPct(projProfit, 50);
+      const nextPpn = clampPct(projPpn, 25);
+      const nextPph = clampPct(projPph, 25);
+      setProjOverhead(nextOverhead);
+      setProjProfit(nextProfit);
+      setProjPpn(nextPpn);
+      setProjPph(nextPph);
       // Save to ProjectContext (Source of Truth)
       updateProject(activeProject.id, {
         name: projName,
@@ -660,13 +677,13 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
         consultantName: projConsultantName,
         contractorName: projContractorName,
         budgetYear: Number(projBudgetYear),
-        overheadPercent: Number(projOverhead),
-        profitPercent: Number(projProfit),
-        ppnPercent: Number(projPpn),
+        overheadPercent: nextOverhead,
+        profitPercent: nextProfit,
+        ppnPercent: nextPpn,
         ppnEnabled: projPpnEnabled,
         pphEnabled: projPphEnabled,
-        pphPercent: Number(projPph),
-        taxPercent: Number(projPpn),
+        pphPercent: nextPph,
+        taxPercent: nextPpn,
         roundingScheme: projRounding,
         wastePercent: Number(projWaste),
       } as any);
@@ -684,7 +701,7 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
         field: 'project_parameters',
         fieldLabel: `Parameter Proyek: ${projName}`,
         oldValue: { overhead: (activeProject as any)?.overheadPercent, ppn: (activeProject as any)?.ppnPercent, ppnEnabled: (activeProject as any)?.ppnEnabled, pphEnabled: (activeProject as any)?.pphEnabled, pph: (activeProject as any)?.pphPercent },
-        newValue: { overhead: projOverhead, ppn: projPpn, ppnEnabled: projPpnEnabled, pphEnabled: projPphEnabled, pph: projPph, profit: projProfit, rounding: projRounding },
+        newValue: { overhead: nextOverhead, ppn: nextPpn, ppnEnabled: projPpnEnabled, pphEnabled: projPphEnabled, pph: nextPph, profit: nextProfit, rounding: projRounding },
         reason: 'Pembaruan konfigurasi estimator khusus proyek',
       });
 

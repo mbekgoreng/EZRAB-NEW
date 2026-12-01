@@ -889,6 +889,14 @@ export const EzrabCoAssistantChatbox: React.FC<EzrabCoAssistantChatboxProps> = (
   const handleQuickActionCancel = async (sessionId: string) => {
     try {
       const resp = await quickActionService.cancelSession(sessionId);
+      // E-12 (audit full 2026-12-02): tandai dialog asal CANCELLED di
+      // tempat (cermin Chat AI view) — sebelumnya hanya pesan baru
+      // ditambah dan dialog lama tetap menampilkan tombol aktif.
+      setMessages((prev) => prev.map((m) =>
+        m.quickActionResponse?.sessionId === sessionId
+          ? { ...m, quickActionResponse: { ...m.quickActionResponse, currentState: 'CANCELLED' } }
+          : m,
+      ));
       const aiMsg: CoAssistantMessage = {
         id: `ai-qa-${Date.now()}`,
         role: 'ai',

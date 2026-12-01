@@ -21,8 +21,13 @@ import {
   resolveEffectiveActiveVersionId,
   getLatestVersion,
   baselineVersionId,
+  buildBaselineVersion,
+  totalOfItems,
 } from '../engine/estimateVersioning';
 import { VersionAndScenarioEngine } from '../engine/versionAndScenarioEngine';
+import { canonicalDirectCost } from '../engine/projectCostConfig';
+import * as fs from 'fs';
+import * as path from 'path';
 import type { EstimateVersion, RabItem } from '../types';
 
 let failures = 0;
@@ -361,6 +366,72 @@ test('resolveEffectiveActiveVersionId: stored pointer wins, else latest, else fa
   eq(resolveEffectiveActiveVersionId([], null), null, 'empty list, no fallback -> null');
   eq(getLatestVersion(versions)?.versionNumber, 'v3.0', 'latest = last (single rule)');
   eq(getLatestVersion([]), null, 'latest of empty is null');
+});
+
+// --- W1R-14: baseline kanonis (rekonsiliasi 2026-12-02) ---------------------
+// totalOfItems lama (`amount ?? totalPrice ?? volume × unitPrice` tanpa
+// gerbang) memasukkan amount basi item PRICE_UNRESOLVED, sehingga total
+// baseline/revisi menyimpang dari biaya langsung kanonis proyek yang
+// sama. Total versi wajib = canonicalDirectCost (basis tetap biaya
+// langsung, bukan grandTotal).
+
+test('W1R-14: totalOfItems mengecualikan amount basi item UNRESOLVED', () => {
+  const stale = rabItem({
+    id: 'rab-stale', description: 'Item belum berharga', volume: 1, unit: 'ls',
+    unitPrice: 999_000_000, amount: 999_000_000, priceStatus: 'PRICE_UNRESOLVED',
+  });
+  const validItem = rabItem({
+    id: 'rab-valid', no: 2, description: 'Item sah', volume: 1, unit: 'ls',
+    unitPrice: 10_000_000, amount: 10_000_000, priceStatus: 'PRICE_RESOLVED',
+  });
+  eq(totalOfItems([stale, validItem]), 10_000_000, 'total kanonis Rp10.000.000 (bukan Rp1.009.000.000)');
+  eq(totalOfItems([stale, validItem]), canonicalDirectCost([stale, validItem]), 'totalOfItems = canonicalDirectCost');
+});
+
+test('W1R-14: baseline + revisi memakai total kanonis yang sama', () => {
+  const stale = rabItem({
+    id: 'rab-stale', description: 'Item belum berharga', volume: 1, unit: 'ls',
+    unitPrice: 999_000_000, amount: 999_000_000, priceStatus: 'PRICE_UNRESOLVED',
+  });
+  const validItem = rabItem({
+    id: 'rab-valid', no: 2, description: 'Item sah', volume: 1, unit: 'ls',
+    unitPrice: 10_000_000, amount: 10_000_000, priceStatus: 'PRICE_RESOLVED',
+  });
+  const baseline = buildBaselineVersion(PID, [stale, validItem], { now: NOW });
+  eq(baseline.costAfter, 10_000_000, 'baseline costAfter kanonis');
+  eq(baseline.costBefore, 10_000_000, 'baseline costBefore kanonis');
+  const r = createRevision(
+    [], PID, [stale, validItem],
+    { label: 'Revisi kanonis', description: 'Uji W1R-14' },
+    { now: NOW, idGenerator: deterministicId }
+  );
+  eq(r.baselineCreated?.costAfter, 10_000_000, 'baseline termaterialisasi kanonis');
+  eq(r.created.costBefore, 10_000_000, 'revisi costBefore = baseline kanonis');
+  eq(r.created.costAfter, 10_000_000, 'revisi costAfter kanonis');
+  eq(r.created.difference, 0, 'selisih 0 untuk item yang sama');
+  // Revisi berikutnya dengan item sah naik: selisih hanya dari item sah.
+  const raised = { ...validItem, unitPrice: 12_000_000, amount: 12_000_000 };
+  const r2 = createRevision(
+    r.versions, PID, [stale, raised],
+    { label: 'Revisi naik', description: 'Uji W1R-14 naik' },
+    { now: NOW, idGenerator: deterministicId }
+  );
+  eq(r2.created.costAfter, 12_000_000, 'revisi naik costAfter Rp12.000.000');
+  eq(r2.created.difference, 2_000_000, 'selisih hanya kenaikan item sah');
+});
+
+test('W1R-14: baseline virtual ProjectContext = baseline persisten (satu definisi)', () => {
+  const items = [
+    rabItem({ id: 'rab-stale', volume: 1, unit: 'ls', unitPrice: 999_000_000, amount: 999_000_000, priceStatus: 'PRICE_UNRESOLVED' }),
+    rabItem({ id: 'rab-valid', no: 2, volume: 1, unit: 'ls', unitPrice: 10_000_000, amount: 10_000_000, priceStatus: 'PRICE_RESOLVED' }),
+  ];
+  const virtualTotal = canonicalDirectCost(items);
+  const persistedTotal = buildBaselineVersion(PID, items, { now: NOW }).costAfter;
+  eq(virtualTotal, persistedTotal, 'virtual == persisten untuk item yang sama');
+  eq(virtualTotal, 10_000_000, 'keduanya Rp10.000.000');
+  const ctx = fs.readFileSync(path.join(process.cwd(), 'src/context/ProjectContext.tsx'), 'utf8');
+  ok(ctx.includes('const total = canonicalDirectCost(projectRabItems);'), 'ProjectContext baseline virtual memakai canonicalDirectCost');
+  ok(!ctx.includes('exportItemAmount(i as any)'), 'rumus virtual lama (exportItemAmount) sudah diganti');
 });
 
 console.log(failures === 0 ? `\nALL D-43 ESTIMATE VERSIONING TESTS PASSED (${passes}/${passes + failures})` : `\n${failures} TEST(S) FAILED (${passes} passed)`);

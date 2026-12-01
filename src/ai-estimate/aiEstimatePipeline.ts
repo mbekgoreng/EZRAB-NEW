@@ -215,8 +215,12 @@ export class AiEstimatePipeline {
           excluded: selection.excluded.map((e) => `${e.page.pageNumber}(${e.reason})`),
         });
         throw new Error(
-          'AI_ESTIMATE_EMPTY_SELECTION: tidak ada halaman gambar kerja — semua halaman ter-EXCLUDE ' +
-            '(cover / daftar isi / pembatas saja). Unggah dokumen DED berisi gambar kerja.',
+          selection.textOnly.length > 0
+            ? 'AI_ESTIMATE_EMPTY_SELECTION: tidak ada halaman gambar kerja — dokumen hanya berisi ' +
+              'lembar spesifikasi/teks (RKS, perhitungan, daftar material) tanpa lembar gambar ' +
+              '(denah/tampak/potongan/detail). Unggah dokumen DED yang memuat gambar kerja.'
+            : 'AI_ESTIMATE_EMPTY_SELECTION: tidak ada halaman gambar kerja — semua halaman ter-EXCLUDE ' +
+              '(cover / daftar isi / pembatas saja). Unggah dokumen DED berisi gambar kerja.',
         );
       }
 
@@ -239,6 +243,15 @@ export class AiEstimatePipeline {
       for (const w of selection.warnings) {
         console.warn('[AI-ESTIMATE-TRACE] KEY_SHEET_WARNING:', w);
       }
+      // Audit Area C 2026-12-02: peringatan cakupan seleksi (disiplin
+      // MEP kosong, mayoritas scan, lantai ambigu) sebelumnya hanya
+      // tampil pra-run + console — sesudah run hilang, padahal hasil
+      // RAB-nya tetap terpengaruh cakupan itu. Bawa ke output.warnings.
+      const coverageWarnings: AiEstimateWarning[] = selection.warnings.map((w) => ({
+        type: 'PAGE_COVERAGE',
+        level: 'WARNING',
+        message: w,
+      }));
 
       const totalPages = rawPages.length;
       const pagesWithText = rawPages.filter(p => (p.nativeText || '').trim().length > 0).length;
@@ -276,6 +289,7 @@ export class AiEstimatePipeline {
       // F5 (4.5): a total pricing-stage failure must reach the user as a
       // result-level warning, not just a console.error.
       let priceStageWarning: AiEstimateWarning | null = null;
+      let pageWarnings: AiEstimateWarning[] = [];
 
       if (mode === 'FAST') {
         // --- FAST MODE (Gemini 3.5 Flash-Lite) ---
@@ -292,6 +306,7 @@ export class AiEstimatePipeline {
         estimateItems = fastResult.items;
         synthesis = fastResult.synthesis;
         priceStageWarning = fastResult.priceStageWarning;
+        pageWarnings = fastResult.pageWarnings;
         auditContext = fastResult.context;
         auditDuplicatesMerged = fastResult.duplicatesMerged;
         auditPagesProcessed = fastResult.pagesProcessed;
@@ -313,6 +328,7 @@ export class AiEstimatePipeline {
         estimateItems = detailResult.items;
         synthesis = detailResult.synthesis;
         priceStageWarning = detailResult.priceStageWarning;
+        pageWarnings = detailResult.pageWarnings;
         auditContext = detailResult.context;
         auditDuplicatesMerged = detailResult.duplicatesMerged;
         auditPagesProcessed = detailResult.pagesProcessed;
@@ -369,9 +385,14 @@ export class AiEstimatePipeline {
       const sanityWarnings = AiEstimateSanityCheck.runAllChecks(estimateItems);
       // F5 (4.5): pricing-stage failure warning comes FIRST so it is the
       // most visible entry in the result's warning list.
-      const warnings = priceStageWarning
-        ? [priceStageWarning, ...sanityWarnings]
-        : sanityWarnings;
+      // Audit Area C 2026-12-02: peringatan cakupan seleksi + halaman
+      // tak terbaca ikut ke output (sebelumnya hilang sesudah run).
+      const warnings = [
+        ...(priceStageWarning ? [priceStageWarning] : []),
+        ...coverageWarnings,
+        ...pageWarnings,
+        ...sanityWarnings,
+      ];
 
       // Phase C — live self-review audit (read-only, advisory). Runs
       // AFTER the sanity checks and BEFORE the summary build. An audit
@@ -501,6 +522,51 @@ export class AiEstimatePipeline {
    * 3. Menghitung estimasi
    * 4. Menyusun RAB
    */
+  /**
+   * Audit Area C 2026-12-02: kegagalan baca halaman sebelumnya diam —
+   * `readPage` jatuh ke parse teks native saat provider gagal, dan
+   * `pagesProcessed` tetap menghitung halaman itu sebagai terproses.
+   * Halaman gambar kerja yang tidak menyumbang elemen/dimensi/ruang/
+   * jadwal apa pun (atau hanya elemen fallback teks, atau tanpa gambar
+   * untuk dibaca vision) WAJIB diperingatkan ke pengguna: pekerjaan
+   * dari lembar itu mungkin tidak masuk estimasi.
+   */
+  private pageReadWarnings(
+    page: DedPageInfo,
+    result: {
+      constructionElements: Array<{ id?: string }>;
+      dimensions: unknown[];
+      rooms: unknown[];
+      schedules: unknown[];
+    },
+  ): AiEstimateWarning[] {
+    const elements = result.constructionElements ?? [];
+    const fallbackOnly =
+      elements.length > 0 && elements.every((e) => String(e.id ?? '').startsWith('el-fallback-'));
+    const empty =
+      elements.length === 0 &&
+      (result.dimensions?.length ?? 0) === 0 &&
+      (result.rooms?.length ?? 0) === 0 &&
+      (result.schedules?.length ?? 0) === 0;
+    const noImage = !page.imageDataBase64;
+    if (!fallbackOnly && !empty && !noImage) return [];
+    const reason = noImage
+      ? 'gambar halaman tidak tersedia untuk dibaca (render gagal), sehingga lembar ini tidak terbaca vision'
+      : fallbackOnly
+        ? 'pembacaan AI gagal — hanya teks native halaman yang dipakai, dimensi/ruang/jadwal tidak terbaca'
+        : 'tidak ada elemen, dimensi, ruang, atau jadwal yang terbaca dari lembar ini';
+    return [
+      {
+        type: 'PAGE_READ_INCOMPLETE',
+        level: 'WARNING',
+        message:
+          `Lembar ${page.pageNumber} "${page.drawingTitle}" tidak terbaca penuh: ${reason}. ` +
+          'Pekerjaan dari lembar ini mungkin belum masuk estimasi — periksa lembar tersebut dan tambahkan itemnya manual bila perlu.',
+        suggestedAction: `Periksa lembar ${page.pageNumber} dan lengkapi item yang belum terbaca.`,
+      },
+    ];
+  }
+
   private async executeFastModeInternal(args: {
     projectId: string;
     projectName: string;
@@ -516,6 +582,8 @@ export class AiEstimatePipeline {
     items: AiEstimateWorkItem[];
     synthesis: DocumentSynthesisSummary;
     priceStageWarning: AiEstimateWarning | null;
+    /** Audit Area C: lembar gambar kerja yang tidak terbaca penuh. */
+    pageWarnings: AiEstimateWarning[];
     /** Phase C audit inputs: document memory (Q17), deduper merges (Q10), pages read (Q1). */
     context: DedContextMemory;
     duplicatesMerged: number;
@@ -544,6 +612,7 @@ export class AiEstimatePipeline {
 
     const pagesToRead = selection.vision;
     const context: DedContextMemory = dedDocumentReader.createEmptyContext(projectId, projectName, totalPages);
+    const pageWarnings: AiEstimateWarning[] = [];
 
     // Lembar TEXT-only: teks native masuk konteks (sintesis + inventaris),
     // tanpa vision call.
@@ -561,6 +630,7 @@ export class AiEstimatePipeline {
         { pagesRead: i + 1, totalPages }
       );
       const pageResult = await dedDocumentReader.readPage(page, totalPages);
+      pageWarnings.push(...this.pageReadWarnings(page, pageResult));
       dedDocumentReader.integratePageIntoContext(context, page, pageResult);
     }
 
@@ -606,6 +676,7 @@ export class AiEstimatePipeline {
       items,
       synthesis,
       priceStageWarning,
+      pageWarnings,
       context,
       duplicatesMerged: dedup.duplicatesRemoved,
       // FAST membaca SEMUA halaman gambar kerja (seleksi Jalur C) —
@@ -642,6 +713,8 @@ export class AiEstimatePipeline {
     items: AiEstimateWorkItem[];
     synthesis: DocumentSynthesisSummary;
     priceStageWarning: AiEstimateWarning | null;
+    /** Audit Area C: lembar gambar kerja yang tidak terbaca penuh. */
+    pageWarnings: AiEstimateWarning[];
     /** Phase C audit inputs: document memory (Q17), deduper merges (Q10), pages read (Q1). */
     context: DedContextMemory;
     duplicatesMerged: number;
@@ -667,6 +740,7 @@ export class AiEstimatePipeline {
 
     const pagesToRead = selection.vision;
     const context: DedContextMemory = dedDocumentReader.createEmptyContext(projectId, projectName, totalPages);
+    const pageWarnings: AiEstimateWarning[] = [];
 
     for (const page of selection.textOnly) {
       dedDocumentReader.integrateTextOnlyPage(context, page);
@@ -682,6 +756,7 @@ export class AiEstimatePipeline {
         { pagesRead: i + 1, totalPages }
       );
       const pageResult = await dedDocumentReader.readPage(page, totalPages);
+      pageWarnings.push(...this.pageReadWarnings(page, pageResult));
       dedDocumentReader.integratePageIntoContext(context, page, pageResult);
     }
 
@@ -734,6 +809,7 @@ export class AiEstimatePipeline {
       items,
       synthesis,
       priceStageWarning,
+      pageWarnings,
       context,
       duplicatesMerged: dedup.duplicatesRemoved,
       // DETAIL membaca semua halaman gambar kerja (seleksi Jalur C).
@@ -763,14 +839,19 @@ export class AiEstimatePipeline {
         quantitySource = 'ASSUMPTION';
         detectionType = 'AI_ASSUMPTION';
         detectionStatus = 'ASSUMED';
-      } else if (item.quantityConfidence === 'MEDIUM') {
-        quantitySource = 'AI_INFERENCE';
-        detectionType = 'DRAWING_INFERRED';
-        detectionStatus = 'INFERRED';
-      } else {
+      } else if (item.quantityConfidence === 'HIGH') {
         quantitySource = 'DED_GEOMETRIC';
         detectionType = 'DRAWING_CONFIRMED';
         detectionStatus = 'DETECTED';
+      } else {
+        // Audit Area C 2026-12-02: cabang else lama memberi label
+        // DED_GEOMETRIC/DRAWING_CONFIRMED untuk confidence apa pun
+        // selain LOW/MEDIUM (termasuk tak dikenal) — label terkuat
+        // untuk bukti terlemah. Hanya HIGH yang geometrik terkonfirmasi;
+        // sisanya inferensi AI berlabel jujur.
+        quantitySource = 'AI_INFERENCE';
+        detectionType = 'DRAWING_INFERRED';
+        detectionStatus = 'INFERRED';
       }
 
       const confidence = item.quantityConfidence === 'UNRESOLVED' ? 'LOW'
@@ -780,13 +861,18 @@ export class AiEstimatePipeline {
       const initialStatus: QuantitySanityStatus = initialQty === null ? 'UNRESOLVED' : 'ACCEPTED';
       const itemStatus: AiEstimateItemStatus = initialQty === null ? 'UNRESOLVED' : 'VALID';
 
+      // Audit Area C 2026-12-02: satuan hilang tidak dikarang menjadi
+      // 'm2', bukti halaman tidak dikarang menjadi 'DED Blueprint',
+      // dan formula tidak diklaim "Volume geometri" tanpa dasar —
+      // ketiganya tampil sebagai provenance di hasil estimasi.
+      const unitKnown = Boolean(item.quantityUnit && item.quantityUnit.trim());
       const dimensionsStr = item.sourceEvidence?.length
         ? item.sourceEvidence.join(', ')
-        : `${initialQty !== null ? initialQty.toLocaleString('id-ID') : '-'} ${item.quantityUnit || 'm2'}`;
+        : `${initialQty !== null ? initialQty.toLocaleString('id-ID') : '-'}${unitKnown ? ` ${item.quantityUnit}` : ' (satuan tidak terbaca)'}`;
 
       const formulaStr = item.quantityFormula || (item.sourceEvidence?.length
         ? item.sourceEvidence.join('; ')
-        : `Volume geometri ${item.name} (${item.quantityUnit || 'm2'})`);
+        : 'Formula tidak tercatat dari pembacaan DED — kuantitas perlu diverifikasi.');
 
       return {
         id: `ai-est-${idx + 1}`,
@@ -798,7 +884,7 @@ export class AiEstimatePipeline {
         quantity: initialQty,
         rawQuantity: initialQty,
         acceptedQuantity: initialQty,
-        unit: item.quantityUnit || 'm2',
+        unit: unitKnown ? item.quantityUnit : '',
         unitPrice: null,
         subtotal: null,
         estimatedUnitPrice: null,
@@ -807,11 +893,13 @@ export class AiEstimatePipeline {
         priceSource: 'AI_ESTIMATE',
         confidence,
         sourcePages: item.sourcePages || [],
-        sourceEvidence: dimensionsStr || (item.sourcePages?.length ? `DED Hal ${item.sourcePages.join(', ')}` : 'DED Blueprint'),
+        sourceEvidence: item.sourceEvidence?.length
+          ? dimensionsStr
+          : (item.sourcePages?.length ? `DED Hal ${item.sourcePages.join(', ')}` : 'Tidak ada bukti halaman tercatat'),
         dimensions: dimensionsStr,
         formula: formulaStr,
         assumptions: item.sourceEvidence || [],
-        warnings: [],
+        warnings: unitKnown ? [] : ['Satuan pekerjaan tidak terbaca dari DED — periksa dan lengkapi satuan item ini.'],
         status: itemStatus,
         quantityStatus: initialStatus,
         priceStatus: 'PRICE_UNRESOLVED',
@@ -933,6 +1021,18 @@ FORMAT JAWABAN (JSON array murni):
           // stage produced nothing usable. (An array whose entries all carry
           // null prices is a legitimate model judgement, NOT a failure.)
           priceStageWarning = stageFailed('PRICE_RESPONSE_INVALID');
+        } else if (chatRes?.truncated === true) {
+          // E-02: array ter-parse tetapi respons terpotong plafon token —
+          // harga yang terselamatkan dipakai, item sisanya belum berharga.
+          // Dinyatakan eksplisit agar hasil parsial tidak tampak utuh.
+          priceStageWarning = {
+            type: 'PRICE_RESPONSE_TRUNCATED',
+            level: 'WARNING',
+            message:
+              'Respons estimasi harga AI terpotong batas token — sebagian item belum memiliki harga (PRICE_UNRESOLVED).',
+            suggestedAction:
+              'Jalankan ulang analisis untuk melengkapi harga, atau lengkapi harga item yang kosong secara manual.',
+          };
         }
 
         for (const priceResult of parsed) {

@@ -9,6 +9,22 @@ interface ProjectEquipmentViewProps {
   onDataChanged?: () => void;
 }
 
+/**
+ * W3-13: parse kuantitas alat dari state string. Kosong/0/pecahan/
+ * negatif/bukan angka adalah ERROR berpesan — tidak pernah diam-diam
+ * menjadi 1. Field boleh dikosongkan saat mengetik; validasi di simpan.
+ */
+export function parseEquipmentQuantity(
+  raw: string,
+): { ok: true; value: number } | { ok: false; error: string } {
+  const text = (raw ?? '').trim();
+  const n = Number(text);
+  if (!text || !Number.isFinite(n) || !Number.isInteger(n) || n <= 0) {
+    return { ok: false, error: 'Jumlah harus bilangan bulat lebih dari 0.' };
+  }
+  return { ok: true, value: n };
+}
+
 export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
   projectId,
   projectName,
@@ -17,14 +33,20 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
   const [items, setItems] = useState<ProjectEquipment[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState<ProjectEquipment | null>(null);
+  // m-09: kegagalan simpan/hapus ditampilkan, tidak ditelan.
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Form states
   const [name, setName] = useState('');
   const [type, setType] = useState('');
-  const [quantity, setQuantity] = useState<number>(1);
+  // W3-13: kuantitas state string agar field bisa dikosongkan saat
+  // mengetik; parse + validasi saat simpan (parseEquipmentQuantity).
+  const [quantity, setQuantity] = useState('');
   const [capacity, setCapacity] = useState('');
-  const [condition, setCondition] = useState('Baik');
-  const [owner, setOwner] = useState('Milik Sendiri');
+  // W3-15: kondisi/kepemilikan mulai kosong (opsi "— belum dipilih —"),
+  // bukan prefill "Baik"/"Milik Sendiri" yang tersimpan sebagai fakta.
+  const [condition, setCondition] = useState('');
+  const [owner, setOwner] = useState('');
 
   const repo = new ProjectDataRepository<ProjectEquipment>('equipment', projectId);
 
@@ -42,52 +64,74 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
   }, [projectId]);
 
   const handleOpenAdd = () => {
+    setSaveError(null);
     setEditingItem(null);
     setName('');
     setType('');
-    setQuantity(1);
+    setQuantity('');
     setCapacity('');
-    setCondition('Baik');
-    setOwner('Milik Sendiri');
+    setCondition('');
+    setOwner('');
     setShowModal(true);
   };
 
   const handleOpenEdit = (item: ProjectEquipment) => {
+    setSaveError(null);
     setEditingItem(item);
     setName(item.name || '');
     setType(item.type || '');
-    setQuantity(item.quantity ?? 1);
+    // W3-13/W3-15: nilai tersimpan apa adanya — kosong tetap kosong,
+    // tidak dikarang menjadi 1 / "Baik" / "Milik Sendiri".
+    setQuantity(item.quantity != null ? String(item.quantity) : '');
     setCapacity(item.capacity || '');
-    setCondition(item.condition || 'Baik');
-    setOwner(item.owner || 'Milik Sendiri');
+    setCondition(item.condition || '');
+    setOwner(item.owner || '');
     setShowModal(true);
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-
-    if (editingItem) {
-      repo.update(editingItem.id, {
-        name: name.trim(),
-        type: type.trim(),
-        quantity: Number(quantity) || 1,
-        capacity: capacity.trim(),
-        condition: condition.trim(),
-        owner: owner.trim(),
-      });
-    } else {
-      const newEntity = createProjectEntity<ProjectEquipment>(projectId, {
-        name: name.trim(),
-        type: type.trim(),
-        quantity: Number(quantity) || 1,
-        capacity: capacity.trim(),
-        condition: condition.trim(),
-        owner: owner.trim(),
-      });
-      repo.save(newEntity);
+    // W3-12: whitespace-only lolos `required` native — guard trim wajib
+    // bersuara menyebut field-nya, bukan return diam.
+    if (!name.trim()) {
+      setSaveError('Nama alat wajib diisi.');
+      return;
+    }
+    // W3-13: kuantitas kosong/0/pecahan/negatif ditolak berpesan.
+    const parsedQuantity = parseEquipmentQuantity(quantity);
+    if (!parsedQuantity.ok) {
+      setSaveError(parsedQuantity.error);
+      return;
     }
 
+    try {
+      if (editingItem) {
+        repo.update(editingItem.id, {
+          name: name.trim(),
+          type: type.trim(),
+          quantity: parsedQuantity.value,
+          capacity: capacity.trim(),
+          condition: condition.trim(),
+          owner: owner.trim(),
+        });
+      } else {
+        const newEntity = createProjectEntity<ProjectEquipment>(projectId, {
+          name: name.trim(),
+          type: type.trim(),
+          quantity: parsedQuantity.value,
+          capacity: capacity.trim(),
+          condition: condition.trim(),
+          owner: owner.trim(),
+        });
+        repo.save(newEntity);
+      }
+    } catch (err) {
+      // m-09: simpan gagal → modal TETAP terbuka, pesan gagal tampil.
+      setSaveError(err instanceof Error ? err.message : 'Perubahan tidak tersimpan.');
+      return;
+    }
+
+    setSaveError(null);
     setShowModal(false);
     loadData();
     onDataChanged?.();
@@ -95,7 +139,13 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
 
   const handleDelete = (id: string) => {
     if (window.confirm('Hapus peralatan ini dari daftar proyek?')) {
-      repo.remove(id);
+      try {
+        repo.remove(id);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Penghapusan tidak tersimpan.');
+        return;
+      }
+      setSaveError(null);
       loadData();
       onDataChanged?.();
     }
@@ -135,6 +185,12 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
           <Plus size={16} /> Tambah Peralatan
         </button>
       </div>
+
+      {saveError && !showModal && (
+        <div role="alert" style={{ padding: '10px 14px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600, marginBottom: 14 }}>
+          {saveError}
+        </div>
+      )}
 
       {/* Table / Empty State */}
       {items.length === 0 ? (
@@ -190,7 +246,9 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
                   <td style={{ padding: '10px 12px', color: 'var(--ez-color-text-muted)' }}>{idx + 1}</td>
                   <td style={{ padding: '10px 12px', fontWeight: 650, color: 'var(--ez-color-text-primary)' }}>{item.name}</td>
                   <td style={{ padding: '10px 12px', color: 'var(--ez-color-primary)', fontWeight: 600 }}>{item.type || '—'}</td>
-                  <td style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 700 }}>{item.quantity ?? 1} unit</td>
+                  {/* W3-13: kuantitas tampil nilai tersimpan apa adanya;
+                      kosong (null/undefined) tampil '—', tidak dikarang 1. */}
+                  <td style={{ padding: '10px 12px', textAlign: 'center', fontWeight: 700 }}>{item.quantity == null ? '—' : `${item.quantity} unit`}</td>
                   <td style={{ padding: '10px 12px', color: 'var(--ez-color-text-body)' }}>{item.capacity || '—'}</td>
                   <td style={{ padding: '10px 12px' }}>
                     <span
@@ -199,14 +257,22 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
                         borderRadius: 4,
                         fontSize: 11,
                         fontWeight: 650,
-                        background: (item.condition || '').toLowerCase() === 'baik' ? 'var(--ez-hue-green-bg)' : 'var(--ez-hue-amber-bg)',
-                        color: (item.condition || '').toLowerCase() === 'baik' ? 'var(--ez-hue-green-text)' : 'var(--ez-hue-amber-text)',
+                        background: !(item.condition || '').trim()
+                          ? 'var(--ez-color-surface-secondary)'
+                          : (item.condition || '').toLowerCase() === 'baik'
+                          ? 'var(--ez-hue-green-bg)'
+                          : 'var(--ez-hue-amber-bg)',
+                        color: !(item.condition || '').trim()
+                          ? 'var(--ez-color-text-muted)'
+                          : (item.condition || '').toLowerCase() === 'baik'
+                          ? 'var(--ez-hue-green-text)'
+                          : 'var(--ez-hue-amber-text)',
                       }}
                     >
-                      {item.condition || 'Baik'}
+                      {item.condition || '—'}
                     </span>
                   </td>
-                  <td style={{ padding: '10px 12px', color: 'var(--ez-color-text-body)' }}>{item.owner || 'Milik Sendiri'}</td>
+                  <td style={{ padding: '10px 12px', color: 'var(--ez-color-text-body)' }}>{item.owner || '—'}</td>
                   <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                     <div style={{ display: 'inline-flex', gap: 6 }}>
                       <button
@@ -290,11 +356,11 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
                     Jumlah Unit *
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    required
+                    type="text"
+                    inputMode="numeric"
                     value={quantity}
-                    onChange={(e) => setQuantity(Number(e.target.value) || 1)}
+                    onChange={(e) => setQuantity(e.target.value)}
+                    placeholder="Contoh: 2"
                     style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--ez-hue-slate-border)', fontSize: 13 }}
                   />
                 </div>
@@ -321,6 +387,7 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
                     onChange={(e) => setCondition(e.target.value)}
                     style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--ez-hue-slate-border)', fontSize: 13 }}
                   >
+                    <option value="">— belum dipilih —</option>
                     <option value="Baik">Baik (100% Siap Kerja)</option>
                     <option value="Sedang">Sedang (Dalam Perawatan)</option>
                   </select>
@@ -334,12 +401,18 @@ export const ProjectEquipmentView: React.FC<ProjectEquipmentViewProps> = ({
                     onChange={(e) => setOwner(e.target.value)}
                     style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--ez-hue-slate-border)', fontSize: 13 }}
                   >
+                    <option value="">— belum dipilih —</option>
                     <option value="Milik Sendiri">Milik Sendiri</option>
                     <option value="Sewa">Sewa / Rental</option>
                     <option value="Dukungan">Surat Dukungan Distributor</option>
                   </select>
                 </div>
               </div>
+              {saveError && (
+                <div role="alert" style={{ padding: '9px 12px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600 }}>
+                  {saveError}
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
                 <button
                   type="button"

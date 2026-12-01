@@ -109,6 +109,50 @@ export function clearProgressHistory(projectId: string): void {
   writeAll(readAll().filter((e) => e.projectId !== projectId));
 }
 
+/**
+ * Buang entri riwayat milik tugas tertentu pada satu proyek (tugas
+ * terhapus karena item RAB tertautnya dihapus, atau tugas dihapus
+ * langsung) — riwayat tanpa tugasnya adalah data yatim. Entri proyek
+ * lain dan tugas lain tidak tersentuh. Mengembalikan jumlah entri
+ * terbuang.
+ */
+export function purgeProgressHistoryForTasks(
+  projectId: string,
+  taskIds: readonly string[]
+): number {
+  if (!projectId || taskIds.length === 0) return 0;
+  const idSet = new Set(taskIds);
+  const all = readAll();
+  const kept = all.filter((e) => !(e.projectId === projectId && idSet.has(e.taskId)));
+  const removed = all.length - kept.length;
+  if (removed > 0) writeAll(kept);
+  return removed;
+}
+
+/**
+ * D-18 (audit full 2026-12-02): salin riwayat progres proyek sumber ke
+ * proyek tujuan (duplikasi proyek) dengan taskId di-remap ke tugas
+ * hasil kloning. Entri yang tugasnya tidak ikut tersalin dibuang —
+ * riwayat tanpa tugasnya adalah data yatim. Mengembalikan jumlah
+ * entri tersalin.
+ */
+export function cloneProgressHistoryTo(
+  sourceProjectId: string,
+  targetProjectId: string,
+  taskIdMap: ReadonlyMap<string, string>
+): number {
+  const cloned = loadProgressHistory(sourceProjectId)
+    .map((e) => {
+      const taskId = taskIdMap.get(e.taskId);
+      return taskId ? { ...e, projectId: targetProjectId, taskId } : null;
+    })
+    .filter((e): e is ProgressHistoryEntry => e !== null);
+  if (cloned.length > 0) {
+    writeAll([...readAll().filter((e) => e.projectId !== targetProjectId), ...cloned]);
+  }
+  return cloned.length;
+}
+
 export interface RealisasiPoint {
   actCum: number;
   actWeekly: number;

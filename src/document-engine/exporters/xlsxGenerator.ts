@@ -80,8 +80,10 @@ export const generateXlsx = async (
         x.description || '',
         x.specification || '',
         x.unit || '',
-        Number(x.quantity ?? x.qty) || 0,
-        Number(x.unitPrice) || 0,
+        // Audit Area C: kuantitas/harga yang belum ada dikosongkan,
+        // bukan dicetak 0 seolah terukur/terharga.
+        x.quantity == null && x.qty == null ? '' : Number(x.quantity ?? x.qty),
+        isUnresolved ? '' : Number(x.unitPrice),
         null,
         isUnresolved ? 'HARGA BELUM TERSEDIA' : '',
       ]);
@@ -140,8 +142,8 @@ export const generateXlsx = async (
         x.code || '',
         x.description || x.name || '',
         x.unit || '',
-        Number(x.coefficient ?? x.coef) || 0,
-        Number(x.unitPrice ?? x.price) || 0,
+        x.coefficient == null && x.coef == null ? '' : Number(x.coefficient ?? x.coef),
+        isUnresolved ? '' : Number(x.unitPrice ?? x.price),
         null,
         isUnresolved ? 'HARGA BELUM TERSEDIA' : '',
       ]);
@@ -209,18 +211,22 @@ export const generateXlsx = async (
       totalRow.getCell(6).numFmt = '0.00"%"';
     }
   } else if (isJsa) {
-    // JSA: NO | AKTIVITAS PEKERJAAN | POTENSI BAHAYA | TINGKAT RISIKO | PENGENDALIAN (MITIGASI)
-    const headers = ['NO', 'AKTIVITAS PEKERJAAN', 'POTENSI BAHAYA', 'TINGKAT RISIKO', 'PENGENDALIAN (MITIGASI)'];
+    // JSA: NO | AKTIVITAS PEKERJAAN | POTENSI BAHAYA | TINGKAT RISIKO | PENGENDALIAN (MITIGASI) | APD WAJIB | PENANGGUNG JAWAB
+    // W3 audit (2026-12-01): APD & PIC yang diisi user kini ikut tercetak;
+    // risiko kosong tidak lagi dikarang menjadi 'SEDANG'.
+    const headers = ['NO', 'AKTIVITAS PEKERJAAN', 'POTENSI BAHAYA', 'TINGKAT RISIKO', 'PENGENDALIAN (MITIGASI)', 'APD WAJIB', 'PENANGGUNG JAWAB'];
     const hRow = ws.addRow(headers);
     hRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     hRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE11D48' } };
 
     ws.columns = [
       { key: 'no', width: 6 },
-      { key: 'activity', width: 34 },
-      { key: 'hazard', width: 30 },
+      { key: 'activity', width: 32 },
+      { key: 'hazard', width: 28 },
       { key: 'riskLevel', width: 16 },
-      { key: 'controlMeasure', width: 44 },
+      { key: 'controlMeasure', width: 40 },
+      { key: 'ppe', width: 24 },
+      { key: 'responsible', width: 22 },
     ];
 
     const rows = data.jsa;
@@ -229,23 +235,27 @@ export const generateXlsx = async (
         idx + 1,
         x.activity || '',
         x.hazard || '',
-        x.riskLevel || (x as any).risk || 'SEDANG',
+        x.riskLevel || (x as any).risk || '',
         x.controlMeasure || (x as any).mitigation || (x as any).control || '',
+        (x as any).ppe || '',
+        (x as any).responsible || (x as any).responsiblePerson || '',
       ]);
     });
   } else if (isRkk) {
-    // RKK: NO | STRUKTUR ORGANISASI K3 | PERSONIL K3 | SASARAN K3 | PENGENDALIAN RISIKO
-    const headers = ['NO', 'STRUKTUR ORGANISASI K3', 'PERSONIL K3', 'SASARAN K3', 'PENGENDALIAN RISIKO'];
+    // RKK: NO | STRUKTUR ORGANISASI K3 | PERSONIL K3 | SASARAN K3 | PENGENDALIAN RISIKO | PROSEDUR TANGGAP DARURAT
+    // W3 audit (2026-12-01): prosedur tanggap darurat yang diisi user kini ikut tercetak.
+    const headers = ['NO', 'STRUKTUR ORGANISASI K3', 'PERSONIL K3', 'SASARAN K3', 'PENGENDALIAN RISIKO', 'PROSEDUR TANGGAP DARURAT'];
     const hRow = ws.addRow(headers);
     hRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     hRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD97706' } };
 
     ws.columns = [
       { key: 'no', width: 6 },
-      { key: 'org', width: 32 },
-      { key: 'personnel', width: 26 },
-      { key: 'objectives', width: 30 },
-      { key: 'controls', width: 34 },
+      { key: 'org', width: 30 },
+      { key: 'personnel', width: 24 },
+      { key: 'objectives', width: 28 },
+      { key: 'controls', width: 30 },
+      { key: 'procedures', width: 32 },
     ];
 
     const rows = data.rkk;
@@ -256,11 +266,15 @@ export const generateXlsx = async (
         x.hsePersonnel || '',
         x.safetyObjectives || '',
         x.riskControls || '',
+        (x as any).procedures || '',
       ]);
     });
   } else if (isPersonnel) {
-    // Personnel: NO | NAMA PERSONIL | POSISI / JABATAN | KUALIFIKASI / PENDIDIKAN | PENGALAMAN KERJA
-    const headers = ['NO', 'NAMA PERSONIL', 'POSISI / JABATAN', 'KUALIFIKASI / PENDIDIKAN', 'PENGALAMAN KERJA'];
+    // Personnel: NO | NAMA PERSONIL | POSISI / JABATAN | KUALIFIKASI / PENDIDIKAN | PENGALAMAN KERJA | TUGAS & TANGGUNG JAWAB
+    // W3 audit (2026-12-01): tanggung jawab yang diisi user kini tercetak, dan
+    // "Daftar Alat & Personil" tidak lagi membuang daftar peralatan — tabel
+    // peralatan menyusul di bawah tabel personil.
+    const headers = ['NO', 'NAMA PERSONIL', 'POSISI / JABATAN', 'KUALIFIKASI / PENDIDIKAN', 'PENGALAMAN KERJA', 'TUGAS & TANGGUNG JAWAB'];
     const hRow = ws.addRow(headers);
     hRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     hRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
@@ -269,8 +283,9 @@ export const generateXlsx = async (
       { key: 'no', width: 6 },
       { key: 'name', width: 28 },
       { key: 'position', width: 24 },
-      { key: 'qualification', width: 32 },
-      { key: 'experience', width: 24 },
+      { key: 'qualification', width: 30 },
+      { key: 'experience', width: 22 },
+      { key: 'responsibility', width: 34 },
     ];
 
     const rows = data.personnel;
@@ -281,11 +296,34 @@ export const generateXlsx = async (
         x.position || x.role || '',
         x.qualification || '',
         x.experience || '',
+        (x as any).responsibility || '',
       ]);
     });
+
+    if (data.equipment.length > 0) {
+      ws.addRow([]);
+      const eqTitle = ws.addRow(['DAFTAR PERALATAN UTAMA & PENDUKUNG']);
+      eqTitle.font = { bold: true, color: { argb: 'FF7C3AED' } };
+      const eqHeaders = ['NO', 'NAMA PERALATAN', 'TIPE / MODEL', 'JUMLAH (UNIT)', 'KAPASITAS', 'KONDISI', 'STATUS KEPEMILIKAN'];
+      const eqHRow = ws.addRow(eqHeaders);
+      eqHRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      eqHRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF7C3AED' } };
+      data.equipment.forEach((x, idx) => {
+        const r = ws.addRow([
+          idx + 1,
+          x.name || '',
+          x.type || '',
+          x.quantity == null ? '' : Number(x.quantity),
+          x.capacity || '',
+          x.condition || '',
+          (x as any).ownership || (x as any).owner || '',
+        ]);
+        r.getCell(4).numFmt = '#,##0';
+      });
+    }
   } else if (isEquipment) {
-    // Equipment: NO | NAMA PERALATAN | TIPE / MODEL | JUMLAH (UNIT) | KAPASITAS | KONDISI
-    const headers = ['NO', 'NAMA PERALATAN', 'TIPE / MODEL', 'JUMLAH (UNIT)', 'KAPASITAS', 'KONDISI'];
+    // Equipment: NO | NAMA PERALATAN | TIPE / MODEL | JUMLAH (UNIT) | KAPASITAS | KONDISI | STATUS KEPEMILIKAN
+    const headers = ['NO', 'NAMA PERALATAN', 'TIPE / MODEL', 'JUMLAH (UNIT)', 'KAPASITAS', 'KONDISI', 'STATUS KEPEMILIKAN'];
     const hRow = ws.addRow(headers);
     hRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     hRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF7C3AED' } };
@@ -297,17 +335,22 @@ export const generateXlsx = async (
       { key: 'quantity', width: 16 },
       { key: 'capacity', width: 22 },
       { key: 'condition', width: 18 },
+      { key: 'ownership', width: 22 },
     ];
 
     const rows = data.equipment;
     rows.forEach((x, idx) => {
+      // W3 audit (2026-12-01): jumlah/kondisi yang tidak diisi user tidak
+      // dikarang menjadi 0 unit / 'Baik / Beroperasi Normal'.
+      const qty = x.quantity ?? x.qty;
       const r = ws.addRow([
         idx + 1,
         x.name || '',
         x.type || '',
-        Number(x.quantity ?? x.qty) || 0,
+        qty == null ? '' : Number(qty),
         x.capacity || '',
-        x.condition || 'Baik / Beroperasi Normal',
+        x.condition || '',
+        (x as any).ownership || (x as any).owner || '',
       ]);
       r.getCell(4).numFmt = '#,##0';
     });
@@ -341,8 +384,10 @@ export const generateXlsx = async (
         x.workItem || x.code || '',
         x.description || '',
         x.unit || '',
-        Number(x.quantity ?? x.qty) || 0,
-        Number(x.unitPrice) || 0,
+        // Audit Area C: kuantitas/harga yang belum ada dikosongkan,
+        // bukan dicetak 0 seolah terukur/terharga.
+        x.quantity == null && x.qty == null ? '' : Number(x.quantity ?? x.qty),
+        isUnresolved ? '' : Number(x.unitPrice),
         null,
         isUnresolved ? 'HARGA BELUM TERSEDIA' : '',
       ]);

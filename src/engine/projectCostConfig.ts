@@ -71,19 +71,26 @@ export function resolveProjectCostConfig(
 ): ResolvedProjectCostConfig {
   const proj = (project ?? {}) as ProjectCostConfigInput;
   const cs = proj.costSummary ?? {};
+  // W1R-13: persen negatif di-clamp ke 0 di resolver (lapis kedua
+  // sesudah clamp form) — persen markup negatif adalah masukan tidak
+  // valid dan sebelumnya menghasilkan grand total di bawah biaya
+  // langsung. Nilai eksplisit ≥ 0 tidak berubah.
+  const pct = (v: number | undefined, dflt: number): number => Math.max(0, v ?? dflt);
   return {
-    overheadPercent:
-      finiteNumber(proj.overheadPercent) ?? finiteNumber(cs.overheadPercent) ?? 0,
-    profitPercent:
-      finiteNumber(proj.profitPercent) ?? finiteNumber(cs.profitPercent) ?? 0,
-    taxPercent:
-      finiteNumber(proj.ppnPercent) ?? finiteNumber(cs.taxPercent) ?? 11,
-    pphPercent:
-      finiteNumber(proj.pphPercent) ?? finiteNumber(cs.pphPercent) ?? 0,
+    // Overhead HANYA dari field proyek (penyelarasan owner 2026-10-27 +
+    // 2026-11-08, sama dengan writer ProjectContext): persen ringkasan
+    // lama (5, default pembuatan proyek lama) BUKAN konfigurasi —
+    // proyek tanpa field overhead = belum dikonfigurasi = 0%. Tanpa
+    // ini Rekap/ekspor menampilkan overhead 5% sementara totalRab
+    // writer memakai 0% untuk proyek yang sama.
+    overheadPercent: pct(finiteNumber(proj.overheadPercent), 0),
+    profitPercent: pct(finiteNumber(proj.profitPercent) ?? finiteNumber(cs.profitPercent), 0),
+    taxPercent: pct(finiteNumber(proj.ppnPercent) ?? finiteNumber(cs.taxPercent), 11),
+    pphPercent: pct(finiteNumber(proj.pphPercent) ?? finiteNumber(cs.pphPercent), 0),
     ppnEnabled: proj.ppnEnabled === true,
     pphEnabled: proj.pphEnabled === true,
-    contingencyPercent: finiteNumber(cs.contingencyPercent) ?? 0,
-    directorMarkupPercent: finiteNumber(cs.directorMarkupPercent) ?? 0,
+    contingencyPercent: pct(finiteNumber(cs.contingencyPercent), 0),
+    directorMarkupPercent: pct(finiteNumber(cs.directorMarkupPercent), 0),
   };
 }
 
@@ -139,12 +146,20 @@ export interface CanonicalAmountItemInput {
  */
 export function canonicalItemAmount(item: CanonicalAmountItemInput): number {
   if (item.priceStatus === 'PRICE_UNRESOLVED') return 0;
-  if (item.amount != null) return Number(item.amount) || 0;
-  return SafeDecimalEngine.safeMultiply(
+  // W3 Laporan (2026-12-01): amount negatif berkontribusi 0 — selaras
+  // W7 FU3 (validAmountForTotal). Sebelumnya amount negatif tersimpan
+  // mengurangi canonicalDirectCost sementara directCost mesin
+  // mengabaikannya (probe W3: kanonis Rp15 jt vs engine Rp10 jt).
+  if (item.amount != null) {
+    const stored = Number(item.amount);
+    return Number.isFinite(stored) && stored > 0 ? stored : 0;
+  }
+  const product = SafeDecimalEngine.safeMultiply(
     Number(item.volume) || 0,
     Number(item.unitPrice) || 0,
     0
   );
+  return product > 0 ? product : 0;
 }
 
 /** Biaya langsung kanonis = Σ `canonicalItemAmount` (sama dengan

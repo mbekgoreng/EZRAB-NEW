@@ -40,6 +40,7 @@ import {
 import { checkAhspIdentitySafety, canonicalAhspCodeExists } from '../data/priceDatabase2026/ahspDisplayPolicy';
 import { normalizeName, normalizeUnit } from '../data/priceDatabase2026/normalize';
 import { UnifiedProjectEngine } from '../engine/unifiedProjectEngine';
+import { canonicalDirectCost } from '../engine/projectCostConfig';
 import { clearLogoutInProgress, isLogoutInProgress } from '../auth/sessionBoundary';
 import { projectPriceEngine } from '../engine/pricing/projectPriceEngine';
 import {
@@ -55,7 +56,20 @@ import {
   PREMIUM_DEMO_PROJECT,
   PREMIUM_DEMO_RAB_ITEMS,
 } from '../data/premiumDemoData';
-import { cloneProjectItems } from '../lib/projectClone';
+import { cloneProjectItems, cloneScheduleTasks } from '../lib/projectClone';
+import {
+  computeScheduleProgress,
+  filterOrphanScheduleTasks,
+  validateScheduleTask,
+} from '../lib/scheduleHonesty';
+import {
+  clearProgressHistory,
+  cloneProgressHistoryTo,
+  loadProgressHistory,
+  purgeProgressHistoryForTasks,
+} from '../lib/progressHistory';
+import { clearProjectStorage, listProjectStorage } from '../project-data/repository';
+import { syncProjectIdentity } from '../lib/projectIdentity';
 import {
   saveVersioned,
   loadVersioned,
@@ -67,6 +81,118 @@ import {
 // MASTER PRICING §10/§11 — TYPE-ONLY: a runtime import would pull the
 // 16 MB canonical module into the initial bundle.
 import type { AdoptionResult } from '../engine/pricing/projectPriceModes';
+
+// ============================================================================
+// W3-01 residu (rekonsiliasi 2026-12-02) — tiga kunci localStorage
+// per-proyek yang TIDAK memakai awalan `ezrab:project:<id>:` sehingga
+// lolos dari listProjectStorage/clearProjectStorage: template dokumen
+// kustom per proyek, draf wizard paket dokumen, dan foto sampul
+// laporan. Backup + hapus proyek wajib ikut membawanya/membersihkannya
+// lewat daftar kunci eksplisit per id — kunci proyek lain (termasuk
+// `ezrab:custom_templates:global`) tidak pernah tersentuh.
+// ============================================================================
+
+export function residualProjectStorageKeys(projectId: string): string[] {
+  return [
+    `ezrab:custom_templates:${projectId}`,
+    `ezrab:wizard-draft:${projectId}`,
+    `ezrab:report-cover:${projectId}`,
+  ];
+}
+
+// ============================================================================
+// W3-09 (rekonsiliasi 2026-12-02) — kloning storage per-proyek untuk
+// duplikasi proyek. `listProjectStorage(srcId)` mengembalikan seluruh
+// kunci `ezrab:project:<src>:` (lima domain project-data:
+// personnel/equipment/jsa/rkk/ahsp + record dokumen/revisi/ekspor
+// document-engine). Fungsi murni ini menyalinnya ke prefix target:
+// - `projectId` sumber di-remap ke target di mana pun ia muncul
+//   sebagai nilai string persis (termasuk bersarang di payload dokumen);
+// - id record diganti id baru lewat `makeId`, dan rujukan string ke
+//   id lama (mis. documentId ekspor, kunci peta riwayat revisi)
+//   ikut di-remap agar keterlacakan tidak putus;
+// - nilai `definitionId` TIDAK PERNAH di-remap: identitas record
+//   dokumen adalah (definitionId, projectId) dan id turunannya
+//   (`<definitionId>-REV-NN`) sudah ter-scope oleh kunci storage
+//   per-proyek — menggantinya memutus getDocument/getRevisionHistory
+//   yang mencari lewat definitionId;
+// - data sumber tidak diubah (salinan dalam lewat transformasi murni).
+// ============================================================================
+
+export function cloneProjectStorageRecords(
+  storage: Record<string, unknown>,
+  sourceProjectId: string,
+  targetProjectId: string,
+  makeId: (oldId: string, index: number) => string
+): Record<string, unknown> {
+  const srcPrefix = `ezrab:project:${sourceProjectId}:`;
+  const tgtPrefix = `ezrab:project:${targetProjectId}:`;
+  const entries = Object.entries(storage).filter(([key]) => key.startsWith(srcPrefix));
+
+  const collectRecordIds = (value: unknown, into: Set<string>, depth: number): void => {
+    if (Array.isArray(value)) {
+      for (const el of value) collectRecordIds(el, into, depth);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      const rec = value as Record<string, unknown>;
+      if (typeof rec.id === 'string' && rec.id) into.add(rec.id);
+      // Satu tingkat sarang: peta riwayat revisi { definitionId: record[] }.
+      if (depth < 1) {
+        for (const v of Object.values(rec)) collectRecordIds(v, into, depth + 1);
+      }
+    }
+  };
+  const collectDefinitionIds = (value: unknown, into: Set<string>): void => {
+    if (Array.isArray(value)) {
+      for (const el of value) collectDefinitionIds(el, into);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (k === 'definitionId' && typeof v === 'string' && v) into.add(v);
+        collectDefinitionIds(v, into);
+      }
+    }
+  };
+
+  const recordIds = new Set<string>();
+  const definitionIds = new Set<string>();
+  for (const [, value] of entries) {
+    collectRecordIds(value, recordIds, 0);
+    collectDefinitionIds(value, definitionIds);
+  }
+  const idMap = new Map<string, string>();
+  let counter = 0;
+  for (const oldId of recordIds) {
+    if (definitionIds.has(oldId) || oldId === sourceProjectId) continue;
+    idMap.set(oldId, makeId(oldId, counter));
+    counter += 1;
+  }
+
+  const rewrite = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      if (value === sourceProjectId) return targetProjectId;
+      return idMap.get(value) ?? value;
+    }
+    if (Array.isArray(value)) return value.map(rewrite);
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        const newKey = idMap.get(k) ?? k;
+        out[newKey] = k === 'definitionId' ? v : rewrite(v);
+      }
+      return out;
+    }
+    return value;
+  };
+
+  const cloned: Record<string, unknown> = {};
+  for (const [key, value] of entries) {
+    cloned[`${tgtPrefix}${key.slice(srcPrefix.length)}`] = rewrite(value);
+  }
+  return cloned;
+}
 
 export interface SourceTraceLineage {
   qto?: QTOItem;
@@ -225,6 +351,14 @@ export function partitionExactDuplicates<T extends DedupeKeyInput>(
   return { inserted, skipped };
 }
 
+/** B-01/M-24: satu pemberitahuan pemulihan penyimpanan (data korup saat muat). */
+export interface StorageRecoveryNotice {
+  key: string;
+  label: string;
+  quarantineKey: string | null;
+  error: string;
+}
+
 interface ProjectContextType {
   // 1. Projects Root
   projects: Project[];
@@ -369,6 +503,7 @@ interface ProjectContextType {
   replaceProjectRabItems: (items: RabItem[], targetProjectId?: string) => void;
 
   // 6. Schedule & Kurva S
+  scheduleTasks: ScheduleTask[];
   projectScheduleTasks: ScheduleTask[];
   projectKurvaSData: KurvaSDataPoint[];
   addScheduleTask: (task: Omit<ScheduleTask, 'id' | 'projectId'>) => ScheduleTask;
@@ -407,9 +542,20 @@ interface ProjectContextType {
   createVersionSnapshot: (description: string) => ProjectVersionSnapshot;
   saveStatus: 'saved' | 'saving' | 'dirty' | 'error';
   saveError: string | null;
+  /** B-01/M-24: pemberitahuan data korup yang terdeteksi saat muat awal. */
+  storageRecoveryNotices: StorageRecoveryNotice[];
+  dismissStorageRecoveryNotice: (key: string) => void;
+  downloadQuarantineCopy: (key: string) => void;
+  attemptQuarantineRestore: (key: string) => boolean;
   /** External (other-tab) storage change — app should prompt user, not auto-merge. */
   externalChange: { key: string; detectedAt: string } | null;
   dismissExternalChange: () => void;
+  /**
+   * Audit Area A (2026-12-02): user memilih versi tab lain — matikan
+   * flush tertunda agar flush pagehide saat reload tidak menimpa data
+   * tab lain dengan state lokal basi. Dipanggil tepat sebelum reload.
+   */
+  prepareExternalReload: () => void;
 
   // 9. Data Utilities
   loadProjectTemplate: (templateName?: string) => Project;
@@ -723,6 +869,34 @@ export const DEFAULT_PORTFOLIO_PROJECTS: Project[] = ([
   // subtotal) oleh markSeedProject.
 ] as Project[]).map(markSeedProject);
 export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // B-01/M-24 (gelombang 1B): catatan data korup yang ditemukan saat
+  // muat awal. Ref diisi selama initializer useState berjalan (sebelum
+  // state pemberitahuan dibuat di bawah); kunci yang karantinanya GAGAL
+  // masuk blockedFlushKeysRef agar flush tidak menimpa byte aslinya.
+  const recoveryNoticesRef = useRef<Array<{ key: string; label: string; quarantineKey: string | null; error: string }>>([]);
+  const blockedFlushKeysRef = useRef<Set<string>>(new Set());
+
+  function labelDariKey(key: string): string {
+    const labels: Record<string, string> = {
+      ezrab_prod_projects: 'Daftar Proyek',
+      ezrab_prod_rab_items: 'Item RAB',
+      ezrab_prod_schedule_tasks: 'Jadwal',
+      ezrab_prod_qto_items: 'Item QTO',
+    };
+    return labels[key] ?? key;
+  }
+
+  function recordCorrupt(key: string, label: string, error: string, raw?: string): void {
+    // B3 (2026-11-25): karantina byte mentah SEBELUM fallback — tanpa
+    // ini flush mount menimpa kunci korup dan satu-satunya salinan data
+    // hilang tanpa jejak (lihat b3-repro-corrupt-storage). Fallback
+    // tetap sama; hanya byte aslinya yang kini terselamatkan.
+    const qkey = quarantineCorruptPayload(key, raw);
+    recoveryNoticesRef.current.push({ key, label, quarantineKey: qkey, error });
+    if (!qkey) blockedFlushKeysRef.current.add(key);
+    console.warn(`[EZRAB] Storage ${error} for key ${key}; using fallback.${qkey ? ` Raw bytes quarantined at ${qkey}.` : ''}`);
+  }
+
   /**
    * Hardened dataset loader: reads versioned envelope or legacy raw JSON.
    * Returns fallback on NOT_FOUND/CORRUPT (caller decides default).
@@ -731,12 +905,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const result = loadVersioned<T>(key);
     if (result.ok) return result.data;
     if (result.error === 'CORRUPT' || result.error === 'MIGRATION_FAILED') {
-      // B3 (2026-11-25): karantina byte mentah SEBELUM fallback — tanpa
-      // ini flush mount menimpa kunci korup dan satu-satunya salinan data
-      // hilang tanpa jejak (lihat b3-repro-corrupt-storage). Fallback
-      // tetap sama; hanya byte aslinya yang kini terselamatkan.
-      const qkey = quarantineCorruptPayload(key, result.raw);
-      console.warn(`[EZRAB] Storage ${result.error} for key ${key}; using fallback.${qkey ? ` Raw bytes quarantined at ${qkey}.` : ''}`);
+      recordCorrupt(key, labelDariKey(key), result.error, result.raw);
     }
     return fallback;
   }
@@ -756,8 +925,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // flush mount (±400 ms) menimpa kunci korup dengan daftar fallback
       // dan seluruh proyek user hilang tanpa jejak (b3-repro).
       if (!loaded.ok && (loaded.error === 'CORRUPT' || loaded.error === 'MIGRATION_FAILED')) {
-        const qkey = quarantineCorruptPayload('ezrab_prod_projects', loaded.raw);
-        console.warn(`[EZRAB] Storage ${loaded.error} for key ezrab_prod_projects; using fallback.${qkey ? ` Raw bytes quarantined at ${qkey}.` : ''}`);
+        recordCorrupt('ezrab_prod_projects', 'Daftar Proyek', loaded.error, loaded.raw);
       }
       const savedJson = loaded.ok ? JSON.stringify(loaded.data) : localStorage.getItem('ezrab_prod_projects');
       // Keputusan owner 2026-11-04 — SATU proyek contoh super lengkap:
@@ -854,7 +1022,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [allRabItems, setAllRabItems] = useState<RabItem[]>(() => {
     const result = loadVersioned<RabItem[]>('ezrab_prod_rab_items');
     if (!result.ok && (result.error === 'CORRUPT' || result.error === 'MIGRATION_FAILED')) {
-      console.warn(`[EZRAB] Storage ${result.error} for key ezrab_prod_rab_items; using fallback.`);
+      recordCorrupt('ezrab_prod_rab_items', 'Item RAB', result.error, result.raw);
     }
     const baseItems = resolveInitialRabItems(result, []);
     // Premium Demo: item-itemnya diinjeksikan satu kali dengan flag sendiri
@@ -919,12 +1087,87 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     loadDataset<FinalizationKeyRegistry>('ezrab_prod_finalization_keys', {})
   );
 
+  // B-01/M-24: pemberitahuan pemulihan dari korup yang tercatat selama
+  // initializer dataset di atas berjalan — kini menjadi state agar
+  // StorageRecoveryBanner bisa menampilkannya ke user.
+  const [storageRecoveryNotices, setStorageRecoveryNotices] = useState<StorageRecoveryNotice[]>(
+    () => [...recoveryNoticesRef.current]
+  );
+
+  const dismissStorageRecoveryNotice = useCallback((key: string) => {
+    setStorageRecoveryNotices((prev) => prev.filter((n) => n.key !== key));
+  }, []);
+
+  const downloadQuarantineCopy = useCallback(
+    (key: string) => {
+      const notice = storageRecoveryNotices.find((n) => n.key === key);
+      if (!notice?.quarantineKey) return;
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(notice.quarantineKey);
+      } catch {
+        return;
+      }
+      if (raw == null) return;
+      const blob = new Blob([raw], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${key}-karantina.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    },
+    [storageRecoveryNotices]
+  );
+
+  const attemptQuarantineRestore = useCallback(
+    (key: string): boolean => {
+      const notice = storageRecoveryNotices.find((n) => n.key === key);
+      if (!notice?.quarantineKey) return false;
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(notice.quarantineKey);
+      } catch {
+        return false;
+      }
+      if (raw == null) return false;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return false;
+      }
+      let data: unknown;
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const env = parsed as Record<string, unknown>;
+        data = 'v' in env && 'data' in env ? env.data : parsed;
+      } else if (Array.isArray(parsed)) {
+        data = parsed;
+      } else {
+        return false;
+      }
+      const result = saveVersioned(key, data);
+      if (!result.ok) return false;
+      // Kunci karantina SENGAJA tidak dihapus — salinan asli tetap ada
+      // bila pemulihan ternyata keliru.
+      dismissStorageRecoveryNotice(key);
+      window.location.reload();
+      return true;
+    },
+    [storageRecoveryNotices, dismissStorageRecoveryNotice]
+  );
+
   // 11. Autosave Status
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [externalChange, setExternalChange] = useState<{ key: string; detectedAt: string } | null>(null);
 
   const dismissExternalChange = useCallback(() => setExternalChange(null), []);
+
+  // Audit Area A (2026-12-02): penekan flush untuk reload eksternal —
+  // deklarasi prepareExternalReload ada di bawah pendingFlushRef.
 
   // Cross-tab conflict detection: if another tab writes to our dataset keys,
   // surface it to the user instead of silently overwriting on next save.
@@ -1005,6 +1248,16 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const pendingFlushRef = useRef(false);
   const mountedRef = useRef(true);
 
+  // Audit Area A (2026-12-02): penekan flush untuk reload eksternal.
+  // Tanpa ini, memilih "Muat versi terbaru" memicu reload → pagehide →
+  // flush state lokal basi menimpa data tab lain yang baru dipilih user.
+  const suppressFlushRef = useRef(false);
+  const prepareExternalReload = useCallback(() => {
+    suppressFlushRef.current = true;
+    pendingFlushRef.current = false;
+    setExternalChange(null);
+  }, []);
+
   // E-GAP-E1: penanda mount. Efek ini DIDEKLARASIKAN SEBELUM efek
   // flush-unmount supaya cleanup-nya jalan duluan saat unmount (cleanup
   // React jalan dalam urutan deklarasi) — flush unmount kemudian tahu
@@ -1043,6 +1296,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // tetap utuh di storage (tidak dihapus logout), jadi melewati
     // flush ini tidak menghilangkan data apa pun.
     if (isLogoutInProgress()) return;
+    // Audit Area A (2026-12-02): reload eksternal yang dipilih user —
+    // jangan tulis state lokal basi di atas data tab lain.
+    if (suppressFlushRef.current) return;
     // E-GAP-E1 (2026-11-26): commit 'saving' SECARA SINKRON sebelum
     // menulis, supaya keadaan "Menyimpan…" benar-benar ter-render.
     // Tanpa flushSync, setSaveStatus('saving') di sini dan
@@ -1056,6 +1312,12 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const failures: string[] = [];
     const saveOne = (key: string, data: unknown) => {
+      // B-01/M-24: kunci korup yang karantinanya gagal TIDAK ditimpa —
+      // byte aslinya adalah satu-satunya salinan yang tersisa.
+      if (blockedFlushKeysRef.current.has(key)) {
+        failures.push(`${key}: tidak ditimpa — data korup belum terkarantina`);
+        return;
+      }
       const result: SaveResult = saveVersioned(key, data);
       if (!result.ok) {
         failures.push(`${key}: ${result.message}`);
@@ -1102,6 +1364,26 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     flushToStorageRef.current = flushToStorage;
   }, [flushToStorage]);
+
+  // m-01 (gelombang 1B): flush perubahan tertunda saat tab disembunyikan
+  // atau ditutup — jendela debounce 400 ms tidak lagi bisa menelan edit
+  // terakhir bila user langsung menutup tab / berpindah aplikasi di HP.
+  useEffect(() => {
+    const flushIfPending = () => {
+      if (pendingFlushRef.current) flushToStorageRef.current();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushIfPending();
+    };
+    window.addEventListener('pagehide', flushIfPending);
+    window.addEventListener('beforeunload', flushIfPending);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushIfPending);
+      window.removeEventListener('beforeunload', flushIfPending);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   // E-GAP-E1 (2026-11-26) — keadaan 'dirty' sebelumnya DEAD STATE:
   // efek ini langsung men-set 'saving' pada setiap perubahan, sehingga
@@ -1262,10 +1544,14 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // createEstimateVersion mem-persist baseline ASLI (v1.0) lewat engine
       // dan memo ini tidak lagi mensintesis apa pun. Stempel memakai waktu
       // pembuatan proyek yang sebenarnya, bukan lagi hardcode 2026-09-01.
-      const total = projectRabItems.reduce(
-        (acc, i) => acc + (i.amount ?? i.totalPrice ?? i.volume * (i.unitPrice ?? 0)),
-        0
-      );
+      // Audit Area A (2026-12-02): total baseline digating status —
+      // rumus lama memasukkan amount basi item PRICE_UNRESOLVED
+      // sehingga baseline virtual menyimpang dari total kanonis
+      // proyek yang sama. W1R-14 (rekonsiliasi 2026-12-02): satu
+      // definisi `canonicalDirectCost` yang sama dengan baseline
+      // persisten engine (totalOfItems) — baseline virtual dan
+      // persisten tidak boleh lagi berbeda untuk item yang sama.
+      const total = canonicalDirectCost(projectRabItems);
       return [
         {
           id: baselineVersionId(activePid),
@@ -1312,13 +1598,21 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Dynamic Kurva S calculated from RAB items & Schedule Tasks
   const projectKurvaSData = useMemo(() => {
+    // D-17 (audit full 2026-12-02): tanggal pekan berlabuh pada tanggal
+    // proyek — tanpa startDate/targetDate engine berlabuh hari ini
+    // sehingga tanggal kurva konteks bergeser harian tanpa perubahan data.
+    // Sisa D-17 (rekonsiliasi 2026-12-02): proyek tanpa tanggal mulai
+    // berlabuh pada tanggal pembuatannya (createdAt), bukan hari ini —
+    // tanggal kurva tetap stabil dari hari ke hari.
     const { kurvaS } = UnifiedProjectEngine.recalculateScheduleAndKurvaS(
       projectRabItems,
       projectScheduleTasks,
-      12
+      12,
+      currentProject?.startDate ?? currentProject?.createdAt,
+      currentProject?.targetDate
     );
     return kurvaS;
-  }, [projectRabItems, projectScheduleTasks]);
+  }, [projectRabItems, projectScheduleTasks, currentProject?.startDate, currentProject?.createdAt, currentProject?.targetDate]);
 
   // Set Current Project
   const setCurrentProjectId = useCallback((id: string | null) => {
@@ -1348,8 +1642,16 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // tidak pernah menulis field proyek, jadi fallback tidak menimpa
   // konfigurasi tersimpan apa pun.
   const recalculateProjectSummary = useCallback(
-    (projId: string, updatedRabItemsList: RabItem[]) => {
+    (projId: string, updatedRabItemsList: RabItem[], tasksOverride?: ScheduleTask[]) => {
       const pItems = updatedRabItemsList.filter((i) => i.projectId === projId);
+      // Sisa D-19 (rekonsiliasi 2026-12-02): pemanggil yang baru saja
+      // mengubah daftar tugas meneruskan daftar tugas BERIKUTNYA lewat
+      // tasksOverride — closure `scheduleTasks` di sini masih daftar
+      // sebelum mutasi (setScheduleTasks belum ter-render), sehingga
+      // progres kartu akan tertinggal satu mutasi bila diturunkan dari
+      // closure. Pemanggil RAB biasa tidak meneruskannya dan tetap
+      // memakai daftar tugas terkini dari closure.
+      const pTasks = (tasksOverride ?? scheduleTasks).filter((t) => t.projectId === projId);
 
       setProjects((prev) =>
         prev.map((p) => {
@@ -1364,17 +1666,37 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
             pphEnabled: (p as any)?.pphEnabled === true,
             pphPercent: (p as any)?.pphPercent ?? cs.pphPercent ?? 0,
           });
+          // D-19 (audit full 2026-12-02): progres kartu proyek diturunkan
+          // ulang dari bobot turunan RAB setiap ringkasan dihitung —
+          // sebelumnya hanya ditulis saat edit tugas di Manajemen,
+          // sehingga perubahan harga RAB menggeser progres
+          // Laporan/Manajemen tetapi kartu dashboard diam di angka lama.
+          // Tanpa tugas berbobot (null) progres lama dipertahankan
+          // (proyek demo/seed membawa progres contohnya sendiri).
+          const derivedProgress =
+            pTasks.length > 0
+              ? computeScheduleProgress(
+                  UnifiedProjectEngine.recalculateScheduleAndKurvaS(
+                    pItems,
+                    pTasks,
+                    12,
+                    p.startDate,
+                    p.targetDate
+                  ).tasks
+                )
+              : null;
           return {
             ...p,
             totalRab: updatedCostSummary.grandTotal,
             itemsCount: pItems.length,
             costSummary: updatedCostSummary,
+            progress: derivedProgress ?? p.progress,
             updatedAt: new Date().toISOString(),
           };
         })
       );
     },
-    []
+    [scheduleTasks]
   );
 
   // Dipanggil sesudah updateProject mengubah flag/persen pajak atau
@@ -1392,15 +1714,38 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createProject = useCallback((projectData: Partial<Project>): Project => {
     const now = new Date();
     const yearMonth = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const randomSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
-    const newId = projectData.id || `PRJ-${yearMonth}-${randomSuffix}`;
+    // m-07: id dari pemanggil tidak ikut spread — ID akhir ditentukan di
+    // sini dan dijamin unik terhadap proyek yang sudah ada.
+    const { id: _pid, ...restData } = projectData;
+    const randomId = () =>
+      `PRJ-${yearMonth}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+    let newId = projectData.id || randomId();
+    let idAttempts = 0;
+    while (projectsRef.current.some((p) => p.id === newId) && idAttempts < 20) {
+      newId = randomId();
+      idAttempts += 1;
+    }
+    if (projectsRef.current.some((p) => p.id === newId)) {
+      newId = `${newId}-${Date.now().toString(36)}`;
+    }
+    // m-07: nomor proyek berurutan per tahun (PRJ-<tahun>-NNNN), bukan
+    // potongan timestamp yang bisa bertabrakan.
+    const numberPrefix = `PRJ-${now.getFullYear()}-`;
+    let maxNumberSuffix = 0;
+    for (const p of projectsRef.current) {
+      const pn = p.projectNumber;
+      if (typeof pn === 'string' && pn.startsWith(numberPrefix)) {
+        const suffix = Number.parseInt(pn.slice(numberPrefix.length), 10);
+        if (Number.isFinite(suffix) && suffix > maxNumberSuffix) maxNumberSuffix = suffix;
+      }
+    }
+    const projectNumber = `${numberPrefix}${String(maxNumberSuffix + 1).padStart(4, '0')}`;
     const newProj: Project = {
-      id: newId,
-      projectNumber: `PRJ-${now.getFullYear()}-${Date.now().toString().slice(-4)}`,
       name: projectData.name || 'Proyek Konstruksi Baru',
-      client: projectData.client || projectData.clientName || 'Klien Proyek',
-      clientName: projectData.clientName || projectData.client || 'Klien Proyek',
-      location: projectData.location || 'Indonesia',
+      // M-04: tanpa karangan — klien/lokasi kosong tetap kosong.
+      client: projectData.clientName || projectData.client || '',
+      clientName: projectData.clientName || projectData.client || '',
+      location: projectData.location || '',
       buildingType: projectData.buildingType || 'Rumah Tinggal',
       status: projectData.status || 'draft',
       // MASTER PRICING §10 (a) / D5 — a NEW project is born LIVE (it
@@ -1438,8 +1783,21 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         grandTotal: 0,
         costPerM2: 0,
       },
-      ...projectData,
+      // Spread restData (tanpa id) tetap diizinkan — jalur duplikasi
+      // draft bergantung padanya untuk costSummary/sections/totalRab
+      // (FIXED-CONSERVATIVE m-07). id & projectNumber akhir dipasang
+      // sesudah spread agar keunikan m-07 tidak bisa ditimpa pemanggil.
+      ...restData,
+      id: newId,
+      projectNumber,
     };
+
+    // M-01: satukan kunci identitas (klien/lokasi/lantai) sebelum proyek
+    // masuk ref/state — semua permukaan membaca nilai yang sama.
+    const synced = syncProjectIdentity(
+      newProj as unknown as Record<string, unknown>,
+      projectData as unknown as Record<string, unknown>
+    ) as unknown as Project;
 
     // G4: mirror the creation into projectsRef SYNCHRONOUSLY. Callers that
     // create a project and immediately add RAB items in the same tick
@@ -1447,16 +1805,26 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // reads the ref — React state has not settled yet at that point. The
     // every-render ref sync later overwrites the ref with the settled
     // state (which contains this project), so the mirror cannot diverge.
-    projectsRef.current = [newProj, ...projectsRef.current];
-    setProjects((prev) => [newProj, ...prev]);
+    projectsRef.current = [synced, ...projectsRef.current];
+    setProjects((prev) => [synced, ...prev]);
     setCurrentProjectIdState(newId);
-    return newProj;
+    return synced;
   }, []);
 
   // 2. Update Project
   const updateProject = useCallback((id: string, projectData: Partial<Project>) => {
     setProjects((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, ...projectData, updatedAt: new Date().toISOString() } : p))
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const merged = { ...p, ...projectData, updatedAt: new Date().toISOString() };
+        // M-01: sinkronkan kunci identitas terhadap penulisan ini —
+        // mengosongkan klien/lantai/lokasi di form benar-benar
+        // mengosongkan semua kunci kembarnya.
+        return syncProjectIdentity(
+          merged as unknown as Record<string, unknown>,
+          projectData as unknown as Record<string, unknown>
+        ) as unknown as Project;
+      })
     );
   }, []);
 
@@ -1474,6 +1842,39 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       scheduleTasks: scheduleTasks.filter((t) => t.projectId === id),
       priceOverrides: priceOverrides.filter((po) => po.projectId === id),
       calculationRuns: calculationRuns.filter((c) => c.projectId === id),
+      // Audit Area A (2026-12-02): backup ikut membawa versi estimasi
+      // + snapshot versi — kaskade hapus membersihkannya, jadi backup
+      // tanpa keduanya bukan salinan lengkap proyek.
+      estimateVersions: estimateVersions.filter((v) => v.projectId === id),
+      versionSnapshots: versionSnapshots.filter((v) => v.projectId === id),
+      // D-18 (audit full 2026-12-02): backup ikut membawa riwayat
+      // progres mingguan + seluruh storage per-proyek (data
+      // personil/peralatan/JSA/RKK/AHSP dan record dokumen) — kaskade
+      // hapus membersihkannya, jadi backup tanpa keduanya kehilangan
+      // data proyek secara permanen.
+      progressHistory: loadProgressHistory(id),
+      projectStorage: listProjectStorage(id),
+      // W3-01 residu (rekonsiliasi 2026-12-02): tiga kunci per-proyek
+      // non-awalan ikut dibackup — kaskade hapus membersihkannya, jadi
+      // backup tanpa ketiganya kehilangan draf wizard/sampul laporan/
+      // template kustom proyek. Hanya kunci yang benar-benar ada.
+      residualProjectKeys: (() => {
+        const out: Record<string, unknown> = {};
+        try {
+          for (const key of residualProjectStorageKeys(id)) {
+            const raw = localStorage.getItem(key);
+            if (raw === null) continue;
+            try {
+              out[key] = JSON.parse(raw);
+            } catch {
+              out[key] = raw;
+            }
+          }
+        } catch {
+          /* storage tidak tersedia — backup tetap berisi data konteks */
+        }
+        return out;
+      })(),
     };
     try {
       const stored = localStorage.getItem('ezrab_project_backups');
@@ -1484,7 +1885,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       console.warn('Could not save to localStorage backups:', e);
     }
     return backup;
-  }, [projects, workItems, allRabItems, qtoItems, scheduleTasks, priceOverrides, calculationRuns]);
+  }, [projects, workItems, allRabItems, qtoItems, scheduleTasks, priceOverrides, calculationRuns, estimateVersions, versionSnapshots]);
 
   // Delete Project with Cascading Clean & Automatic Backup
   const deleteProject = useCallback(
@@ -1506,6 +1907,25 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setScheduleTasks((prev) => prev.filter((t) => t.projectId !== id));
       setPriceOverrides((prev) => prev.filter((po) => po.projectId !== id));
       setVersionSnapshots((prev) => prev.filter((v) => v.projectId !== id));
+      // Audit Area A (2026-12-02): versi estimasi proyek ikut dihapus
+      // — sebelumnya yatim selamanya di storage (menggelembungkan
+      // kuota dan bisa menempel lagi bila id proyek dipakai ulang).
+      setEstimateVersions((prev) => prev.filter((v) => v.projectId !== id));
+      // D-18 (audit full 2026-12-02): riwayat progres + storage
+      // per-proyek (personil/peralatan/JSA/RKK/AHSP + record dokumen)
+      // ikut dibersihkan — sebelumnya yatim selamanya di localStorage.
+      clearProgressHistory(id);
+      clearProjectStorage(id);
+      // W3-01 residu (rekonsiliasi 2026-12-02): tiga kunci non-awalan
+      // milik proyek ini ikut dihapus lewat daftar kunci eksplisit —
+      // kunci proyek lain tidak tersentuh.
+      try {
+        for (const key of residualProjectStorageKeys(id)) {
+          localStorage.removeItem(key);
+        }
+      } catch {
+        /* storage tidak tersedia */
+      }
       if (currentProjectId === id) {
         setCurrentProjectIdState(null);
       }
@@ -1539,8 +1959,50 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (cloned.mappings.length > 0) {
         setMappings((prev) => [...prev, ...cloned.mappings]);
       }
+      // D-18 (audit full 2026-12-02): jadwal + riwayat progres ikut
+      // disalin — sebelumnya duplikat ber-RAB sama tetapi Kurva S
+      // kosong diam-diam. rabItemId tugas di-remap ke item kloning;
+      // riwayat progres di-remap ke tugas kloning.
+      const clonedSchedule = cloneScheduleTasks(
+        scheduleTasks,
+        sourceProjectId,
+        targetProjectId,
+        cloned.rabIdMap,
+        (kind, _oldId, idx) =>
+          `${kind}-copy-${stamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`
+      );
+      if (clonedSchedule.tasks.length > 0) {
+        setScheduleTasks((prev) => {
+          const next = [...prev, ...clonedSchedule.tasks];
+          // Sisa D-19: progres kartu target diturunkan dari tugas
+          // kloning (daftar berikutnya), bukan closure basi.
+          recalculateProjectSummary(targetProjectId, [...allRabItems, ...cloned.rabItems], next);
+          return next;
+        });
+        cloneProgressHistoryTo(sourceProjectId, targetProjectId, clonedSchedule.taskIdMap);
+      }
+      // W3-09 (rekonsiliasi 2026-12-02): data sumber per-proyek
+      // (personil/peralatan/JSA/RKK/AHSP + record dokumen/revisi/
+      // ekspor) ikut disalin ke prefix target — sebelumnya duplikat
+      // ber-RAB sama tetapi kehilangan seluruh data sumber diam-diam.
+      // projectId di-remap dan id record diganti baru (lihat
+      // cloneProjectStorageRecords); data sumber tidak berubah.
+      const clonedStorage = cloneProjectStorageRecords(
+        listProjectStorage(sourceProjectId),
+        sourceProjectId,
+        targetProjectId,
+        (_oldId, idx) =>
+          `${targetProjectId}-copy-${stamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`
+      );
+      for (const [key, value] of Object.entries(clonedStorage)) {
+        try {
+          localStorage.setItem(key, JSON.stringify(value));
+        } catch (e) {
+          console.warn(`Gagal menyalin storage proyek ${key}:`, e);
+        }
+      }
     },
-    [allRabItems, qtoItems, mappings, recalculateProjectSummary]
+    [allRabItems, qtoItems, mappings, scheduleTasks, recalculateProjectSummary]
   );
 
   // Getters
@@ -1612,6 +2074,16 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       // Execute calculation engine with exact formula logic
       const result = spec.calculate(inputs);
+
+      // QTO lapis kedua (rekonsiliasi 2026-12-02): kuantitas hasil
+      // hitungan wajib > 0 sebelum run/QTO apa pun dibuat — view
+      // sudah memblokir simpan nol/negatif/NaN (isCalculationValid),
+      // tetapi pemanggil non-view tidak boleh mencatat kuantitas
+      // mustahil sebagai fakta. Bentuk negasi agar NaN ikut tertolak.
+      // Pemanggil view menangkap throw ini sebagai toast pesan.
+      if (!(result.primaryQuantity > 0)) {
+        throw new Error('Kuantitas hasil hitungan tidak valid (harus lebih dari 0) — periksa nilai input.');
+      }
 
       // A. Create Immutable CalculationRun
       const existingRuns = calculationRuns.filter(
@@ -1882,6 +2354,14 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         throw new Error(`QTO item ${qtoItemId} tidak ditemukan.`);
       }
 
+      // QTO lapis kedua (rekonsiliasi 2026-12-02): record lama bisa
+      // membawa kuantitas 0/negatif/NaN dari sebelum gerbang simpan
+      // ada — sinkronisasi menolaknya di sini agar volume mustahil
+      // tidak pernah masuk RAB. Bentuk negasi agar NaN tertolak.
+      if (!(qto.quantity > 0)) {
+        throw new Error('Kuantitas QTO tidak valid (harus lebih dari 0) — hitung ulang item ini sebelum sinkron ke RAB.');
+      }
+
       const existingMap = mappings.find(
         (m) => m.projectId === currentProjectId && m.qtoItemId === qtoItemId
       );
@@ -2113,7 +2593,11 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       setAllRabItems((prev) => {
         const next = prev.map((item) => {
-          if (item.id === rabItemId) {
+          // Audit Area A (2026-12-02): mutasi item dibatasi ke proyek
+          // AKTIF. Id basi dari proyek sebelumnya (mis. seleksi
+          // spreadsheet yang tertinggal sesudah ganti proyek) tidak
+          // boleh mengubah item proyek lain diam-diam.
+          if (item.id === rabItemId && item.projectId === currentProjectId) {
             const audit: ManualOverrideAudit = {
               userId: 'Estimator',
               userName: 'Estimator Proyek',
@@ -2144,14 +2628,20 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateRabItemUnitPrice = useCallback(
     (rabItemId: string, newUnitPrice: number) => {
       if (!currentProjectId) return;
+      // Audit Area A (2026-12-02): harga negatif/NaN dari pemanggil
+      // mana pun tidak boleh tersimpan (amount negatif ikut tampil).
+      const safePrice = Number.isFinite(newUnitPrice) ? Math.max(0, newUnitPrice) : null;
+      if (safePrice == null) return;
 
       setAllRabItems((prev) => {
         const next = prev.map((item) => {
-          if (item.id === rabItemId) {
+          if (item.id === rabItemId && item.projectId === currentProjectId) {
+            const amt = SafeDecimalEngine.safeMultiply(item.volume, safePrice, 0);
             return {
               ...item,
-              unitPrice: newUnitPrice,
-              amount: SafeDecimalEngine.safeMultiply(item.volume, newUnitPrice, 0),
+              unitPrice: safePrice,
+              amount: amt,
+              totalPrice: amt,
             };
           }
           return item;
@@ -2315,7 +2805,9 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       setAllRabItems((prev) => {
         const next = prev.map((item) => {
-          if (item.id === rabItemId) {
+          // Audit Area A (2026-12-02): batasi mutasi ke proyek aktif
+          // (id basi lintas-proyek tidak boleh mengubah item lain).
+          if (item.id === rabItemId && item.projectId === currentProjectId) {
             const updated = { ...item, ...updates };
             // G1 (Sprint 3) — edit-path closure: this update function writes
             // onto EXISTING records without passing the factory, so the
@@ -2372,10 +2864,32 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
               };
             }
             const merged = { ...updated, ...identityPatch };
-            const vol = typeof updates.volume !== 'undefined' ? updates.volume : item.volume;
-            const up = typeof updates.unitPrice !== 'undefined' ? updates.unitPrice : item.unitPrice;
-            // Phase 2J P0 fix: null price → null amount (never 0).
-            const amt = up == null ? null : SafeDecimalEngine.safeMultiply(vol, up, 0);
+            // Audit Area A (2026-12-02): sanitasi volume/harga di
+            // batas store — jalur non-sel (chat, inspector, bulk)
+            // tidak boleh menyimpan volume/harga negatif atau NaN.
+            // Nilai tak-finite mempertahankan nilai lama; negatif
+            // di-clamp 0 (selaras edit sel). Harga null tetap null.
+            const rawVol = typeof updates.volume !== 'undefined' ? updates.volume : item.volume;
+            const vol = Number.isFinite(rawVol) ? Math.max(0, rawVol as number) : item.volume;
+            const rawUp = typeof updates.unitPrice !== 'undefined' ? updates.unitPrice : item.unitPrice;
+            const up =
+              rawUp == null ? null : Number.isFinite(rawUp) ? Math.max(0, rawUp as number) : item.unitPrice;
+            // Audit Area A (2026-12-02): amount hanya dihitung ulang
+            // bila volume/harga berubah ATAU pemanggil memberi amount
+            // eksplisit (inspector AHSP: total komponen). Edit
+            // deskripsi/kategori/satuan dulu menimpa amount override
+            // sah dengan volume × harga — total berubah diam-diam.
+            // Phase 2J P0 fix tetap berlaku: harga null → amount null.
+            const priceOrVolumeTouched =
+              typeof updates.volume !== 'undefined' || typeof updates.unitPrice !== 'undefined';
+            const amt =
+              up == null
+                ? null
+                : typeof updates.amount !== 'undefined' && updates.amount != null && Number.isFinite(updates.amount)
+                  ? Math.max(0, updates.amount as number)
+                  : priceOrVolumeTouched
+                    ? SafeDecimalEngine.safeMultiply(vol, up, 0)
+                    : item.amount;
             return {
               ...merged,
               volume: vol,
@@ -2398,8 +2912,30 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!currentProjectId) return;
 
       setAllRabItems((prev) => {
-        const next = prev.filter((item) => item.id !== rabItemId);
-        recalculateProjectSummary(currentProjectId, next);
+        // Audit Area A (2026-12-02): hapus hanya item proyek aktif —
+        // id basi dari proyek lain tidak boleh ikut terhapus.
+        const next = prev.filter(
+          (item) => !(item.id === rabItemId && item.projectId === currentProjectId)
+        );
+        // Rekonsiliasi 2026-12-02: tugas jadwal tertaut item terhapus
+        // ikut dibersihkan (beserta riwayat progresnya) — tugas yatim
+        // berbobot basi tidak boleh menggantung di Kurva S. Rekap
+        // progres memakai daftar tugas berikutnya (sisa D-19).
+        const nextRabIds = new Set(
+          next.filter((i) => i.projectId === currentProjectId).map((i) => i.id)
+        );
+        setScheduleTasks((prevTasks) => {
+          const { tasks: nextTasks, removedIds } = filterOrphanScheduleTasks(
+            prevTasks,
+            currentProjectId,
+            nextRabIds
+          );
+          if (removedIds.length > 0) {
+            purgeProgressHistoryForTasks(currentProjectId, removedIds);
+          }
+          recalculateProjectSummary(currentProjectId, next, nextTasks);
+          return nextTasks;
+        });
         return next;
       });
     },
@@ -2412,8 +2948,29 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const idSet = new Set(rabItemIds);
 
       setAllRabItems((prev) => {
-        const next = prev.filter((item) => !idSet.has(item.id));
-        recalculateProjectSummary(currentProjectId, next);
+        // Audit Area A (2026-12-02): hapus massal dibatasi proyek
+        // aktif (seleksi basi lintas-proyek tidak menghapus data
+        // proyek sebelumnya).
+        const next = prev.filter(
+          (item) => !(item.projectId === currentProjectId && idSet.has(item.id))
+        );
+        // Rekonsiliasi 2026-12-02: bersihkan tugas yatim tertaut item
+        // terhapus + riwayat progresnya; rekap memakai tugas berikutnya.
+        const nextRabIds = new Set(
+          next.filter((i) => i.projectId === currentProjectId).map((i) => i.id)
+        );
+        setScheduleTasks((prevTasks) => {
+          const { tasks: nextTasks, removedIds } = filterOrphanScheduleTasks(
+            prevTasks,
+            currentProjectId,
+            nextRabIds
+          );
+          if (removedIds.length > 0) {
+            purgeProgressHistoryForTasks(currentProjectId, removedIds);
+          }
+          recalculateProjectSummary(currentProjectId, next, nextTasks);
+          return nextTasks;
+        });
         return next;
       });
     },
@@ -2428,7 +2985,23 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const otherProjectItems = prev.filter((r) => r.projectId !== pid);
         const mappedItems = newItems.map((item) => ({ ...item, projectId: pid }));
         const next = [...otherProjectItems, ...mappedItems];
-        recalculateProjectSummary(pid, next);
+        // Rekonsiliasi 2026-12-02: penggantian daftar RAB membersihkan
+        // tugas tertaut item yang tidak ikut dalam daftar baru (tugas
+        // tertaut id yang dipertahankan — mis. restore versi — tetap
+        // hidup); rekap memakai tugas berikutnya.
+        const nextRabIds = new Set(mappedItems.map((i) => i.id));
+        setScheduleTasks((prevTasks) => {
+          const { tasks: nextTasks, removedIds } = filterOrphanScheduleTasks(
+            prevTasks,
+            pid,
+            nextRabIds
+          );
+          if (removedIds.length > 0) {
+            purgeProgressHistoryForTasks(pid, removedIds);
+          }
+          recalculateProjectSummary(pid, next, nextTasks);
+          return nextTasks;
+        });
         return next;
       });
     },
@@ -2436,33 +3009,81 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   // 10. Schedule Tasks Management
+  // Validasi konteks jadwal (rekonsiliasi 2026-12-02): setiap mutasi
+  // melewati validateScheduleTask — view memvalidasi untuk UX, tetapi
+  // konteks adalah otoritas terakhir (auto-sync/pemanggil non-form
+  // tidak boleh menyimpan tugas mustahil). Mutasi juga menurunkan
+  // ulang progres kartu proyek dari daftar tugas BERIKUTNYA (sisa
+  // D-19): recalculateProjectSummary membaca closure scheduleTasks
+  // yang basi sesudah setScheduleTasks, jadi daftar berikutnya
+  // diteruskan eksplisit lewat tasksOverride dari dalam updater.
   const addScheduleTask = useCallback(
     (taskData: Omit<ScheduleTask, 'id' | 'projectId'>): ScheduleTask => {
       if (!currentProjectId) throw new Error('Tidak ada proyek aktif.');
       const taskId = `task-${Date.now().toString().slice(-6)}`;
-      const newTask: ScheduleTask = {
+      const candidate: ScheduleTask = {
         ...taskData,
         id: taskId,
         projectId: currentProjectId,
       };
-      setScheduleTasks((prev) => [...prev, newTask]);
+      const newTask = validateScheduleTask(
+        candidate,
+        allRabItems.filter((i) => i.projectId === currentProjectId)
+      );
+      setScheduleTasks((prev) => {
+        const next = [...prev, newTask];
+        recalculateProjectSummary(currentProjectId, allRabItems, next);
+        return next;
+      });
       return newTask;
     },
-    [currentProjectId]
+    [currentProjectId, allRabItems, recalculateProjectSummary]
   );
 
   const updateScheduleTask = useCallback(
     (taskId: string, updates: Partial<ScheduleTask>) => {
-      setScheduleTasks((prev) =>
-        prev.map((t) => (t.id === taskId ? { ...t, ...updates } : t))
+      const existing = scheduleTasks.find((t) => t.id === taskId);
+      if (!existing) {
+        throw new Error('Tugas jadwal tidak ditemukan.');
+      }
+      // id/projectId tidak pernah bisa ditimpa lewat updates —
+      // identitas tugas tetap milik record aslinya.
+      const { id: _ignoredId, projectId: _ignoredProjectId, ...rest } = updates;
+      const merged: ScheduleTask = {
+        ...existing,
+        ...rest,
+        id: existing.id,
+        projectId: existing.projectId,
+      };
+      const validated = validateScheduleTask(
+        merged,
+        allRabItems.filter((i) => i.projectId === existing.projectId)
       );
+      setScheduleTasks((prev) => {
+        const next = prev.map((t) => (t.id === taskId ? validated : t));
+        recalculateProjectSummary(existing.projectId, allRabItems, next);
+        return next;
+      });
     },
-    []
+    [scheduleTasks, allRabItems, recalculateProjectSummary]
   );
 
-  const deleteScheduleTask = useCallback((taskId: string) => {
-    setScheduleTasks((prev) => prev.filter((t) => t.id !== taskId));
-  }, []);
+  const deleteScheduleTask = useCallback(
+    (taskId: string) => {
+      setScheduleTasks((prev) => {
+        const removed = prev.find((t) => t.id === taskId);
+        const next = prev.filter((t) => t.id !== taskId);
+        if (removed) {
+          // Riwayat progres tugas terhapus ikut dibersihkan dan
+          // progres kartu diturunkan ulang dari tugas berikutnya.
+          purgeProgressHistoryForTasks(removed.projectId, [removed.id]);
+          recalculateProjectSummary(removed.projectId, allRabItems, next);
+        }
+        return next;
+      });
+    },
+    [allRabItems, recalculateProjectSummary]
+  );
 
   // 11. Project Price Overrides
   const updateProjectPriceOverride = useCallback(
@@ -2670,7 +3291,24 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (itemToDelete.code && r.code === itemToDelete.code && r.projectId === currentProjectId) return false;
             return true;
           });
-          recalculateProjectSummary(currentProjectId, nextRab);
+          // Rekonsiliasi 2026-12-02: item RAB yang ikut terhapus lewat
+          // jalur work item membersihkan tugas jadwal tertautnya +
+          // riwayat progres; rekap memakai tugas berikutnya.
+          const nextRabIds = new Set(
+            nextRab.filter((i) => i.projectId === currentProjectId).map((i) => i.id)
+          );
+          setScheduleTasks((prevTasks) => {
+            const { tasks: nextTasks, removedIds } = filterOrphanScheduleTasks(
+              prevTasks,
+              currentProjectId,
+              nextRabIds
+            );
+            if (removedIds.length > 0) {
+              purgeProgressHistoryForTasks(currentProjectId, removedIds);
+            }
+            recalculateProjectSummary(currentProjectId, nextRab, nextTasks);
+            return nextTasks;
+          });
           return nextRab;
         });
       }
@@ -3399,6 +4037,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       deleteRabItem,
       bulkDeleteRabItems,
       replaceProjectRabItems,
+      scheduleTasks,
       projectScheduleTasks,
       projectKurvaSData,
       addScheduleTask,
@@ -3419,8 +4058,13 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createVersionSnapshot,
       saveStatus,
       saveError,
+      storageRecoveryNotices,
+      dismissStorageRecoveryNotice,
+      downloadQuarantineCopy,
+      attemptQuarantineRestore,
       externalChange,
       dismissExternalChange,
+      prepareExternalReload,
       loadProjectTemplate,
       resetAllProductionData,
     }),
@@ -3471,6 +4115,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       deleteRabItem,
       bulkDeleteRabItems,
       replaceProjectRabItems,
+      scheduleTasks,
       projectScheduleTasks,
       projectKurvaSData,
       addScheduleTask,
@@ -3491,8 +4136,13 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createVersionSnapshot,
       saveStatus,
       saveError,
+      storageRecoveryNotices,
+      dismissStorageRecoveryNotice,
+      downloadQuarantineCopy,
+      attemptQuarantineRestore,
       externalChange,
       dismissExternalChange,
+      prepareExternalReload,
       loadProjectTemplate,
       resetAllProductionData,
     ]

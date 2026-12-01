@@ -700,41 +700,56 @@ export class ExcelImportEngine {
    * sampai ke pratinjau/impor. Logika format Indonesia dipertahankan
    * persis (titik ribuan, koma desimal, awalan Rp/IDR).
    */
-  private static parseNumericOrNull(val: any): number | null {
+  // Audit Area A (2026-12-02): publik agar dapat diuji langsung —
+  // parser lama salah membaca "-1.500.000" menjadi -1.5 (regex ribuan
+  // gagal dengan tanda minus) dan format AS "1,500,000" menjadi 1.5.
+  static parseNumericOrNull(val: any): number | null {
     if (val === undefined || val === null || val === '') return null;
     if (typeof val === 'number') return isNaN(val) ? null : val;
     const str = val.toString().trim();
     if (str === '') return null;
     // Remove "Rp", "IDR", spaces, and parse Indonesian comma decimal if needed
-    const cleanStr = str
+    let cleanStr = str
       .replace(/Rp\.?/gi, '')
       .replace(/IDR/gi, '')
       .replace(/\s/g, '');
     if (cleanStr === '') return null;
 
+    // Tanda minus di depan (mis. baris pengurang "-1.500.000").
+    let sign = 1;
+    if (cleanStr.startsWith('-')) {
+      sign = -1;
+      cleanStr = cleanStr.slice(1);
+      if (cleanStr === '') return null;
+    }
+
+    const finish = (normalized: string): number | null => {
+      const num = parseFloat(normalized);
+      return isNaN(num) ? null : sign * num;
+    };
+
+    // Format AS tak-ambigu: "1,500,000" / "1,500.50" (≥2 grup koma
+    // atau koma ribuan + titik desimal).
+    if (/^\d{1,3}(,\d{3}){2,}(\.\d+)?$/.test(cleanStr) || /^\d{1,3}(,\d{3})+\.\d+$/.test(cleanStr)) {
+      return finish(cleanStr.replace(/,/g, ''));
+    }
+
     // Check if Indonesian format (e.g. "1.500.000,50" -> 1500000.50)
     if (cleanStr.includes('.') && cleanStr.includes(',')) {
-      const normalized = cleanStr.replace(/\./g, '').replace(',', '.');
-      const num = parseFloat(normalized);
-      return isNaN(num) ? null : num;
+      return finish(cleanStr.replace(/\./g, '').replace(',', '.'));
     }
 
     // Check if just dots as thousands separator (e.g. "1.500.000")
     if (/^\d{1,3}(\.\d{3})+$/.test(cleanStr)) {
-      const normalized = cleanStr.replace(/\./g, '');
-      const num = parseFloat(normalized);
-      return isNaN(num) ? null : num;
+      return finish(cleanStr.replace(/\./g, ''));
     }
 
     // Check if comma as decimal separator (e.g. "12,5")
     if (cleanStr.includes(',') && !cleanStr.includes('.')) {
-      const normalized = cleanStr.replace(',', '.');
-      const num = parseFloat(normalized);
-      return isNaN(num) ? null : num;
+      return finish(cleanStr.replace(',', '.'));
     }
 
-    const num = parseFloat(cleanStr);
-    return isNaN(num) ? null : num;
+    return finish(cleanStr);
   }
 
   /** parseNumeric lama (0 untuk kekosongan) — hanya untuk pemeriksaan

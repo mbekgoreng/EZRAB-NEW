@@ -9,6 +9,7 @@ import { getPriceDatabase } from '../data/indonesianPrices';
 // (stripChatAiPrefix) — ekspor memakai helper yang sama di titik baca,
 // tanpa mengubah data tersimpan.
 import { stripChatAiPrefix } from '../ai-tools/ezrab-ai/workItemTitle';
+import { resolveProjectIdentity } from '../lib/projectIdentity';
 import { generateKurvaSData, generateCashFlowData } from '../engine/kurvaSEngine';
 import { UnifiedProjectEngine } from '../engine/unifiedProjectEngine';
 import {
@@ -22,6 +23,13 @@ import {
   EXPORT_PRESETS,
 } from './types';
 import { extractConversionTrail } from './conversionTrail';
+import {
+  buildLadderFormulas,
+  hspExemptAmount,
+  taxableFactor,
+  shouldUseLiveItemFormula,
+  sectionSumFormula,
+} from './exportLadder';
 import {
   FIVE_SHEET_PRESET_ID,
   buildFiveSheetWorkbook,
@@ -255,6 +263,10 @@ export async function exportRABToProfessionalExcel(
   userOptions?: Partial<ExportPackageOptions> | Partial<ExcelExportOptions>
 ): Promise<Blob> {
   const options = userOptions || {};
+  // W3 Laporan: identitas lewat resolver kanonis (M-01) — lokasi/klien
+  // dari Info Proyek (province/cityRegency/ownerName) tampil sama
+  // seperti dari form; tidak ada lagi karangan 'Klien Proyek'.
+  const identity = resolveProjectIdentity(project as any);
   /* P6 (P5-O6): kedua bentuk opsi kini membawa preset: ExportPresetId,
    * jadi tidak ada lagi cast any untuk membaca preset. */
   const preset: ExportPresetId = options.preset || 'COMPLETE_PACKAGE';
@@ -304,8 +316,8 @@ export async function exportRABToProfessionalExcel(
       useLiveFormulas,
       sourceText: buildExcelSourceText,
       projectMeta: {
-        location: project.location,
-        clientName: project.clientName,
+        location: identity.location,
+        clientName: identity.clientName,
         buildingType: project.buildingType as string | undefined,
         buildingArea: project.buildingArea,
       },
@@ -325,6 +337,19 @@ export async function exportRABToProfessionalExcel(
    * praktis tidak terpicu). */
   const overheadPercent = costSummary.overheadPercent ?? 0;
   const profitPercent = costSummary.profitPercent ?? 0;
+  // Audit Area A (2026-12-02): masukan tangga formula setara mesin
+  // (exportLadder) — flag pajak opt-in, kontingensi/markup, basis O&P
+  // tanpa item HSP, dan faktor pajak proporsional dari item ekspor.
+  const contingencyPercent = costSummary.contingencyPercent ?? 0;
+  const directorMarkupPercent = costSummary.directorMarkupPercent ?? 0;
+  const ppnEnabled = costSummary.ppnEnabled === true;
+  const pphEnabled = costSummary.pphEnabled === true;
+  const ladderItems = normalizedSections.flatMap((s) => s.items) as any[];
+  const ladderHspExempt = hspExemptAmount(ladderItems);
+  const ladderPpnFactor = taxableFactor(ladderItems, 'taxIncludedPpn');
+  const ladderPphFactor = taxableFactor(ladderItems, 'taxIncludedPph');
+  const hasContingencyRow = contingencyPercent > 0;
+  const hasMarkupRow = directorMarkupPercent > 0;
   // Perbaikan final: HAPUS fabrikasi Rp1. Bila seluruh item tanpa harga,
   // total berharga = 0 (jujur) dan sel display memakai teks HARGA BELUM
   // TERSEDIA (lihat noPricedTotal di bawah). Guard pembagi internal tetap
@@ -343,7 +368,11 @@ export async function exportRABToProfessionalExcel(
   normalizedSections.forEach((sec) => {
     rabDetailCurRow++; // Group Header Row
     const itmStart = rabDetailCurRow;
-    rabDetailCurRow += Math.max(sec.items.length, 1);
+    // Audit Area A (2026-12-02): pra-hitung koordinat harus meniru
+    // render persis — seksi kosong tidak menulis baris item, jadi
+    // Math.max(...,1) lama menggeser subtotalRow satu baris (tautan
+    // rekap menunjuk baris salah + SUM rentang terbalik).
+    rabDetailCurRow += sec.items.length;
     const itmEnd = rabDetailCurRow - 1;
     const subtotalRow = rabDetailCurRow;
     sectionCoordinates[sec.code] = { startRow: itmStart, endRow: itmEnd, subtotalRow };
@@ -354,7 +383,15 @@ export async function exportRABToProfessionalExcel(
   const rabDetailDirectCostRow = rabDetailCurRow;
   const rabDetailOverheadRow = rabDetailDirectCostRow + 1;
   const rabDetailProfitRow = rabDetailDirectCostRow + 2;
-  const rabDetailSubtotalPreTaxRow = rabDetailProfitRow + 1;
+  // Audit Area A (2026-12-02): baris kontingensi/markup hanya bila
+  // persennya > 0 — tanpa baris ini formula subtotal menghilangkan
+  // kedua komponen saat Excel menghitung ulang.
+  const rabDetailContingencyRow = hasContingencyRow ? rabDetailProfitRow + 1 : null;
+  const rabDetailMarkupRow = hasMarkupRow
+    ? (rabDetailContingencyRow ?? rabDetailProfitRow) + 1
+    : null;
+  const rabDetailSubtotalPreTaxRow =
+    (rabDetailMarkupRow ?? rabDetailContingencyRow ?? rabDetailProfitRow) + 1;
   const rabDetailTaxRow = rabDetailSubtotalPreTaxRow + 1;
   const rabDetailPphRow = rabDetailTaxRow + 1;
   const rabDetailGrandTotalRow = rabDetailPphRow + 1;
@@ -573,13 +610,13 @@ export async function exportRABToProfessionalExcel(
     wsCover.getCell('B12').value = 'LOKASI PEKERJAAN';
     wsCover.getCell('B12').font = { name: FONT_FAMILY, size: 8.5, bold: true, color: { argb: EXCEL_COLORS.SLATE_MUTED } };
     wsCover.mergeCells('B13:C13');
-    wsCover.getCell('B13').value = project.location || 'Belum diisi';
+    wsCover.getCell('B13').value = identity.location || 'Belum diisi';
     wsCover.getCell('B13').font = { name: FONT_FAMILY, size: 10.5, bold: true, color: { argb: EXCEL_COLORS.NAVY_DARK } };
 
     wsCover.getCell('D12').value = 'PEMILIK / KLIEN';
     wsCover.getCell('D12').font = { name: FONT_FAMILY, size: 8.5, bold: true, color: { argb: EXCEL_COLORS.SLATE_MUTED } };
     wsCover.mergeCells('D13:E13');
-    wsCover.getCell('D13').value = project.clientName || (project as any).client || 'Klien Proyek';
+    wsCover.getCell('D13').value = identity.clientName || 'Belum diisi';
     wsCover.getCell('D13').font = { name: FONT_FAMILY, size: 10.5, bold: true, color: { argb: EXCEL_COLORS.NAVY_DARK } };
 
     wsCover.getCell('B15').value = 'NOMOR DOKUMEN';
@@ -695,10 +732,10 @@ export async function exportRABToProfessionalExcel(
     const leftData = [
       ['Nama Proyek', project.name || 'Belum diisi'],
       ['Nomor Registrasi', project.projectNumber || 'Belum diisi'],
-      ['Pemilik / Klien', project.clientName || (project as any).client || 'Klien Proyek'],
+      ['Pemilik / Klien', identity.clientName || 'Belum diisi'],
       ['Tipe Bangunan', project.buildingType || 'Rumah Tinggal Modern'],
       ['Luas Bangunan', project.buildingArea ? `${project.buildingArea} m²` : 'Belum diisi'],
-      ['Lokasi Pekerjaan', project.location || 'Belum diisi'],
+      ['Lokasi Pekerjaan', identity.location || 'Belum diisi'],
       ['Tanggal Mulai', project.startDate || 'Belum diisi'],
       ['Target Selesai', project.targetDate || '-'],
     ];
@@ -708,8 +745,10 @@ export async function exportRABToProfessionalExcel(
       ['Versi Dokumen', project.currentVersion || 'Rev 00'],
       ['Overhead Cost (%)', `${overheadPercent}%`],
       ['Profit Margin (%)', `${profitPercent}%`],
-      ['Pajak PPN (%)', `${taxPercent}%`],
-      ['Pajak PPh (%)', `${pphPercent}%`],
+      // Audit Area A (2026-12-02): tarif pajak nonaktif tidak
+      // ditampilkan sebagai tarif berlaku (11% default mesin).
+      ['Pajak PPN (%)', ppnEnabled ? `${taxPercent}%` : 'Nonaktif'],
+      ['Pajak PPh (%)', pphEnabled ? `${pphPercent}%` : 'Nonaktif'],
       ['Standar Acuan AHSP', 'Permen PUPR / SNI 2024-2026'],
       ['Metode Perhitungan', 'Analisa Harga Satuan Resmi PUPR'],
     ];
@@ -804,7 +843,8 @@ export async function exportRABToProfessionalExcel(
       const r = 10 + idx;
       // P0 ekspor 2026-10-26: total seksi digating status, bukan jumlah
       // totalPrice mentah (total basi item UNRESOLVED ikut bocor sebelumnya).
-      const secTotal = exportSummary.sections[idx]?.pricedTotal ?? sec.items.reduce((s, itm) => s + (itm.totalPrice || 0), 0);
+      // L-01: fallback subtotal seksi digating status (exportItemAmount) — totalPrice mentah item UNRESOLVED/negatif tidak bocor.
+      const secTotal = exportSummary.sections[idx]?.pricedTotal ?? sec.items.reduce((s, itm) => s + (exportItemAmount(itm as any) ?? 0), 0);
       const weight = secTotal / (directCost || 1);
 
       wsSum.getCell(`B${r}`).value = idx + 1;
@@ -879,7 +919,7 @@ export async function exportRABToProfessionalExcel(
     wsRecap.getCell('B2').font = FONT_HIERARCHY.SECTION_TITLE;
 
     wsRecap.mergeCells('B3:F3');
-    wsRecap.getCell('B3').value = `Proyek: ${project.name} • Lokasi: ${project.location || 'Belum diisi'} • Rev: ${project.currentVersion || 'Rev 00'}`;
+    wsRecap.getCell('B3').value = `Proyek: ${project.name} • Lokasi: ${identity.location || 'Belum diisi'} • Rev: ${project.currentVersion || 'Rev 00'}`;
     wsRecap.getCell('B3').font = FONT_HIERARCHY.DOC_SUBTITLE;
 
     const rHead = wsRecap.getRow(5);
@@ -897,7 +937,8 @@ export async function exportRABToProfessionalExcel(
       const r = 6 + idx;
       const coords = sectionCoordinates[sec.code];
       // P0 ekspor 2026-10-26: total seksi digating status (lihat sheet ringkasan).
-      const secTotal = exportSummary.sections[idx]?.pricedTotal ?? sec.items.reduce((s, itm) => s + (itm.totalPrice || 0), 0);
+      // L-01: fallback subtotal seksi digating status (exportItemAmount) — totalPrice mentah item UNRESOLVED/negatif tidak bocor.
+      const secTotal = exportSummary.sections[idx]?.pricedTotal ?? sec.items.reduce((s, itm) => s + (exportItemAmount(itm as any) ?? 0), 0);
 
       wsRecap.getCell(`B${r}`).value = idx + 1;
       wsRecap.getCell(`C${r}`).value = sec.code;
@@ -928,14 +969,55 @@ export async function exportRABToProfessionalExcel(
     const pphVal = pphAmount;
     const sumRange = rStart > 6 ? `E6:E${rStart - 1}` : `E6`;
 
+    // Audit Area A (2026-12-02): tangga formula setara mesin
+    // (exportLadder) — PPN nonaktif tidak lagi muncul saat Excel
+    // menghitung ulang, basis O&P mengecualikan item HSP, pajak
+    // proporsional, kontingensi/markup punya baris sendiri.
+    const recapContingencyRow = hasContingencyRow ? rStart + 3 : null;
+    const recapMarkupRow = hasMarkupRow ? (recapContingencyRow ?? rStart + 2) + 1 : null;
+    const recapSubtotalRow = (recapMarkupRow ?? recapContingencyRow ?? rStart + 2) + 1;
+    const recapPpnRow = recapSubtotalRow + 1;
+    const recapPphRow = recapPpnRow + 1;
+    const recapGrandRow = recapPphRow + 1;
+    const recapLadder = buildLadderFormulas({
+      column: 'E',
+      directRow: rStart,
+      overheadRow: rStart + 1,
+      profitRow: rStart + 2,
+      contingencyRow: recapContingencyRow,
+      markupRow: recapMarkupRow,
+      subtotalRow: recapSubtotalRow,
+      ppnRow: recapPpnRow,
+      pphRow: recapPphRow,
+      grandRow: recapGrandRow,
+      directFormula: `SUM(${sumRange})`,
+      hspExempt: ladderHspExempt,
+      overheadPercent,
+      profitPercent,
+      contingencyPercent,
+      directorMarkupPercent,
+      ppnEnabled,
+      taxPercent,
+      ppnFactor: ladderPpnFactor,
+      pphEnabled,
+      pphPercent,
+      pphFactor: ladderPphFactor,
+    });
+
     const summaryRows = [
-      { label: 'SUBTOTAL BIAYA PEKERJAAN (A)', formula: `SUM(${sumRange})`, val: directCost, bold: true },
-      { label: `Biaya Overhead (${overheadPercent}%)`, formula: `E${rStart}*${overheadPercent / 100}`, val: costSummary.overheadAmount || 0 },
-      { label: `Keuntungan / Profit (${profitPercent}%)`, formula: `E${rStart}*${profitPercent / 100}`, val: costSummary.profitAmount || 0 },
-      { label: 'SUBTOTAL SEBELUM PAJAK', formula: `SUM(E${rStart}:E${rStart + 2})`, val: subtotalPreTaxVal, bold: true },
-      { label: `Pajak Pertambahan Nilai PPN (${taxPercent}%)`, formula: `E${rStart + 3}*${taxPercent / 100}`, val: costSummary.taxAmount || 0 },
-      { label: `Pajak Penghasilan PPh (${pphPercent}%)`, formula: `${pphAmount}`, val: pphVal },
-      { label: noPricedTotal ? 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL) — HARGA BELUM TERSEDIA' : 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL)', formula: `E${rStart + 3}+E${rStart + 4}+E${rStart + 5}`, val: grandTotal, isGrandTotal: true },
+      { label: 'SUBTOTAL BIAYA PEKERJAAN (A)', formula: recapLadder.direct, val: directCost, bold: true },
+      { label: `Biaya Overhead (${overheadPercent}%)`, formula: recapLadder.overhead, val: costSummary.overheadAmount || 0 },
+      { label: `Keuntungan / Profit (${profitPercent}%)`, formula: recapLadder.profit, val: costSummary.profitAmount || 0 },
+      ...(recapContingencyRow != null
+        ? [{ label: `Kontingensi (${contingencyPercent}%)`, formula: recapLadder.contingency as string, val: costSummary.contingencyAmount || 0 }]
+        : []),
+      ...(recapMarkupRow != null
+        ? [{ label: `Markup Direksi (${directorMarkupPercent}%)`, formula: recapLadder.markup as string, val: costSummary.directorMarkupTotal || 0 }]
+        : []),
+      { label: 'SUBTOTAL SEBELUM PAJAK', formula: recapLadder.subtotal, val: subtotalPreTaxVal, bold: true },
+      { label: ppnEnabled ? `Pajak Pertambahan Nilai PPN (${taxPercent}%)` : 'Pajak Pertambahan Nilai PPN (nonaktif)', formula: recapLadder.ppn, val: costSummary.taxAmount || 0 },
+      { label: pphEnabled ? `Pajak Penghasilan PPh (${pphPercent}%)` : 'Pajak Penghasilan PPh (nonaktif)', formula: recapLadder.pph, val: pphVal },
+      { label: noPricedTotal ? 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL) — HARGA BELUM TERSEDIA' : 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL)', formula: recapLadder.grand, val: grandTotal, isGrandTotal: true },
     ];
 
     summaryRows.forEach((sr, sIdx) => {
@@ -1013,7 +1095,7 @@ export async function exportRABToProfessionalExcel(
     wsDetail.getCell('A2').font = FONT_HIERARCHY.SECTION_TITLE;
 
     wsDetail.mergeCells('A3:J3');
-    wsDetail.getCell('A3').value = `Proyek: ${project.name} • Lokasi: ${project.location || 'Belum diisi'} • Versi: ${project.currentVersion || 'Rev 00'}`;
+    wsDetail.getCell('A3').value = `Proyek: ${project.name} • Lokasi: ${identity.location || 'Belum diisi'} • Versi: ${project.currentVersion || 'Rev 00'}`;
     wsDetail.getCell('A3').font = FONT_HIERARCHY.DOC_SUBTITLE;
 
     const dHead = wsDetail.getRow(5);
@@ -1070,7 +1152,11 @@ export async function exportRABToProfessionalExcel(
           iRow.getCell(7).value = '–';
           iRow.getCell(8).value = 0;
           iRow.getCell(8).numFmt = NUMBER_FORMATS.PERCENT;
-        } else if (useLiveFormulas) {
+        } else if (useLiveFormulas && shouldUseLiveItemFormula(itm as any)) {
+          // Audit Area A (2026-12-02): formula D×F hanya bila amount
+          // tersimpan memang ROUND(volume × harga) — amount override
+          // sah (total komponen AHSP) ditulis statis agar recalc
+          // Excel tidak menimpanya.
           iRow.getCell(7).value = { formula: `IFERROR(D${detailCurRow}*F${detailCurRow},0)`, result: numTotal };
           iRow.getCell(8).value = { formula: `IFERROR(G${detailCurRow}/$G$${rabDetailGrandTotalRow},0)`, result: numTotal / (grandTotal || 1) };
           iRow.getCell(7).numFmt = NUMBER_FORMATS.CURRENCY;
@@ -1105,9 +1191,12 @@ export async function exportRABToProfessionalExcel(
 
       // P0 ekspor 2026-10-26: subtotal digating status; formula SUM
       // mengabaikan sel teks '–' pada baris tanpa harga.
-      const secSubtotalVal = exportSummary.sections[secIdx]?.pricedTotal ?? sec.items.reduce((s, itm) => s + (itm.totalPrice || 0), 0);
+      // L-01: fallback subtotal seksi digating status (exportItemAmount) — totalPrice mentah item UNRESOLVED/negatif tidak bocor.
+      const secSubtotalVal = exportSummary.sections[secIdx]?.pricedTotal ?? sec.items.reduce((s, itm) => s + (exportItemAmount(itm as any) ?? 0), 0);
       if (useLiveFormulas) {
-        subRow.getCell(7).value = { formula: `SUM(G${itmStart}:G${itmEnd})`, result: secSubtotalVal };
+        // Audit Area A (2026-12-02): seksi kosong → '0', bukan
+        // SUM rentang terbalik (G5:G4) yang tidak valid di Excel.
+        subRow.getCell(7).value = { formula: sectionSumFormula(itmStart, itmEnd), result: secSubtotalVal };
       } else {
         subRow.getCell(7).value = secSubtotalVal;
       }
@@ -1129,14 +1218,47 @@ export async function exportRABToProfessionalExcel(
     const directCostFormula = subtotalCells.length > 0 ? `SUM(${subtotalCells.join(',')})` : `0`;
     const pphVal = pphAmount;
 
+    // Audit Area A (2026-12-02): tangga setara mesin (exportLadder),
+    // sama dengan sheet rekap.
+    const detailLadder = buildLadderFormulas({
+      column: 'G',
+      directRow: rabDetailDirectCostRow,
+      overheadRow: rabDetailOverheadRow,
+      profitRow: rabDetailProfitRow,
+      contingencyRow: rabDetailContingencyRow,
+      markupRow: rabDetailMarkupRow,
+      subtotalRow: rabDetailSubtotalPreTaxRow,
+      ppnRow: rabDetailTaxRow,
+      pphRow: rabDetailPphRow,
+      grandRow: rabDetailGrandTotalRow,
+      directFormula: directCostFormula,
+      hspExempt: ladderHspExempt,
+      overheadPercent,
+      profitPercent,
+      contingencyPercent,
+      directorMarkupPercent,
+      ppnEnabled,
+      taxPercent,
+      ppnFactor: ladderPpnFactor,
+      pphEnabled,
+      pphPercent,
+      pphFactor: ladderPphFactor,
+    });
+
     const sumDetails = [
-      { label: exportSummary.isPartial ? 'TOTAL BIAYA LANGSUNG (DIRECT COST) — PARSIAL' : 'TOTAL BIAYA LANGSUNG (DIRECT COST)', formula: directCostFormula, val: directCost, bold: true },
-      { label: `Overhead Cost (${overheadPercent}%)`, formula: `G${rabDetailDirectCostRow}*${overheadPercent / 100}`, val: costSummary.overheadAmount || 0 },
-      { label: `Profit Margin (${profitPercent}%)`, formula: `G${rabDetailDirectCostRow}*${profitPercent / 100}`, val: costSummary.profitAmount || 0 },
-      { label: 'SUBTOTAL SEBELUM PAJAK', formula: `SUM(G${rabDetailDirectCostRow}:G${rabDetailProfitRow})`, val: costSummary.subtotalBeforeTax, bold: true },
-      { label: `Pajak Pertambahan Nilai PPN (${taxPercent}%)`, formula: `G${rabDetailSubtotalPreTaxRow}*${taxPercent / 100}`, val: costSummary.taxAmount || 0 },
-      { label: `Pajak Penghasilan PPh (${pphPercent}%)`, formula: `${pphAmount}`, val: pphVal },
-      { label: noPricedTotal ? 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL) — HARGA BELUM TERSEDIA' : 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL)', formula: `G${rabDetailSubtotalPreTaxRow}+G${rabDetailTaxRow}+G${rabDetailPphRow}`, val: grandTotal, isGrandTotal: true },
+      { label: exportSummary.isPartial ? 'TOTAL BIAYA LANGSUNG (DIRECT COST) — PARSIAL' : 'TOTAL BIAYA LANGSUNG (DIRECT COST)', formula: detailLadder.direct, val: directCost, bold: true },
+      { label: `Overhead Cost (${overheadPercent}%)`, formula: detailLadder.overhead, val: costSummary.overheadAmount || 0 },
+      { label: `Profit Margin (${profitPercent}%)`, formula: detailLadder.profit, val: costSummary.profitAmount || 0 },
+      ...(rabDetailContingencyRow != null
+        ? [{ label: `Contingency (${contingencyPercent}%)`, formula: detailLadder.contingency as string, val: costSummary.contingencyAmount || 0 }]
+        : []),
+      ...(rabDetailMarkupRow != null
+        ? [{ label: `Director Markup (${directorMarkupPercent}%)`, formula: detailLadder.markup as string, val: costSummary.directorMarkupTotal || 0 }]
+        : []),
+      { label: 'SUBTOTAL SEBELUM PAJAK', formula: detailLadder.subtotal, val: costSummary.subtotalBeforeTax, bold: true },
+      { label: ppnEnabled ? `Pajak Pertambahan Nilai PPN (${taxPercent}%)` : 'Pajak Pertambahan Nilai PPN (nonaktif)', formula: detailLadder.ppn, val: costSummary.taxAmount || 0 },
+      { label: pphEnabled ? `Pajak Penghasilan PPh (${pphPercent}%)` : 'Pajak Penghasilan PPh (nonaktif)', formula: detailLadder.pph, val: pphVal },
+      { label: noPricedTotal ? 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL) — HARGA BELUM TERSEDIA' : 'TOTAL ESTIMASI ANGGARAN BIAYA (GRAND TOTAL)', formula: detailLadder.grand, val: grandTotal, isGrandTotal: true },
     ];
 
     sumDetails.forEach((sd, idx) => {
@@ -1201,7 +1323,7 @@ export async function exportRABToProfessionalExcel(
     wsBoq.getCell('A2').font = FONT_HIERARCHY.SECTION_TITLE;
 
     wsBoq.mergeCells('A3:H3');
-    wsBoq.getCell('A3').value = `Proyek: ${project.name} • Lokasi: ${project.location || 'Belum diisi'} • Rev: ${project.currentVersion || 'Rev 00'}`;
+    wsBoq.getCell('A3').value = `Proyek: ${project.name} • Lokasi: ${identity.location || 'Belum diisi'} • Rev: ${project.currentVersion || 'Rev 00'}`;
     wsBoq.getCell('A3').font = FONT_HIERARCHY.DOC_SUBTITLE;
 
     const bqHead = wsBoq.getRow(5);
@@ -1251,7 +1373,9 @@ export async function exportRABToProfessionalExcel(
         } else {
           r.getCell(6).value = bqPrice;
           r.getCell(6).numFmt = NUMBER_FORMATS.CURRENCY;
-          if (useLiveFormulas) {
+          if (useLiveFormulas && shouldUseLiveItemFormula(itm as any)) {
+            // Audit Area A (2026-12-02): amount override ditulis
+            // statis (lihat sheet detail).
             r.getCell(7).value = { formula: `IFERROR(D${bqRowIdx}*F${bqRowIdx},0)`, result: bqTotal };
           } else {
             r.getCell(7).value = bqTotal;
@@ -1303,7 +1427,7 @@ export async function exportRABToProfessionalExcel(
     wsMc0.getCell('A2').font = FONT_HIERARCHY.SECTION_TITLE;
 
     wsMc0.mergeCells('A3:I3');
-    wsMc0.getCell('A3').value = `Nomor Dokumen: MC-0 (Baseline Fisik 0%) • Proyek: ${project.name} • Lokasi: ${project.location || 'Belum diisi'} • Rev: ${project.currentVersion || 'Rev 00'}`;
+    wsMc0.getCell('A3').value = `Nomor Dokumen: MC-0 (Baseline Fisik 0%) • Proyek: ${project.name} • Lokasi: ${identity.location || 'Belum diisi'} • Rev: ${project.currentVersion || 'Rev 00'}`;
     wsMc0.getCell('A3').font = FONT_HIERARCHY.DOC_SUBTITLE;
 
     // Fast Track H-03: tidak ada rekam pengukuran MC-0 eksplisit di
@@ -1581,7 +1705,7 @@ export async function exportRABToProfessionalExcel(
       r.getCell(5).value = mat.unit;
       r.getCell(6).value = mat.price || 0;
       r.getCell(6).numFmt = NUMBER_FORMATS.CURRENCY;
-      r.getCell(7).value = mat.location || project.location || 'Belum diisi';
+      r.getCell(7).value = mat.location || identity.location || 'Belum diisi';
       r.getCell(8).value = mat.supplier || mat.priceSource || 'Tidak tersedia';
       r.getCell(9).value = mat.lastUpdated || 'Tidak tersedia';
 
@@ -1641,7 +1765,7 @@ export async function exportRABToProfessionalExcel(
       r.getCell(4).value = lab.unit || 'OH';
       r.getCell(5).value = lab.price || 0;
       r.getCell(5).numFmt = NUMBER_FORMATS.CURRENCY;
-      r.getCell(6).value = lab.location || project.location || 'Belum diisi';
+      r.getCell(6).value = lab.location || identity.location || 'Belum diisi';
       // Continuation §5-C: fallback lama 'SK Gubernur / SHST 2026'
       // mengarang sumber keputusan gubernur untuk SEMUA baris (ekspor
       // membaca field `source` yang tidak ada di PriceItem; field
@@ -1704,7 +1828,7 @@ export async function exportRABToProfessionalExcel(
       r.getCell(4).value = eq.unit || 'Sewa-Jam';
       r.getCell(5).value = eq.price || 0;
       r.getCell(5).numFmt = NUMBER_FORMATS.CURRENCY;
-      r.getCell(6).value = eq.location || project.location || 'Belum diisi';
+      r.getCell(6).value = eq.location || identity.location || 'Belum diisi';
       // Continuation §5-C: fallback lama 'Vendor Rental' mengarang sumber
       // untuk SEMUA baris (field `source` tidak ada di PriceItem; yang
       // benar `priceSource`, mis. 'Tarif Sewa Alat Konstruksi 2026').
@@ -1734,14 +1858,27 @@ export async function exportRABToProfessionalExcel(
     });
 
     // 1. Calculate dynamic schedule timeline & weeks
+    // W3 sinkronisasi: rentang Gantt HANYA dari tugas jadwal tersimpan
+    // (tertaut item via rabItemId, atau tugas kategori untuk seksi yang
+    // sama). Urutan "staggered" dari indeks seksi yang lama adalah jadwal
+    // karangan — tanpa tugas, sel Gantt kosong dan keterangan jujur.
+    const exportTasks: any[] = Array.isArray((project as any).scheduleTasks) ? (project as any).scheduleTasks : [];
+    const spanByItemId = new Map<string, { startWeek: number; endWeek: number }>();
+    const spanByCategory = new Map<string, { startWeek: number; endWeek: number }>();
+    exportTasks.forEach((t) => {
+      const sw = Math.max(1, Number(t.startWeek) || 1);
+      const ew = Math.max(sw, Number(t.endWeek) || sw);
+      if (t.rabItemId) spanByItemId.set(String(t.rabItemId), { startWeek: sw, endWeek: ew });
+      if (t.category) spanByCategory.set(String(t.category), { startWeek: sw, endWeek: ew });
+    });
     const kurvaPoints = generateKurvaSData(
       normalizedSections,
       directCost,
       project.startDate,
       project.targetDate,
-      (project as any).scheduleTasks
+      exportTasks
     );
-    const totalWeeks = Math.max(kurvaPoints.length, 4);
+    const totalWeeks = Math.max(kurvaPoints.length, exportTasks.length > 0 ? 4 : 12);
 
     // Group weeks by Month (e.g., JANUARI, FEBRUARI, MARET, APRIL)
     const monthNamesId = [
@@ -1822,7 +1959,7 @@ export async function exportRABToProfessionalExcel(
     wsSched.getCell('A2').font = FONT_HIERARCHY.SECTION_TITLE;
 
     wsSched.mergeCells(`A3:${endColLetter}3`);
-    wsSched.getCell('A3').value = `Proyek: ${project.name.toUpperCase()} • Lokasi: ${project.location || 'Belum diisi'} • Periode: ${project.startDate || '-'} s/d ${project.targetDate || '-'} • Rev: ${project.currentVersion || 'Rev 00'}`;
+    wsSched.getCell('A3').value = `Proyek: ${project.name.toUpperCase()} • Lokasi: ${identity.location || 'Belum diisi'} • Periode: ${project.startDate || '-'} s/d ${project.targetDate || '-'} • Rev: ${project.currentVersion || 'Rev 00'}`;
     wsSched.getCell('A3').font = FONT_HIERARCHY.DOC_SUBTITLE;
 
     // Table Header Row 5: Top Categories & Months
@@ -1898,7 +2035,8 @@ export async function exportRABToProfessionalExcel(
       dRow.getCell(1).value = sec.code;
       dRow.getCell(3).value = sec.name.toUpperCase();
       // P0 ekspor 2026-10-26: total divisi digating status.
-      const secTotal = exportSummary.sections[sIdx]?.pricedTotal ?? sec.items.reduce((acc, it) => acc + (it.totalPrice || 0), 0);
+      // L-01: fallback subtotal seksi digating status (exportItemAmount) — totalPrice mentah item UNRESOLVED/negatif tidak bocor.
+      const secTotal = exportSummary.sections[sIdx]?.pricedTotal ?? sec.items.reduce((acc, it) => acc + (exportItemAmount(it as any) ?? 0), 0);
       dRow.getCell(4).value = secTotal;
       dRow.getCell(4).numFmt = NUMBER_FORMATS.CURRENCY;
       if (useLiveFormulas) {
@@ -1943,21 +2081,20 @@ export async function exportRABToProfessionalExcel(
         }
         r.getCell(5).numFmt = NUMBER_FORMATS.PERCENT;
 
-        // Determine logical Gantt schedule span for this item across totalWeeks
-        // Staggered construction sequence: preparation -> civil -> architecture -> mep -> finishing
-        const relProgress = sIdx / Math.max(normalizedSections.length, 1);
-        const startWeek = Math.max(1, Math.min(totalWeeks - 1, Math.floor(relProgress * (totalWeeks - 2)) + 1));
-        const itemDurationWeeks = Math.max(1, Math.min(4, Math.ceil(totalWeeks / 6)));
-        const endWeek = Math.min(totalWeeks, startWeek + itemDurationWeeks - 1);
-        const activeDuration = Math.max(1, endWeek - startWeek + 1);
-        const weeklyWeightVal = itmWeight / activeDuration;
+        // Rentang Gantt dari tugas nyata; tanpa tugas tertaut/kategori,
+        // item ini belum dijadwalkan (sel kosong, bukan urutan karangan).
+        const span = spanByItemId.get(String(itm.id)) || spanByCategory.get(sec.name) || null;
+        const startWeek = span ? span.startWeek : 0;
+        const endWeek = span ? span.endWeek : -1;
+        const activeDuration = span ? Math.max(1, endWeek - startWeek + 1) : 0;
+        const weeklyWeightVal = activeDuration > 0 ? itmWeight / activeDuration : 0;
 
         // Render Gantt cells across weeks
         for (let w = 1; w <= totalWeeks; w++) {
           const col = 5 + w;
           const wCell = r.getCell(col);
 
-          if (w >= startWeek && w <= endWeek) {
+          if (span && w >= startWeek && w <= endWeek) {
             // Active Gantt Bar: Fill with primary blue, show weekly weight number
             wCell.value = weeklyWeightVal;
             wCell.numFmt = NUMBER_FORMATS.PERCENT;
@@ -1971,7 +2108,7 @@ export async function exportRABToProfessionalExcel(
           wCell.border = { top: BORDER_THIN_LIGHT, bottom: BORDER_THIN_LIGHT, left: BORDER_THIN_LIGHT, right: BORDER_THIN_LIGHT };
         }
 
-        r.getCell(ketColIdx).value = `${activeDuration * 7} Hari`;
+        r.getCell(ketColIdx).value = span ? `${activeDuration * 7} Hari` : 'Belum dijadwalkan';
         r.getCell(ketColIdx).alignment = { vertical: 'middle', horizontal: 'center' };
         r.getCell(ketColIdx).font = FONT_HIERARCHY.BODY_MUTED;
         r.getCell(ketColIdx).border = { top: BORDER_THIN_LIGHT, bottom: BORDER_THIN_LIGHT, left: BORDER_THIN_LIGHT, right: BORDER_THIN_LIGHT };
@@ -2124,7 +2261,7 @@ export async function exportRABToProfessionalExcel(
     // "baseline terverifikasi".
     const kurvaBasisLabel = Array.isArray((project as any).scheduleTasks) && (project as any).scheduleTasks.length > 0
       ? 'Baseline dari tugas jadwal tersimpan'
-      : 'Baseline estimasi dari distribusi bobot seksi RAB (tugas jadwal belum tersimpan)';
+      : 'Kurva S tidak tersedia — tugas jadwal belum tersimpan (buat jadwal di menu Manajemen Proyek)';
     wsKurva.getCell('A3').value = `${kurvaBasisLabel} • ${noPricedTotal ? 'Total RAB: HARGA BELUM TERSEDIA' : `Total RAB: Rp ${grandTotal.toLocaleString('id-ID')}`} • Durasi: ${project.startDate || '-'} s/d ${project.targetDate || '-'} • Rev: ${project.currentVersion || 'Rev 00'}`;
     wsKurva.getCell('A3').font = FONT_HIERARCHY.DOC_SUBTITLE;
 
@@ -2153,15 +2290,25 @@ export async function exportRABToProfessionalExcel(
     }
 
     const kurvaData = generateKurvaSData(normalizedSections, grandTotal, project.startDate, project.targetDate, (project as any).scheduleTasks);
+    if (kurvaData.length === 0) {
+      const noteRow = wsKurva.getRow(6);
+      noteRow.getCell(1).value = 'Data Kurva S tidak tersedia: belum ada tugas jadwal tersimpan untuk proyek ini.';
+      noteRow.getCell(1).font = FONT_HIERARCHY.BODY_MUTED;
+    }
     let cumulativeActualPercent = 0;
+    let prevActualCumPct = 0;
 
     kurvaData.forEach((dp: any, idx: number) => {
       const r = wsKurva.getRow(6 + idx);
       const rowNum = 6 + idx;
-      
-      // Actual tracking: if real progress is supplied, use it; otherwise maintain exact baseline data without fabricating progress
-      const actualWeeklyPct = dp.actualWeeklyPercent != null ? (Number(dp.actualWeeklyPercent) / 100) : 0;
-      cumulativeActualPercent += actualWeeklyPct;
+
+      // W3: aktual kumulatif dari titik engine (actualProgressPercent);
+      // mingguan = selisihnya. Field lama actualWeeklyPercent tidak
+      // pernah ada di KurvaSDataPoint sehingga aktual ekspor selalu 0.
+      const actualCumPct = dp.actualProgressPercent != null ? Number(dp.actualProgressPercent) : prevActualCumPct;
+      const actualWeeklyPct = Math.max(0, actualCumPct - prevActualCumPct) / 100;
+      prevActualCumPct = actualCumPct;
+      cumulativeActualPercent = actualCumPct / 100;
       const plannedWeeklyPct = (Number(dp.plannedWeeklyPercent) || 0) / 100;
       const plannedWeeklyCost = Number(dp.plannedWeeklyCost) || 0;
       const cumulativePlannedCost = Number(dp.cumulativePlannedCost) || 0;
@@ -2254,6 +2401,16 @@ export async function exportRABToProfessionalExcel(
     wsCash.getCell('A2').value = `PROYEKSI ARUS KAS (CASH FLOW) — ${project.name.toUpperCase()}`;
     wsCash.getCell('A2').font = FONT_HIERARCHY.SECTION_TITLE;
 
+    // D-16: label asumsi cashflow — inflow adalah skema termin ASUMSI,
+    // bukan data termin proyek; outflow mengikuti Kurva S dengan rasio
+    // bahan:upah dari komponen RAB.
+    wsCash.mergeCells('A3:E3');
+    const cashAssumption = wsCash.getCell('A3');
+    cashAssumption.value = 'INFLOW adalah ASUMSI termin 20% uang muka / 30% termin tengah / 40% termin akhir / 10% retensi dari nilai kontrak — bukan data termin proyek. Outflow = biaya rencana mingguan Kurva S; rasio bahan:upah dari komponen RAB (fallback 65:35 bila komponen tidak tersedia).';
+    cashAssumption.font = FONT_HIERARCHY.DOC_SUBTITLE;
+    cashAssumption.alignment = { vertical: 'middle', wrapText: true };
+    wsCash.getRow(3).height = 30;
+
     const cfHead = wsCash.getRow(5);
     cfHead.values = ['PERIODE', 'INFLOW TERMIN (RP)', 'OUTFLOW BAHAN (RP)', 'OUTFLOW UPAH & ALAT (RP)', 'NET CASH FLOW (RP)'];
     cfHead.height = 24;
@@ -2264,8 +2421,19 @@ export async function exportRABToProfessionalExcel(
       cell.alignment = { vertical: 'middle', horizontal: 'center' };
     }
 
-    const kurvaPoints = generateKurvaSData(normalizedSections, grandTotal, project.startDate, project.targetDate, (project as any).scheduleTasks);
+    // Basis outflow = biaya langsung (plannedWeeklyCost dari kurva),
+    // inflow termin = grandTotal kontrak — dua basis memang berbeda dan
+    // kini eksplisit; sebelumnya kurva cashflow memakai grandTotal
+    // sehingga outflow ikut membengkak sebesar margin+pajak.
+    const kurvaPoints = generateKurvaSData(normalizedSections, directCost, project.startDate, project.targetDate, (project as any).scheduleTasks);
     const cashFlowPoints = generateCashFlowData(kurvaPoints, grandTotal, normalizedSections);
+    if (cashFlowPoints.length === 0) {
+      // S-03: pola sheet 13 — kurva kosong dinyatakan eksplisit, bukan
+      // tabel kosong tanpa keterangan.
+      const noteRow = wsCash.getRow(6);
+      noteRow.getCell(1).value = 'Data arus kas tidak tersedia: belum ada tugas jadwal tersimpan untuk proyek ini.';
+      noteRow.getCell(1).font = FONT_HIERARCHY.BODY_MUTED;
+    }
 
     cashFlowPoints.forEach((dp: any, idx: number) => {
       const r = wsCash.getRow(6 + idx);

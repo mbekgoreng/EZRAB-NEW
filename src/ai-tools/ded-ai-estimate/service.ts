@@ -489,7 +489,15 @@ export async function executeDedPassAttempt(
     const attemptUsage: AiToolsUsage | null = aiResult.usage ?? null;
     let parsedAi: DedFastOutput | DedDetailOutput | null = null;
     let parseFailed = false;
-    if (aiResult.structured != null) {
+    if (aiResult.truncated === true) {
+      // E-02: respons terpotong plafon token diperlakukan seperti JSON
+      // rusak — objek seimbang pertama bisa saja ter-parse bersih
+      // padahal daftar itemnya terpotong di tengah. MALFORMED memicu
+      // retry terbatas lalu pemecahan pass (jalur pemulihan yang sama
+      // seperti JSON terpotong), bukan penerimaan rencana parsial.
+      parsedAi = null;
+      parseFailed = true;
+    } else if (aiResult.structured != null) {
       parsedAi = aiResult.structured as DedFastOutput | DedDetailOutput;
     } else {
       const recovered = parseDedAiModelResponse(aiResult.content);

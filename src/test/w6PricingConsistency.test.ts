@@ -126,13 +126,23 @@ check('tidak ada literal harga kanonis/usang di file',
   !/79[._]?999/.test(pricingBlocksCode) &&
   !/159[._]?999/.test(pricingBlocksCode) &&
   !/99\.?000/.test(pricingBlocksCode));
+// W4-Landing (2026-12-01): teks kartu kini lewat kamus i18n
+// (t('landing.price_bullet_*')) — pin memeriksa nilai kamus id +
+// pemakaian kuncinya di PricingBlocks, bukan literal lama di file.
+const dictionaries = read('src/i18n/dictionaries.ts');
 check('batas proyek kartu cocok kanonis (1 / 7 / 25 / tanpa batas)',
-  pricingBlocks.includes("'1 proyek aktif'") &&
-  pricingBlocks.includes("'7 proyek aktif'") &&
-  pricingBlocks.includes("'25 proyek aktif'") &&
-  pricingBlocks.includes("'Proyek tanpa batas'"));
+  pricingBlocks.includes("t('landing.price_bullet_free_1')") &&
+  pricingBlocks.includes("t('landing.price_bullet_starter_1')") &&
+  pricingBlocks.includes("t('landing.price_bullet_professional_1')") &&
+  pricingBlocks.includes("t('landing.price_bullet_business_1')") &&
+  dictionaries.includes("price_bullet_free_1: '1 proyek aktif'") &&
+  dictionaries.includes("price_bullet_starter_1: '7 proyek aktif'") &&
+  dictionaries.includes("price_bullet_professional_1: '25 proyek aktif'") &&
+  dictionaries.includes("price_bullet_business_1: 'Proyek tanpa batas'"));
 check('Free: 100 kredit AI sekali — hanya untuk Chat AI',
-  pricingBlocks.includes('100 kredit AI sekali — hanya untuk Chat AI'));
+  pricingBlocks.includes("t('landing.price_bullet_free_3')") &&
+  dictionaries.includes("price_bullet_free_3: '100 kredit AI sekali — hanya untuk Chat AI'") &&
+  pricingBlocks.includes("t('landing.price_credits_once')"));
 
 // ---------------------------------------------------------------------------
 // [3] ExactPricing.tsx DIHAPUS (keputusan owner 2026-11-24) — komponen mati

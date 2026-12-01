@@ -20,6 +20,7 @@ import { isExportPriceValid, exportItemAmount, summarizeExportSections } from '.
 // (stripChatAiPrefix) — ekspor memakai helper yang sama di titik baca,
 // tanpa mengubah data tersimpan.
 import { stripChatAiPrefix } from '../ai-tools/ezrab-ai/workItemTitle';
+import { resolveProjectIdentity } from '../lib/projectIdentity';
 
 /**
  * Bangun anotasi sumber harga untuk sel deskripsi item di PDF.
@@ -195,7 +196,13 @@ export async function exportProjectToPDF(
     opacity: 0.08,
   };
 
-  const documentNumber = options?.documentNumberOverride || project.projectNumber || 'PRJ-2026-001';
+  // W3 Laporan: nomor dokumen TIDAK dikarang ('PRJ-2026-001' lama bisa
+  // bertabrakan dengan proyek nyata lain) — kosong tampil jujur.
+  // W3 Laporan: identitas dibaca lewat resolver kanonis (M-01) — proyek
+  // yang diisi via Info Proyek (province/cityRegency/ownerName) tampil
+  // sama seperti proyek dari form (location/clientName).
+  const identity = resolveProjectIdentity(project as any);
+  const documentNumber = options?.documentNumberOverride || project.projectNumber || 'Belum diisi';
   const revisionNumber = options?.revisionOverride || project.currentVersion || 'Rev. 0.0';
   const dateFormatted = new Date().toLocaleDateString('id-ID', {
     day: 'numeric',
@@ -286,8 +293,8 @@ export async function exportProjectToPDF(
   );
   const metaBody = [
     [{ content: 'Nama Proyek', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${project.name}`],
-    [{ content: 'Lokasi Proyek', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${project.location || 'Indonesia'}`],
-    [{ content: 'Pemilik Pekerjaan (Klien)', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${project.clientName || (project as any).client || 'Pribadi'}`],
+    [{ content: 'Lokasi Proyek', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${identity.location || 'Belum diisi'}`],
+    [{ content: 'Pemilik Pekerjaan (Klien)', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${identity.clientName || 'Belum diisi'}`],
     [{ content: 'Kontraktor / Konsultan', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${company.name}`],
     [{ content: 'Nomor Dokumen', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${documentNumber}`],
     [{ content: 'Status / Revisi', styles: { fontStyle: 'bold', textColor: DOC_COLORS.NAVY_PRIMARY } }, `: ${revisionNumber} (${(project.status || 'DRAFT').toUpperCase()})`],
@@ -326,9 +333,14 @@ export async function exportProjectToPDF(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(...DOC_COLORS.BLUE_ACCENT);
+  // W3 Laporan: label pajak mengikuti opt-in nyata — sebelumnya selalu
+  // "(TERMASUK PPN)" walau PPN nonaktif dan taxAmount 0.
+  const taxLabel = (costs as any).ppnEnabled === true
+    ? '(TERMASUK PPN)'
+    : '(PPN TIDAK DIHITUNG)';
   doc.text(exportSummary.isPartial
-    ? `TOTAL ESTIMASI ANGGARAN BIAYA (TERMASUK PPN) — PARSIAL (${exportSummary.unpricedCount} item belum memiliki harga)`
-    : 'TOTAL ESTIMASI ANGGARAN BIAYA (TERMASUK PPN)', pageWidth / 2, totalCardY + 6.5, { align: 'center' });
+    ? `TOTAL ESTIMASI ANGGARAN BIAYA ${taxLabel} — PARSIAL (${exportSummary.unpricedCount} item belum memiliki harga)`
+    : `TOTAL ESTIMASI ANGGARAN BIAYA ${taxLabel}`, pageWidth / 2, totalCardY + 6.5, { align: 'center' });
 
   doc.setFontSize(16);
   doc.setTextColor(...DOC_COLORS.NAVY_PRIMARY);
@@ -374,22 +386,26 @@ export async function exportProjectToPDF(
   doc.line(14, 23, pageWidth - 14, 23);
 
   // Project Technical Parameters Sub-table
-  const buildingArea = project.buildingArea || 120;
-  const landArea = project.landArea || 150;
-  const costPerM2 = buildingArea > 0 ? Math.round(costs.grandTotal / buildingArea) : 0;
+  // W3 Laporan: luas TIDAK dikarang (fallback 120/150 m² lama membuat
+  // biaya/m² terhitung dari pembagi fiktif — probe: Rp191.667/m² dari
+  // luas karangan). Tanpa luas tercatat (>0), biaya/m² tidak dapat
+  // dihitung dan tampil jujur.
+  const buildingArea = typeof project.buildingArea === 'number' && project.buildingArea > 0 ? project.buildingArea : null;
+  const landArea = typeof project.landArea === 'number' && project.landArea > 0 ? project.landArea : null;
+  const costPerM2 = buildingArea ? Math.round(costs.grandTotal / buildingArea) : null;
 
   const techParamsBody = [
     [
       { content: 'Jenis Bangunan:', styles: { fontStyle: 'bold' } },
-      project.buildingType || 'Rumah Tinggal',
+      project.buildingType || 'Belum diisi',
       { content: 'Luas Bangunan:', styles: { fontStyle: 'bold' } },
-      `${buildingArea} m² (Tanah: ${landArea} m²)`,
+      buildingArea ? `${buildingArea} m² (Tanah: ${landArea ? `${landArea} m²` : 'Belum diisi'})` : 'Belum diisi',
     ],
     [
       { content: 'Standar Regional:', styles: { fontStyle: 'bold' } },
-      (project as any).regionalStandard || 'DKI Jakarta (Indeks 1.00)',
+      (project as any).regionalStandard || 'Belum diisi',
       { content: 'Estimasi Biaya / m²:', styles: { fontStyle: 'bold' } },
-      `${formatRupiah(costPerM2)} / m²`,
+      costPerM2 !== null ? `${formatRupiah(costPerM2)} / m²` : 'Belum dapat dihitung (luas belum diisi)',
     ],
   ];
 
@@ -426,7 +442,9 @@ export async function exportProjectToPDF(
   recapRows.push([
     '',
     { content: 'JUMLAH BIAYA LANGSUNG FISIK (DIRECT COST)', styles: { fontStyle: 'bold', halign: 'right' } },
-    { content: '100,00 %', styles: { fontStyle: 'bold', halign: 'center' } },
+    // W3 Laporan: 100% hanya bila ada biaya langsung berharga; proyek
+    // tanpa item berharga tidak boleh mengklaim bobot 100%.
+    { content: costs.directCost > 0 ? '100,00 %' : '—', styles: { fontStyle: 'bold', halign: 'center' } },
     { content: formatRupiah(costs.directCost), styles: { fontStyle: 'bold', halign: 'right' } },
   ]);
 
@@ -447,6 +465,26 @@ export async function exportProjectToPDF(
       { content: `Keuntungan Kontraktor (${costs.profitPercent}%)`, styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
       { content: `${formatNumberId(costs.profitPercent, 2)} %`, styles: { halign: 'center', textColor: DOC_COLORS.SLATE_MUTED } },
       { content: formatRupiah(costs.profitAmount), styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
+    ]);
+  }
+
+  // W3 Laporan: baris kontingensi & markup direksi — tanpa baris ini
+  // tangga rekap tidak menjumlah ke grand total untuk proyek yang
+  // mengonfigurasikannya (mesin kanonis memasukkannya ke subtotal).
+  if ((costs.contingencyPercent ?? 0) > 0) {
+    recapRows.push([
+      '',
+      { content: `Kontingensi (${costs.contingencyPercent}%)`, styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
+      { content: `${formatNumberId(costs.contingencyPercent, 2)} %`, styles: { halign: 'center', textColor: DOC_COLORS.SLATE_MUTED } },
+      { content: formatRupiah(costs.contingencyAmount), styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
+    ]);
+  }
+  if ((costs.directorMarkupPercent ?? 0) > 0) {
+    recapRows.push([
+      '',
+      { content: `Markup Direksi (${costs.directorMarkupPercent}%)`, styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
+      { content: `${formatNumberId(costs.directorMarkupPercent, 2)} %`, styles: { halign: 'center', textColor: DOC_COLORS.SLATE_MUTED } },
+      { content: formatRupiah(costs.directorMarkupTotal), styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
     ]);
   }
 
@@ -571,7 +609,7 @@ export async function exportProjectToPDF(
   doc.text('Pemilik / Klien Proyek', col3X, sigY + 4, { align: 'center' });
   doc.line(col3X - 22, sigY + 22, col3X + 22, sigY + 22);
   doc.setFont('helvetica', 'bold');
-  doc.text(options?.clientApproverName || project.clientName || (project as any).client || 'Owner Proyek', col3X, sigY + 26, { align: 'center' });
+  doc.text(options?.clientApproverName || identity.clientName || '-', col3X, sigY + 26, { align: 'center' });
 
   // Page 2 Footer
   // H-10 (Continuation §5-C, directive §7): footer TIDAK BOLEH mengklaim
@@ -651,7 +689,11 @@ export async function exportProjectToPDF(
         stripChatAiPrefix(item.description) + (item.specification ? `\nSpesifikasi: ${item.specification}` : '') +
           buildPdfSourceAnnotations(item as any),
         item.unit || 'ls',
-        item.volume.toLocaleString('id-ID', { maximumFractionDigits: 2 }),
+        // W3 Laporan: volume bisa null pada record hasil transfer —
+        // toLocaleString langsung akan melempar dan menggagalkan ekspor.
+        typeof item.volume === 'number' && Number.isFinite(item.volume)
+          ? item.volume.toLocaleString('id-ID', { maximumFractionDigits: 2 })
+          : '—',
         unitPriceCell,
         totalPriceCell,
         `${formatNumberId(itemWeight, 2)} %`,
@@ -665,17 +707,29 @@ export async function exportProjectToPDF(
     '',
     { content: exportSummary.isPartial ? `SUBTOTAL BIAYA LANGSUNG FISIK (DIRECT COST) — PARSIAL (${exportSummary.unpricedCount} item belum memiliki harga)` : 'SUBTOTAL BIAYA LANGSUNG FISIK (DIRECT COST)', colSpan: 5, styles: { fontStyle: 'bold', halign: 'right' } },
     { content: formatRupiah(costs.directCost), styles: { fontStyle: 'bold', halign: 'right' } },
-    { content: '100,00 %', styles: { fontStyle: 'bold', halign: 'right' } },
+    { content: costs.directCost > 0 ? '100,00 %' : '—', styles: { fontStyle: 'bold', halign: 'right' } },
   ]);
+
+  // W3 Laporan: tangga lengkap di tabel detail — sebelumnya hanya PPN
+  // yang tampil sehingga subtotal + PPN tidak menjumlah ke grand total
+  // untuk proyek ber-overhead/profit/kontingensi/PPh.
+  const ladderRow = (label: string, amount: number) => detailRows.push([
+    '',
+    { content: label, colSpan: 5, styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
+    { content: formatRupiah(amount), styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
+    { content: '-', styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
+  ]);
+  if (costs.overheadPercent > 0) ladderRow(`Biaya Overhead Umum (${costs.overheadPercent}%)`, costs.overheadAmount);
+  if (costs.profitPercent > 0) ladderRow(`Keuntungan Kontraktor (${costs.profitPercent}%)`, costs.profitAmount);
+  if ((costs.contingencyPercent ?? 0) > 0) ladderRow(`Kontingensi (${costs.contingencyPercent}%)`, costs.contingencyAmount);
+  if ((costs.directorMarkupPercent ?? 0) > 0) ladderRow(`Markup Direksi (${costs.directorMarkupPercent}%)`, costs.directorMarkupTotal);
 
   // Tax Row
   if (costs.taxAmount > 0) {
-    detailRows.push([
-      '',
-      { content: `Pajak Pertambahan Nilai (PPN ${costs.taxPercent}%)`, colSpan: 5, styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
-      { content: formatRupiah(costs.taxAmount), styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
-      { content: '-', styles: { halign: 'right', textColor: DOC_COLORS.SLATE_MUTED } },
-    ]);
+    ladderRow(`Pajak Pertambahan Nilai (PPN ${costs.taxPercent}%)`, costs.taxAmount);
+  }
+  if ((costs as any).pphEnabled === true && ((costs as any).pphPercent || 0) > 0) {
+    ladderRow(`Pajak Penghasilan (PPh Final ${(costs as any).pphPercent}%)`, (costs as any).pphAmount || 0);
   }
 
   // Grand Total in Detail Table

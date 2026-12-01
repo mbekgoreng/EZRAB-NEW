@@ -1079,7 +1079,12 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       const added = bulkAddRabItems(mappedInputs, projectId, { finalizationKey });
       const outcome = typeof getLastBulkAddOutcome === 'function' ? getLastBulkAddOutcome() : null;
       setCurrentProjectId(projectId);
-      publishDedRun({ finalized: true });
+      // Audit Area C 2026-12-02: proyek yang baru dibuat finalisasi ini
+      // WAJIB ditulis balik ke sesi + run store. Tanpa itu, finalisasi
+      // kedua sesudah remount membuat proyek BARU lagi (finalizationKey
+      // memuat projectId, jadi dedupe store tidak pernah menyala).
+      setSession((prev) => ({ ...prev, targetProjectId: projectId }));
+      publishDedRun({ finalized: true, session: { ...session, targetProjectId: projectId } });
       setFinalized(true);
       // P1-E: record audit finalisasi (referensi konfirmasi = kunci
       // finalisasi deterministik G4 — finalisasi logis yang sama
@@ -1178,7 +1183,10 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       const added = bulkAddRabItems(mappedInputs, projectId, { finalizationKey });
       const outcome = typeof getLastBulkAddOutcome === 'function' ? getLastBulkAddOutcome() : null;
       setCurrentProjectId(projectId);
-      publishDedRun({ finalized: true });
+      // Audit Area C 2026-12-02: tulis balik targetProjectId (alasan
+      // sama seperti jalur standar di atas — cegah proyek kedua).
+      setSession((prev) => ({ ...prev, targetProjectId: projectId }));
+      publishDedRun({ finalized: true, session: { ...session, targetProjectId: projectId } });
       setFinalized(true);
       // P1-E: record audit finalisasi Full AI (kunci finalisasi G4
       // sebagai referensi konfirmasi).
@@ -1278,6 +1286,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     screenContent = (
       <FullAiResultView
         output={fullAiOutput}
+        finalized={finalized}
         onFinalize={handleFullAiFinalize}
         onSaveDraft={handleSaveFullAiDraft}
         draftSaved={draftSaved}

@@ -21,8 +21,10 @@
  *     berlabel maksimal.
  *  B. Wizard: keempat kartu + routingnya (Magic AI -> rab-generator
  *     dengan greeting + id/nama proyek; Manual -> rab-estimasi;
- *     Volume -> qto-vc; Template -> template-rab TANPA membuat proyek
- *     dan TANPA membawa form — pin sebagai desain).
+ *     Volume -> qto-vc; Template -> template-rab DENGAN konteks
+ *     proyek-baru dari form — pin dibalik 2026-12-01 sesudah bug
+ *     owner "Proyek Baru -> Template -> Buat tidak membuat proyek";
+ *     perilaku lama "form tidak dibawa" adalah bug itu sendiri).
  *  C. Sapaan membawa nama proyek + budget-sebagai-maksimal; tanpa
  *     budget tidak ada rupiah karangan; entry membawa sapaan itu.
  *  D. Follow-up per kategori ditanya TEPAT SEKALI (keenam chip),
@@ -164,14 +166,17 @@ console.log('== A — Validasi form Step 1 ==');
 {
   check('A.1 modal dibuka pada form (activeStep awal "manual")',
     modal.includes("useState<KickoffMethod>('manual')"));
-  check('A.2 nama kosong -> error inline + Next diblokir (validateFormName gate)',
-    modal.includes('if (!manualName.trim()) {') &&
-    modal.includes("setFormNameError(t('proj.create.f_name_error'))") &&
-    modal.includes('if (validateFormName()) setActiveStep(\'select\');'));
-  check('A.3 error tampil inline (role=alert) + input required + aria-invalid',
+  // Pin diselaraskan 2026-12-01 (M-08 program audit menu):
+  // validateFormName/formNameError diganti validateStep1/formErrors
+  // per-field (nama + luas/lahan/lantai/budget tervalidasi JS).
+  check('A.2 nama kosong -> error inline + Next diblokir (validateStep1 gate)',
+    modal.includes("errors.name = t('proj.create.f_name_error')") &&
+    modal.includes("if (validateStep1()) setActiveStep('select');") &&
+    modal.includes('return Object.keys(errors).length === 0;'));
+  check('A.3 error tampil inline (role=alert) + aria-invalid per field',
     modal.includes('<p role="alert"') &&
-    modal.includes('aria-invalid={!!formNameError}') &&
-    modal.includes('{formNameError && ('));
+    modal.includes('aria-invalid={!!formErrors.name}') &&
+    modal.includes('{fieldError(formErrors.name)}'));
   check('A.4 teks error: "Nama proyek wajib diisi sebelum lanjut."',
     dictionaries.includes("f_name_error: 'Nama proyek wajib diisi sebelum lanjut.'"));
   check('A.5 kesembilan field form hadir (nama, klien, kategori, luas bangunan, luas lahan, lantai, tanggal, budget, catatan)',
@@ -179,8 +184,8 @@ console.log('== A — Validasi form Step 1 ==');
       .every((k) => modal.includes(`t('proj.create.${k}')`)));
   check('A.6 budget berlabel maksimal: "Budget Maksimal (Batas Atas)"',
     dictionaries.includes("f_budget: 'Budget Maksimal (Batas Atas)'"));
-  check('A.7 nama valid -> error dibersihkan + lanjut diizinkan (return true)',
-    modal.includes('setFormNameError(null);') && modal.includes('return true;'));
+  check('A.7 nama valid -> error dibersihkan saat mengetik + validasi lolos (errors kosong)',
+    modal.includes('name: undefined') && modal.includes('setFormErrors(errors);'));
 }
 
 /* ------------------------------------------------------------------ */
@@ -193,9 +198,13 @@ console.log('== B — Wizard 4 kartu + routing ==');
     dictionaries.includes("card2_t: 'Manual RAB Builder'") &&
     dictionaries.includes("card3_t: 'Volume Calculation'") &&
     dictionaries.includes("card4_t: 'Template RAB Bangunan'"));
+  // Pin diselaraskan 2026-12-01 (M-11 program audit menu): kartu
+  // Manual kini membuat proyek langsung dari form (createManualProject,
+  // fungsi yang sama dengan submit Step 1), tidak lagi berputar
+  // kembali ke form.
   check('B.2 keempat kartu terpasang (Magic AI, Manual, Volume, Template)',
     modal.includes("onClick={() => setActiveStep('magic_ai')}") &&
-    modal.includes("onClick={() => setActiveStep('manual')}") &&
+    modal.includes('onClick={createManualProject}') &&
     modal.includes('onClick={handleVolumeCalcPathway}') &&
     modal.includes('onClick={handleTemplatePathway}'));
   check('B.3 Magic AI: buat proyek dari form -> handler dengan id + nama + opsi sapaan',
@@ -209,10 +218,18 @@ console.log('== B — Wizard 4 kartu + routing ==');
     modal.includes("onNavigateToTab('qto-vc', newProj.id)"));
   const tplAt = modal.indexOf('const handleTemplatePathway');
   const tplBody = tplAt >= 0 ? modal.slice(tplAt, modal.indexOf('};', tplAt)) : '';
-  check('B.6 Template: ke template-rab dengan projectId null (tanpa membuat proyek)',
-    tplBody.includes("onNavigateToTab('template-rab', null)"));
-  check('B.7 Template: form TIDAK dibawa (handler tanpa onCreateProject / buildProjectFromForm / manualName) — pin sebagai desain',
-    tplAt >= 0 && !tplBody.includes('onCreateProject') && !tplBody.includes('buildProjectFromForm') && !tplBody.includes('manualName'));
+  // Pin dibalik 2026-12-01 (bug owner: jalur Template membuang form
+  // dan proyek tidak pernah tercipta). Asersi lama B.6/B.7 memin
+  // perilaku itu sebagai "desain"; asersi baru memin handoff konteks
+  // proyek-baru. Perilaku ujung-ke-ujungnya dibuktikan suite
+  // templateNewProjectHandoff.test.ts.
+  check('B.6 Template: snapshot form diteruskan ke katalog lewat onOpenTemplateWithIdentity',
+    tplBody.includes("const identity = buildProjectFromForm('template')") &&
+    tplBody.includes('onOpenTemplateWithIdentity(identity)'));
+  check('B.7 Template: snapshot diambil SEBELUM handleClose/reset (form tidak dibuang)',
+    tplAt >= 0 &&
+    tplBody.indexOf('buildProjectFromForm') >= 0 &&
+    tplBody.indexOf('buildProjectFromForm') < tplBody.indexOf('handleClose()'));
   const wsAt = workspace.indexOf('onOpenMagicAiWithPrompt={');
   const wsBlock = wsAt >= 0 ? workspace.slice(wsAt, wsAt + 700) : '';
   check('B.8 WorkspaceView meneruskan greeting + saran ke openEzrabAI rab-generator',

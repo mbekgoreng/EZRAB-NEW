@@ -2555,7 +2555,9 @@ export function partIssues(part: DraftPart, spec: UniversalSpec, structuredSpecs
     criticalGaps,
     incompleteParams: part.generation.generationStatus === 'INCOMPLETE_MISSING_PARAMS'
       ? (part.generation.missingRequiredParams ?? [])
-      : [],
+      : part.generation.generationStatus === 'INVALID_PARAMS'
+        ? [...(part.generation.invalidParams ?? []), ...(part.generation.missingRequiredParams ?? [])]
+        : [],
     invalidVolumes: part.generation.items
       .filter((i) => i.notes && i.notes.includes('Volume: INVALID'))
       .map((i) => i.description),
@@ -3300,6 +3302,18 @@ function buildDraftPart(
   if (missingParams.length > 0) {
     warnings.push(
       `[${tag}] Parameter wajib belum terisi: ${missingParams.join(', ')} — item terkait berstatus PERLU SPESIFIKASI.`
+    );
+  }
+  const invalidParams = generation.invalidParams ?? [];
+  if (invalidParams.length > 0) {
+    warnings.push(
+      `[${tag}] Parameter tidak valid: ${invalidParams.join(', ')} — nilai di luar domain sah (mis. nol/negatif) tidak dihitung; perbaiki nilai untuk hasil yang benar.`
+    );
+  }
+  const outOfRangeParams = generation.outOfRangeParams ?? [];
+  if (outOfRangeParams.length > 0) {
+    warnings.push(
+      `[${tag}] Parameter di luar rentang acuan template: ${outOfRangeParams.join(', ')} — hasil dihitung apa adanya, verifikasi kewajaran skala.`
     );
   }
   const priceSummary = generation.priceSummary;
@@ -5382,6 +5396,9 @@ export function buildPushPreview(draft: UniversalDraft): UniversalPushPreview {
   for (const part of draft.parts) {
     if (part.generation.generationStatus === 'INCOMPLETE_MISSING_PARAMS') {
       needsFix.push(`[${part.scope.label}] parameter wajib belum lengkap: ${(part.generation.missingRequiredParams ?? []).join(', ')}`);
+    }
+    if (part.generation.generationStatus === 'INVALID_PARAMS') {
+      needsFix.push(`[${part.scope.label}] parameter tidak valid: ${(part.generation.invalidParams ?? []).join(', ')}`);
     }
     for (const it of part.generation.items) {
       if (it.notes && it.notes.includes('Volume: INVALID')) {

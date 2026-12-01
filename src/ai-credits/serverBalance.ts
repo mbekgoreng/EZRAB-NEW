@@ -153,7 +153,6 @@ export async function fetchServerBalance(
   } catch {
     return { ok: false, error: 'NETWORK_ERROR' };
   }
-
   const balanceData = (await readJsonSafe(balanceResp)) as ServerBalanceResponse | null;
   if (!balanceResp.ok || !balanceData || balanceData.success !== true) {
     return { ok: false, error: balanceData?.error || `BALANCE_HTTP_${balanceResp.status}` };
@@ -173,4 +172,40 @@ export async function fetchServerBalance(
   const balance = mapServerBalanceToCreditBalance(balanceData.balance, plan);
   if (!balance) return { ok: false, error: 'MALFORMED_BALANCE' };
   return { ok: true, balance, freeOnceGranted: balanceData.freeOnceGranted === true };
+}
+
+export type ServerUsageResult =
+  | { ok: true; usage: unknown[] }
+  | { ok: false; error: string };
+
+/**
+ * E-15 (audit full 2026-12-02): riwayat pemakaian kredit server.
+ * Sebelumnya CreditPage memanggil /api/credits/usage TANPA header
+ * Authorization sehingga endpoint (yang mensyaratkan sesi) selalu
+ * menolak dan meter tidak pernah tampil walau backend aktif dan
+ * pengguna login. Pola sama dengan fetchServerBalance: token sesi
+ * nyata, error jujur, tidak pernah data simulasi.
+ */
+export async function fetchServerUsage(
+  accessToken: string | null,
+  fetcher: BalanceFetcher = fetch as unknown as BalanceFetcher,
+  limit = 20,
+): Promise<ServerUsageResult> {
+  if (!accessToken) return { ok: false, error: 'NO_TOKEN' };
+  let resp: { ok: boolean; status: number; json: () => Promise<unknown> };
+  try {
+    resp = await fetcher(`/api/credits/usage?limit=${limit}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch {
+    return { ok: false, error: 'NETWORK_ERROR' };
+  }
+  const data = (await readJsonSafe(resp)) as
+    | { success?: boolean; usage?: unknown; error?: string }
+    | null;
+  if (!resp.ok || !data || data.success !== true || !Array.isArray(data.usage)) {
+    return { ok: false, error: data?.error || `USAGE_HTTP_${resp.status}` };
+  }
+  return { ok: true, usage: data.usage };
 }

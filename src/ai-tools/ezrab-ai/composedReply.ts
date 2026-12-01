@@ -121,12 +121,54 @@ export function replyContainsFigures(reply: string, figures: number[]): boolean 
  * (Catatan: keberhasilan transport + penahanan quality gate diperiksa
  * pemanggil secara terpisah — helper ini murni isi jawaban.)
  */
-export function composedReplyPassesGate(reply: string | null | undefined, figures: number[]): boolean {
+/**
+ * Angka uang berformat eksplisit (Rp/IDR + digit) di dalam teks.
+ * Dipakai gerbang di bawah untuk prompt TANPA figure grounding:
+ * prompt-prompt itu (konfirmasi perubahan kebutuhan, penolakan jujur
+ * "belum didukung", klarifikasi tanpa budget) tidak membawa satu pun
+ * angka uang di dataBlock-nya, jadi angka Rp apa pun di jawaban
+ * tersusun adalah karangan model — tidak ada sumber EZRAB-nya.
+ */
+const MONEY_FIGURE_RE = /\b(?:rp|idr)\.?\s*\d/i;
+
+export function composedReplyPassesGate(
+  reply: string | null | undefined,
+  figures: number[],
+  truncated?: boolean,
+): boolean {
+  // E-02: prosa terpotong plafon token bisa saja memuat semua figure
+  // grounding tetapi berhenti di tengah kalimat/daftar — rencana yang
+  // tampak utuh padahal tidak lengkap. Jatuhkan ke fallback
+  // deterministik (data EZRAB), sama seperti kegagalan gerbang lain.
+  if (truncated === true) return false;
   const text = reply ?? '';
   if (!text.trim()) return false;
   if (!replyContainsFigures(text, figures ?? [])) return false;
+  // Prompt tanpa figure grounding = prompt tanpa uang: jawaban yang
+  // menyebut angka Rp/IDR mengarang angka (gerbang kualitas umum hanya
+  // menangkap angka yang berjangkar kata proyek/draft, jadi frasa
+  // "biayanya Rp…" lolos darinya). Jatuhkan ke fallback deterministik.
+  if ((figures ?? []).length === 0 && MONEY_FIGURE_RE.test(text)) return false;
   if (isCatalogListText(text)) return false;
   return true;
+}
+
+/**
+ * E-02: catatan jujur untuk balasan umum (tanpa payload tersusun)
+ * yang terpotong plafon token. Balasan umum tidak punya fallback
+ * deterministik, jadi prosa dipertahankan TETAPI ditandai terpotong —
+ * tidak pernah tampil seolah jawaban utuh.
+ */
+export function truncationNote(language: 'id' | 'en'): string {
+  return language === 'en'
+    ? '_(This reply was cut off at the token limit — ask me to continue if you need the rest.)_'
+    : '_(Jawaban ini terpotong batas token — minta saya lanjutkan bila masih perlu.)_';
+}
+
+export function appendTruncationNote(reply: string, language: 'id' | 'en'): string {
+  const text = reply ?? '';
+  if (!text.trim()) return text;
+  return `${text}\n\n${truncationNote(language)}`;
 }
 
 /**

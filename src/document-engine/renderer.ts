@@ -13,7 +13,30 @@ export const renderDocument = (
   const defId = definition.id.toLowerCase();
   const defCategory = definition.category;
 
-  if (defId === 'boq' || (defCategory === 'COMMERCIAL' && data.boq.length > 0 && defId !== 'rab' && defId !== 'ahsp')) {
+  // D-03 (Audit Area D): dokumen jadwal/kurva harus mencetak tabelnya
+  // sendiri. Cabang generik RAB di bawah sebelumnya mendahului cabang
+  // jadwal, sehingga Time Schedule & Kurva-S mencetak tabel RAB setiap
+  // kali proyek punya item RAB — dan data.curveS tidak pernah tercetak.
+  if (defId === 'curve-s' || defId === 'kurva-s') {
+    tables = data.curveS;
+    tableColumns = [
+      { key: 'period', label: 'PERIODE', width: 14 },
+      { key: 'plannedProgress', label: 'RENCANA MINGGUAN (%)', width: 22 },
+      { key: 'cumulativeProgress', label: 'RENCANA KUMULATIF (%)', width: 24 },
+      { key: 'actualProgress', label: 'REALISASI KUMULATIF (%)', width: 24 },
+    ];
+  } else if (defId === 'schedule') {
+    tables = data.schedule;
+    tableColumns = [
+      { key: 'no', label: 'NO', width: 8 },
+      { key: 'activity', label: 'KEGIATAN / AKTIVITAS', width: 36 },
+      { key: 'duration', label: 'DURASI (MG)', width: 14 },
+      { key: 'start', label: 'MULAI', width: 14 },
+      { key: 'finish', label: 'SELESAI', width: 14 },
+      { key: 'weight', label: 'BOBOT (%)', width: 12 },
+      { key: 'progress', label: 'PROGRESS (%)', width: 14 },
+    ];
+  } else if (defId === 'boq' || (defCategory === 'COMMERCIAL' && data.boq.length > 0 && defId !== 'rab' && defId !== 'ahsp')) {
     tables = data.boq;
     tableColumns = [
       { key: 'no', label: 'NO', width: 8 },
@@ -49,12 +72,37 @@ export const renderDocument = (
       { key: 'progress', label: 'PROGRESS (%)', width: 14 },
     ];
   } else if (defId === 'personnel-list' || defId === 'personnel') {
-    tables = data.personnel.length > 0 ? data.personnel : data.equipment;
+    // W3 audit (2026-12-01): "Daftar Alat & Personil" must list BOTH. The old
+    // XOR dropped equipment entirely whenever personnel existed, and printed
+    // equipment rows under personnel columns (blank cells) when it did not.
+    // Equipment rows are normalized onto the shared column keys instead.
+    const personnelRows = data.personnel.map((p: any) => ({
+      name: p.name,
+      position: p.position,
+      qualification: p.qualification,
+      experience: p.experience,
+      quantity: '',
+      ownership: '',
+      responsibility: p.responsibility,
+    }));
+    const equipmentRows = data.equipment.map((e: any) => ({
+      name: e.name,
+      position: e.type,
+      qualification: e.specification ?? e.capacity,
+      experience: e.condition,
+      quantity: e.quantity,
+      ownership: e.ownership ?? e.owner,
+      responsibility: '',
+    }));
+    tables = [...personnelRows, ...equipmentRows];
     tableColumns = [
       { key: 'name', label: 'NAMA PERSONIL / ALAT', width: 24 },
       { key: 'position', label: 'POSISI / JENIS', width: 20 },
-      { key: 'qualification', label: 'KUALIFIKASI / SPESIFIKASI', width: 28 },
-      { key: 'experience', label: 'PENGALAMAN / KONDISI', width: 20 },
+      { key: 'qualification', label: 'KUALIFIKASI / SPESIFIKASI', width: 26 },
+      { key: 'experience', label: 'PENGALAMAN / KONDISI', width: 18 },
+      { key: 'quantity', label: 'JUMLAH (UNIT)', width: 12 },
+      { key: 'ownership', label: 'STATUS KEPEMILIKAN', width: 18 },
+      { key: 'responsibility', label: 'TUGAS & TANGGUNG JAWAB', width: 26 },
     ];
   } else if (defId === 'ahsp' && data.ahsp.length > 0) {
     tables = data.ahsp;
@@ -68,19 +116,26 @@ export const renderDocument = (
     ];
   } else if (defId === 'jsa' || (defCategory === 'HSE' && data.jsa.length > 0)) {
     tables = data.jsa;
+    // W3 audit (2026-12-01): APD wajib & penanggung jawab diisi user di form
+    // JSA tetapi tidak pernah tercetak — kolomnya ditambahkan.
     tableColumns = [
-      { key: 'activity', label: 'AKTIVITAS PEKERJAAN', width: 28 },
-      { key: 'hazard', label: 'POTENSI BAHAYA', width: 24 },
-      { key: 'riskLevel', label: 'TINGKAT RISIKO', width: 14 },
-      { key: 'controlMeasure', label: 'PENGENDALIAN (MITIGASI)', width: 34 },
+      { key: 'activity', label: 'AKTIVITAS PEKERJAAN', width: 26 },
+      { key: 'hazard', label: 'POTENSI BAHAYA', width: 22 },
+      { key: 'riskLevel', label: 'TINGKAT RISIKO', width: 13 },
+      { key: 'controlMeasure', label: 'PENGENDALIAN (MITIGASI)', width: 30 },
+      { key: 'ppe', label: 'APD WAJIB', width: 20 },
+      { key: 'responsible', label: 'PENANGGUNG JAWAB', width: 18 },
     ];
   } else if (defId === 'rkk' && data.rkk.length > 0) {
     tables = data.rkk;
+    // W3 audit (2026-12-01): prosedur tanggap darurat diisi user di form RKK
+    // tetapi tidak pernah tercetak — kolomnya ditambahkan.
     tableColumns = [
-      { key: 'organization', label: 'STRUKTUR ORGANISASI K3', width: 30 },
-      { key: 'hsePersonnel', label: 'PERSONIL K3', width: 24 },
-      { key: 'safetyObjectives', label: 'SASARAN K3', width: 24 },
+      { key: 'organization', label: 'STRUKTUR ORGANISASI K3', width: 26 },
+      { key: 'hsePersonnel', label: 'PERSONIL K3', width: 22 },
+      { key: 'safetyObjectives', label: 'SASARAN K3', width: 22 },
       { key: 'riskControls', label: 'PENGENDALIAN RISIKO', width: 22 },
+      { key: 'procedures', label: 'PROSEDUR TANGGAP DARURAT', width: 26 },
     ];
   } else if (defId === 'equipment' && data.equipment.length > 0) {
     tables = data.equipment;

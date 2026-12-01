@@ -660,12 +660,28 @@ export function missingRequiredFields(meta: DocTemplateMeta | undefined, values:
     .map((f) => f.label);
 }
 
+/** Tanggal ISO (YYYY-MM-DD) dari input date → "1 Desember 2026" (id-ID). */
+function formatFieldDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!m) return iso;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (Number.isNaN(dt.getTime())) return iso;
+  try {
+    return dt.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+  } catch {
+    return iso;
+  }
+}
+
 /** Blok data pengguna untuk prompt — AI wajib memakai nilai ini persis. */
 export function buildFieldBlock(meta: DocTemplateMeta | undefined, values: Record<string, string>): string {
   if (!meta) return '';
   const lines = meta.fields
     .filter((f) => (values[f.key] || '').trim())
-    .map((f) => `- ${f.label}: ${values[f.key].trim()}`);
+    // Field tanggal diformat Indonesia: blok ini memerintahkan AI memakai
+    // nilai "persis", jadi nilai mentah ISO (2026-12-01) tidak boleh bocor
+    // ke dokumen resmi (audit W2).
+    .map((f) => `- ${f.label}: ${f.type === 'date' ? formatFieldDate(values[f.key]) : values[f.key].trim()}`);
   const parts: string[] = [];
   if (lines.length) {
     parts.push(`DATA DOKUMEN (diisi pengguna — gunakan persis, jangan diubah/dikarang):\n${lines.join('\n')}`);

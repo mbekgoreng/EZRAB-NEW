@@ -48,12 +48,14 @@ interface EstimatorAhspViewProps {
   currentProject: Project | null;
   items: RabItem[];
   onOpenInspector?: (item: RabItem) => void;
+  onOpenSpreadsheet?: () => void;
 }
 
 export const EstimatorAhspView: React.FC<EstimatorAhspViewProps> = ({
   currentProject,
   items,
   onOpenInspector,
+  onOpenSpreadsheet,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
@@ -99,7 +101,12 @@ export const EstimatorAhspView: React.FC<EstimatorAhspViewProps> = ({
         searchQuery === "" ||
         it.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (it.code && it.code.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (it.ahspCode && it.ahspCode.toLowerCase().includes(searchQuery.toLowerCase()));
+        (it.ahspCode && it.ahspCode.toLowerCase().includes(searchQuery.toLowerCase())) ||
+        // Audit Area B B-05: kode standar Bina Marga parenthesized
+        // (2.3.(21a) = B.38) ikut cocok lewat resolusi repository.
+        (officialAhspRepository.getOfficialAhsp(it.ahspCode || it.code || "")?.standardCode ?? "")
+          .toLowerCase()
+          .includes(searchQuery.toLowerCase());
 
       const matchCat = selectedCategory === "ALL" || it.category === selectedCategory;
       return matchSearch && matchCat;
@@ -176,12 +183,30 @@ export const EstimatorAhspView: React.FC<EstimatorAhspViewProps> = ({
         {filteredItems.length === 0 ? (
           <div style={{ background: "var(--ez-color-surface)", border: "1px dashed var(--ez-hue-slate-border)", borderRadius: "14px", padding: "40px", textAlign: "center", color: "#64748B" }}>
             <Calculator size={36} color="#94A3B8" style={{ margin: "0 auto 12px" }} />
-            <h4 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ez-color-text-primary)", margin: "0 0 4px" }}>
-              Tidak Ada Analisa Harga Satuan yang Sesuai
-            </h4>
-            <p style={{ fontSize: "13px", color: "#94A3B8", margin: 0 }}>
-              Coba gunakan kata kunci pencarian lain atau pilih kategori yang berbeda.
-            </p>
+            {items.length === 0 ? (
+              <>
+                <h4 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ez-color-text-primary)", margin: "0 0 4px" }}>
+                  Proyek belum punya item RAB
+                </h4>
+                <p style={{ fontSize: "13px", color: "#94A3B8", margin: "0 0 14px" }}>
+                  Analisa harga satuan muncul dari item RAB proyek ini. Tambahkan item dulu di spreadsheet RAB.
+                </p>
+                {onOpenSpreadsheet && (
+                  <button type="button" onClick={onOpenSpreadsheet} style={{ padding: "8px 16px", borderRadius: "8px", background: "var(--ez-color-primary)", color: "#fff", border: 0, fontSize: "13px", fontWeight: 650, cursor: "pointer" }}>
+                    Tambah Item RAB
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <h4 style={{ fontSize: "15px", fontWeight: 700, color: "var(--ez-color-text-primary)", margin: "0 0 4px" }}>
+                  Tidak Ada Analisa Harga Satuan yang Sesuai
+                </h4>
+                <p style={{ fontSize: "13px", color: "#94A3B8", margin: 0 }}>
+                  Coba gunakan kata kunci pencarian lain atau pilih kategori yang berbeda.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           filteredItems.map((item, idx) => {
@@ -269,9 +294,11 @@ export const EstimatorAhspView: React.FC<EstimatorAhspViewProps> = ({
                         >
                           {statusBadge === 'FULL' ? "Harga lengkap" : statusBadge === 'PARTIAL' ? "Harga parsial*" : "Harga belum tersedia"}
                         </span>
-                        <span style={{ color: "#64748B" }}>
-                          Sumber harga: {storedPrice != null ? "tersimpan di item" : "katalog AHSP terbaru"}
-                        </span>
+                        {unitPrice != null && (
+                          <span style={{ color: "#64748B" }}>
+                            Sumber harga: {storedPrice != null ? "tersimpan di item" : "katalog AHSP terbaru"}
+                          </span>
+                        )}
                         {isStale && (
                           <span style={{ color: "#B45309" }}>
                             Harga tersimpan berbeda dari katalog terbaru ({formatCurrencyIDR(catalogPrice)}).

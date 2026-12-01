@@ -40,11 +40,19 @@ export function resolveAhspItemDisplay(item: RabItem): AhspItemDisplay {
 
   const matchOfficial = officialAhspRepository.getOfficialAhsp(code);
   const resolvedOfficial = matchOfficial ? priceResolver2026.resolveAhspUnitPrice(matchOfficial) : null;
-  const unitPrice = (item.unitPrice && item.unitPrice > 0) ? item.unitPrice : (resolvedOfficial?.unitPrice ?? (item.unitPrice ?? null));
+  // W1-AHSP: harga tampil = harga tersimpan item (>0) atau harga
+  // langsung katalog (getAhspDirectPrice: jumlah komponen ter-resolve
+  // atau DHSP resmi). Jalur lama jatuh ke `item.unitPrice` mentah
+  // sehingga sentinel 0 tampil sebagai "Rp 0" dan harga DHSP item
+  // tanpa komponen berharga (mis. 1.1.2.6) tidak pernah tampil.
+  const storedPrice = (item.unitPrice && item.unitPrice > 0) ? item.unitPrice : null;
+  // Harga katalog = harga langsung saja (tanpa fallback unitPrice
+  // resolver, yang untuk item nol-ter-resolve adalah harga baked —
+  // menampilkan angka itu di samping badge "belum tersedia" kontradiktif).
+  const catalogPrice = resolvedOfficial ? getAhspDirectPrice(resolvedOfficial) : null;
+  const unitPrice = storedPrice ?? catalogPrice;
   // F-11: badge status + sumber + penanda basi. Harga tampil TIDAK
   // diubah (tetap mengutamakan harga tersimpan item) — hanya diberi label.
-  const storedPrice = (item.unitPrice && item.unitPrice > 0) ? item.unitPrice : null;
-  const catalogPrice = resolvedOfficial ? (getAhspDirectPrice(resolvedOfficial) ?? resolvedOfficial.unitPrice ?? null) : null;
   const statusBadge = !matchOfficial ? 'MISSING' : (resolvedOfficial?.pricingStatus ?? 'MISSING');
   const isStale = storedPrice != null && catalogPrice != null && storedPrice !== catalogPrice;
 

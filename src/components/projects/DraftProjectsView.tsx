@@ -15,6 +15,8 @@ import docEmptyImg from '../../assets/proyek-doc-empty.png';
 import { useProject } from '../../context/ProjectContext';
 import { DeleteProjectModal } from './DeleteProjectModal';
 import { useI18n } from '../../i18n/I18nContext';
+import { buildCanonicalRabValues, canonicalRabValue, getProjectStatusKey } from './projectListMetrics';
+import { exportItemAmount } from '../../export/priceIntegrity';
 
 interface DraftProjectsViewProps {
   projects: Project[];
@@ -31,14 +33,19 @@ export const DraftProjectsView: React.FC<DraftProjectsViewProps> = ({
   onNavigateToTab,
   onOpenProject,
 }) => {
-  const { updateProject, deleteProject, backupProjectData, createProject, duplicateProjectData } = useProject();
+  const { updateProject, deleteProject, backupProjectData, createProject, duplicateProjectData, allRabItems, scheduleTasks } = useProject();
   const { t } = useI18n();
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const draftProjects = projects.filter(
-    (p) => p.status === 'draft' || !p.status || p.status === 'DRAFT'
-  );
+  // Audit Area A (2026-12-02): kunci status kanonis yang sama dengan
+  // tiga daftar proyek lain. Filter lama mengabaikan isArchived,
+  // sehingga draft terarsip muncul ganda di Draft + Arsip.
+  const draftProjects = projects.filter((p) => getProjectStatusKey(p) === 'draft');
+
+  // Nilai RAB kanonis per proyek (engine dari item nyata), sama
+  // dengan daftar Arsip/Selesai/Berjalan — bukan cache totalRab basi.
+  const rabValues = buildCanonicalRabValues(draftProjects, allRabItems);
 
   const formatRupiah = (val: number) => {
     return 'Rp ' + (val || 0).toLocaleString('id-ID');
@@ -54,20 +61,30 @@ export const DraftProjectsView: React.FC<DraftProjectsViewProps> = ({
   });
 
   const totalDraftValue = draftProjects.reduce(
-    (acc, p) => acc + (p.totalRab || p.costSummary?.grandTotal || 0),
+    (acc, p) => acc + (canonicalRabValue(rabValues, p) ?? 0),
     0
   );
 
-  // Compute draft readiness score for each project (0 to 100%)
+  // m-06: kesiapan draft dari data nyata proyek (item RAB, nilai item, jadwal,
+  // identitas) — bukan skor dasar 25 + cache yang bisa basi.
+  const getDraftItemCount = (p: Project) => allRabItems.filter((i) => i.projectId === p.id).length;
   const getDraftReadiness = (p: Project) => {
-    let score = 25; // Base info
-    if (p.location && (p.clientName || p.client)) score += 25;
-    if (p.totalRab && p.totalRab > 0) score += 25;
-    if (p.sections && p.sections.length > 0) score += 25;
-    return Math.min(100, score);
+    const items = allRabItems.filter((i) => i.projectId === p.id);
+    const itemCount = items.length;
+    // Audit Area A (2026-12-02): kesiapan nilai dari amount kanonis
+    // (item belum berharga tidak menyumbang nilai basi) dan bukan
+    // cache totalRab.
+    const itemsTotal = items.reduce(
+      (acc, i) => acc + (exportItemAmount(i as any) ?? 0),
+      0
+    );
+    const scheduleCount = scheduleTasks.filter((t) => t.projectId === p.id).length;
+    const hasIdentity = Boolean((p.location || '').trim() || (p.clientName || p.client || '').trim());
+    return (hasIdentity ? 25 : 0) + (itemCount > 0 ? 25 : 0) + (itemsTotal > 0 ? 25 : 0) + (scheduleCount > 0 ? 25 : 0);
   };
 
   const handlePublishToInProgress = (proj: Project) => {
+    if (getDraftItemCount(proj) === 0) return;
     if (
       window.confirm(
         t('proj.draft.publish_confirm_a') + proj.name + t('proj.draft.publish_confirm_b')
@@ -83,15 +100,35 @@ export const DraftProjectsView: React.FC<DraftProjectsViewProps> = ({
   };
 
   const handleDuplicateDraft = (proj: Project) => {
+    // Audit Area A (2026-12-02): duplikat membawa identitas +
+    // konfigurasi biaya proyek asal. Tanpa field konfigurasi
+    // (overhead/profit/PPN/PPh tingkat proyek), rekalkulasi duplikat
+    // memakai 0%/pajak-off dan totalnya berbeda diam-diam dari asal;
+    // tanpa luas/lantai/budget, kartu info duplikat kosong.
     const newProj = createProject({
       name: proj.name + t('proj.draft.dup_suffix'),
       clientName: proj.clientName || proj.client,
+      client: proj.client,
       location: proj.location,
       buildingType: proj.buildingType,
       status: 'draft',
       totalRab: proj.totalRab,
       costSummary: proj.costSummary,
       sections: proj.sections,
+      buildingArea: proj.buildingArea,
+      landArea: proj.landArea,
+      floorCount: proj.floorCount,
+      estimatedBudget: proj.estimatedBudget,
+      startDate: proj.startDate,
+      targetDate: proj.targetDate,
+      notes: proj.notes,
+      overheadPercent: proj.overheadPercent,
+      profitPercent: proj.profitPercent,
+      ppnEnabled: proj.ppnEnabled,
+      ppnPercent: proj.ppnPercent,
+      pphEnabled: proj.pphEnabled,
+      pphPercent: proj.pphPercent,
+      region: proj.region,
     });
     // F1a: salin juga item RAB & QTO (dan mapping-nya) ke duplikat — dulu
     // duplikat tampil bernilai penuh tetapi berisi 0 item.
@@ -359,7 +396,7 @@ export const DraftProjectsView: React.FC<DraftProjectsViewProps> = ({
         >
           {filteredDrafts.map((proj) => {
             const readiness = getDraftReadiness(proj);
-            const totalCost = proj.totalRab || proj.costSummary?.grandTotal || 0;
+            const totalCost = canonicalRabValue(rabValues, proj) ?? 0;
 
             return (
               <div
@@ -471,20 +508,22 @@ export const DraftProjectsView: React.FC<DraftProjectsViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Launch / Publish Button */}
+                    {/* Launch / Publish Button — gerbang m-06: proyek tanpa item RAB belum bisa diterbitkan */}
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
                     <button
                       onClick={() => handlePublishToInProgress(proj)}
-                      title={t('proj.draft.publish_title')}
+                      disabled={getDraftItemCount(proj) === 0}
+                      title={getDraftItemCount(proj) === 0 ? 'Tambahkan item RAB dulu untuk menerbitkan' : t('proj.draft.publish_title')}
                       style={{
                         height: '36px',
                         padding: '0 14px',
                         borderRadius: 'var(--ez-radius-control)',
-                        background: '#16A34A',
+                        background: getDraftItemCount(proj) === 0 ? '#94A3B8' : '#16A34A',
                         color: 'var(--ez-color-on-primary)',
                         fontSize: '13px',
                         fontWeight: 700,
                         border: 'none',
-                        cursor: 'pointer',
+                        cursor: getDraftItemCount(proj) === 0 ? 'not-allowed' : 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '6px',
@@ -494,6 +533,10 @@ export const DraftProjectsView: React.FC<DraftProjectsViewProps> = ({
                       <Rocket size={13} />
                       <span>{t('proj.draft.publish_btn')}</span>
                     </button>
+                    {getDraftItemCount(proj) === 0 && (
+                      <span style={{ fontSize: '10.5px', color: 'var(--ez-color-text-muted)' }}>Tambahkan item RAB dulu untuk menerbitkan</span>
+                    )}
+                    </div>
                   </div>
 
                   {/* Secondary Edit & Utility Toolbar */}

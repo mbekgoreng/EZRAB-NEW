@@ -39,6 +39,7 @@ import {
   isValidProjectPricingMode,
 } from '../data/priceDatabase2026/types';
 import type { ProjectPricingMode } from '../data/priceDatabase2026/types';
+import { canonicalDirectCost } from './projectCostConfig';
 
 /** Canonical baseline identity — the same text the old virtual baseline showed. */
 export const BASELINE_VERSION_NUMBER = 'v1.0';
@@ -83,12 +84,18 @@ export function nextVersionNumber(versions: readonly EstimateVersion[]): string 
   return `v${max + 1}.0`;
 }
 
-/** Direct-cost total of a snapshot — same formula ProjectContext has always used. */
+/**
+ * Direct-cost total of a snapshot — SATU definisi kanonis
+ * (`canonicalDirectCost`, W1R-14): item PRICE_UNRESOLVED ber-amount
+ * basi tidak ikut, amount negatif/non-finite berkontribusi 0, dan
+ * item tanpa amount memakai volume × harga satuan. Rumus lama
+ * (`amount ?? totalPrice ?? volume × unitPrice` tanpa gerbang)
+ * membuat total baseline/revisi menyimpang dari biaya langsung
+ * proyek yang sama. Basis tetap biaya langsung (bukan grandTotal) —
+ * semantik versi tidak berubah.
+ */
 export function totalOfItems(items: readonly RabItem[]): number {
-  return items.reduce(
-    (acc, i) => acc + (i.amount ?? i.totalPrice ?? i.volume * (i.unitPrice ?? 0)),
-    0
-  );
+  return canonicalDirectCost(items);
 }
 
 /** Deep copy of a snapshot (plain JSON data — same clone strategy as ProjectContext). */

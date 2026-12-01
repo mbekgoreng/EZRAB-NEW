@@ -99,7 +99,11 @@ export function componentTypeFromCode(code: string): 'material' | 'labor' | 'equ
  */
 const UNIT_MAP: Record<string, string> = {
   // length
-  m: 'm', m1: 'm', "m'": 'm', meter: 'm', metre: 'm', mtr: 'm',
+  // W1 (2026-12-01): 'meterpanjang' — satuan kanonis Bina Marga
+  // "Meter Panjang" (mis. G.166/G.167 sambungan siar muai) sebelumnya
+  // tidak terpetakan sehingga unit-gate menolak kode FULL yang sah
+  // (UNIT_MISMATCH semu terhadap m1).
+  m: 'm', m1: 'm', "m'": 'm', meter: 'm', metre: 'm', mtr: 'm', meterpanjang: 'm',
   // area
   m2: 'm2', 'm²': 'm2', meterpersegi: 'm2', meter2: 'm2',
   // volume

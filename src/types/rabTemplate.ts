@@ -369,8 +369,23 @@ export interface GeneratedTemplateRabResult {
   generatedAt: string;
   /** Katalog 180 (Fase F.8): ringkasan sumber harga hasil generate. */
   priceSummary?: TemplatePriceSummary;
-  /** Katalog 180 (Fase E): INCOMPLETE_MISSING_PARAMS bila parameter wajib tanpa nilai & tanpa default. */
-  generationStatus?: 'COMPLETE' | 'INCOMPLETE_MISSING_PARAMS';
+  /**
+   * Katalog 180 (Fase E): INCOMPLETE_MISSING_PARAMS bila parameter wajib
+   * tanpa nilai & tanpa default. W1 (2026-12-01): INVALID_PARAMS bila ada
+   * parameter yang diberikan tetapi tidak valid (non-finite, negatif,
+   * dimensi nol pada parameter ber-min>0, atau nilai SELECT di luar
+   * opsi) — hasil generate TIDAK boleh diterapkan/dianggap final.
+   */
+  // Audit Area B B-07: PARTIAL_INVALID_VOLUME bila ada item yang
+  // formulanya menghasilkan volume tak valid (dinolkan + berlabel
+  // INVALID per item) — totalnya parsial, bukan COMPLETE.
+  generationStatus?: 'COMPLETE' | 'INCOMPLETE_MISSING_PARAMS' | 'INVALID_PARAMS' | 'PARTIAL_INVALID_VOLUME';
+  /** B-07: jumlah item bervolume INVALID (formula rusak) pada hasil generate. */
+  invalidVolumeItemCount?: number;
   /** Katalog 180 (Fase E): kunci parameter wajib yang hilang (tanpa nilai pengguna & tanpa default). */
   missingRequiredParams?: string[];
+  /** W1: kunci parameter yang diberikan tetapi tidak valid (lihat generationStatus INVALID_PARAMS). */
+  invalidParams?: string[];
+  /** W1: kunci parameter NUMBER di luar rentang min/max terdeklarasi (penanda non-blocking; nilai tetap dipakai apa adanya). */
+  outOfRangeParams?: string[];
 }

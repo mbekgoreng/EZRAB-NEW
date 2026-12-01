@@ -20,6 +20,7 @@ import { useI18n } from '../../i18n';
 import { useCurrency } from '../../context/CurrencyContext';
 import { countUnpricedRabItems, unpricedInsightText, unpricedAnalysisPrompt } from '../../lib/dashboardInsight';
 import { EZRABMascotLucu } from '../mascot/EZRABMascotLucu';
+import { buildCanonicalRabValues, canonicalRabValue, countProjectsByStatus, getProjectStatusKey, projectProgressDisplay } from '../projects/projectListMetrics';
 
 interface EzrabAiDashboardViewProps {
   projects: Project[];
@@ -119,13 +120,14 @@ const { t, lang } = useI18n();
   // angka hardcode lama ("3 item material") dihapus.
   const unpricedCount = countUnpricedRabItems(allRabItems);
 
-  // Proyek terkini: urut updatedAt terbaru; nilai dari totalRab, fallback
-  // ke costSummary.grandTotal (jangan tampil '-' bila grandTotal ada).
+  // Proyek terkini: urut updatedAt terbaru. W1: nilai RAB dari total
+  // kanonis item nyata (sama dengan Semua Proyek/Rekapitulasi), bukan
+  // cache totalRab/grandTotal yang bisa berbeda antar permukaan.
   const recentProjects = [...projects]
     .sort((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
     .slice(0, 3);
-  const projectRabValue = (p: Project): number | null =>
-    p.totalRab && p.totalRab > 0 ? p.totalRab : p.costSummary?.grandTotal || null;
+  const canonicalRabValues = buildCanonicalRabValues(projects, allRabItems);
+  const projectRabValue = (p: Project): number | null => canonicalRabValue(canonicalRabValues, p);
 
   // Dynamic time-based greeting (localized)
   const getLocalizedGreeting = (): string => {
@@ -141,28 +143,26 @@ const { t, lang } = useI18n();
     }
   };
 
-  // Genuine project metrics — every number below comes from the projects prop
-  const totalProjects = projects.length;
-  const inProgressProjects = projects.filter((p) => p.status === 'in_progress').length;
-  const completedProjects = projects.filter(
-    (p) => p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED'
-  ).length;
-  const draftProjects = projects.filter(
-    (p) => p.status === 'draft' || !p.status || p.status === 'DRAFT'
-  ).length;
+  // Genuine project metrics — W1: klasifikasi saling eksklusif bersama
+  // (arsip menang) agar kartu sama dengan badge tab Proyek.
+  const statusCounts = countProjectsByStatus(projects);
+  const totalProjects = statusCounts.total;
+  const inProgressProjects = statusCounts.berjalan;
+  const completedProjects = statusCounts.selesai;
+  const draftProjects = statusCounts.draft;
 
-  const latestProject = currentProject || (projects.length > 0 ? projects[0] : null);
+  // W1: tombol "Buka Proyek" membuka proyek terkini yang sama dengan
+  // baris teratas tabel (updatedAt terbaru), bukan projects[0] urutan simpan.
+  const latestProject = currentProject || recentProjects[0] || null;
 
   // Pastel status pills (tints only, no heavy borders)
-  const getStatusBadge = (status?: string) => {
-    switch (status) {
-      case 'in_progress':
+  const getStatusBadge = (proj: Project) => {
+    switch (getProjectStatusKey(proj)) {
+      case 'berjalan':
 return { label: t('dashboard.status_aktif'), bg: 'var(--ez-color-primary-soft)', color: 'var(--ez-color-info)' };
-      case 'completed':
-      case 'approved':
-      case 'COMPLETED':
+      case 'selesai':
         return { label: t('dashboard.status_selesai'), bg: 'var(--ez-pastel-mint)', color: 'var(--ez-color-success)' };
-      case 'archived':
+      case 'arsip':
         return { label: t('dashboard.status_arsip'), bg: 'var(--ez-color-surface-secondary)', color: 'var(--ez-color-text-muted)' };
       default:
         return { label: t('dashboard.status_draft'), bg: 'var(--ez-pastel-cream)', color: 'var(--ez-color-warning)' };
@@ -661,9 +661,10 @@ className="ezdb-split"
               </thead>
               <tbody>
                 {recentProjects.map((proj) => {
-                  const badge = getStatusBadge(proj.status);
-                  const progressPct = Math.max(0, Math.min(100, proj.progress || 0));
-                  const barColor = progressPct >= 70 ? 'var(--ez-color-success)' : progressPct > 0 ? 'var(--ez-color-primary)' : 'var(--ez-color-border)';
+                  const badge = getStatusBadge(proj);
+                  // W1: progres belum pernah diisi -> '—', bukan 0% karangan.
+                  const progressPct = projectProgressDisplay(proj);
+                  const barColor = progressPct != null && progressPct >= 70 ? 'var(--ez-color-success)' : progressPct != null && progressPct > 0 ? 'var(--ez-color-primary)' : 'var(--ez-color-border)';
                   return (
                     <tr
                       key={proj.id}
@@ -697,10 +698,18 @@ className="ezdb-split"
                           <span style={{ fontWeight: 600, color: 'var(--ez-color-text-primary)', whiteSpace: 'nowrap' }}>
                             {proj.name}
                           </span>
+                          {/* W1: proyek contoh wajib berlabel CONTOH di Beranda
+                              juga (dulu hanya di Semua Proyek) agar nilai demo
+                              tidak tampil sebagai fakta proyek user. */}
+                          {proj.isDemo && (
+                            <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.05em', padding: '2px 8px', borderRadius: '99px', background: '#FEF3C7', color: '#92400E', whiteSpace: 'nowrap' }}>
+                              CONTOH
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td style={{ padding: '14px 12px', color: 'var(--ez-color-text-muted)', whiteSpace: 'nowrap' }}>
-                        {proj.location || 'Indonesia'}
+                        {proj.location || '—'}
                       </td>
                       <td style={{ padding: '14px 12px', color: 'var(--ez-color-text-primary)', fontWeight: 600, whiteSpace: 'nowrap' }}>
                         {projectRabValue(proj) ? (displayCurrency === 'IDR' ? formatRpFull(projectRabValue(proj) as number) : formatDisplay(projectRabValue(proj) as number)) : '-'}
@@ -708,10 +717,10 @@ className="ezdb-split"
                       <td style={{ padding: '14px 12px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '110px' }}>
                           <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--ez-color-text-muted)', width: '30px' }}>
-                            {progressPct}%
+                            {progressPct != null ? `${progressPct}%` : '—'}
                           </span>
                           <div style={{ flex: 1, height: '6px', borderRadius: '99px', background: 'var(--ez-color-border-soft)', overflow: 'hidden' }}>
-                            <div style={{ width: `${progressPct}%`, height: '100%', borderRadius: '99px', background: barColor }} />
+                            <div style={{ width: `${progressPct ?? 0}%`, height: '100%', borderRadius: '99px', background: barColor }} />
                           </div>
                         </div>
                       </td>

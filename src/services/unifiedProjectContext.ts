@@ -166,7 +166,10 @@ export interface AhspContextData {
     code: string;
     description: string;
     unit: string;
-    unitPrice: number;
+    // W3 audit (2026-12-01): null = harga belum final (komponen parsial/
+    // hilang atau total nol) — tidak boleh dibaca AI sebagai harga satuan.
+    unitPrice: number | null;
+    pricingStatus?: 'FULL' | 'PARTIAL' | 'MISSING';
   }>;
 }
 
@@ -594,12 +597,20 @@ export function adaptAhspData(projectId: string, explicitItems?: ProjectAhspItem
       status: 'AVAILABLE',
       data: {
         itemCount: items.length,
-        items: items.map((x) => ({
-          code: x.ahspCode,
-          description: x.description,
-          unit: x.unit,
-          unitPrice: (x.materialCost || 0) + (x.laborCost || 0) + (x.equipmentCost || 0),
-        })),
+        items: items.map((x) => {
+          // W3 audit (2026-12-01): jumlah komponen parsial (F-03) dan total
+          // nol bukan harga final — sajikan null + statusnya, bukan angka
+          // yang tampak pasti.
+          const composed = Math.max(0, x.materialCost || 0) + Math.max(0, x.laborCost || 0) + Math.max(0, x.equipmentCost || 0);
+          const unresolved = x.pricingStatus === 'PARTIAL' || x.pricingStatus === 'MISSING' || composed <= 0;
+          return {
+            code: x.ahspCode,
+            description: x.description,
+            unit: x.unit,
+            unitPrice: unresolved ? null : composed,
+            pricingStatus: x.pricingStatus,
+          };
+        }),
       },
     };
   } catch {

@@ -162,6 +162,10 @@ export interface AiResponseResult<T = any> {
   assistant: string;
   mode: DedAiMode;
   status: string;
+  /** E-02: true bila model berhenti karena plafon token (gateway
+   *  finish_reason) — konten mungkin tidak lengkap walau JSON
+   *  ter-parse. Absen = tidak terpotong. */
+  truncated?: boolean;
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
@@ -311,6 +315,7 @@ export class AiProviderClient {
             assistant: result.assistant,
             mode: result.mode,
             status: result.status,
+            truncated: result?.truncated === true,
           };
         } else {
           // Browser environment: Request by capability mode ONLY. Real provider/model NEVER sent!
@@ -427,6 +432,7 @@ export class AiProviderClient {
             assistant,
             mode: resolvedMode,
             status: resJson.status || 'completed',
+            truncated: resJson?.truncated === true,
           };
         }
       } catch (err: any) {

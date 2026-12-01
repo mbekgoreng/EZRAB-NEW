@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Save, CheckCircle2, Shield, Users, Target, AlertOctagon, BookOpen } from 'lucide-react';
+import { Save, CheckCircle2, Shield, Users, Target, AlertOctagon, BookOpen, Trash2 } from 'lucide-react';
 import { ProjectDataRepository, createProjectEntity } from '../../project-data/repository';
+import { hasMeaningfulRkkContent } from '../../project-data/contentChecks';
 import type { ProjectRkkData } from '../../project-data/types';
 
 interface ProjectRkkViewProps {
@@ -24,6 +25,9 @@ export const ProjectRkkView: React.FC<ProjectRkkViewProps> = ({
   const [procedures, setProcedures] = useState('');
 
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  // m-09/m-04: pesan gagal terpisah dari banner sukses agar keduanya
+  // tidak pernah tertukar tampilannya.
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const repo = new ProjectDataRepository<ProjectRkkData>('rkk', projectId);
 
@@ -59,26 +63,68 @@ export const ProjectRkkView: React.FC<ProjectRkkViewProps> = ({
     e.preventDefault();
     if (!projectId) return;
 
-    if (existingRecord) {
-      repo.update(existingRecord.id, {
-        organization: organization.trim(),
-        hsePersonnel: hsePersonnel.trim(),
-        safetyObjectives: safetyObjectives.trim(),
-        riskControls: riskControls.trim(),
-        procedures: procedures.trim(),
-      });
-    } else {
-      const newEntity = createProjectEntity<ProjectRkkData>(projectId, {
-        organization: organization.trim(),
-        hsePersonnel: hsePersonnel.trim(),
-        safetyObjectives: safetyObjectives.trim(),
-        riskControls: riskControls.trim(),
-        procedures: procedures.trim(),
-      });
-      repo.save(newEntity);
+    // m-04: RKK yang hanya berisi organisasi/personil (atau kosong sama
+    // sekali) tidak boleh tersimpan sebagai data terisi.
+    if (
+      !hasMeaningfulRkkContent([
+        { organization, hsePersonnel, safetyObjectives, riskControls, procedures },
+      ])
+    ) {
+      setSaveStatus(null);
+      setSaveError(
+        'Isi minimal Tujuan Keselamatan, Pengendalian Risiko, atau Prosedur sebelum menyimpan RKK.'
+      );
+      return;
     }
 
+    try {
+      if (existingRecord) {
+        repo.update(existingRecord.id, {
+          organization: organization.trim(),
+          hsePersonnel: hsePersonnel.trim(),
+          safetyObjectives: safetyObjectives.trim(),
+          riskControls: riskControls.trim(),
+          procedures: procedures.trim(),
+        });
+      } else {
+        const newEntity = createProjectEntity<ProjectRkkData>(projectId, {
+          organization: organization.trim(),
+          hsePersonnel: hsePersonnel.trim(),
+          safetyObjectives: safetyObjectives.trim(),
+          riskControls: riskControls.trim(),
+          procedures: procedures.trim(),
+        });
+        repo.save(newEntity);
+      }
+    } catch (err) {
+      // m-09: kegagalan simpan ditampilkan sebagai error, bukan sukses.
+      setSaveStatus(null);
+      setSaveError(err instanceof Error ? err.message : 'Perubahan tidak tersimpan.');
+      return;
+    }
+
+    setSaveError(null);
     setSaveStatus('Data RKK Proyek berhasil disimpan!');
+    setTimeout(() => setSaveStatus(null), 3500);
+    loadData();
+    onDataChanged?.();
+  };
+
+  // D-07 (Audit Area D): RKK tersimpan harus dapat dihapus — tanpa jalur
+  // hapus, data RKK yang salah membuat gerbang dokumen selamanya
+  // "siap" dan pengguna tidak bisa mengosongkannya kembali.
+  const handleDelete = () => {
+    if (!existingRecord) return;
+    if (!window.confirm('Hapus data RKK proyek ini? Dokumen RKK akan kembali berstatus belum lengkap.')) return;
+    try {
+      repo.remove(existingRecord.id);
+    } catch (err) {
+      setSaveStatus(null);
+      setSaveError(err instanceof Error ? err.message : 'Penghapusan tidak tersimpan.');
+      return;
+    }
+    setSaveError(null);
+    setSaveStatus('Data RKK Proyek dihapus.');
     setTimeout(() => setSaveStatus(null), 3500);
     loadData();
     onDataChanged?.();
@@ -97,6 +143,27 @@ export const ProjectRkkView: React.FC<ProjectRkkViewProps> = ({
             Rencana Keselamatan Konstruksi terstruktur sesuai standar Permen PUPR No. 10/2021 untuk {projectName ? `"${projectName}"` : 'proyek ini'}.
           </p>
         </div>
+
+        {saveError && (
+          <div
+            role="alert"
+            style={{
+              padding: '6px 14px',
+              borderRadius: 6,
+              background: 'var(--ez-hue-rose-bg)',
+              border: '1px solid var(--ez-hue-rose-border)',
+              color: 'var(--ez-hue-rose-text)',
+              fontSize: 12.5,
+              fontWeight: 650,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <AlertOctagon size={15} />
+            <span>{saveError}</span>
+          </div>
+        )}
 
         {saveStatus && (
           <div
@@ -210,6 +277,27 @@ export const ProjectRkkView: React.FC<ProjectRkkViewProps> = ({
 
         {/* Submit Bar */}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 6 }}>
+          {existingRecord && (
+            <button
+              type="button"
+              onClick={handleDelete}
+              style={{
+                background: 'var(--ez-color-surface)',
+                color: '#DC2626',
+                border: '1px solid #FECACA',
+                borderRadius: 8,
+                padding: '10px 18px',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <Trash2 size={16} /> Hapus Data RKK
+            </button>
+          )}
           <button
             type="submit"
             disabled={!projectId}

@@ -146,7 +146,7 @@ async function main(): Promise<void> {
     );
   });
 
-  await check('G2B-1.02 delta penekanan: −Rp114.314.410 (part atap proyek ganda yang dihapus)', () => {
+  await check('G2B-1.02 delta penekanan: −Rp137.684.470 (part atap proyek ganda yang dihapus)', () => {
     // Kontrafaktual: teks yang SAMA dengan gedung kantor (tanpa cakupan
     // atap PROFESSIONAL) membangun part atap proyek yang dulu juga
     // dibangun untuk teks gudang — nilainya adalah delta penekanan.
@@ -159,16 +159,26 @@ async function main(): Promise<void> {
     const roofPart = counter.parts.find((p) => p.scope.id === 'atap');
     assert(roofPart, 'kontrafaktual harus punya part atap');
     eq(roofPart!.template.id, 'ROOF-METAL-STANDING', 'part atap kontrafaktual');
-    eqRp(partSubtotal(roofPart!), 114314410, 'nilai part atap yang dihapus penekanan');
+    // RE-PIN nightly 2026-12-02: part atap 114.314.410 → 137.684.470.
+    // Selisih persis Rp23.370.060 = item Nok/Bubungan Zincalume yang
+    // kini berharga resmi DHSP 3.1.2.15 (Rp389.501/m' × 60 m1; kode
+    // nyata di ckDhspChunks, satuan m' = m1) — sebelumnya item itu
+    // berkontribusi 0. Empat item lain tidak berubah (probe nightly
+    // probe-g2b.log: 61.334.400 + 21.628.530 + 12.601.320 +
+    // 18.750.160 + 23.370.060 = 137.684.470). Mekanisme penekanan
+    // tidak berubah; yang bergerak hanya kelengkapan harga part.
+    eqRp(partSubtotal(roofPart!), 137684470, 'nilai part atap yang dihapus penekanan');
     // Total lama = total baru (dihitung ulang di sini) + part yang
     // dihapus; pekerjaan atap gedung sendiri (cladding spandek) sudah
     // ada di kedua total sehingga bukan bagian delta.
     // PEMBARUAN KOORDINATOR FINAL-PHASE (2026-11-30): total baru naik
     // (G7 gudang lengkap) — total lama 544.794.410 → 822.527.238;
     // nilai part atap yang dihapus TETAP Rp114.314.410.
+    // RE-PIN nightly 2026-12-02: total lama 822.527.238 → 845.897.298
+    // (total baru tak berubah 708.212.827,85 + part baru 137.684.470).
     const newDraft = draftOf(WAREHOUSE_TEXT, undefined, { buildings: warehouseBuildings });
     const newTotal = rab.reconcileMultiBuildingTotals(newDraft).projectTotal.estimatedTotal;
-    eqRp(newTotal + partSubtotal(roofPart!), 822527237.85, 'total lama kontrafaktual Rp822.527.238');
+    eqRp(newTotal + partSubtotal(roofPart!), 845897297.85, 'total lama kontrafaktual Rp845.897.298');
   });
 
   await check('G2B-1.03 campuran gudang + kantor: part atap DIPERTAHANKAN + peringatan atribusi', () => {

@@ -19,6 +19,7 @@ import { useI18n } from '../../i18n';
 import { useCurrency } from '../../context/CurrencyContext';
 import { countUnpricedRabItems, unpricedInsightText, unpricedAnalysisPrompt } from '../../lib/dashboardInsight';
 import { EZRABMascotLucu } from '../mascot/EZRABMascotLucu';
+import { buildCanonicalRabValues, canonicalRabValue, countProjectsByStatus, getProjectStatusKey, projectProgressDisplay } from '../projects/projectListMetrics';
 
 interface EzrabAiDashboardViewClassicProps {
   projects: Project[];
@@ -75,14 +76,14 @@ export const EzrabAiDashboardViewClassic: React.FC<EzrabAiDashboardViewClassicPr
   const { displayCurrency, formatDisplay } = useCurrency();
   const { t, lang } = useI18n();
 
-  // F1a: Insight dari hitungan nyata; proyek terkini urut updatedAt dengan
-  // fallback nilai grandTotal (sama seperti mode Modern).
+  // F1a: Insight dari hitungan nyata; proyek terkini urut updatedAt.
+  // W1: nilai RAB kanonis dari item nyata (sama seperti mode Modern).
   const unpricedCount = countUnpricedRabItems(allRabItems);
   const recentProjects = [...projects]
     .sort((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
     .slice(0, 3);
-  const projectRabValue = (p: Project): number | null =>
-    p.totalRab && p.totalRab > 0 ? p.totalRab : p.costSummary?.grandTotal || null;
+  const canonicalRabValues = buildCanonicalRabValues(projects, allRabItems);
+  const projectRabValue = (p: Project): number | null => canonicalRabValue(canonicalRabValues, p);
 
   // Dynamic time-based greeting (localized)
   const getLocalizedGreeting = (): string => {
@@ -98,37 +99,32 @@ export const EzrabAiDashboardViewClassic: React.FC<EzrabAiDashboardViewClassicPr
     }
   };
 
-  // Dynamic genuine project metrics
-  const totalProjects = projects.length;
-  const inProgressProjects = projects.filter((p) => p.status === 'in_progress').length;
-  const completedProjects = projects.filter(
-    (p) => p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED'
-  ).length;
-  const draftProjects = projects.filter(
-    (p) => p.status === 'draft' || !p.status || p.status === 'DRAFT'
-  ).length;
+  // Dynamic genuine project metrics — W1: klasifikasi bersama saling eksklusif.
+  const statusCounts = countProjectsByStatus(projects);
+  const totalProjects = statusCounts.total;
+  const inProgressProjects = statusCounts.berjalan;
+  const completedProjects = statusCounts.selesai;
+  const draftProjects = statusCounts.draft;
 
-  const latestProject = currentProject || (projects.length > 0 ? projects[0] : null);
+  const latestProject = currentProject || recentProjects[0] || null;
 
-  const getStatusBadge = (status?: string) => {
-    switch (status) {
-      case 'in_progress':
+  const getStatusBadge = (proj: Project) => {
+    switch (getProjectStatusKey(proj)) {
+      case 'berjalan':
         return {
           label: t('dashboard.status_aktif'),
           bg: 'var(--ez-color-primary-soft)',
           color: 'var(--ez-color-primary)',
           border: 'var(--ez-hue-blue-bg-deep)',
         };
-      case 'completed':
-      case 'approved':
-      case 'COMPLETED':
+      case 'selesai':
         return {
           label: t('dashboard.status_selesai'),
           bg: 'var(--ez-color-success-soft)',
           color: 'var(--ez-color-success)',
           border: 'var(--ez-hue-green-bg-deep)',
         };
-      case 'archived':
+      case 'arsip':
         return {
           label: t('dashboard.status_arsip'),
           bg: 'var(--ez-color-surface-secondary)',
@@ -928,9 +924,9 @@ export const EzrabAiDashboardViewClassic: React.FC<EzrabAiDashboardViewClassicPr
               </thead>
               <tbody>
                 {recentProjects.map((proj) => {
-                  const badge = getStatusBadge(proj.status);
-                  const progressPct = proj.progress || 0;
-                  const barColor = progressPct >= 70 ? 'var(--ez-color-success)' : progressPct > 0 ? 'var(--ez-color-primary)' : 'var(--ez-color-border)';
+                  const badge = getStatusBadge(proj);
+                  const progressPct = projectProgressDisplay(proj);
+                  const barColor = progressPct != null && progressPct >= 70 ? 'var(--ez-color-success)' : progressPct != null && progressPct > 0 ? 'var(--ez-color-primary)' : 'var(--ez-color-border)';
 
                   return (
                     <tr
@@ -968,12 +964,17 @@ export const EzrabAiDashboardViewClassic: React.FC<EzrabAiDashboardViewClassicPr
                           <span style={{ fontWeight: 650, color: 'var(--ez-color-text-primary)', whiteSpace: 'nowrap' }}>
                             {proj.name}
                           </span>
+                          {proj.isDemo && (
+                            <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.05em', padding: '2px 8px', borderRadius: '99px', background: '#FEF3C7', color: '#92400E', whiteSpace: 'nowrap' }}>
+                              CONTOH
+                            </span>
+                          )}
                         </div>
                       </td>
 
                       {/* Lokasi */}
                       <td style={{ padding: '14px 12px', color: 'var(--ez-color-text-muted)', whiteSpace: 'nowrap' }}>
-                        {proj.location || 'Indonesia'}
+                        {proj.location || '—'}
                       </td>
 
                       {/* Nilai RAB */}
@@ -989,12 +990,12 @@ export const EzrabAiDashboardViewClassic: React.FC<EzrabAiDashboardViewClassicPr
                       <td style={{ padding: '14px 12px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '130px' }}>
                           <span style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--ez-color-text-muted)', width: '28px' }}>
-                            {progressPct}%
+                            {progressPct != null ? `${progressPct}%` : '—'}
                           </span>
                           <div style={{ flex: 1, height: '5px', borderRadius: '3px', background: 'var(--ez-color-border-soft)', overflow: 'hidden' }}>
                             <div
                               style={{
-                                width: `${progressPct}%`,
+                                width: `${progressPct ?? 0}%`,
                                 height: '100%',
                                 borderRadius: '3px',
                                 background: barColor,

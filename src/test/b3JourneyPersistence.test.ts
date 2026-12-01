@@ -97,10 +97,14 @@ async function main(): Promise<void> {
     const mountIdx = topBarSrc.indexOf('<SaveStatusIndicator compact />');
     ok(clusterIdx !== -1 && mountIdx > clusterIdx, 'indicator is not inside the topbar-right cluster');
   });
-  await test('TopBar mount is gated off on narrow mobile (cluster pattern)', () => {
+  await test('TopBar mount is visible on narrow mobile too (m-08, audit proyek baru manual)', () => {
+    // m-08 (2026-12-01): gerbang !isNarrowMobile dicabut — kegagalan
+    // simpan (kuota) dulu tak terlihat di HP. Indikator kini render
+    // tanpa gerbang di cluster kanan.
+    const clusterIdx = topBarSrc.indexOf('ezrab-topbar-right');
     const mountIdx = topBarSrc.indexOf('<SaveStatusIndicator compact />');
-    const window = topBarSrc.slice(Math.max(0, mountIdx - 900), mountIdx);
-    ok(window.includes('!isNarrowMobile'), 'mount is not gated by !isNarrowMobile like theme/currency/help');
+    const between = topBarSrc.slice(clusterIdx, mountIdx);
+    ok(!between.includes('!isNarrowMobile'), 'mount is still gated by !isNarrowMobile');
   });
   await test('SaveStatusIndicator module still exports the component (no dead import)', () => {
     const compSrc = readSrc('src/components/storage/SaveStatusIndicator.tsx');
@@ -166,13 +170,22 @@ async function main(): Promise<void> {
     ok(loaded.ok === true, 'healthy key should load ok');
     ok(![...store.keys()].some((k) => k.includes('.corrupt-')), 'quarantine key created for a healthy load');
   });
-  await test('ProjectContext calls quarantine on CORRUPT/MIGRATION_FAILED (both sites)', () => {
+  await test('ProjectContext quarantines CORRUPT/MIGRATION_FAILED via recordCorrupt (projects + RAB + datasets)', () => {
+    // B-01 (2026-12-01): karantina terpusat di recordCorrupt — satu
+    // call site quarantineCorruptPayload, tiga pemanggil (initializer
+    // proyek, initializer RAB items yang dulu hanya console.warn, dan
+    // loadDataset). Pin lama menghitung 2 call site langsung.
     const ctxSrc = readSrc('src/context/ProjectContext.tsx');
     ok(ctxSrc.includes('quarantineCorruptPayload'), 'ProjectContext does not call quarantineCorruptPayload');
-    const calls = ctxSrc.split('quarantineCorruptPayload(').length - 1;
-    // 1 import + 2 call sites = 3 occurrences of the name with '(' after it
-    // (import has no paren); assert exactly the two call sites exist.
-    ok(calls === 2, `expected 2 quarantine call sites in ProjectContext, found ${calls}`);
+    const rcAt = ctxSrc.indexOf('recordCorrupt');
+    ok(rcAt !== -1, 'recordCorrupt helper missing');
+    const rcRegion = ctxSrc.slice(rcAt, rcAt + 1200);
+    ok(rcRegion.includes('quarantineCorruptPayload('), 'recordCorrupt does not quarantine');
+    ok(rcRegion.includes('blockedFlushKeysRef'), 'recordCorrupt does not block flush on quarantine failure');
+    ok(ctxSrc.includes("recordCorrupt('ezrab_prod_projects'"), 'projects initializer does not record corrupt');
+    ok(ctxSrc.includes("recordCorrupt('ezrab_prod_rab_items'"), 'RAB initializer does not record corrupt (B-01)');
+    const ldAt = ctxSrc.indexOf('function loadDataset');
+    ok(ldAt !== -1 && ctxSrc.slice(ldAt, ldAt + 900).includes('recordCorrupt'), 'loadDataset does not record corrupt');
   });
 
   console.log(`\nB3-JOURNEY-PERSISTENCE: ${passes} passed, ${failures} failed (total ${passes + failures})`);

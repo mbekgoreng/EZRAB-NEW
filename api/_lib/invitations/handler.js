@@ -177,7 +177,34 @@ export function createHandlers(deps = {}) {
     return respond(res, result, (r) => ({ invitation: r.invitation, link: r.link, email: r.email }));
   }
 
-  return { create, list, validate, redeem, revoke, resend };
+  // Audit Area E (2026-12-02, E-05): jaring pengaman per handler.
+  // Service melempar untuk kegagalan backend tak terduga (repo/DB
+  // error, DUPLICATE_PENDING tak tertangkap di resend, dsb.) —
+  // sebelumnya lemparan itu menjadi 500 tak tertangkap tanpa badan
+  // JSON (klien undangan mengharapkan JSON dan gagal parsing).
+  // Pola yang sama dengan sendBackendError di api/credits/[action].js:
+  // 500 tersanitasi, tanpa stack/pesan mentah/secret.
+  const wrapSafe = (fn) => async (req, res) => {
+    try {
+      return await fn(req, res);
+    } catch {
+      if (res.headersSent) return undefined;
+      return res.status(500).json({
+        success: false,
+        error: 'INVITATION_BACKEND_ERROR',
+        message: 'Layanan undangan sedang tidak tersedia. Coba lagi nanti.',
+      });
+    }
+  };
+
+  return {
+    create: wrapSafe(create),
+    list: wrapSafe(list),
+    validate: wrapSafe(validate),
+    redeem: wrapSafe(redeem),
+    revoke: wrapSafe(revoke),
+    resend: wrapSafe(resend),
+  };
 }
 
 const defaults = createHandlers();

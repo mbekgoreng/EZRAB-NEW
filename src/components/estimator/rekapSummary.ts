@@ -10,7 +10,7 @@
  */
 import type { Project, RabItem } from "../../types";
 import { recalculateCostSummary } from "../../engine/unifiedProjectEngine";
-import { resolveProjectCostConfig } from "../../engine/projectCostConfig";
+import { canonicalItemAmount, resolveProjectCostConfig } from "../../engine/projectCostConfig";
 
 export interface RekapCategoryRow {
   no: number;
@@ -26,6 +26,14 @@ export interface RekapSummary {
   overheadNominal: number;
   profitNominal: number;
   profitPct: number;
+  /** W3 Laporan: kontingensi & markup direksi ikut tangga kanonis —
+   *  sebelumnya tidak diekspos sehingga baris tangga di view tidak
+   *  pernah menjumlah ke grandTotal untuk proyek berkontingensi. */
+  contingencyNominal: number;
+  contingencyPct: number;
+  markupNominal: number;
+  markupPct: number;
+  subtotalBeforeTax: number;
   ppnNominal: number;
   pphNominal: number;
   grandTotal: number;
@@ -41,15 +49,21 @@ export interface RekapSummary {
 
 export function computeRekapSummary(items: RabItem[], currentProject: Project | null): RekapSummary {
   const map = new Map<string, { name: string; total: number; count: number }>();
-  let direct = 0;
   let ppnExcluded = 0;
   let pphExcluded = 0;
 
   items.forEach((item) => {
     // F1a: kunci pengelompokan sama dengan spreadsheet (sectionName || category).
     const cat = item.sectionName || item.category || "Pekerjaan Persiapan & Umum";
-    const amt = item.amount || (item.volume || 0) * (item.unitPrice || 0);
-    direct += amt;
+    // W3 Laporan (2026-12-01): jumlah kategori memakai aturan kanonis
+    // yang sama dengan directCost mesin (canonicalItemAmount:
+    // UNRESOLVED dikecualikan, amount tersimpan menang, tanpa amount →
+    // volume × harga, negatif → 0). Rumus lama
+    // `item.amount || volume*unitPrice` menghitung amount negatif dan
+    // total basi item UNRESOLVED, sehingga Σ baris kategori ≠ baris
+    // Biaya Langsung di tabel yang sama (probe W3: kategori Rp15 jt
+    // vs directCost Rp10 jt).
+    const amt = canonicalItemAmount(item);
     if ((item as any)?.taxIncludedPpn === true) ppnExcluded += 1;
     if ((item as any)?.taxIncludedPph === true) pphExcluded += 1;
 
@@ -61,14 +75,6 @@ export function computeRekapSummary(items: RabItem[], currentProject: Project | 
       map.set(cat, { name: cat, total: amt, count: 1 });
     }
   });
-
-  const categories = Array.from(map.values()).map((c, idx) => ({
-    no: idx + 1,
-    name: c.name,
-    total: c.total,
-    count: c.count,
-    weight: direct > 0 ? (c.total / direct) * 100 : 0,
-  }));
 
   // Batch 4 (P0 — total Rekapitulasi menyimpang dari semua permukaan lain):
   // tangga uang diambil dari mesin kanonis yang sama dengan kartu proyek,
@@ -84,7 +90,29 @@ export function computeRekapSummary(items: RabItem[], currentProject: Project | 
   const config = resolveProjectCostConfig(currentProject);
   const ppnEnabled = config.ppnEnabled;
   const pphEnabled = config.pphEnabled;
-  const summary = recalculateCostSummary(items as never, config as never);
+  // W3 Laporan: mesin membaca `amount` tersimpan saja; item berharga
+  // tanpa amount (volume × harga tersedia) sebelumnya hilang dari
+  // directCost mesin padahal terhitung di kategori/BOQ/ekspor.
+  // Normalisasi amount ke jumlah kanonis sebelum masuk mesin membuat
+  // directCost mesin = Σ kategori = total laporan/ekspor (definisi
+  // P3B: biaya langsung = Σ volume × harga item berharga, amount
+  // tersimpan menang). Item UNRESOLVED tetap dikecualikan mesin via
+  // priceStatus.
+  const normalizedItems = items.map((item) => ({
+    ...item,
+    amount: canonicalItemAmount(item),
+  }));
+  const summary = recalculateCostSummary(normalizedItems as never, config as never);
+
+  // Bobot kategori terhadap directCost kanonis mesin (bukan jumlah
+  // lokal terpisah) agar Σ bobot = 100% tepat pada total yang sama.
+  const categories = Array.from(map.values()).map((c, idx) => ({
+    no: idx + 1,
+    name: c.name,
+    total: c.total,
+    count: c.count,
+    weight: summary.directCost > 0 ? (c.total / summary.directCost) * 100 : 0,
+  }));
 
   return {
     categoryList: categories,
@@ -92,6 +120,11 @@ export function computeRekapSummary(items: RabItem[], currentProject: Project | 
     overheadNominal: summary.overheadAmount,
     profitNominal: summary.profitAmount,
     profitPct: summary.profitPercent,
+    contingencyNominal: summary.contingencyAmount ?? 0,
+    contingencyPct: summary.contingencyPercent ?? 0,
+    markupNominal: summary.directorMarkupTotal ?? 0,
+    markupPct: summary.directorMarkupPercent ?? 0,
+    subtotalBeforeTax: summary.subtotalBeforeTax,
     ppnNominal: summary.taxAmount,
     pphNominal: summary.pphAmount ?? 0,
     grandTotal: summary.grandTotal,

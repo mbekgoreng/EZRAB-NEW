@@ -18,7 +18,7 @@ interface Props {
 }
 
 export const SaveStatusIndicator: React.FC<Props> = ({ compact = false }) => {
-  const { saveStatus, saveError, externalChange, dismissExternalChange } = useProject();
+  const { saveStatus, saveError, externalChange, dismissExternalChange, prepareExternalReload } = useProject();
 
   const [showConflict, setShowConflict] = React.useState(false);
   const [showError, setShowError] = React.useState(false);
@@ -35,6 +35,10 @@ export const SaveStatusIndicator: React.FC<Props> = ({ compact = false }) => {
   const handleReloadExternal = () => {
     // User chose external version: reload the page to pick up other tab's data.
     // Local unsaved changes will be lost — user explicitly chose this.
+    // Audit Area A (2026-12-02): matikan flush tertunda DULU — tanpa
+    // ini flush pagehide menulis state lokal basi di atas data tab
+    // lain, sehingga "versi terbaru" yang dimuat adalah data lama.
+    prepareExternalReload();
     window.location.reload();
   };
 
@@ -45,18 +49,25 @@ export const SaveStatusIndicator: React.FC<Props> = ({ compact = false }) => {
     setShowConflict(false);
   };
 
-  const statusMap: Record<string, { bg: string; text: string; dot: string }> = {
-    saving: { bg: '#F59E0B', text: 'Menyimpan...', dot: '#F59E0B' },
-    saved: { bg: '#10B981', text: 'Tersimpan', dot: '#10B981' },
-    dirty: { bg: '#6B7280', text: 'Belum tersimpan', dot: '#6B7280' },
-    error: { bg: '#EF4444', text: 'Gagal menyimpan', dot: '#EF4444' },
+  // m-08: varian compact memakai label PENDEK (titik status + teks
+  // singkat) agar muat di cluster kanan HP sempit; label penuh tetap
+  // dipakai varian non-compact dan sebagai title pill.
+  const statusMap: Record<string, { bg: string; text: string; short: string; dot: string }> = {
+    saving: { bg: '#F59E0B', text: 'Menyimpan...', short: 'Menyimpan', dot: '#F59E0B' },
+    saved: { bg: '#10B981', text: 'Tersimpan', short: 'Tersimpan', dot: '#10B981' },
+    dirty: { bg: '#6B7280', text: 'Belum tersimpan', short: 'Belum simpan', dot: '#6B7280' },
+    error: { bg: '#EF4444', text: 'Gagal menyimpan', short: 'Gagal simpan', dot: '#EF4444' },
   };
-  const statusConfig = statusMap[saveStatus as string] || { bg: '#6B7280', text: 'Unknown', dot: '#6B7280' };
+  const statusConfig =
+    statusMap[saveStatus as string] || { bg: '#6B7280', text: 'Unknown', short: 'Unknown', dot: '#6B7280' };
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      {/* Status pill */}
-      <div
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+      {/* Status pill — pada keadaan error pill adalah tombol yang membuka
+          kembali modal error (termasuk error kuota), di HP maupun desktop. */}
+      <button
+        type="button"
+        onClick={saveStatus === 'error' ? () => setShowError(true) : undefined}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -68,8 +79,17 @@ export const SaveStatusIndicator: React.FC<Props> = ({ compact = false }) => {
           fontSize: compact ? 11 : 12,
           fontWeight: 600,
           color: statusConfig.bg,
+          cursor: saveStatus === 'error' ? 'pointer' : 'default',
+          whiteSpace: 'nowrap',
+          fontFamily: 'inherit',
         }}
-        title={saveStatus === 'error' && saveError ? saveError : undefined}
+        title={
+          saveStatus === 'error' && saveError
+            ? saveError
+            : compact
+              ? statusConfig.text
+              : undefined
+        }
       >
         <span
           style={{
@@ -78,10 +98,11 @@ export const SaveStatusIndicator: React.FC<Props> = ({ compact = false }) => {
             borderRadius: '50%',
             background: statusConfig.dot,
             animation: saveStatus === 'saving' ? 'pulse 1s infinite' : undefined,
+            flexShrink: 0,
           }}
         />
-        <span>{statusConfig.text}</span>
-      </div>
+        <span>{compact ? statusConfig.short : statusConfig.text}</span>
+      </button>
 
       {/* Conflict warning */}
       {externalChange && (
@@ -99,9 +120,10 @@ export const SaveStatusIndicator: React.FC<Props> = ({ compact = false }) => {
             fontWeight: 600,
             color: '#92400E',
             cursor: 'pointer',
+            whiteSpace: 'nowrap',
           }}
         >
-          ⚠️ Tab lain mengubah data
+          {compact ? '⚠️ Tab lain' : '⚠️ Tab lain mengubah data'}
         </button>
       )}
 

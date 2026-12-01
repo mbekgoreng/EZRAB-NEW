@@ -8,6 +8,9 @@
 import { useState, useMemo, useEffect } from "react";
 import { Project, RabItem } from "../../types";
 import { evaluateEstimatorKurvaS, buildLaporanKurvaS } from "../../lib/kurvaSHonesty";
+import { resolveItemAmount } from "../../lib/laporanSummary";
+import { loadProgressHistory } from "../../lib/progressHistory";
+import { UnifiedProjectEngine } from "../../engine/unifiedProjectEngine";
 import { useProject } from "../../context/ProjectContext";
 
 export const useKurvaSModel = (currentProject: Project | null, items: RabItem[]) => {
@@ -43,20 +46,40 @@ export const useKurvaSModel = (currentProject: Project | null, items: RabItem[])
   // (hanya berlaku bila proyek konteks = proyek yang sedang ditampilkan).
   const { projectScheduleTasks, projectKurvaSData, currentProjectId } = useProject();
   const contextMatches = !!currentProject && currentProject.id === currentProjectId;
-  const scheduleTasks = contextMatches ? projectScheduleTasks : [];
-  const kurvaSData = contextMatches ? projectKurvaSData : [];
+  const rawScheduleTasks = contextMatches ? projectScheduleTasks : [];
 
-  // Kurva rencana dari engine jadwal (buildLaporanKurvaS menolak menggambar
-  // tanpa tugas / tanpa bobot — tidak ada sintesis dari indeks kategori lagi).
+  // W3: bobot tugas hasil derivasi engine (basis yang sama dengan kurva
+  // rencana konteks) — bobot tersimpan bisa basi sesudah RAB berubah.
+  // Kurva dihitung dengan tanggal proyek agar tanggal pekan tidak
+  // berlabuh pada hari ini seperti kurva konteks.
+  const derivedSchedule = useMemo(
+    () => (contextMatches
+      ? UnifiedProjectEngine.recalculateScheduleAndKurvaS(items, rawScheduleTasks, 12, currentProject?.startDate, currentProject?.targetDate)
+      : null),
+    [contextMatches, items, rawScheduleTasks, currentProject?.startDate, currentProject?.targetDate]
+  );
+  const scheduleTasks = derivedSchedule ? derivedSchedule.tasks : rawScheduleTasks;
+  const kurvaSData = derivedSchedule && derivedSchedule.kurvaS.length > 0
+    ? derivedSchedule.kurvaS
+    : (contextMatches ? projectKurvaSData : []);
+
+  // Kurva rencana + realisasi dari engine jadwal & riwayat laporan
+  // mingguan (basis yang sama persis dengan Laporan dan Manajemen).
   const realKurva = useMemo(
-    () => buildLaporanKurvaS(kurvaSData, scheduleTasks),
-    [kurvaSData, scheduleTasks]
+    () => buildLaporanKurvaS(
+      kurvaSData,
+      scheduleTasks,
+      contextMatches && currentProjectId ? loadProgressHistory(currentProjectId) : null
+    ),
+    [kurvaSData, scheduleTasks, contextMatches, currentProjectId]
   );
   const hasRealSchedule = realKurva.available;
 
-  // Total biaya rencana dari item RAB (basis kolom Biaya proporsional bobot).
+  // Total biaya rencana dari item RAB berharga (digating status — item
+  // PRICE_UNRESOLVED ber-amount basi tidak ikut; basis yang sama dengan
+  // spreadsheet, Manajemen, dan Laporan).
   const totalAmount = useMemo(
-    () => items.reduce((acc, it) => acc + (it.amount || (it.volume || 0) * (it.unitPrice || 0)), 0),
+    () => items.reduce((acc, it) => acc + (resolveItemAmount(it) ?? 0), 0),
     [items]
   );
 
@@ -98,11 +121,13 @@ export const useKurvaSModel = (currentProject: Project | null, items: RabItem[])
     };
   }, [hasRealSchedule, realKurva]);
 
-  // Progres AKTUAL dari titik aktual Kurva S yang sama (engine menghitungnya
-  // dari progres tugas). null per pekan bila belum ada realisasi.
+  // Progres AKTUAL dari seri realisasi riwayat laporan mingguan (sama
+  // dengan Laporan/Manajemen). Titik aktual engine yang menyebar progres
+  // terkini tidak lagi dipakai sebagai seri waktu. null per pekan bila
+  // belum ada laporan.
   const actualCumulative: (number | null)[] = useMemo(
-    () => kurvaSData.map((d) => (d.actualProgressPercent != null ? d.actualProgressPercent : null)),
-    [kurvaSData]
+    () => (hasRealSchedule ? realKurva.weeks.map((w) => w.actCum) : []),
+    [hasRealSchedule, realKurva]
   );
   const lastActual = useMemo(() => {
     for (let i = actualCumulative.length - 1; i >= 0; i--) {

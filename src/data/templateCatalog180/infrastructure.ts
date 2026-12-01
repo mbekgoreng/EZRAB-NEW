@@ -408,7 +408,7 @@ export const INFRA_TEMPLATES_A: RabTemplate[] = [
       comp('agregat', 'Lapis Agregat Resapan t=15 cm (Batu Pecah 2/3)', G.PERKERASAN, 'm3', 'paving_area * 0.15', ['paving_area'], { price: 365000, priceNote: 'Referensi agregat resapan terhampar (tanpa pemadatan penuh agar tetap porus).' }),
       comp('grassblock', 'Grass Block Beton + Isi Media Tanam & Rumput', G.PERKERASAN, 'm2', 'paving_area', ['paving_area'], { price: 168000, priceNote: 'Referensi grass block terpasang termasuk pasir urug & penanaman rumput awal.' }),
       comp('kanstin', 'Kanstin Lingkungan 10x20x40 dengan Kupingan', G.PERKERASAN, 'm1', 'perimeter', ['perimeter'], { code: '7.1.2.1', level: 'PROFESSIONAL' }),
-      comp('siraman', 'Penyiraman Area Tanam Sprinkler (Paket Awal 30 Hari)', G.LANSKAP, 'm2', 'paving_area', ['paving_area'], { code: '4.2.1.2', level: 'COMPREHENSIVE', priceNote: 'Item kanonis penyiraman sprinkler per hari per m² — volume diset sebagai paket awal; verifikasi durasi saat kontrak.' })
+      comp('siraman', 'Penyiraman Area Tanam Sprinkler (Paket Awal 30 Hari)', G.LANSKAP, 'm2', 'paving_area * 30', ['paving_area'], { code: '4.2.1.2', level: 'COMPREHENSIVE', priceNote: 'Item kanonis penyiraman sprinkler per hari per m². W1 (2026-12-01): volume kini luas × 30 hari sesuai nama paket (sebelumnya hanya 1 hari yang ditagih untuk paket 30 hari — kurang tagih 30×); verifikasi durasi saat kontrak.' })
     ],
     assumptions: ASUMSI_INFRA,
     exclusions: [...EKSKLUSI_INFRA, 'Tidak termasuk sistem irigasi permanen, sumur resapan dalam, dan perawatan rumput jangka panjang.']

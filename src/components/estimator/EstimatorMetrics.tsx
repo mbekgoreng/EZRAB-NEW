@@ -15,6 +15,9 @@ interface EstimatorMetricsProps {
   totalVolume: number;
   lastSavedText?: string;
   isSaving?: boolean;
+  /** Audit Area A (2026-12-02): status simpan penuh — kartu tidak
+   * boleh mengklaim "Tersimpan otomatis" saat dirty/error. */
+  saveStatus?: 'saved' | 'saving' | 'dirty' | 'error';
   /** Real progress 0-100. When omitted/undefined the card renders "—" — never a demo number. */
   progressPercent?: number;
   completedItemsCount?: number;
@@ -33,8 +36,11 @@ export const EstimatorMetrics: React.FC<EstimatorMetricsProps> = ({
   totalVolume,
   lastSavedText = '—',
   isSaving = false,
+  saveStatus,
   progressPercent,
-  completedItemsCount = 7,
+  // Audit Area A (2026-12-02): default demo 7 dihapus — pemanggil
+  // tanpa hitungan menampilkan 0, bukan angka karangan.
+  completedItemsCount = 0,
   inProgressItemsCount = 0,
   pendingItemsCount = 0,
   unpricedCount = 0,
@@ -58,10 +64,28 @@ export const EstimatorMetrics: React.FC<EstimatorMetricsProps> = ({
       ? versionDeltaPercent
       : null;
   // Format volume Indonesian style (e.g. 15.431,70)
-  const formattedVolume = totalVolume.toLocaleString('id-ID', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  // Audit Area A (2026-12-02): volume tak-finite tidak boleh tampil
+  // sebagai "NaN" — tampilkan penanda kosong.
+  const formattedVolume =
+    typeof totalVolume === 'number' && Number.isFinite(totalVolume)
+      ? totalVolume.toLocaleString('id-ID', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      : '—';
+
+  // Audit Area A (2026-12-02): teks status simpan mengikuti status
+  // nyata. Klaim "Tersimpan otomatis" hanya untuk status saved;
+  // dirty/error dinyatakan apa adanya.
+  const effectiveSaveStatus = saveStatus ?? (isSaving ? 'saving' : 'saved');
+  const saveStatusText =
+    effectiveSaveStatus === 'saving'
+      ? 'Menyimpan…'
+      : effectiveSaveStatus === 'dirty'
+        ? 'Perubahan belum tersimpan'
+        : effectiveSaveStatus === 'error'
+          ? 'Gagal menyimpan — periksa penyimpanan'
+          : 'Tersimpan otomatis';
 
   return (
     <div
@@ -218,7 +242,7 @@ export const EstimatorMetrics: React.FC<EstimatorMetricsProps> = ({
 
         <div>
           <div style={{ fontSize: '18px', fontWeight: 850, color: '#FFFFFF', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.02em' }}>
-            {formattedVolume || '15.431,70'}
+            {formattedVolume}
           </div>
           <div style={{ fontSize: '10.5px', color: 'rgba(255, 255, 255, 0.8)', marginTop: '4px' }}>
             berbagai satuan
@@ -267,10 +291,15 @@ export const EstimatorMetrics: React.FC<EstimatorMetricsProps> = ({
                 width: '6px',
                 height: '6px',
                 borderRadius: '50%',
-                background: isSaving ? '#F59E0B' : '#10B981',
+                background:
+                  effectiveSaveStatus === 'error'
+                    ? '#EF4444'
+                    : effectiveSaveStatus === 'saved'
+                      ? '#10B981'
+                      : '#F59E0B',
               }}
             />
-            <span>{isSaving ? 'Menyimpan...' : 'Tersimpan otomatis'}</span>
+            <span>{saveStatusText}</span>
           </div>
         </div>
       </div>

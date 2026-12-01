@@ -34,9 +34,28 @@ import { Project, RabItem } from '../../types';
 import { RabTemplateService } from '../../services/rabTemplateService';
 import type { GlobalEstimationSettings } from './GlobalEstimationSettingsModal';
 import { buildTemplateApplicationQuote } from '../../services/templateApplyQuote';
+import {
+  prefillTemplateParamsFromPending,
+  resolveInitialNewProjectName,
+  resolveTemplateTargetMode,
+} from '../../services/pendingNewProject';
 import { resolveProjectCostConfig } from '../../engine/projectCostConfig';
 import { MaterialLibraryService } from '../../services/materialLibraryService';
 import { formatRupiah, formatNumberId } from '../../engine/formulaEngine';
+
+/**
+ * Meta penerapan template yang diteruskan ke WorkspaceView (M-06,
+ * m-20). Selalu diteruskan sebagai objek: cabang NEW membawa
+ * nama/luas/lantai + identitas form + pilihan material; cabang
+ * CURRENT/EXISTING membawa pilihan material saja.
+ */
+export interface TemplateApplyNewProjectMeta {
+  name?: string;
+  buildingArea?: number;
+  floorCount?: number;
+  identity?: Partial<Project>;
+  materialOverrides?: Record<string, string>;
+}
 
 export interface UniversalTemplateConfiguratorProps {
   template: RabTemplate;
@@ -48,7 +67,7 @@ export interface UniversalTemplateConfiguratorProps {
     template: RabTemplate,
     params: Record<string, any>,
     targetProjectId?: string,
-    newProjectMeta?: { name: string; buildingArea: number; floorCount: number },
+    newProjectMeta?: TemplateApplyNewProjectMeta,
     detailLevel?: DetailLevel,
     selectedOptionalItemIds?: string[],
     /**
@@ -61,6 +80,13 @@ export interface UniversalTemplateConfiguratorProps {
   ) => void;
   /** Pengaturan Estimasi Global dari katalog — diterapkan pada total konfigurator. */
   globalSettings?: GlobalEstimationSettings;
+  /**
+   * Identitas proyek-baru tertunda dari form Proyek Baru (M-06):
+   * bila ada, target awal = NEW dengan nama/luas/lantai terisi dari
+   * form, dan identitasnya diteruskan lewat meta saat diterapkan.
+   * Tanpa konteks, default katalog mandiri berlaku.
+   */
+  pendingNewProjectIdentity?: Partial<Project> | null;
 }
 
 export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfiguratorProps> = ({
@@ -70,34 +96,43 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
   isOpen,
   onClose,
   onConfirmApply,
-  globalSettings
+  globalSettings,
+  pendingNewProjectIdentity
 }) => {
+  // Parameter awal: default template, ditimpa isi-awal dari form
+  // proyek baru untuk parameter yang punya padanan (luas/lantai).
+  const buildInitialParams = (tpl: RabTemplate): Record<string, any> => {
+    const initial: Record<string, any> = {};
+    for (const p of tpl.parameters) {
+      initial[p.key] = p.defaultValue !== undefined ? p.defaultValue : '';
+    }
+    return { ...initial, ...prefillTemplateParamsFromPending(tpl, pendingNewProjectIdentity) };
+  };
+
   // Detail Level State (Standard, Professional, Comprehensive)
   const [detailLevel, setDetailLevel] = useState<DetailLevel>(
     template.defaultDetailLevel || 'PROFESSIONAL'
   );
 
   // Dynamic parameters state
-  const [paramValues, setParamValues] = useState<Record<string, any>>(() => {
-    const initial: Record<string, any> = {};
-    for (const p of template.parameters) {
-      initial[p.key] = p.defaultValue !== undefined ? p.defaultValue : '';
-    }
-    return initial;
-  });
+  const [paramValues, setParamValues] = useState<Record<string, any>>(() => buildInitialParams(template));
 
   // Optional components selection state
   const [selectedOptionalIds, setSelectedOptionalIds] = useState<string[]>([]);
 
   // Project Target State: 'CURRENT' | 'EXISTING' | 'NEW'
+  // Konteks proyek-baru -> NEW; tanpa konteks default katalog mandiri
+  // (CURRENT bila ada proyek aktif, else EXISTING bila ada proyek).
   const [targetMode, setTargetMode] = useState<'CURRENT' | 'EXISTING' | 'NEW'>(
-    currentProject ? 'CURRENT' : projects.length > 0 ? 'EXISTING' : 'NEW'
+    resolveTemplateTargetMode(pendingNewProjectIdentity, currentProject, projects)
   );
+  // m-20: target EXISTING tidak default ke proyek pertama daftar —
+  // pengguna memilih proyek tujuan secara eksplisit.
   const [selectedProjectId, setSelectedProjectId] = useState<string>(
-    currentProject ? currentProject.id : projects[0]?.id || ''
+    currentProject ? currentProject.id : ''
   );
   const [newProjectName, setNewProjectName] = useState<string>(
-    currentProject ? `${currentProject.name} - Estimasi Baru` : `${template.name} - Proyek Baru`
+    resolveInitialNewProjectName(pendingNewProjectIdentity, currentProject, template.name)
   );
 
   // Material Ecosystem Specification Overrides state: category -> materialId
@@ -111,16 +146,16 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
   const tplService = useMemo(() => RabTemplateService.getInstance(), []);
   const matService = useMemo(() => MaterialLibraryService.getInstance(), []);
 
-  // Sync state when template changes
+  // Sync state when template changes (parameter diisi ulang dari
+  // default template + isi-awal form proyek baru bila ada konteks)
   useEffect(() => {
     setDetailLevel(template.defaultDetailLevel || 'PROFESSIONAL');
-    const initial: Record<string, any> = {};
-    for (const p of template.parameters) {
-      initial[p.key] = p.defaultValue !== undefined ? p.defaultValue : '';
-    }
-    setParamValues(initial);
+    setParamValues(buildInitialParams(template));
     setSelectedOptionalIds([]);
     setMaterialOverrides({});
+    // buildInitialParams membaca pendingNewProjectIdentity dari
+    // closure render ini; konteks tidak berubah selama konfigurator terbuka.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [template]);
 
   // Optional components available in this template
@@ -137,27 +172,38 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
     return Array.from(categories);
   }, [template]);
 
-  // Live calculation result based on parameters, detail level, and optionals
-  const previewResult = useMemo(() => {
+  // Live calculation result based on parameters, detail level, and optionals.
+  // Kegagalan generate ditangkap ke previewError (M-17) agar kotak
+  // status jujur — bukan hijau "siap diterapkan" sementara tombol
+  // Terapkan mati tanpa sebab.
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewMemo = useMemo(() => {
     try {
       const effectiveProjectId = targetMode === 'CURRENT' && currentProject
         ? currentProject.id
         : targetMode === 'EXISTING'
-        ? selectedProjectId
+        ? selectedProjectId || undefined
         : undefined;
 
-      return tplService.generateRabFromTemplate(
-        template,
-        paramValues,
-        effectiveProjectId,
-        detailLevel,
-        selectedOptionalIds
-      );
+      return {
+        result: tplService.generateRabFromTemplate(
+          template,
+          paramValues,
+          effectiveProjectId,
+          detailLevel,
+          selectedOptionalIds
+        ),
+        error: null as string | null,
+      };
     } catch (err) {
       console.warn('Configurator live preview error:', err);
-      return null;
+      return { result: null, error: err instanceof Error ? err.message : String(err) };
     }
   }, [tplService, template, paramValues, targetMode, currentProject, selectedProjectId, detailLevel, selectedOptionalIds]);
+  const previewResult = previewMemo.result;
+  useEffect(() => {
+    setPreviewError(previewMemo.error);
+  }, [previewMemo.error]);
 
   // D-29: proyek tujuan kuotasi — proyek BARU memakai penyesuaian global
   // sebagai konfigurasinya; proyek yang sudah ada memakai konfigurasinya
@@ -235,21 +281,31 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
       .sort((a, b) => a[1].order - b[1].order);
   }, [template]);
 
-  // Parameter Validation Check
+  // Parameter Validation Check (M-17: batas max + syarat target)
   const validationErrors = useMemo(() => {
     const errors: string[] = [];
     for (const p of template.parameters) {
-      if (p.required) {
-        const val = paramValues[p.key];
-        if (val === undefined || val === null || val === '') {
-          errors.push(`Parameter "${p.label}" wajib diisi.`);
-        } else if (p.type === 'NUMBER' && p.min !== undefined && Number(val) < p.min) {
+      const val = paramValues[p.key];
+      const isEmpty = val === undefined || val === null || val === '';
+      if (p.required && isEmpty) {
+        errors.push(`Parameter "${p.label}" wajib diisi.`);
+      } else if (!isEmpty && p.type === 'NUMBER') {
+        if (p.min !== undefined && Number(val) < p.min) {
           errors.push(`Parameter "${p.label}" minimal ${p.min} ${p.unit || ''}.`);
+        }
+        if (p.max !== undefined && Number(val) > p.max) {
+          errors.push(`Parameter "${p.label}" maksimal ${p.max} ${p.unit || ''}.`);
         }
       }
     }
+    if (targetMode === 'NEW' && !newProjectName.trim()) {
+      errors.push('Nama proyek baru wajib diisi.');
+    }
+    if (targetMode === 'EXISTING' && !selectedProjectId) {
+      errors.push('Pilih proyek tujuan dulu.');
+    }
     return errors;
-  }, [template, paramValues]);
+  }, [template, paramValues, targetMode, newProjectName, selectedProjectId]);
 
   const isValidToApply = validationErrors.length === 0 && previewResult && previewResult.items.length > 0;
 
@@ -279,7 +335,7 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
         template,
         paramValues,
         currentProject.id,
-        undefined,
+        { materialOverrides },
         detailLevel,
         selectedOptionalIds,
         globalSettings
@@ -289,22 +345,37 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
         template,
         paramValues,
         selectedProjectId,
-        undefined,
+        { materialOverrides },
         detailLevel,
         selectedOptionalIds,
         globalSettings
       );
     } else {
-      const area = Number(paramValues['building_area'] || paramValues['paving_area'] || paramValues['road_length'] || 100);
-      const floors = Number(paramValues['num_floors'] || paramValues['total_floors'] || 1);
+      // M-14: luas bangunan hanya dari parameter luas (building_area /
+      // paving_area yang > 0) — road_length adalah panjang (m), tidak
+      // pernah menjadi luas (m²); tanpa parameter luas, buildingArea
+      // kosong (tidak dikarang 100).
+      const buildingAreaParam = Number(paramValues['building_area']);
+      const pavingAreaParam = Number(paramValues['paving_area']);
+      const areaFromParams =
+        buildingAreaParam > 0 ? buildingAreaParam : pavingAreaParam > 0 ? pavingAreaParam : undefined;
+      const numFloorsParam = Number(paramValues['num_floors']);
+      const totalFloorsParam = Number(paramValues['total_floors']);
+      const floorsFromParams = numFloorsParam > 0 ? numFloorsParam : totalFloorsParam > 0 ? totalFloorsParam : 1;
+      const identity = pendingNewProjectIdentity ?? undefined;
       onConfirmApply(
         template,
         paramValues,
         undefined,
         {
-          name: newProjectName.trim() || template.name,
-          buildingArea: area,
-          floorCount: floors,
+          // Nama kosong sudah diblokir validasi (M-17) — tidak ada
+          // fallback diam-diam ke nama template.
+          name: newProjectName.trim(),
+          buildingArea:
+            identity?.buildingArea && identity.buildingArea > 0 ? identity.buildingArea : areaFromParams,
+          floorCount: identity?.floorCount ?? floorsFromParams,
+          identity,
+          materialOverrides,
         },
         detailLevel,
         selectedOptionalIds,
@@ -318,7 +389,7 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
   const targetProjectLabel = targetMode === 'CURRENT' && currentProject
     ? currentProject.name
     : targetMode === 'EXISTING'
-    ? projects.find((p) => p.id === selectedProjectId)?.name || 'Proyek Terpilih'
+    ? projects.find((p) => p.id === selectedProjectId)?.name || 'Belum dipilih'
     : newProjectName.trim() || 'Proyek Baru';
 
   return (
@@ -332,7 +403,7 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 1000,
+        zIndex: 10020,
         padding: '16px',
       }}
     >
@@ -537,6 +608,12 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
                 </button>
               </div>
 
+              {pendingNewProjectIdentity && (
+                <div style={{ background: 'var(--ez-hue-amber-bg)', border: '1px solid var(--ez-hue-amber-border)', borderRadius: '6px', padding: '8px 10px', marginBottom: '12px', fontSize: '11.5px', color: 'var(--ez-color-text-body)', lineHeight: 1.45 }}>
+                  Membuat proyek baru dari form: <strong>{pendingNewProjectIdentity.name}</strong> — identitas form (lokasi, klien, budget) akan dipakai untuk proyek baru ini.
+                </div>
+              )}
+
               {/* Mode Specific Input */}
               {targetMode === 'CURRENT' && currentProject && (
                 <div style={{ background: 'var(--ez-color-surface-secondary)', padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--ez-color-border-line)', fontSize: '12px', color: 'var(--ez-color-text-body)' }}>
@@ -565,6 +642,9 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
                       outline: 'none',
                     }}
                   >
+                    <option value="" disabled>
+                      Pilih proyek tujuan…
+                    </option>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.buildingType || 'Umum'})
@@ -598,6 +678,11 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
                       boxSizing: 'border-box',
                     }}
                   />
+                  {pendingNewProjectIdentity && (
+                    <p style={{ fontSize: '11px', color: 'var(--ez-color-text-muted)', margin: '6px 0 0', lineHeight: 1.4 }}>
+                      Nama, luas, dan lantai terisi dari form — ubah di sini bila perlu; proyek dibuat saat template diterapkan.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -934,14 +1019,17 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
                 </div>
 
                 <p style={{ fontSize: '11.5px', color: 'var(--ez-color-text-muted)', margin: '0 0 10px', lineHeight: 1.3 }}>
-                  Pilih merek/spesifikasi sebagai preferensi standar proyek. Catatan jujur: pilihan merek saat ini <strong>tidak mengubah harga satuan maupun volume item</strong> — harga mengikuti sumber template/AHSP, dan pilihan ini hanya menjadi referensi spesifikasi pada sesi konfigurasi ini.
+                  Pilih merek/spesifikasi sebagai preferensi standar proyek. Catatan jujur: pilihan merek saat ini <strong>tidak mengubah harga satuan maupun volume item</strong> — harga mengikuti sumber template/AHSP. Pilihan disimpan ke proyek sebagai catatan spesifikasi.
                 </p>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                   {templateMaterialCategories.map((catKey) => {
                     const availableMaterials = matService.getMaterialsByCategory(catKey);
-                    const selectedMatId = materialOverrides[catKey] || availableMaterials[0]?.id;
-                    const selectedMat = matService.getMaterialById(selectedMatId);
+                    // B-08: tanpa pilihan eksplisit pengguna, jangan
+                    // tampilkan material pertama seolah sudah dipilih —
+                    // yang tersimpan hanya pilihan nyata (m-20).
+                    const selectedMatId = materialOverrides[catKey];
+                    const selectedMat = selectedMatId ? matService.getMaterialById(selectedMatId) : undefined;
 
                     return (
                       <div
@@ -1231,7 +1319,8 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
                 </div>
               )}
 
-              {/* VALIDATION & ERROR STATUS BOX */}
+              {/* VALIDATION & ERROR STATUS BOX (M-17: status jujur —
+                  hijau hanya bila pratinjau benar-benar siap) */}
               {validationErrors.length > 0 ? (
                 <div style={{ background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', borderRadius: '8px', padding: '10px', fontSize: '11.5px', color: 'var(--ez-hue-red-text)' }}>
                   <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '4px' }}>
@@ -1242,6 +1331,25 @@ export const UniversalTemplateConfigurator: React.FC<UniversalTemplateConfigurat
                       <li key={idx}>{err}</li>
                     ))}
                   </ul>
+                </div>
+              ) : previewError ? (
+                <div style={{ background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', borderRadius: '8px', padding: '10px', fontSize: '11.5px', color: 'var(--ez-hue-red-text)', display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                  <span>Pratinjau gagal dibuat: {previewError}</span>
+                </div>
+              ) : previewResult?.generationStatus === 'PARTIAL_INVALID_VOLUME' ? (
+                // B-07: formula rusak pada sebagian komponen — total
+                // parsial; penerapan tetap boleh (item bervolume 0
+                // berlabel INVALID), tetapi kotak hijau "siap" tidak
+                // boleh tampil seolah lengkap.
+                <div style={{ background: 'var(--ez-hue-amber-bg-deep)', border: '1px solid var(--ez-hue-amber-border)', borderRadius: '8px', padding: '10px', fontSize: '11.5px', color: 'var(--ez-hue-amber-text-dark)', display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                  <span>{previewResult.invalidVolumeItemCount ?? 0} item bervolume tidak valid (formula komponen rusak) dan tidak ikut terhitung — total pratinjau bersifat parsial. Periksa formula komponen tersebut sebelum menerapkan.</span>
+                </div>
+              ) : !previewResult || previewResult.items.length === 0 ? (
+                <div style={{ background: 'var(--ez-hue-amber-bg-deep)', border: '1px solid var(--ez-hue-amber-border)', borderRadius: '8px', padding: '10px', fontSize: '11.5px', color: 'var(--ez-hue-amber-text-dark)', display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <AlertCircle size={14} style={{ flexShrink: 0, marginTop: '1px' }} />
+                  <span>Template menghasilkan 0 item dengan parameter ini — sesuaikan parameter agar tombol Terapkan aktif.</span>
                 </div>
               ) : (
                 <div style={{ background: 'var(--ez-hue-green-bg)', border: '1px solid var(--ez-hue-green-border)', borderRadius: '8px', padding: '8px 10px', fontSize: '11px', color: 'var(--ez-hue-green-text-deep)', display: 'flex', alignItems: 'center', gap: '6px' }}>

@@ -14,7 +14,10 @@
  *   content_reset    { messageId, leg }
  *   stage            { messageId, stage }
  *   content_complete { messageId, leg }
- *   message_complete { messageId, requestId, usage, usageStatus, durationMs, model }
+ *   message_complete { messageId, requestId, usage, usageStatus, durationMs, model, truncated }
+ *     (`truncated` aditif sejak audit Area E 2026-12-02: true bila model
+ *     berhenti karena plafon token; validator klien mengabaikan field
+ *     ekstra, jadi klien lama tidak terpengaruh)
  *   stream_error     { messageId, errorCode, message, retryable }
  *
  * MASKING: tidak ada nama provider/model ASLI di event mana pun.

@@ -104,7 +104,14 @@ export function comp(
     ahspName: opts.code ? name : undefined,
     unitPrice: opts.price,
     priceSource: opts.code ? undefined : opts.price != null ? 'REFERENCE_PRICE' : undefined,
-    mappingStatus: opts.code ? 'VERIFIED' : opts.price != null ? 'NEEDS_MAPPING' : undefined,
+    // W1 (2026-12-01): deklarasi VERIFIED otomatis untuk setiap kode
+    // DIHAPUS — VERIFIED berarti komposisi resolver FULL + unit-gate
+    // lolos, sedangkan authoring hanya memverifikasi kode ada di
+    // katalog. Audit W1 menemukan 122 komponen berdeklarasi VERIFIED
+    // yang status aktualnya MAPPED_UNPRICED/UNIT_MISMATCH/NEEDS_MAPPING.
+    // Status otoritatif selalu dihitung saat generate; deklarasi kode
+    // kini absen (tidak mengklaim), harga tanpa kode tetap NEEDS_MAPPING.
+    mappingStatus: opts.code ? undefined : opts.price != null ? 'NEEDS_MAPPING' : undefined,
     priceNote: opts.priceNote,
     detailLevel: opts.level || 'STANDARD',
     isOptional: opts.optional || false,

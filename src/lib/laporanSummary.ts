@@ -53,6 +53,8 @@ import { computeScheduleProgress } from './scheduleHonesty';
 /** Bentuk minimal item RAB yang dibutuhkan ringkasan (RabItem kompatibel). */
 export interface LaporanSummaryItem {
   category?: string | null;
+  /** Kunci seksi spreadsheet; menang atas category (kunci kanonis rekap). */
+  sectionName?: string | null;
   volume?: number | null;
   unit?: string | null;
   unitPrice?: number | null;
@@ -112,9 +114,19 @@ const isFiniteNumber = (v: unknown): v is number =>
  */
 export function resolveItemAmount(item: LaporanSummaryItem): number | null {
   if (item.priceStatus === 'PRICE_UNRESOLVED') return null;
-  if (isFiniteNumber(item.amount)) return item.amount;
+  // W3 Laporan (2026-12-01) + L-01 tepi (2026-12-02): amount yang ADA
+  // (!= null, termasuk NaN/Infinity/negatif) berkontribusi finite>0 ?
+  // amount : 0 — persis canonicalItemAmount. Sebelumnya amount NaN
+  // jatuh ke volume × unitPrice di laporan sementara kanonis
+  // mengkontribusikan 0, sehingga total laporan ≠ total engine. Item
+  // tetap "berharga" (statusnya teresolusi), kontribusinya 0.
+  if (item.amount != null) {
+    const stored = Number(item.amount);
+    return Number.isFinite(stored) && stored > 0 ? stored : 0;
+  }
   if (isFiniteNumber(item.volume) && isFiniteNumber(item.unitPrice)) {
-    return item.volume * item.unitPrice;
+    const product = item.volume * item.unitPrice;
+    return product > 0 ? product : 0;
   }
   return null;
 }
@@ -137,7 +149,11 @@ export function computeLaporanSummary(
   let volumeItemCount = 0;
 
   for (const item of list) {
-    const cat = (item.category ?? '').trim() || FALLBACK_CATEGORY;
+    // D-02 (Audit Area D): kunci kategori kanonis yang sama dengan
+    // spreadsheet/Rekapitulasi/engine (sectionName || category) — kunci
+    // category-saja membuat jumlah & total kategori Laporan berbeda dari
+    // Rekapitulasi untuk item yang sama.
+    const cat = (item.sectionName ?? '').trim() || (item.category ?? '').trim() || FALLBACK_CATEGORY;
     categories.add(cat);
 
     const amt = resolveItemAmount(item);

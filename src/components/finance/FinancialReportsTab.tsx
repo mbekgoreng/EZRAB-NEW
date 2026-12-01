@@ -14,6 +14,7 @@ import {
 import { Project, RabItem, Company } from '../../types';
 import { FinancialAnalyticsService } from '../../services/financialAnalyticsService';
 import { formatRupiah } from '../../engine/formulaEngine';
+import { resolveHonestCompany } from '../../lib/scheduleHonesty';
 import { FinancialPeriodFilter } from '../../domain/finance/types';
 
 interface FinancialReportsTabProps {
@@ -34,6 +35,20 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
 
   const projectId = currentProject?.id || 'global';
   const analytics = useMemo(() => new FinancialAnalyticsService(projectId), [projectId]);
+
+  // D-05 (Audit Area D): identitas perusahaan laporan tercetak memakai
+  // normalisasi jujur yang sama dengan dokumen resmi — field kosong
+  // tampil '-', bukan nama/alamat perusahaan karangan.
+  const honestCompany = resolveHonestCompany({
+    name: company?.name,
+    address: company?.address,
+    phone: company?.phone,
+    email: company?.email,
+    website: company?.website,
+    taxNumber: company?.taxNumber,
+    directorName: company?.directorName,
+    leadEstimatorName: company?.leadEstimatorName,
+  });
 
   const summary = useMemo(() => {
     return analytics.getFinancialSummary(rabItems, currentProject, periodFilter);
@@ -208,10 +223,10 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
         <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '2px solid #0F172A', paddingBottom: '16px' }}>
           <div>
             <h1 style={{ fontSize: '22px', fontWeight: 900, color: 'var(--ez-color-text-primary)', margin: 0 }}>
-              {company?.name || 'EZRAB CONSTRUCTION MANAGEMENT'}
+              {honestCompany.name || '-'}
             </h1>
             <div style={{ fontSize: '12px', color: 'var(--ez-color-text-slate)', marginTop: '4px' }}>
-              {company?.address || 'Layanan Estimasi & Manajemen Konstruksi Terintegrasi'}
+              {honestCompany.address || '-'}
             </div>
           </div>
           <div style={{ textAlign: 'right' }}>
@@ -222,7 +237,7 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
               Tanggal Diterbitkan: {new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}
             </div>
             <div style={{ fontSize: '11px', color: 'var(--ez-color-text-muted)' }}>
-              Revisi Dokumen: RAB Rev. 01 &bull; Status: Real Data
+              Status: Dihitung dari data proyek tersimpan
             </div>
           </div>
         </div>
@@ -231,15 +246,15 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '14px', backgroundColor: 'var(--ez-color-surface-secondary)', padding: '16px', borderRadius: '10px', border: '1px solid var(--ez-color-border-line)', fontSize: '12px' }}>
           <div>
             <div style={{ color: 'var(--ez-color-text-muted)', fontSize: '11px' }}>Nama Proyek</div>
-            <div style={{ fontWeight: 750, color: 'var(--ez-color-text-primary)', marginTop: '2px' }}>{currentProject?.name || 'Proyek Tanpa Judul'}</div>
+            <div style={{ fontWeight: 750, color: 'var(--ez-color-text-primary)', marginTop: '2px' }}>{currentProject?.name || '-'}</div>
           </div>
           <div>
             <div style={{ color: 'var(--ez-color-text-muted)', fontSize: '11px' }}>Klien / Pemilik</div>
-            <div style={{ fontWeight: 750, color: 'var(--ez-color-text-primary)', marginTop: '2px' }}>{currentProject?.clientName || 'Klien Proyek'}</div>
+            <div style={{ fontWeight: 750, color: 'var(--ez-color-text-primary)', marginTop: '2px' }}>{currentProject?.clientName || '-'}</div>
           </div>
           <div>
             <div style={{ color: 'var(--ez-color-text-muted)', fontSize: '11px' }}>Lokasi Pekerjaan</div>
-            <div style={{ fontWeight: 750, color: 'var(--ez-color-text-primary)', marginTop: '2px' }}>{currentProject?.location || 'Indonesia'}</div>
+            <div style={{ fontWeight: 750, color: 'var(--ez-color-text-primary)', marginTop: '2px' }}>{currentProject?.location || '-'}</div>
           </div>
           <div>
             <div style={{ color: 'var(--ez-color-text-muted)', fontSize: '11px' }}>Nilai Kontrak</div>
@@ -257,8 +272,12 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px', fontSize: '12px' }}>
             <div style={{ border: '1px solid var(--ez-color-border-line)', borderRadius: '8px', padding: '10px' }}>
-              <div style={{ color: 'var(--ez-color-text-muted)' }}>Total Anggaran RAB</div>
+              {/* W3 Laporan: totalBudget = biaya langsung kanonis (Σ item
+                  berharga), BUKAN grand total bertangga — label lama
+                  "Total Anggaran RAB" menyiratkan total keseluruhan. */}
+              <div style={{ color: 'var(--ez-color-text-muted)' }}>Anggaran Biaya Langsung RAB</div>
               <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--ez-color-text-primary)', marginTop: '4px' }}>{formatRupiah(summary.totalBudget)}</div>
+              <div style={{ fontSize: '10.5px', color: 'var(--ez-color-text-muted)', marginTop: '2px' }}>Belum termasuk overhead, profit & pajak proyek</div>
             </div>
             <div style={{ border: '1px solid var(--ez-color-border-line)', borderRadius: '8px', padding: '10px' }}>
               <div style={{ color: 'var(--ez-color-text-muted)' }}>Realisasi Pengeluaran</div>
@@ -282,6 +301,12 @@ export const FinancialReportsTab: React.FC<FinancialReportsTabProps> = ({
           <h3 style={{ fontSize: '14px', fontWeight: 800, color: 'var(--ez-color-text-primary)', margin: 0, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             II. Pengendalian Biaya (Budget vs Actual)
           </h3>
+          {/* Pengelompokan anggaran mengikuti kata kunci kategori/deskripsi
+              item ke enam kelompok standar (bukan kategori RAB persis);
+              total anggaran tetap sama dengan biaya langsung RAB. */}
+          <div style={{ fontSize: '11px', color: 'var(--ez-color-text-muted)' }}>
+            Kelompok pekerjaan dipetakan dari kata kunci kategori/deskripsi item RAB dan pengeluaran; total anggaran sama dengan biaya langsung RAB.
+          </div>
 
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12px' }}>
             <thead>

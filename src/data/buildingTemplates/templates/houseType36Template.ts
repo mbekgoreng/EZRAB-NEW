@@ -285,6 +285,46 @@ const DEFAULT_PARAMETERS_T36: Record<string, TemplateParameter> = {
   },
 };
 
+/**
+ * KOREKSI B-01+B-02 (2026-12-02, keputusan owner: re-baseline golden
+ * 2 lantai disetujui). Luas dinding bersih dihitung PER LANTAI lalu
+ * dikalikan jumlah lantai — sebelumnya rule dinding/plester/acian/cat
+ * tidak mengenal floorCount sehingga rumah 2 lantai dihargai dinding
+ * 1 lantai (qty identik 114 m²). Deduksi bukaan per lantai mengikuti
+ * jadwal bukaan (pintu utama 2 m² + pintu kamar 1,8 m²/kamar + pintu
+ * KM 1,4 m²/KM + jendela 1,25 m² × (2+kamar)), menggantikan konstanta
+ * 12 m² lama. Untuk T36-1FL (2 kamar, 1 KM) jadwal = 12,00 persis
+ * sehingga qty 1 lantai tidak berubah. Lantai atas diasumsikan
+ * mengikuti tapak yang sama (validasi QS atas luas lantai atas &
+ * ring balok per lantai menyusul, sama seperti catatan audit).
+ */
+function hitungDindingBersih(
+  params: Record<string, any>,
+  assumptions: Record<string, { value?: unknown }>,
+) {
+  const w = Number(params.buildingWidth || 6);
+  const l = Number(params.buildingLength || 6);
+  const floors = Math.max(1, Number(params.floorCount || 1));
+  const kamar = Number(params.bedroomCount ?? 2);
+  const km = Number(params.bathroomCount ?? 1);
+  const totalPanjangDinding = (2 * (w + l)) + (1.5 * w) + (0.5 * l);
+  const tinggiDinding = Number(assumptions.wall_height?.value || 3.5);
+  const luasKotorPerLantai = totalPanjangDinding * tinggiDinding;
+  const luasBukaanPerLantai = 2 + 1.8 * kamar + 1.4 * km + 1.25 * (2 + kamar);
+  const luasBersihPerLantai = Math.max(0, luasKotorPerLantai - luasBukaanPerLantai);
+  return {
+    floors,
+    kamar,
+    km,
+    totalPanjangDinding,
+    tinggiDinding,
+    luasKotorPerLantai,
+    luasBukaanPerLantai,
+    luasBersihPerLantai,
+    luasBersihTotal: luasBersihPerLantai * floors,
+  };
+}
+
 export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
   // ===========================================================================
   // 01. PEKERJAAN PERSIAPAN
@@ -908,7 +948,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     name: 'Pasangan Dinding Bata Ringan (Hebel) Tebal 10 cm + Perekat Mortar',
     category: '05_DINDING',
     unit: 'm²',
-    requiredInputs: ['buildingWidth', 'buildingLength'],
+    requiredInputs: ['buildingWidth', 'buildingLength', 'floorCount'],
     ahspCandidates: [
       {
         ahspCode: 'A.4.4.1.1',
@@ -922,21 +962,25 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     ],
     defaultAhspCode: 'A.4.4.1.1',
     quantityRule: (params, assumptions) => {
-      const w = Number(params.buildingWidth || 6);
-      const l = Number(params.buildingLength || 6);
-      const totalPanjangDinding = (2 * (w + l)) + (1.5 * w) + (0.5 * l); // ~42m
-      const tinggiDinding = Number(assumptions.wall_height?.value || 3.5);
-      const luasKotor = totalPanjangDinding * tinggiDinding;
-      // Kurangi bukaan pintu & jendela (Pintu Utama: 2m², Pintu Kamar: 2x1.8=3.6m², Pintu KM: 1.4m², Jendela: 5m² -> Total Bukaan: ~12m²)
-      const luasBukaanPintuJendela = 12.0;
-      const luasBersih = Math.max(0, luasKotor - luasBukaanPintuJendela);
+      const d = hitungDindingBersih(params, assumptions);
+      const luasBersih = d.luasBersihTotal;
 
       return {
         quantity: Math.round(luasBersih * 100) / 100,
         unit: 'm²',
-        formula: '(Total Panjang Dinding × Tinggi Dinding) − Luas Bukaan Pintu Jendela (12m²)',
-        formulaInputs: { totalPanjangDinding, tinggiDinding, luasKotor, luasBukaanPintuJendela },
-        assumptionsUsed: ['Deduksi bukaan pintu dan jendela sebesar 12 m².'],
+        formula: '((Total Panjang Dinding × Tinggi Dinding) − Luas Bukaan per Lantai) × Jumlah Lantai',
+        formulaInputs: {
+          totalPanjangDinding: d.totalPanjangDinding,
+          tinggiDinding: d.tinggiDinding,
+          luasKotorPerLantai: d.luasKotorPerLantai,
+          luasBukaanPerLantai: d.luasBukaanPerLantai,
+          luasBersihPerLantai: d.luasBersihPerLantai,
+          floorCount: d.floors,
+        },
+        assumptionsUsed: [
+          `Deduksi bukaan pintu dan jendela ${d.luasBukaanPerLantai.toFixed(2)} m² per lantai (jadwal bukaan: pintu utama 2 m² + pintu kamar 1,8 m² × ${d.kamar} + pintu KM 1,4 m² × ${d.km} + jendela 1,25 m² × (2+${d.kamar})).`,
+          `Dinding dihitung per lantai × ${d.floors} lantai (tapak sama tiap lantai).`,
+        ],
         status: 'calculated',
         confidence: 0.94,
         requiresReview: false,
@@ -944,16 +988,23 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
         errors: [],
         calculationTrace: [
           {
-            step: 'Hitung Luas Kotor Dinding',
+            step: 'Hitung Luas Kotor Dinding per Lantai',
             formulaString: '${totalPanjangDinding} * ${tinggiDinding}',
-            substitutedValues: { totalPanjangDinding, tinggiDinding },
-            result: luasKotor,
+            substitutedValues: { totalPanjangDinding: d.totalPanjangDinding, tinggiDinding: d.tinggiDinding },
+            result: d.luasKotorPerLantai,
             unit: 'm²',
           },
           {
-            step: 'Kurangi Luas Bukaan Pintu & Jendela',
-            formulaString: '${luasKotor} - ${luasBukaanPintuJendela}',
-            substitutedValues: { luasKotor, luasBukaanPintuJendela },
+            step: 'Kurangi Luas Bukaan Pintu & Jendela per Lantai',
+            formulaString: '${luasKotorPerLantai} - ${luasBukaanPerLantai}',
+            substitutedValues: { luasKotorPerLantai: d.luasKotorPerLantai, luasBukaanPerLantai: d.luasBukaanPerLantai },
+            result: d.luasBersihPerLantai,
+            unit: 'm²',
+          },
+          {
+            step: 'Kalikan Jumlah Lantai',
+            formulaString: '${luasBersihPerLantai} * ${floorCount}',
+            substitutedValues: { luasBersihPerLantai: d.luasBersihPerLantai, floorCount: d.floors },
             result: luasBersih,
             unit: 'm²',
           },
@@ -967,7 +1018,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     name: 'Plesteran Dinding Mortar 1:4 Tebal 15 mm (2 Sisi)',
     category: '06_PLESTERAN_ACIAN',
     unit: 'm²',
-    requiredInputs: ['buildingWidth', 'buildingLength'],
+    requiredInputs: ['buildingWidth', 'buildingLength', 'floorCount'],
     ahspCandidates: [
       {
         // KOREKSI KODE 2026-10-26: A.4.4.2.4 (legacy) tidak ada di katalog
@@ -984,19 +1035,19 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     ],
     defaultAhspCode: '3.7.4',
     quantityRule: (params, assumptions) => {
-      const w = Number(params.buildingWidth || 6);
-      const l = Number(params.buildingLength || 6);
-      const totalPanjangDinding = (2 * (w + l)) + (1.5 * w) + (0.5 * l);
-      const tinggiDinding = Number(assumptions.wall_height?.value || 3.5);
-      const luasBersih1Sisi = Math.max(0, (totalPanjangDinding * tinggiDinding) - 12.0);
+      const d = hitungDindingBersih(params, assumptions);
+      const luasBersih1Sisi = d.luasBersihTotal;
       const luas2Sisi = luasBersih1Sisi * 2;
 
       return {
         quantity: Math.round(luas2Sisi * 100) / 100,
         unit: 'm²',
-        formula: 'Luas Bersih Pasangan Dinding × 2 Sisi',
-        formulaInputs: { luasBersih1Sisi, multiplier: 2 },
-        assumptionsUsed: ['Plesteran diterapkan pada kedua sisi dinding (interior & eksterior).'],
+        formula: 'Luas Bersih Pasangan Dinding (semua lantai) × 2 Sisi',
+        formulaInputs: { luasBersih1Sisi, multiplier: 2, floorCount: d.floors },
+        assumptionsUsed: [
+          'Plesteran diterapkan pada kedua sisi dinding (interior & eksterior).',
+          `Luas dinding bersih mengikuti pasangan dinding per lantai × ${d.floors} lantai.`,
+        ],
         status: 'calculated',
         confidence: 0.94,
         requiresReview: false,
@@ -1020,7 +1071,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     name: 'Acian Dinding Semen Instan (2 Sisi)',
     category: '06_PLESTERAN_ACIAN',
     unit: 'm²',
-    requiredInputs: ['buildingWidth', 'buildingLength'],
+    requiredInputs: ['buildingWidth', 'buildingLength', 'floorCount'],
     ahspCandidates: [
       {
         ahspCode: 'A.4.4.2.27',
@@ -1034,19 +1085,19 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     ],
     defaultAhspCode: 'A.4.4.2.27',
     quantityRule: (params, assumptions) => {
-      const w = Number(params.buildingWidth || 6);
-      const l = Number(params.buildingLength || 6);
-      const totalPanjangDinding = (2 * (w + l)) + (1.5 * w) + (0.5 * l);
-      const tinggiDinding = Number(assumptions.wall_height?.value || 3.5);
-      const luasBersih1Sisi = Math.max(0, (totalPanjangDinding * tinggiDinding) - 12.0);
+      const d = hitungDindingBersih(params, assumptions);
+      const luasBersih1Sisi = d.luasBersihTotal;
       const luas2Sisi = luasBersih1Sisi * 2;
 
       return {
         quantity: Math.round(luas2Sisi * 100) / 100,
         unit: 'm²',
-        formula: 'Luas Bersih Pasangan Dinding × 2 Sisi',
-        formulaInputs: { luasBersih1Sisi, multiplier: 2 },
-        assumptionsUsed: ['Acian diterapkan di atas plesteran 2 sisi.'],
+        formula: 'Luas Bersih Pasangan Dinding (semua lantai) × 2 Sisi',
+        formulaInputs: { luasBersih1Sisi, multiplier: 2, floorCount: d.floors },
+        assumptionsUsed: [
+          'Acian diterapkan di atas plesteran 2 sisi.',
+          `Luas dinding bersih mengikuti pasangan dinding per lantai × ${d.floors} lantai.`,
+        ],
         status: 'calculated',
         confidence: 0.94,
         requiresReview: false,
@@ -1612,7 +1663,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     name: 'Pengecatan Dinding Interior Emulsi (1 Lapis Dasar + 2 Lapis Penutup)',
     category: '11_PENGECATAN',
     unit: 'm²',
-    requiredInputs: ['buildingWidth', 'buildingLength'],
+    requiredInputs: ['buildingWidth', 'buildingLength', 'floorCount'],
     ahspCandidates: [
       {
         ahspCode: 'A.4.7.1.10',
@@ -1626,20 +1677,20 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     ],
     defaultAhspCode: 'A.4.7.1.10',
     quantityRule: (params, assumptions) => {
-      const w = Number(params.buildingWidth || 6);
-      const l = Number(params.buildingLength || 6);
-      const totalPanjangDinding = (2 * (w + l)) + (1.5 * w) + (0.5 * l);
-      const tinggiDinding = Number(assumptions.wall_height?.value || 3.5);
-      const luasDinding1Sisi = Math.max(0, (totalPanjangDinding * tinggiDinding) - 12.0);
+      const d = hitungDindingBersih(params, assumptions);
+      const luasDinding1Sisi = d.luasBersihTotal;
       // Sisi dalam (sekitar 70% dari total 2 sisi)
       const luasInterior = luasDinding1Sisi * 1.35;
 
       return {
         quantity: Math.round(luasInterior * 100) / 100,
         unit: 'm²',
-        formula: 'Luas Dinding Bersih Bagian Dalam Ruangan',
-        formulaInputs: { luasInterior },
-        assumptionsUsed: ['Dinding interior mencakup seluruh ruang tamu, kamar, dapur, dan lorong.'],
+        formula: 'Luas Dinding Bersih Bagian Dalam Ruangan (semua lantai)',
+        formulaInputs: { luasInterior, floorCount: d.floors },
+        assumptionsUsed: [
+          'Dinding interior mencakup seluruh ruang tamu, kamar, dapur, dan lorong.',
+          `Luas dinding bersih mengikuti pasangan dinding per lantai × ${d.floors} lantai.`,
+        ],
         status: 'calculated',
         confidence: 0.92,
         requiresReview: false,
@@ -1663,7 +1714,7 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     name: 'Pengecatan Dinding Eksterior Weathershield Tahan Cuaca',
     category: '11_PENGECATAN',
     unit: 'm²',
-    requiredInputs: ['buildingWidth', 'buildingLength'],
+    requiredInputs: ['buildingWidth', 'buildingLength', 'floorCount'],
     ahspCandidates: [
       {
         ahspCode: 'A.4.7.1.11',
@@ -1679,18 +1730,23 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
     quantityRule: (params, assumptions) => {
       const w = Number(params.buildingWidth || 6);
       const l = Number(params.buildingLength || 6);
+      const floors = Math.max(1, Number(params.floorCount || 1));
       const kelilingLuar = 2 * (w + l);
       const tinggiDinding = Number(assumptions.wall_height?.value || 3.5);
-      const luasKotorLuar = kelilingLuar * tinggiDinding;
-      // Kurangi bukaan luar ~6m2
-      const luasEksterior = Math.max(0, luasKotorLuar - 6.0);
+      const luasKotorLuarPerLantai = kelilingLuar * tinggiDinding;
+      // Kurangi bukaan luar ~6m2 per lantai (pintu utama + jendela tampak luar)
+      const luasEksteriorPerLantai = Math.max(0, luasKotorLuarPerLantai - 6.0);
+      const luasEksterior = luasEksteriorPerLantai * floors;
 
       return {
         quantity: Math.round(luasEksterior * 100) / 100,
         unit: 'm²',
-        formula: '(Keliling Luar × Tinggi Dinding) − Luas Bukaan Luar (6m²)',
-        formulaInputs: { kelilingLuar, tinggiDinding, luasEksterior },
-        assumptionsUsed: ['Cat eksterior diterapkan pada 4 sisi tampak luar bangunan.'],
+        formula: '((Keliling Luar × Tinggi Dinding) − Luas Bukaan Luar per Lantai (6m²)) × Jumlah Lantai',
+        formulaInputs: { kelilingLuar, tinggiDinding, luasKotorLuarPerLantai, luasEksteriorPerLantai, floorCount: floors },
+        assumptionsUsed: [
+          'Cat eksterior diterapkan pada 4 sisi tampak luar bangunan.',
+          `Dinding luar dihitung per lantai × ${floors} lantai.`,
+        ],
         status: 'calculated',
         confidence: 0.94,
         requiresReview: false,
@@ -1698,9 +1754,16 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
         errors: [],
         calculationTrace: [
           {
-            step: 'Hitung Luas Cat Eksterior',
+            step: 'Hitung Luas Cat Eksterior per Lantai',
             formulaString: '(${kelilingLuar} * ${tinggiDinding}) - 6',
             substitutedValues: { kelilingLuar, tinggiDinding },
+            result: luasEksteriorPerLantai,
+            unit: 'm²',
+          },
+          {
+            step: 'Kalikan Jumlah Lantai',
+            formulaString: '${luasEksteriorPerLantai} * ${floorCount}',
+            substitutedValues: { luasEksteriorPerLantai, floorCount: floors },
             result: luasEksterior,
             unit: 'm²',
           },
@@ -2390,7 +2453,7 @@ export const HOUSE_TYPE_36_SINGLE_FLOOR_TEMPLATE: MasterBuildingTemplate = {
     'Template ini adalah estimasi awal parametrik berbasis standar geometri tipikal.',
     'Kondisi tanah lunak, lereng curam, atau struktur gempa khusus memerlukan analisis DED oleh tenaga ahli berwenang.',
     'Harga satuan final bergantung pada survei harga material dan upah di lokasi proyek yang dipilih.',
-    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Sisa konstanta yang belum diskalakan: deduksi bukaan dinding 12 m² pada item dinding/plester/acian/cat masih tetap (belum diturunkan dari jadwal bukaan).',
+    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Deduksi bukaan dinding kini diturunkan dari jadwal bukaan per lantai (pintu utama + pintu kamar/KM + jendela) dan luas dinding/plester/acian/cat diskalakan per jumlah lantai (koreksi B-01+B-02, 2026-12-02).',
   ],
   sourceMetadata: {
     standardReference: 'Permen PUPR No. 1/2022 & AHSP Cipta Karya 2026',

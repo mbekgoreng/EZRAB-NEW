@@ -244,16 +244,27 @@ describe('B.3 — kandidat pemetaan benchmark: diterapkan hanya yang identitasny
     const kloset = r.workItems.find((x) => x.wbsCode === '12.01')!;
     expect(kloset.ahspCode).toBe('A.5.1.1.2'); // kode asli dipertahankan
     expect(kloset.ahspCode).not.toBe('A.5.1.1.1');
-    expect(kloset.priceStatus).toBe('PRICE_UNAVAILABLE');
-    expect(kloset.unitPrice).toBe(0);
+    // PERUBAHAN EKSPETAKSI (perintilan Batch 1 MP-B1, 2026-12-01):
+    // A.5.1.1.2 kini berharga BENCHMARK pasar Rp518.338 terpasang
+    // (kloset jongkok INA C2 Rp350.000 + upah pasang AHSP CK 2026
+    // Rp168.337,86; MARKET_REFERENCE, bukan resmi AHSP). Identitas
+    // jongkok standar terbukti — benchmark BUKAN harga duduk
+    // monoblok yang dialihkan diam-diam; kode tetap A.5.1.1.2.
+    expect(kloset.priceStatus).toBe('BENCHMARK');
+    expect(kloset.unitPrice).toBe(518338);
   });
 
   it('resolver: kode lama yang tak terpetakan tetap PRICE_UNAVAILABLE (tidak diam-diam dialihkan)', () => {
-    for (const oldCode of ['A.2.2.1.4', 'A.4.4.3.35', 'A.4.2.1.22', 'A.4.5.2.32', 'A.4.4.2.4', 'A.5.1.1.2']) {
+    for (const oldCode of ['A.2.2.1.4', 'A.4.4.3.35', 'A.4.2.1.22', 'A.4.5.2.32', 'A.4.4.2.4']) {
       const res = parametricVolumeEngine.resolveUnitPrice(oldCode);
       expect(res.unitPrice, oldCode).toBeNull();
       expect(res.resolution, oldCode).toBe('PRICE_UNAVAILABLE');
     }
+    // A.5.1.1.2 keluar dari daftar tak-terpetakan sejak MP-B1:
+    // benchmark jongkok INA C2 terpasang (identitas terbukti).
+    const klosetRes = parametricVolumeEngine.resolveUnitPrice('A.5.1.1.2');
+    expect(klosetRes.unitPrice).toBe(518338);
+    expect(klosetRes.resolution).toBe('BENCHMARK');
   });
 });
 
@@ -293,25 +304,47 @@ describe('B.4a — luas KM dari data spaces template aktif + invarian bidang lan
 });
 
 describe('B.4b — konstanta tetap template dinyatakan sebagai belum diskalakan (blocker S6)', () => {
-  it('limitations hasil memuat pengungkapan parameter tetap untuk template rumah', () => {
+  // Audit Area B (2026-12-02): G1 (2026-11-30) menskalakan keempat
+  // konstanta lama (kusen, titik kolom, titik lampu, titik stop
+  // kontak) dari parameter template, sehingga penanda "PARAMETER
+  // TETAP TEMPLATE / FORMULA_UNVERIFIED" tidak lagi benar untuk
+  // keempatnya. Sisa konstanta yang belum diskalakan — deduksi bukaan
+  // dinding 12 m² — tetap wajib terungkap di limitations (perbaikannya
+  // menggerakkan golden T54/T60/T70/T90/2FL: DEFERRED keputusan
+  // re-baseline owner, lihat laporan Area B B-02).
+  // B-01+B-02 (2026-12-02): owner menyetujui re-baseline — deduksi
+  // bukaan kini diturunkan dari jadwal bukaan per lantai dan luas
+  // dinding diskalakan per jumlah lantai, sehingga limitations wajib
+  // mengungkapkan penskalaan itu (bukan lagi "belum diskalakan").
+  it('limitations hasil mengungkapkan deduksi bukaan kini diskalakan per lantai (B-01+B-02)', () => {
     const r = parametricVolumeEngine.generateRABFromTemplate({
       templateId: 'template-house-type-36-single-floor',
       parameters: {},
       region: 'DKI Jakarta',
     });
-    expect((r.limitations ?? []).some((l) => l.includes('BELUM diskalakan'))).toBe(true);
+    const text = (r.limitations ?? []).join(' ');
+    expect(text).toContain('Deduksi bukaan');
+    expect(text).toContain('jadwal bukaan per lantai');
+    expect(text).toContain('diskalakan per jumlah lantai');
+    expect(text).not.toContain('belum diskalakan: deduksi bukaan');
   });
 
-  it('asumsi per item menandai kusen/kolom/titik sebagai PARAMETER TETAP', () => {
+  it('asumsi per item kusen/kolom/titik kini menyatakan penskalaan (bukan parameter tetap)', () => {
     const r = parametricVolumeEngine.generateRABFromTemplate({
       templateId: 'template-house-type-36-single-floor',
       parameters: {},
       region: 'DKI Jakarta',
     });
-    for (const wbs of ['10.01', '04.02', '14.01', '14.02']) {
+    const scaledMarkers: Record<string, string> = {
+      '10.01': 'Jadwal bukaan',
+      '04.02': 'per ±3 m panjang dinding',
+      '14.01': 'titik lampu per ruang',
+      '14.02': 'tiap kamar tidur 1',
+    };
+    for (const [wbs, marker] of Object.entries(scaledMarkers)) {
       const w = r.workItems.find((x) => x.wbsCode === wbs)!;
-      expect(w.assumptionsUsed.join(' '), wbs).toContain('PARAMETER TETAP TEMPLATE');
-      expect(w.assumptionsUsed.join(' '), wbs).toContain('FORMULA_UNVERIFIED');
+      expect(w.assumptionsUsed.join(' '), wbs).toContain(marker);
+      expect(w.assumptionsUsed.join(' '), wbs).not.toContain('PARAMETER TETAP TEMPLATE');
     }
   });
 });

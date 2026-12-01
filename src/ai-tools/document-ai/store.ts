@@ -222,6 +222,17 @@ export function approveDraft(draft: DraftRecord, approverName: string, now: numb
   if (!name) {
     return { draft, ok: false, reason: 'Nama penyetuju wajib diisi — dokumen tidak dapat difinalkan tanpa persetujuan bernama.' };
   }
+  // Gerbang kejujuran (audit W2 2026-12-01): dokumen yang masih memuat
+  // penanda [ISI: ...] belum lengkap — tidak boleh menjadi 'final' resmi
+  // dengan placeholder di dalamnya. Lengkapi penanda terlebih dahulu.
+  const isiMarkers = (draft.content || '').match(/\[ISI:[^\]]*\]/g) ?? [];
+  if (isiMarkers.length > 0) {
+    return {
+      draft,
+      ok: false,
+      reason: `Dokumen masih memuat ${isiMarkers.length} penanda belum dilengkapi (mis. ${isiMarkers[0]}) — lengkapi seluruh penanda [ISI: ...] sebelum disetujui sebagai final.`,
+    };
+  }
   return {
     draft: { ...draft, status: 'final', approvedBy: name, approvedAt: now, updatedAt: now },
     ok: true,

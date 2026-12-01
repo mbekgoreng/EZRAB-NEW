@@ -178,9 +178,14 @@ test('D-78: copy jujur "Tanggal Proyek" (OD-20(a)); janji kalender hilang', () =
 });
 
 // --- D-80 ------------------------------------------------------------------
-test('D-80: hitungan material live = 9.202 (sumber sama dengan Resources)', () => {
+// RE-PIN nightly 2026-12-02: 9.202 → 9.300. Push 15 (91b6b3d)
+// memperluas masterMaterials2026.json (perintilan Batch 1: kloset,
+// keran, shower, dst.) — probe nightly: 9.300 material, 9.300 ID unik
+// (tanpa duplikasi). Pin ini menjaga label Settings tetap sama dengan
+// hitungan live Resources; angka bergerak hanya bila katalog berubah.
+test('D-80: hitungan material live = 9.300 (sumber sama dengan Resources)', () => {
   const count = MaterialDatabaseService.getInstance().getAllMaterials().length;
-  assertEq(count, 9202, 'live material count');
+  assertEq(count, 9300, 'live material count');
 });
 test('D-80: Settings memakai liveMaterialCount, bukan hardcoded 6.164', () => {
   const src = stripComments(readSrc('components/settings/UnifiedSettingsView.tsx'));

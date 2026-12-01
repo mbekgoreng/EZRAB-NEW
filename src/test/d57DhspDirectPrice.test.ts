@@ -70,7 +70,10 @@ test('item PARSIAL (ada jumlah komponen) TIDAK memakai DHSP — D parsial tetap 
 test('item tanpa komponen dengan harga baked item (tanpa DHSP) -> harga baked', () => {
   const c = synth({ totalComponents: 0, unitPrice: 450000, officialDhspPrice: null });
   eq(getAhspDirectPrice(c), 450000, 'baked item price must surface (was null before the fix)');
-  eq(getAhspDirectPriceBasis(c), 'COMPONENTS', 'basis');
+  // W1-AHSP (2026-12-01): basis harga baked item tanpa komponen adalah
+  // CATALOG_HSP (harga satuan katalog), BUKAN COMPONENTS — tidak ada
+  // komponen yang dijumlahkan, jadi label COMPONENTS menyesatkan.
+  eq(getAhspDirectPriceBasis(c), 'CATALOG_HSP', 'basis');
 });
 
 test('item tanpa komponen ber-DHSP -> DHSP', () => {

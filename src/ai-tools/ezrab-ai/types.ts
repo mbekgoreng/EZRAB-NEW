@@ -115,4 +115,14 @@ export interface EzrabAiResponse {
    *  adalah balasan aman atas kegagalan scope proyek (PROJECT_SCOPE_*).
    *  Bentuk intent-only agar tidak ada siklus impor ke actionRegistry. */
   actions?: Array<{ label: string; action: { kind: 'intent'; intent: string; param?: string } }>;
+  /**
+   * E-02 (audit full 2026-12-02): true bila prosa model yang menjadi
+   * reply terpotong plafon token (finish_reason 'length'/'MAX_TOKENS'
+   * diteruskan gateway). Reply turunan prosa model TIDAK BOLEH tampil
+   * sebagai jawaban utuh: gerbang tersusun/revisi menjatuhkannya ke
+   * fallback deterministik, jalur umum menambahkan catatan jujur.
+   * Undefined = tidak terpotong / reply berasal dari output tool
+   * deterministik (utuh apa pun keadaan prosa model).
+   */
+  truncated?: boolean;
 }

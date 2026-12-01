@@ -125,7 +125,20 @@ export const MobileKurvaS: React.FC<MobileKurvaSProps> = ({ model }) => {
               <span>Total Biaya Rencana</span>
               <b>{formatDisplay(totalAmount)}</b>
             </div>
+            {totalAmount === 0 && (
+              <div style={{ fontSize: 11.5, color: '#64748B', lineHeight: 1.5 }}>
+                Belum ada item RAB berharga — bobot kurva dari tahapan jadwal manual.
+              </div>
+            )}
           </div>
+
+          {/* D-06 (Audit Area D): peringatan Σ bobot yang sama dengan desktop. */}
+          {Math.abs(categorySchedule.reduce((s, c) => s + c.weight, 0) - 100) > 0.5 && (
+            <div role="alert" className="mnw-card" style={{ marginBottom: 12, background: '#FFFBEB', border: '1px solid #FCD34D', fontSize: 12.5, color: '#92400E', lineHeight: 1.5 }}>
+              <strong>Total bobot tahapan {categorySchedule.reduce((s, c) => s + c.weight, 0).toLocaleString('id-ID', { maximumFractionDigits: 2 })}% (belum 100%)</strong> —
+              kurva rencana berakhir di angka tersebut. Sesuaikan bobot tahapan di menu Manajemen Proyek agar total bobot menjadi 100%.
+            </div>
+          )}
 
           {/* Grafik — geometri SVG yang sama, dalam bingkai geser */}
           <div className="mnw-card" style={{ marginBottom: 12 }}>

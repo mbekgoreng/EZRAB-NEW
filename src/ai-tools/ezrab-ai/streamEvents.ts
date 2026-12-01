@@ -101,6 +101,9 @@ export interface StreamMessageCompleteEvent extends StreamEventBase {
   durationMs: number | null;
   /** Alias tampil per mode (masking) — BUKAN nama model asli. */
   model: string | null;
+  /** W2-DED (2026-12-01): true bila model berhenti karena plafon
+   * token (gateway E-02) — konten mungkin tidak lengkap. */
+  truncated?: boolean;
 }
 
 export interface StreamErrorEvent extends StreamEventBase {

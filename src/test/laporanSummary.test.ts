@@ -61,7 +61,10 @@ check('amount terekam menang (termasuk 0)', resolveItemAmount(item({ amount: 0, 
 check('amount teresolusi dari volume × unitPrice', resolveItemAmount(item({ amount: null, volume: 2.5, unitPrice: 400 })) === 1000);
 check('unitPrice null → null (bukan 0)', resolveItemAmount(item({ amount: null, volume: 10, unitPrice: null })) === null);
 check('volume hilang → null', resolveItemAmount(item({ amount: null, volume: null, unitPrice: 100 })) === null);
-check('amount NaN tidak dianggap berharga', resolveItemAmount(item({ amount: NaN, volume: 1, unitPrice: 50 })) === 50);
+// Pin diperbarui 2026-12-02 (L-01 tepi): amount NaN kini otoritatif → 0,
+// persis canonicalItemAmount (sebelumnya jatuh ke volume × unitPrice = 50
+// sehingga total laporan ≠ total engine untuk item yang sama).
+check('amount NaN otoritatif → 0 kanonis (bukan vol×harga)', resolveItemAmount(item({ amount: NaN, volume: 1, unitPrice: 50 })) === 0);
 
 console.log('\n[2] Proyek kosong:');
 {

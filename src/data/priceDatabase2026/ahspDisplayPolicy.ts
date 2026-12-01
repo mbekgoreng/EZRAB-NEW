@@ -43,6 +43,25 @@ export interface FinalizableComposition {
   missingComponents: number;
   unitPrice: number | null;
   officialDhspPrice?: number | null;
+  /**
+   * W1-AHSP: jumlah komponen yang benar-benar ter-resolve. Bila terisi
+   * (komposisi resolver nyata), harga langsung untuk item berkomponen
+   * dengan 0 komponen ter-resolve hanya sah bila ada DHSP resmi —
+   * harga baked item tidak boleh menyamar sebagai jumlah komponen.
+   * Komposisi sintetis lama tanpa field ini mempertahankan perilaku
+   * sebelumnya (guard dilewati).
+   */
+  resolvedComponents?: number;
+}
+
+/** True bila komposisi berkomponen tetapi nol komponen ter-resolve tanpa DHSP. */
+function hasNoResolvedComponents(comp: FinalizableComposition): boolean {
+  return (
+    comp.totalComponents > 0 &&
+    comp.resolvedComponents !== undefined &&
+    comp.resolvedComponents <= 0 &&
+    !(comp.officialDhspPrice !== null && comp.officialDhspPrice !== undefined && comp.officialDhspPrice > 0)
+  );
 }
 
 /**
@@ -66,6 +85,10 @@ export function getAhspDirectPrice(
   comp: FinalizableComposition | null | undefined
 ): number | null {
   if (!comp) return null;
+  // W1-AHSP: item berkomponen dengan 0 komponen ter-resolve dan tanpa
+  // DHSP tidak punya harga langsung — unitPrice-nya adalah fallback
+  // baked item, bukan jumlah komponen dan bukan DHSP resmi.
+  if (hasNoResolvedComponents(comp)) return null;
   if (comp.totalComponents === 0) {
     // Item tanpa komponen: DHSP resmi adalah otoritas pertama; harga baked
     // item (yang sudah masuk ke comp.unitPrice lewat resolver) adalah
@@ -90,20 +113,26 @@ export function getAhspDirectPrice(
 
 /**
  * Basis harga yang dikembalikan `getAhspDirectPrice` — untuk label tampilan.
- * 'COMPONENTS' = jumlah subtotal komponen ter-resolve (atau harga baked item
- * untuk item tanpa komponen); 'DHSP' = Daftar Harga Satuan Pekerjaan resmi;
+ * 'COMPONENTS' = jumlah subtotal komponen ter-resolve;
+ * 'DHSP' = Daftar Harga Satuan Pekerjaan resmi;
+ * 'CATALOG_HSP' = harga satuan katalog (baked item) untuk item TANPA
+ * rincian komponen dan tanpa DHSP — harga terbitan katalog, tetapi
+ * TIDAK terverifikasi dari koefisien×HSD (W1-AHSP: sebelumnya basis
+ * ini salah dilabeli 'COMPONENTS' padahal tidak ada komponen);
  * null = tidak ada harga. Pemakai yang menampilkan harga DARI FUNGSI INI
- * wajib menampilkan label basisnya bila DHSP ("DHSP resmi").
+ * wajib menampilkan label basisnya bila DHSP ("DHSP resmi") atau
+ * CATALOG_HSP ("HSP katalog").
  */
 export function getAhspDirectPriceBasis(
   comp: FinalizableComposition | null | undefined
-): 'COMPONENTS' | 'DHSP' | null {
+): 'COMPONENTS' | 'DHSP' | 'CATALOG_HSP' | null {
   if (!comp) return null;
+  if (hasNoResolvedComponents(comp)) return null;
   if (comp.totalComponents === 0) {
     if (comp.officialDhspPrice !== null && comp.officialDhspPrice !== undefined && comp.officialDhspPrice > 0) {
       return 'DHSP';
     }
-    return comp.unitPrice !== null && comp.unitPrice !== undefined && comp.unitPrice > 0 ? 'COMPONENTS' : null;
+    return comp.unitPrice !== null && comp.unitPrice !== undefined && comp.unitPrice > 0 ? 'CATALOG_HSP' : null;
   }
   if (comp.unitPrice !== null && comp.unitPrice !== undefined && comp.unitPrice > 0) {
     return 'COMPONENTS';

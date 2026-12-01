@@ -48,6 +48,7 @@ import { useProject } from '../../context/ProjectContext';
 import { useToast } from '../onboarding/Toast';
 import { CustomTemplateBuilderModal } from './CustomTemplateBuilderModal';
 import { ApplyTemplateModal } from './ApplyTemplateModal';
+import type { TemplateApplyNewProjectMeta } from './UniversalTemplateConfigurator';
 import { TemplatePreviewDrawer } from './TemplatePreviewDrawer';
 import {
   GlobalEstimationSettingsModal,
@@ -57,22 +58,35 @@ import { deriveTemplateCardDisplay } from './templateCardDisplay';
 import { useNarrowMobile } from '../mobile/useNarrowMobile';
 import { MobileTemplateRab } from '../mobile/MobileTemplateRab';
 
+/** Hasil penerapan template yang dilaporkan WorkspaceView untuk toast. */
+export interface TemplateApplyOutcome {
+  projectId: string;
+  projectName: string;
+  createdNewProject: boolean;
+}
+
 interface TemplateRabCatalogViewProps {
   currentProject: Project | null;
   projects: Project[];
-  onSelectTemplate?: (template: any) => void;
   onNavigateToTab: (tab: string, projectId?: string | null) => void;
-  onCreateProjectWithTemplate?: (template: any) => void;
-  onApplyTemplate?: (
+  /**
+   * Identitas proyek-baru tertunda dari form Proyek Baru (M-06):
+   * diteruskan ke konfigurator agar target awal = NEW dengan
+   * identitas form. Null = katalog mandiri.
+   */
+  pendingNewProjectIdentity?: Partial<Project> | null;
+  /** Batalkan konteks proyek-baru (banner katalog). */
+  onClearPendingNewProjectIdentity?: () => void;
+  onApplyTemplate: (
     template: RabTemplate,
     params: Record<string, any>,
     targetProjectId?: string,
-    newProjectMeta?: { name: string; buildingArea: number; floorCount: number },
+    newProjectMeta?: TemplateApplyNewProjectMeta,
     detailLevel?: DetailLevel,
     selectedOptionalItemIds?: string[],
     /** D-29: penyesuaian estimasi global dari konfigurator — diteruskan ke WorkspaceView. */
     adjustments?: GlobalEstimationSettings
-  ) => void;
+  ) => TemplateApplyOutcome | void;
 }
 
 export const CATEGORY_ITEMS: Array<{
@@ -113,9 +127,9 @@ export const CATEGORY_ITEMS: Array<{
 export const TemplateRabCatalogView: React.FC<TemplateRabCatalogViewProps> = ({
   currentProject,
   projects,
-  onSelectTemplate,
   onNavigateToTab,
-  onCreateProjectWithTemplate,
+  pendingNewProjectIdentity,
+  onClearPendingNewProjectIdentity,
   onApplyTemplate
 }) => {
   // P1: dedupe request + result read for template apply, and the app-level
@@ -381,48 +395,55 @@ export const TemplateRabCatalogView: React.FC<TemplateRabCatalogViewProps> = ({
     tpl: RabTemplate,
     params: Record<string, any>,
     targetProjectId?: string,
-    newProjectMeta?: { name: string; buildingArea: number; floorCount: number },
+    newProjectMeta?: TemplateApplyNewProjectMeta,
     detailLevel?: DetailLevel,
     selectedOptionalItemIds?: string[],
     adjustments?: GlobalEstimationSettings
   ) => {
     recordTemplateUsage(tpl.id);
-    if (onApplyTemplate) {
-      // P1: request exact-duplicate dedupe for THIS apply only, then read
-      // the synchronous result and report it. The toast survives the menu
-      // switch because ToastProvider sits above the workspace views. When
-      // no result (or a stale sequence) comes back, stay silent rather
-      // than report numbers we cannot vouch for.
-      const dedupeSeq = requestTemplateApplyDedupe();
-      onApplyTemplate(
-        tpl,
-        params,
-        targetProjectId,
-        newProjectMeta,
-        detailLevel || globalDetailLevel,
-        selectedOptionalItemIds,
-        adjustments
-      );
-      const result = getLastTemplateApplyResult();
-      if (result && result.seq === dedupeSeq) {
-        if (result.inserted > 0 && result.skipped === 0) {
-          showToast(`Template diterapkan: ${result.inserted} item ditambahkan.`, 'success');
-        } else if (result.inserted > 0) {
-          showToast(
-            `Template diterapkan: ${result.inserted} item ditambahkan, ${result.skipped} duplikat dilewati.`,
-            'info'
-          );
-        } else if (result.skipped > 0) {
-          showToast(
-            `Template sudah ada di RAB: ${result.skipped} item duplikat dilewati, tidak ada item baru.`,
-            'info'
-          );
-        }
+    // P1: request exact-duplicate dedupe for THIS apply only, then read
+    // the synchronous result and report it. The toast survives the menu
+    // switch because ToastProvider sits above the workspace views. When
+    // no result (or a stale sequence) comes back, stay silent rather
+    // than report numbers we cannot vouch for.
+    // R4 (2026-12-01): toast menyebut nama proyek tujuan secara
+    // eksplisit agar penerapan ke proyek yang salah tidak lagi senyap.
+    const dedupeSeq = requestTemplateApplyDedupe();
+    const outcome = onApplyTemplate(
+      tpl,
+      params,
+      targetProjectId,
+      newProjectMeta,
+      detailLevel || globalDetailLevel,
+      selectedOptionalItemIds,
+      adjustments
+    );
+    const result = getLastTemplateApplyResult();
+    if (result && result.seq === dedupeSeq) {
+      const projectName =
+        outcome?.projectName ??
+        (targetProjectId
+          ? projects.find((p) => p.id === targetProjectId)?.name ??
+            currentProject?.name ??
+            'proyek terpilih'
+          : newProjectMeta?.name || tpl.name);
+      const createdNewProject = outcome?.createdNewProject ?? !targetProjectId;
+      const targetLabel = createdNewProject
+        ? `proyek baru "${projectName}"`
+        : `proyek "${projectName}"`;
+      if (result.inserted > 0 && result.skipped === 0) {
+        showToast(`Template diterapkan ke ${targetLabel}: ${result.inserted} item ditambahkan.`, 'success');
+      } else if (result.inserted > 0) {
+        showToast(
+          `Template diterapkan ke ${targetLabel}: ${result.inserted} item ditambahkan, ${result.skipped} duplikat dilewati.`,
+          'info'
+        );
+      } else if (result.skipped > 0) {
+        showToast(
+          `Template sudah ada di RAB ${targetLabel}: ${result.skipped} item duplikat dilewati, tidak ada item baru.`,
+          'info'
+        );
       }
-    } else if (targetProjectId && onSelectTemplate) {
-      onSelectTemplate(tpl);
-    } else if (onCreateProjectWithTemplate) {
-      onCreateProjectWithTemplate(tpl);
     }
   };
 
@@ -505,6 +526,7 @@ export const TemplateRabCatalogView: React.FC<TemplateRabCatalogViewProps> = ({
           onClose={() => setApplyingTemplate(null)}
           onConfirmApply={handleConfirmApply}
           globalSettings={globalSettings}
+          pendingNewProjectIdentity={pendingNewProjectIdentity}
         />
       )}
 
@@ -528,9 +550,52 @@ export const TemplateRabCatalogView: React.FC<TemplateRabCatalogViewProps> = ({
     </>
   );
 
+  // Banner konteks proyek-baru (M-06): owner yang datang dari alur
+  // Proyek Baru melihat niatnya terbawa ke katalog, dan bisa
+  // membatalkannya tanpa meninggalkan halaman.
+  const pendingBanner = pendingNewProjectIdentity ? (
+    <div
+      style={{
+        background: 'var(--ez-hue-amber-bg)',
+        border: '1px solid var(--ez-hue-amber-border)',
+        borderRadius: 'var(--ez-radius-card)',
+        padding: '12px 16px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '10px',
+      }}
+    >
+      <p style={{ fontSize: '12.5px', color: 'var(--ez-color-text-body)', margin: 0, lineHeight: 1.45 }}>
+        Membuat proyek baru: <strong>{pendingNewProjectIdentity.name}</strong> — pilih template untuk
+        mengisi RAB-nya. Item template akan masuk ke proyek baru ini.
+      </p>
+      {onClearPendingNewProjectIdentity && (
+        <button
+          onClick={onClearPendingNewProjectIdentity}
+          style={{
+            padding: '7px 12px',
+            borderRadius: '8px',
+            border: '1px solid var(--ez-hue-amber-border)',
+            background: 'var(--ez-color-surface)',
+            color: 'var(--ez-hue-amber-text-deep)',
+            fontSize: '12px',
+            fontWeight: 650,
+            cursor: 'pointer',
+            flexShrink: 0,
+          }}
+        >
+          Batalkan proyek baru
+        </button>
+      )}
+    </div>
+  ) : null;
+
   if (isNarrowMobile) {
     return (
       <>
+        {pendingBanner && <div style={{ padding: '12px 16px 0' }}>{pendingBanner}</div>}
         <MobileTemplateRab
           filteredTemplates={filteredTemplates}
           categoryItems={CATEGORY_ITEMS}
@@ -572,6 +637,8 @@ export const TemplateRabCatalogView: React.FC<TemplateRabCatalogViewProps> = ({
         gap: '14px'
       }}
     >
+      {pendingBanner}
+
       {/* 1. COMPACT PROFESSIONAL HEADER (Height ~75px) */}
       <div
         style={{

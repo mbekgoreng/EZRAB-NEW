@@ -42,14 +42,18 @@ const API_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../api');
 type MockRes = {
   statusCode: number;
   body: any;
+  headers: Record<string, string>;
   status(code: number): MockRes;
   json(payload: any): MockRes;
+  setHeader(k: string, v: string): void;
+  end(): MockRes;
 };
 
 function mockRes(): MockRes {
   const res: MockRes = {
     statusCode: 0,
     body: undefined,
+    headers: {},
     status(code: number) {
       res.statusCode = code;
       return res;
@@ -58,8 +62,30 @@ function mockRes(): MockRes {
       res.body = payload;
       return res;
     },
+    // Audit Area E (2026-12-02): mock lama tidak punya setHeader dan
+    // req tanpa `headers` — applyCors (F4) melempar TypeError
+    // sehingga suite crash sebelum asersi mana pun. Mock kini
+    // mencerminkan req/res Vercel nyata (headers selalu ada,
+    // setHeader selalu ada).
+    setHeader(k: string, v: string) {
+      res.headers[k] = v;
+    },
+    end() {
+      return res;
+    },
   };
   return res;
+}
+
+/** Req mock berbentuk Vercel: headers selalu objek; body undefined
+ * berarti stream kosong (async iterable tanpa chunk). */
+function mockReq(init: { method: string; body?: any }): any {
+  return {
+    method: init.method,
+    headers: {},
+    body: init.body,
+    async *[Symbol.asyncIterator]() {},
+  };
 }
 
 const savedKey = process.env.SERPER_API_KEY;
@@ -84,13 +110,13 @@ check('createMarketSearchProvider adalah function', typeof providerMod.createMar
 console.log('\n[2] Validasi method & input:');
 {
   const res = mockRes();
-  await handler({ method: 'GET', body: {} }, res);
+  await handler(mockReq({ method: 'GET', body: {} }), res);
   check('GET -> 405', res.statusCode === 405, `dapat ${res.statusCode}`);
   check('GET -> error METHOD_NOT_ALLOWED', res.body?.error === 'METHOD_NOT_ALLOWED');
 }
 {
   const res = mockRes();
-  await handler({ method: 'POST', body: {} }, res);
+  await handler(mockReq({ method: 'POST', body: {} }), res);
   check('POST body kosong -> 400', res.statusCode === 400, `dapat ${res.statusCode}`);
   check(
     'POST body kosong -> MISSING_PARAMS',
@@ -100,12 +126,12 @@ console.log('\n[2] Validasi method & input:');
 }
 {
   const res = mockRes();
-  await handler({ method: 'POST', body: { materialName: 'Semen' } }, res);
+  await handler(mockReq({ method: 'POST', body: { materialName: 'Semen' } }), res);
   check('POST tanpa baseUnit -> 400 MISSING_PARAMS', res.statusCode === 400 && String(res.body?.error).startsWith('MISSING_PARAMS'));
 }
 {
   const res = mockRes();
-  await handler({ method: 'POST', body: undefined }, res);
+  await handler(mockReq({ method: 'POST', body: undefined }), res);
   check('POST tanpa body -> 400 MISSING_PARAMS', res.statusCode === 400 && String(res.body?.error).startsWith('MISSING_PARAMS'));
 }
 
@@ -113,7 +139,7 @@ console.log('\n[3] Tanpa SERPER_API_KEY -> provider unavailable (kontrak jujur):
 {
   delete process.env.SERPER_API_KEY;
   const res = mockRes();
-  await handler({ method: 'POST', body: { materialName: 'Semen Portland', baseUnit: 'kg' } }, res);
+  await handler(mockReq({ method: 'POST', body: { materialName: 'Semen Portland', baseUnit: 'kg' } }), res);
   check('status 200', res.statusCode === 200, `dapat ${res.statusCode}`);
   check('provider = unavailable', res.body?.provider === 'unavailable', res.body?.provider);
   check('candidates = []', Array.isArray(res.body?.candidates) && res.body.candidates.length === 0);
@@ -143,7 +169,7 @@ console.log('\n[4] Dengan key + fetch stub sukses -> kandidat produk terparse:')
   })) as any;
   const res = mockRes();
   await handler(
-    { method: 'POST', body: { materialName: 'Semen', baseUnit: 'kg', region: 'Jakarta', limit: 10 } },
+    mockReq({ method: 'POST', body: { materialName: 'Semen', baseUnit: 'kg', region: 'Jakarta', limit: 10 } }),
     res,
   );
   check('status 200', res.statusCode === 200, `dapat ${res.statusCode}`);
@@ -160,7 +186,7 @@ async function errorCase(name: string, fetchImpl: any, expectedCode: string): Pr
   process.env.SERPER_API_KEY = 'test-key-bukan-asli';
   globalThis.fetch = fetchImpl;
   const res = mockRes();
-  await handler({ method: 'POST', body: { materialName: 'Semen', baseUnit: 'kg' } }, res);
+  await handler(mockReq({ method: 'POST', body: { materialName: 'Semen', baseUnit: 'kg' } }), res);
   check(`${name} -> 200`, res.statusCode === 200, `dapat ${res.statusCode}`);
   check(`${name} -> errorCode ${expectedCode}`, res.body?.errorCode === expectedCode, res.body?.errorCode);
   check(`${name} -> candidates [] & isLive false`, res.body?.candidates?.length === 0 && res.body?.isLive === false);

@@ -41,6 +41,7 @@ import { ALL_OFFICIAL_AHSP_ITEMS } from '../../data/nationalCostDatabase/masterR
 import { NationalAHSPItem } from '../../data/nationalCostDatabase/types';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
 import { exportProjectToExcel } from '../../export/excelExportEngine';
+import { UnifiedProjectEngine } from '../../engine/unifiedProjectEngine';
 import { exportItemAmount } from '../../export/priceIntegrity';
 import type { ExportPresetId } from '../../export/types';
 import { cloneProvenance } from '../../engine/rab/rabItemFactory';
@@ -142,6 +143,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
     currentProjectId,
     setCurrentProjectId,
     projectRabItems,
+    projectScheduleTasks,
     createRabItemDirect,
     updateRabItemFull,
     deleteRabItem,
@@ -209,6 +211,10 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
   const lastSelectedItemId = useRef<string | null>(null);
 
+  // Audit Area A (2026-12-02): reset state terikat item saat proyek
+  // aktif berganti — efeknya dideklarasikan sesudah state modal/drawer
+  // di bawah (cari "prevProjectIdRef").
+
   // In-cell Editing
   const [activeCell, setActiveCell] = useState<{ itemId: string; column: string } | null>(null);
   const [editingCell, setEditingCell] = useState<{ itemId: string; column: string } | null>(null);
@@ -249,13 +255,30 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // D-75 (Batch F): preset awal modal ekspor — tergantung tombol yang
   // membukanya ("Ekspor Rekap" → RECAP_ONLY; sisanya → COMPLETE_PACKAGE).
   const [exportModalInitialPreset, setExportModalInitialPreset] = useState<ExportPresetId>('COMPLETE_PACKAGE');
-  const openExportModal = (preset: ExportPresetId = 'COMPLETE_PACKAGE') => {
-    setExportModalInitialPreset(preset);
-    setIsExportPackageModalOpen(true);
-  };
   const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState(false);
   const [inspectorDrawerOpen, setInspectorDrawerOpen] = useState(false);
   const [inspectorItem, setInspectorItem] = useState<RabItem | null>(null);
+
+  // Audit Area A (2026-12-02): ganti proyek aktif TANPA ganti menu
+  // (pencarian TopBar / pemilih proyek sidebar) tidak me-remount view
+  // ini — seleksi, sel edit, dan dialog hapus proyek sebelumnya
+  // tertinggal. Aksi massal sesudahnya menyasar id proyek lama
+  // (hapus massal bisa menghapus item proyek sebelumnya). Reset
+  // seluruh state terikat item setiap proyek aktif berganti.
+  const prevProjectIdRef = useRef<string | null>(currentProjectId);
+  useEffect(() => {
+    if (prevProjectIdRef.current === currentProjectId) return;
+    prevProjectIdRef.current = currentProjectId;
+    setSelectedItemIds(new Set());
+    lastSelectedItemId.current = null;
+    setActiveCell(null);
+    setEditingCell(null);
+    setEditValue('');
+    setPendingDeleteItem(null);
+    setShowBulkDeleteConfirm(false);
+    setInspectorDrawerOpen(false);
+    setInspectorItem(null);
+  }, [currentProjectId]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isDocumentReviewModalOpen, setIsDocumentReviewModalOpen] = useState(false);
 
@@ -268,6 +291,16 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
     setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3200);
+  };
+
+  const openExportModal = (preset: ExportPresetId = 'COMPLETE_PACKAGE') => {
+    // m-05: paket ekspor proyek tanpa item RAB tidak dibuka — beri tahu dulu.
+    if (projectRabItems.length === 0) {
+      showToast('Proyek ini belum punya item RAB — tambahkan item dulu sebelum mengekspor paket.');
+      return;
+    }
+    setExportModalInitialPreset(preset);
+    setIsExportPackageModalOpen(true);
   };
 
   // Phase 6 Document Intelligence Context & Derived Data
@@ -449,7 +482,14 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   const handleCollapseAllGroups = () => {
+    // Audit Area A (2026-12-02): tutup kelompok yang BENAR-BENAR
+    // tampil (termasuk kelompok kustom/lainnya), bukan hanya daftar
+    // WORK_CATEGORIES — sebelumnya toast mengklaim seluruh ditutup
+    // padahal kelompok kustom tetap terbuka.
     const allCollapsed: Record<string, boolean> = {};
+    groupedWbsCategories.forEach((g) => {
+      allCollapsed[g.categoryName] = true;
+    });
     WORK_CATEGORIES.forEach((c) => {
       allCollapsed[c] = true;
     });
@@ -469,14 +509,18 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   const handleValidateIntegrity = () => {
-    const itemsWithoutPrice = projectRabItems.filter((i) => !i.unitPrice || i.unitPrice === 0);
+    // Audit Area A (2026-12-02): gunakan gerbang harga ekspor yang
+    // sama dengan total kanonis. Rumus lama (!unitPrice || === 0)
+    // menghitung harga Rp0 yang SAH (PRICE_MANUAL/RESOLVED 0) sebagai
+    // masalah dan menyebut item belum-harga sebagai "harga Rp 0".
+    const itemsWithoutPrice = projectRabItems.filter((i) => exportItemAmount(i as any) == null);
     const itemsWithoutVolume = projectRabItems.filter((i) => !i.volume || i.volume === 0);
     const unmappedAhsp = projectRabItems.filter((i) => !i.ahspCode || i.ahspCode.trim() === '');
 
     if (itemsWithoutPrice.length === 0 && itemsWithoutVolume.length === 0) {
       showToast(`Validasi Sukses: ${projectRabItems.length} item valid. (${unmappedAhsp.length} item manual/AI tanpa kode AHSP)`);
     } else {
-      showToast(`Validasi: Perlu perhatian pada ${itemsWithoutPrice.length} item harga Rp 0 & ${itemsWithoutVolume.length} item volume 0.`);
+      showToast(`Validasi: Perlu perhatian pada ${itemsWithoutPrice.length} item belum berharga & ${itemsWithoutVolume.length} item volume 0.`);
     }
   };
 
@@ -549,8 +593,11 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
         let valB: any = b[sortField as keyof RabItem] || '';
 
         if (sortField === 'amount') {
-          valA = a.amount ?? a.totalPrice ?? a.volume * (a.unitPrice ?? 0);
-          valB = b.amount ?? b.totalPrice ?? b.volume * (b.unitPrice ?? 0);
+          // Audit Area A (2026-12-02): urutkan menurut amount kanonis
+          // (belum berharga = -1, di ujung), bukan amount basi item
+          // PRICE_UNRESOLVED.
+          valA = exportItemAmount(a as any) ?? -1;
+          valB = exportItemAmount(b as any) ?? -1;
         }
 
         if (typeof valA === 'number' && typeof valB === 'number') {
@@ -682,14 +729,12 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
 
   // Phase 2I.2: hitung item yang belum memiliki harga untuk label Estimasi Parsial.
   const unpricedItemsCount = useMemo(() => {
+    // Audit Area A (2026-12-02): satu gerbang untuk semua hitungan
+    // "belum berharga" — exportItemAmount (status + harga finite).
+    // Rumus lama melewatkan item berstatus teresolusi tetapi harga
+    // null, sehingga hitungan tidak cocok dengan total kanonis.
     return projectRabItems.filter(
-      (item: any) =>
-        // Factory contract: PRICE_UNRESOLVED items carry amount 0 (sentinel),
-        // so status — not amount==null — is the source of truth.
-        item.priceStatus === 'PRICE_UNRESOLVED' ||
-        (item.amount == null &&
-          item.totalPrice == null &&
-          item.unitPrice == null)
+      (item: any) => exportItemAmount(item) == null
     ).length;
   }, [projectRabItems]);
 
@@ -806,9 +851,19 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
 
     const updates = buildRabCellUpdates(targetItem, column, editValue);
 
-    updateRabItemFull(itemId, updates);
+    // Audit Area A (2026-12-02): toast jujur — edit yang tidak
+    // mengubah apa pun (nilai sama / ketikan tak terbaca yang
+    // mempertahankan nilai lama) tidak diklaim "tersimpan".
+    const changed = Object.entries(updates).some(
+      ([key, value]) => (targetItem as any)[key] !== value
+    );
+    if (changed) {
+      updateRabItemFull(itemId, updates);
+      showToast('Perubahan sel disimpan');
+    } else {
+      showToast('Tidak ada perubahan pada sel');
+    }
     setEditingCell(null);
-    showToast('Perubahan sel disimpan');
   };
 
   const handleCancelEdit = () => {
@@ -943,11 +998,33 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // ---------------------------------------------------------------------------
   // EXPORT & IMPORT HANDLERS
   // ---------------------------------------------------------------------------
+  // S-03/L-07: SATU objek ekspor bersama untuk tombol Excel langsung
+  // DAN modal paket ekspor — keduanya melampirkan tugas jadwal turunan
+  // engine. Sebelumnya hanya jalur tombol yang melampirkannya (D-11);
+  // modal ExportProjectPackageModal menerima proyek tanpa scheduleTasks
+  // sehingga lembar Jadwal/Kurva S/Cashflow paket ekspor menyatakan
+  // tidak tersedia padahal proyek berjadwal.
+  const exportProjectWithSchedule = useMemo(() => {
+    if (!currentProject) return null;
+    return {
+      ...currentProject,
+      rabItems: projectRabItems,
+      items: projectRabItems,
+      scheduleTasks: UnifiedProjectEngine.recalculateScheduleAndKurvaS(
+        projectRabItems,
+        projectScheduleTasks,
+        12,
+        currentProject.startDate,
+        currentProject.targetDate
+      ).tasks,
+    } as any;
+  }, [currentProject, projectRabItems, projectScheduleTasks]);
+
   const handleExportExcel = async () => {
-    if (!currentProject) return;
+    if (!currentProject || !exportProjectWithSchedule) return;
     // P0-B: toast sukses HANYA setelah ekspor benar-benar berhasil.
     try {
-      await exportProjectToExcel(currentProject, DEFAULT_COMPANY);
+      await exportProjectToExcel(exportProjectWithSchedule, DEFAULT_COMPANY);
       showToast('Spreadsheet RAB berhasil diexport ke Excel (.xlsx)');
     } catch (err) {
       showToast(`Gagal mengexport Excel: ${err instanceof Error ? err.message : 'kesalahan tidak dikenal'}`);
@@ -1171,15 +1248,19 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
               totalVolume={totalVolumeSum}
               lastSavedText="Tersinkronisasi Otomatis"
               isSaving={saveStatus === 'saving'}
+              saveStatus={saveStatus}
 // FASE F: hitung dari data aktual, bukan angka hardcoded.
+// Audit Area A (2026-12-02): "selesai" = item berharga menurut
+// gerbang ekspor (exportItemAmount != null). Rumus lama menghitung
+// item PRICE_UNRESOLVED berharga basi (>0) sebagai selesai.
               progressPercent={(() => {
                 const total = projectRabItems.length;
                 if (total === 0) return 0;
-                const done = projectRabItems.filter((i) => i.priceStatus === 'PRICE_RESOLVED' || (i.unitPrice || 0) > 0).length;
+                const done = projectRabItems.filter((i) => exportItemAmount(i as any) != null).length;
                 return Math.round((done / total) * 100);
               })()}
-              completedItemsCount={projectRabItems.filter((i) => i.priceStatus === 'PRICE_RESOLVED' || (i.unitPrice || 0) > 0).length}
-              inProgressItemsCount={projectRabItems.filter((i) => i.priceStatus === 'PRICE_UNRESOLVED').length}
+              completedItemsCount={projectRabItems.filter((i) => exportItemAmount(i as any) != null).length}
+              inProgressItemsCount={unpricedItemsCount}
               pendingItemsCount={0}
               unpricedCount={unpricedItemsCount}
             />
@@ -1306,6 +1387,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             <EstimatorRekapitulasiView
               currentProject={currentProject}
               items={projectRabItems}
+              onOpenSpreadsheet={() => setActiveEstimatorTab('spreadsheet')}
               // D-75 (Batch F): tombol "Ekspor Rekap" membuka modal dengan
               // preset RECAP_ONLY (Ringkasan + Rekapitulasi saja), bukan
               // paket lengkap 15 lembar.
@@ -1328,6 +1410,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             <EstimatorAhspView
               currentProject={currentProject}
               items={projectRabItems}
+              onOpenSpreadsheet={() => setActiveEstimatorTab('spreadsheet')}
               onOpenInspector={(item) => {
                 setInspectorItem(item);
                 setInspectorDrawerOpen(true);
@@ -1341,6 +1424,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             currentProject={currentProject}
             items={projectRabItems}
             onOpenExportModal={() => openExportModal()}
+            onOpenSchedule={() => onNavigateToTab?.('jadwal')}
           />
         )}
 
@@ -1810,11 +1894,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
           isOpen={isExportPackageModalOpen}
           initialPreset={exportModalInitialPreset}
           onClose={() => setIsExportPackageModalOpen(false)}
-          currentProject={{
-            ...currentProject,
-            rabItems: projectRabItems,
-            items: projectRabItems,
-          } as any}
+          currentProject={exportProjectWithSchedule}
           company={DEFAULT_COMPANY}
           onToast={showToast}
           estimateVersions={projectEstimateVersions}

@@ -193,6 +193,11 @@ export interface AiToolsSuccess<T = unknown> {
   usageStatus?: AiToolsUsageStatus;
   /** SPRINT 5 (X2): riwayat attempt gateway client-safe (X1); jalur Node: undefined (adapter tak mengekspos riwayat). */
   attempts?: AiToolsAttemptEvidence[];
+  /** W2-DED (2026-12-01): true bila model berhenti karena plafon token
+   * (gateway E-02) — konten mungkin tidak lengkap walau JSON ter-parse.
+   * Pemanggil JSON (DED Full AI) memperlakukannya seperti MALFORMED
+   * (split-retry), bukan rencana utuh. Absen = tidak terpotong. */
+  truncated?: boolean;
 }
 
 export type AiToolsResult<T = unknown> = AiToolsSuccess<T> | AIToolsStructuredError;
@@ -778,6 +783,7 @@ export class AiToolsProviderClient {
         attempts: Array.isArray(json.attempts)
           ? json.attempts.map(normalizeAiAttempt).filter((a: AiToolsAttemptEvidence | null): a is AiToolsAttemptEvidence => a !== null)
           : undefined,
+        truncated: json.truncated === true,
       };
     } catch (err: any) {
       request.signal?.removeEventListener('abort', onCallerAbort);
@@ -945,6 +951,7 @@ export class AiToolsProviderClient {
           model: typeof json.model === 'string' ? json.model : null,
           usage: gwUsage.usage,
           usageStatus: gwUsage.usageStatus,
+          truncated: json.truncated === true,
         };
       }
 
@@ -1061,6 +1068,7 @@ export class AiToolsProviderClient {
         model: complete.model,
         usage: gwUsage.usage,
         usageStatus: gwUsage.usageStatus,
+        truncated: complete.truncated === true,
       };
     } catch (err: any) {
       const code = err?.name === 'AbortError' ? 'MODEL_TIMEOUT' : this.classifyError(err);

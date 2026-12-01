@@ -9,6 +9,23 @@ interface ProjectJsaViewProps {
   onDataChanged?: () => void;
 }
 
+/**
+ * W3-08: tampilan tingkat risiko yang aman untuk record lama tanpa
+ * `risk` (undefined/kosong) — label '—', tanpa throw. Record tersimpan
+ * sesudah perbaikan selalu punya risiko (simpan tanpa risiko ditolak),
+ * tetapi record lama tidak boleh membuat tabel crash.
+ */
+export function getJsaRiskDisplay(
+  risk: string | null | undefined,
+): { label: string; tone: 'high' | 'low' | 'medium' | 'empty' } {
+  const raw = (risk || '').trim();
+  if (!raw) return { label: '—', tone: 'empty' };
+  const lower = raw.toLowerCase();
+  if (lower.includes('tinggi') || lower.includes('high')) return { label: raw, tone: 'high' };
+  if (lower.includes('rendah') || lower.includes('low')) return { label: raw, tone: 'low' };
+  return { label: raw, tone: 'medium' };
+}
+
 export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
   projectId,
   projectName,
@@ -17,6 +34,8 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
   const [items, setItems] = useState<ProjectJsaItem[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState<ProjectJsaItem | null>(null);
+  // m-09: kegagalan simpan/hapus ditampilkan, tidak ditelan.
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Form states
   const [activity, setActivity] = useState('');
@@ -42,21 +61,26 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
   }, [projectId]);
 
   const handleOpenAdd = () => {
+    setSaveError(null);
     setEditingItem(null);
     setActivity('');
     setHazard('');
-    setRisk('Sedang');
+    // W3-15: jangan mengarang fakta — risiko/PIC/APD mulai kosong
+    // (placeholder contoh saja); risiko wajib dipilih sebelum simpan.
+    setRisk('');
     setControl('');
-    setResponsiblePerson('Petugas K3 Konstruksi');
-    setPpe('Helm, Sepatu Safety, Rompi Reflektif, Sarung Tangan');
+    setResponsiblePerson('');
+    setPpe('');
     setShowModal(true);
   };
 
   const handleOpenEdit = (item: ProjectJsaItem) => {
+    setSaveError(null);
     setEditingItem(item);
     setActivity(item.activity || '');
     setHazard(item.hazard || '');
-    setRisk(item.risk || 'Sedang');
+    // W3-15: nilai tersimpan apa adanya — kosong tetap kosong.
+    setRisk(item.risk || '');
     setControl(item.control || '');
     setResponsiblePerson(item.responsiblePerson || '');
     setPpe(item.ppe || '');
@@ -65,29 +89,54 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activity.trim() || !hazard.trim() || !control.trim()) return;
-
-    if (editingItem) {
-      repo.update(editingItem.id, {
-        activity: activity.trim(),
-        hazard: hazard.trim(),
-        risk: risk.trim(),
-        control: control.trim(),
-        responsiblePerson: responsiblePerson.trim(),
-        ppe: ppe.trim(),
-      });
-    } else {
-      const newEntity = createProjectEntity<ProjectJsaItem>(projectId, {
-        activity: activity.trim(),
-        hazard: hazard.trim(),
-        risk: risk.trim(),
-        control: control.trim(),
-        responsiblePerson: responsiblePerson.trim(),
-        ppe: ppe.trim(),
-      });
-      repo.save(newEntity);
+    // W3-12: whitespace-only lolos `required` native — guard trim wajib
+    // bersuara menyebut field-nya, bukan return diam.
+    if (!activity.trim()) {
+      setSaveError('Aktivitas pekerjaan wajib diisi.');
+      return;
+    }
+    if (!hazard.trim()) {
+      setSaveError('Potensi bahaya wajib diisi.');
+      return;
+    }
+    if (!control.trim()) {
+      setSaveError('Tindakan pengendalian wajib diisi.');
+      return;
+    }
+    // W3-15: tingkat risiko substantif — wajib dipilih eksplisit.
+    if (!risk.trim()) {
+      setSaveError('Tingkat risiko wajib dipilih.');
+      return;
     }
 
+    try {
+      if (editingItem) {
+        repo.update(editingItem.id, {
+          activity: activity.trim(),
+          hazard: hazard.trim(),
+          risk: risk.trim(),
+          control: control.trim(),
+          responsiblePerson: responsiblePerson.trim(),
+          ppe: ppe.trim(),
+        });
+      } else {
+        const newEntity = createProjectEntity<ProjectJsaItem>(projectId, {
+          activity: activity.trim(),
+          hazard: hazard.trim(),
+          risk: risk.trim(),
+          control: control.trim(),
+          responsiblePerson: responsiblePerson.trim(),
+          ppe: ppe.trim(),
+        });
+        repo.save(newEntity);
+      }
+    } catch (err) {
+      // m-09: simpan gagal → modal TETAP terbuka, pesan gagal tampil.
+      setSaveError(err instanceof Error ? err.message : 'Perubahan tidak tersimpan.');
+      return;
+    }
+
+    setSaveError(null);
     setShowModal(false);
     loadData();
     onDataChanged?.();
@@ -95,7 +144,13 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
 
   const handleDelete = (id: string) => {
     if (window.confirm('Hapus item analisis risiko K3 ini?')) {
-      repo.remove(id);
+      try {
+        repo.remove(id);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Penghapusan tidak tersimpan.');
+        return;
+      }
+      setSaveError(null);
       loadData();
       onDataChanged?.();
     }
@@ -135,6 +190,12 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
           <Plus size={16} /> Tambah Item JSA
         </button>
       </div>
+
+      {saveError && !showModal && (
+        <div role="alert" style={{ padding: '10px 14px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600, marginBottom: 14 }}>
+          {saveError}
+        </div>
+      )}
 
       {/* Table / Empty State */}
       {items.length === 0 ? (
@@ -185,7 +246,10 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
               </tr>
             </thead>
             <tbody>
-              {items.map((item, idx) => (
+              {items.map((item, idx) => {
+                // W3-08: record lama tanpa risk tampil '—', tidak crash.
+                const riskDisplay = getJsaRiskDisplay(item.risk);
+                return (
                 <tr key={item.id} style={{ borderBottom: '1px solid var(--ez-color-surface-tertiary)' }}>
                   <td style={{ padding: '10px 12px', color: 'var(--ez-color-text-muted)' }}>{idx + 1}</td>
                   <td style={{ padding: '10px 12px', fontWeight: 650, color: 'var(--ez-color-text-primary)' }}>{item.activity}</td>
@@ -198,20 +262,24 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
                         fontSize: 11,
                         fontWeight: 700,
                         background:
-                          item.risk.toLowerCase().includes('tinggi') || item.risk.toLowerCase().includes('high')
+                          riskDisplay.tone === 'high'
                             ? 'var(--ez-hue-rose-bg)'
-                            : item.risk.toLowerCase().includes('rendah') || item.risk.toLowerCase().includes('low')
+                            : riskDisplay.tone === 'low'
                             ? 'var(--ez-hue-green-bg)'
+                            : riskDisplay.tone === 'empty'
+                            ? 'var(--ez-color-surface-secondary)'
                             : 'var(--ez-hue-amber-bg)',
                         color:
-                          item.risk.toLowerCase().includes('tinggi') || item.risk.toLowerCase().includes('high')
+                          riskDisplay.tone === 'high'
                             ? 'var(--ez-hue-rose-text)'
-                            : item.risk.toLowerCase().includes('rendah') || item.risk.toLowerCase().includes('low')
+                            : riskDisplay.tone === 'low'
                             ? 'var(--ez-hue-green-text)'
+                            : riskDisplay.tone === 'empty'
+                            ? 'var(--ez-color-text-muted)'
                             : 'var(--ez-hue-amber-text)',
                       }}
                     >
-                      {item.risk}
+                      {riskDisplay.label}
                     </span>
                   </td>
                   <td style={{ padding: '10px 12px', color: 'var(--ez-color-text-strong)', maxWidth: 220 }}>{item.control}</td>
@@ -236,7 +304,8 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -298,13 +367,14 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 650, color: 'var(--ez-color-text-body)', marginBottom: 4 }}>
-                    Tingkat Risiko
+                    Tingkat Risiko *
                   </label>
                   <select
                     value={risk}
                     onChange={(e) => setRisk(e.target.value)}
                     style={{ width: '100%', padding: '8px 12px', borderRadius: 6, border: '1px solid var(--ez-hue-slate-border)', fontSize: 13 }}
                   >
+                    <option value="">— belum dipilih —</option>
                     <option value="Tinggi">Tinggi (High Risk)</option>
                     <option value="Sedang">Sedang (Medium Risk)</option>
                     <option value="Rendah">Rendah (Low Risk)</option>
@@ -350,6 +420,11 @@ export const ProjectJsaView: React.FC<ProjectJsaViewProps> = ({
                   />
                 </div>
               </div>
+              {saveError && (
+                <div role="alert" style={{ padding: '9px 12px', borderRadius: 8, background: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', color: 'var(--ez-hue-rose-text)', fontSize: 12.5, fontWeight: 600 }}>
+                  {saveError}
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
                 <button
                   type="button"

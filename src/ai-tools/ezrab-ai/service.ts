@@ -143,6 +143,9 @@ async function composeFromCatalogOutputs(opts: {
       signal: opts.signal,
     });
     if (!res.success) return null;
+    // E-02: komposisi terpotong plafon token tidak boleh menjadi
+    // jawaban — jatuh ke fallback deterministik pemanggil.
+    if (res.truncated === true) return null;
     const text = (res.content ?? '').trim();
     if (!text) return null;
     if (isCatalogListText(text)) return null;
@@ -470,6 +473,14 @@ export class EzrabAiService {
       toolResults: toolResults.length ? toolResults : undefined,
       followUpSuggestions,
       actions: toolReplyActions,
+      // E-02: teruskan flag terpotong HANYA bila reply berasal dari
+      // prosa model (toolReply kosong → reply = fallbackText, atau
+      // toolReply adalah prosa model itu sendiri). Reply dari output
+      // tool deterministik utuh apa pun keadaan prosa model.
+      truncated:
+        result.truncated === true && (toolReply == null || toolReply === fallbackText)
+          ? true
+          : undefined,
     };
   }
 }

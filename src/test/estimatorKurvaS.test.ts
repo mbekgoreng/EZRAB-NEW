@@ -19,6 +19,8 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { EstimatorKurvaSView } from '../components/estimator/EstimatorKurvaSView';
+import { CurrencyProvider } from '../context/CurrencyContext';
+import { ProjectProvider } from '../context/ProjectContext';
 import { evaluateEstimatorKurvaS } from '../lib/kurvaSHonesty';
 import { formatCurrencyIDR } from '../calculations/decimalEngine';
 import type { RabItem } from '../types';
@@ -59,12 +61,22 @@ function item(over: Partial<RabItem>): RabItem {
 }
 
 function render(items: RabItem[]): string {
+  // EstimatorKurvaSView memakai useCurrency — bungkus provider agar
+  // render statis tidak melempar (suite lama crash di titik ini).
   return norm(
     renderToStaticMarkup(
-      React.createElement(EstimatorKurvaSView as any, {
-        currentProject: null,
-        items,
-      })
+      React.createElement(
+        ProjectProvider as any,
+        null,
+        React.createElement(
+          CurrencyProvider as any,
+          null,
+          React.createElement(EstimatorKurvaSView as any, {
+            currentProject: null,
+            items,
+          })
+        )
+      )
     )
   );
 }
@@ -86,7 +98,7 @@ function main(): void {
   check('item ada, semua biaya nol → NO_WEIGHTS', zeroPriced.available === false && zeroPriced.reason === 'NO_WEIGHTS');
   check('NO_WEIGHTS → totalAmount dilaporkan 0', zeroPriced.totalAmount === 0);
 
-  const viaVolume = evaluateEstimatorKurvaS([item({ amount: 0, volume: 10, unitPrice: 50000 })]);
+  const viaVolume = evaluateEstimatorKurvaS([item({ amount: undefined as unknown as number, volume: 10, unitPrice: 50000 })]);
   check('amount kosong → volume × unitPrice dihitung (500.000)', viaVolume.available === true && viaVolume.totalAmount === 500000);
 
   const viaAmount = evaluateEstimatorKurvaS([item({ amount: 2500000 })]);
@@ -98,34 +110,34 @@ function main(): void {
   console.log('\n[2] EstimatorKurvaSView — tanpa data: panel, bukan kurva 0%:');
   const htmlEmpty = render([]);
   check('panel "Data Kurva S Tidak Tersedia" tampil', htmlEmpty.includes('Data Kurva S Tidak Tersedia'));
-  check('alasan NO_ITEMS tampil', htmlEmpty.includes('belum memiliki item RAB'));
+  // Kontrak W3 (jadwal nyata): tanpa tugas jadwal, alasan panel adalah
+  // NO_TASKS — kurva tidak disintesis dari item RAB saja.
+  check('alasan NO_TASKS tampil', htmlEmpty.includes('belum memiliki jadwal tahapan'));
   check('TIDAK ada "Total Biaya Rencana" (Rp0 tidak disajikan sebagai fakta)', !htmlEmpty.includes('Total Biaya Rencana'));
   check('TIDAK ada grafik kurva (estkurva-line)', !htmlEmpty.includes('estkurva-line'));
   check('TIDAK ada tabel distribusi bobot', !htmlEmpty.includes('Distribusi Bobot Pekerjaan Mingguan'));
 
   const htmlZero = render([item({ category: 'Pekerjaan Tanah', amount: 0, volume: 5, unitPrice: 0 })]);
   check('item tak berharga → panel tampil', htmlZero.includes('Data Kurva S Tidak Tersedia'));
-  check('alasan NO_WEIGHTS tampil', htmlZero.includes('total biaya rencana masih nol'));
+  check('alasan NO_TASKS tampil (jadwal diperiksa lebih dulu)', htmlZero.includes('belum memiliki jadwal tahapan'));
   check('item tak berharga → TIDAK ada "Total Biaya Rencana"', !htmlZero.includes('Total Biaya Rencana'));
   check('item tak berharga → TIDAK ada grafik kurva', !htmlZero.includes('estkurva-line'));
 
-  console.log('\n[3] EstimatorKurvaSView — berdata: kurva nyata tidak berubah:');
+  console.log('\n[3] EstimatorKurvaSView — item berharga tanpa jadwal: panel jujur, bukan kurva sintesis:');
+  // Kontrak W3: kurva hanya digambar dari tugas jadwal nyata. Item
+  // berharga saja tidak cukup — panel NO_TASKS tampil dan tidak ada
+  // distribusi tebakan dari urutan kategori. Matematika kurva dari
+  // tugas nyata dicakup suite jadwalSinkronisasiW3 + laporanKurvaS.
   const priced = [
     item({ category: 'Pekerjaan Tanah', amount: 3000000 }),
-    item({ category: 'Pekerjaan Struktur', amount: 0, volume: 2, unitPrice: 500000 }),
+    item({ category: 'Pekerjaan Struktur', amount: undefined as unknown as number, volume: 2, unitPrice: 500000 }),
   ];
   const htmlPriced = render(priced);
-  check('panel TIDAK tampil', !htmlPriced.includes('Data Kurva S Tidak Tersedia'));
-  check('"Total Biaya Rencana" tampil', htmlPriced.includes('Total Biaya Rencana'));
-  check(
-    'total = jumlah biaya item (Rp4.000.000)',
-    htmlPriced.includes(norm(formatCurrencyIDR(4000000))),
-    `mengharapkan "${norm(formatCurrencyIDR(4000000))}"`
-  );
-  check('grafik kurva digambar (estkurva-line)', htmlPriced.includes('estkurva-line'));
-  check('tabel distribusi bobot tampil', htmlPriced.includes('Distribusi Bobot Pekerjaan Mingguan'));
-  check('kedua kategori tampil di tabel', htmlPriced.includes('Pekerjaan Tanah') && htmlPriced.includes('Pekerjaan Struktur'));
-  check('baris kumulatif tampil', htmlPriced.includes('Bobot Rencana Kumulatif'));
+  check('panel tampil (tanpa jadwal tidak ada kurva)', htmlPriced.includes('Data Kurva S Tidak Tersedia'));
+  check('alasan NO_TASKS tampil', htmlPriced.includes('belum memiliki jadwal tahapan'));
+  check('TIDAK ada grafik kurva sintesis', !htmlPriced.includes('estkurva-line'));
+  check('TIDAK ada tabel distribusi tebakan', !htmlPriced.includes('Distribusi Bobot Pekerjaan Mingguan'));
+  check('TIDAK ada "Total Biaya Rencana" karangan', !htmlPriced.includes('Total Biaya Rencana'));
 
   console.log(`\nHasil: ${passed} lolos, ${failed} gagal`);
   if (failed > 0) {

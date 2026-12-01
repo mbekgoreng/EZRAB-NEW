@@ -527,6 +527,18 @@ export function OnboardingTour({ open, onClose }: OnboardingTourProps) {
           ) : (
             <span />
           )}
+          {isLast && (
+            <button
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('ezrab:open-create-project'));
+                handleClose(true);
+              }}
+              className="ezrab-button-secondary"
+              style={{ height: 44, padding: '0 20px', minWidth: 140 }}
+            >
+              Buat Proyek Pertama
+            </button>
+          )}
           <button
             onClick={next}
             className="ezrab-button-primary"

@@ -1349,3 +1349,26 @@
   border: 1px solid var(--ez-color-border-line);
   box-shadow: 0 0 0 3px var(--ez-color-surface-tertiary);
 }
+
+/* =========================================================================
+   Modal Buat Proyek Baru di HP (M-09/M-19–M-23/m-12, audit proyek baru
+   manual 2026-12-01): font isian 16px anti-zoom iOS, grid form &
+   wizard 1 kolom, tombol aksi bertumpuk penuh, target sentuh 44px.
+   Hook kelas: .ez-create-modal-* di CreateProjectModal.tsx.
+   Desktop tidak berubah (semua aturan ≤767px).
+   ========================================================================= */
+@media (max-width: 767px) {
+  .ez-create-modal-card input,
+  .ez-create-modal-card select,
+  .ez-create-modal-card textarea { font-size: 16px !important; }
+  .ez-create-modal-grid { grid-template-columns: 1fr !important; }
+  .ez-create-modal-methods { grid-template-columns: 1fr !important; }
+  .ez-create-modal-actions { flex-direction: column !important; }
+  .ez-create-modal-actions > button { width: 100%; min-height: 44px; }
+  .ez-create-modal-card button { min-height: 44px; }
+  .ez-create-modal-back,
+  .ez-create-modal-close { width: 44px !important; height: 44px !important; }
+  .ez-create-modal-head { padding: 16px 20px 10px !important; }
+  .ez-create-modal-body { padding: 14px 20px 20px !important; }
+  .ez-create-modal-veil { padding: 12px !important; }
+}

@@ -227,7 +227,7 @@ export const HOUSE_TYPE_90_TWO_FLOOR_TEMPLATE: MasterBuildingTemplate = {
     'Perhitungan struktur mengasumsikan daya dukung tanah normal (qa >= 1.0 kg/cm2).',
     'Tidak mencakup pekerjaan tiang pancang / bore pile jika tanah berlumpur / rawa.',
     'Beban gempa standar zona gempa Indonesia sedang (SNI 1726).',
-    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Sisa konstanta yang belum diskalakan: deduksi bukaan dinding 12 m² pada item dinding/plester/acian/cat masih tetap (belum diturunkan dari jadwal bukaan).',
+    'Panjang kusen, titik kolom praktis, titik lampu, dan titik stop kontak kini DISKALAKAN dari parameter template (denah, jumlah lantai, jumlah kamar/kamar mandi, dan daftar ruang) — blocker FORMULA_UNVERIFIED S6 teratasi untuk keempat konstanta ini (G1 2026-11-30). Deduksi bukaan dinding kini diturunkan dari jadwal bukaan per lantai (pintu utama + pintu kamar/KM + jendela) dan luas dinding/plester/acian/cat diskalakan per jumlah lantai (koreksi B-01+B-02, 2026-12-02).',
   ],
   sourceMetadata: {
     standardReference: 'SNI 2847-2019 (Beton), SNI 1726-2019 (Gempa), PUPR AHSP Cipta Karya 2026',

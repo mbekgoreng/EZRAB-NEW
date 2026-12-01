@@ -444,6 +444,7 @@ function projectScopeForPart(draft: UniversalDraft, part: DraftPart): ProjectSco
   const removed = new Set(part.removedKeys ?? []);
   const items = (part.generation.items ?? []).filter((it) => !removed.has(itemKeyLocal(it)));
   const missingParams = part.generation.missingRequiredParams ?? [];
+  const invalidParams = part.generation.invalidParams ?? [];
   const unpricedCount = part.generation.priceSummary?.unpricedCount ?? 0;
   const selectedOptional = new Set(part.generation.selectedOptionalItemIds ?? []);
   const optionalWork = (part.template.components ?? [])
@@ -460,9 +461,10 @@ function projectScopeForPart(draft: UniversalDraft, part: DraftPart): ProjectSco
   ];
   let coverageStatus: ScopeCoverageStatus = 'COMPLETE_FOR_SELECTED_TEMPLATE';
   let coverageNote = `Lengkap untuk cakupan template "${part.template.name}" yang dipilih — bukan berarti seluruh proyek riil dirancang exhaustive.`;
-  if (missingParams.length > 0 || unpricedCount > 0 || unverifiedWork.length > 0) {
+  if (missingParams.length > 0 || invalidParams.length > 0 || unpricedCount > 0 || unverifiedWork.length > 0) {
     coverageStatus = 'PARTIAL';
     const bits: string[] = [];
+    if (invalidParams.length > 0) bits.push(`parameter tidak valid: ${invalidParams.join(', ')}`);
     if (missingParams.length > 0) bits.push(`parameter wajib belum terisi: ${missingParams.join(', ')}`);
     if (unpricedCount > 0) bits.push(`${unpricedCount} item belum ada harga (tidak masuk total)`);
     if (unverifiedWork.length > 0) bits.push(`${unverifiedWork.length} item berstatus harga belum terverifikasi`);

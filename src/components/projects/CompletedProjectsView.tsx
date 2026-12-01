@@ -12,6 +12,7 @@ import {
 import { Project } from '../../types';
 import { useProject } from '../../context/ProjectContext';
 import { useI18n } from '../../i18n/I18nContext';
+import { buildCanonicalRabValues, canonicalRabValue, getProjectStatusKey } from './projectListMetrics';
 
 interface CompletedProjectsViewProps {
   projects: Project[];
@@ -28,13 +29,14 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
   onNavigateToTab,
   onOpenProject,
 }) => {
-  const { updateProject } = useProject();
+  const { updateProject, allRabItems } = useProject();
   const { t, lang } = useI18n();
   const [searchQuery, setSearchQuery] = useState('');
 
-  const completedProjects = projects.filter(
-    (p) => p.status === 'completed' || p.status === 'approved' || p.status === 'COMPLETED'
-  );
+  // W1: klasifikasi bersama — proyek selesai yang sudah diarsipkan
+  // hanya tampil di Arsip, tidak dobel di Selesai.
+  const completedProjects = projects.filter((p) => getProjectStatusKey(p) === 'selesai');
+  const canonicalRabValues = buildCanonicalRabValues(projects, allRabItems);
 
   const formatRupiah = (val: number) => {
     return 'Rp ' + (val || 0).toLocaleString('id-ID');
@@ -50,7 +52,7 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
   });
 
   const totalCompletedValue = completedProjects.reduce(
-    (acc, p) => acc + (p.totalRab || p.costSummary?.grandTotal || 0),
+    (acc, p) => acc + (canonicalRabValue(canonicalRabValues, p) ?? 0),
     0
   );
 
@@ -58,8 +60,9 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
   // memiliki sumber data nyata di model Project, jadi kartu menampilkan
   // '—' untuk realisasi & margin (dulu: realCost dikarang = 88% dari RAB
   // dan margin selalu +12,4%). Nilai kontrak tetap dari data proyek.
-  const getContractValue = (proj: Project): number =>
-    proj.totalRab || proj.costSummary?.grandTotal || 0;
+  // W1: nilai kontrak = total kanonis item nyata; null = belum ada nilai.
+  const getContractValue = (proj: Project): number | null =>
+    canonicalRabValue(canonicalRabValues, proj);
 
   const handleArchiveProject = (proj: Project) => {
     if (
@@ -82,9 +85,10 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
         t('proj.done.reopen_confirm_a') + proj.name + t('proj.done.reopen_confirm_b')
       )
     ) {
+      // W1: buka kembali tidak mengarang progres 95% — progres tersimpan
+      // dipertahankan apa adanya sampai user mengubahnya sendiri.
       updateProject(proj.id, {
         status: 'in_progress',
-        progress: 95,
       });
       alert(t('proj.done.reopen_ok_a') + proj.name + t('proj.done.reopen_ok_b'));
     }
@@ -254,9 +258,30 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
           <h3 style={{ fontSize: '17px', fontWeight: 800, color: 'var(--ez-color-text-primary)', margin: '0 0 6px 0' }}>
             {t('proj.done.empty_t')}
           </h3>
+          {/* W1: kosong karena pencarian dibedakan dari benar-benar kosong,
+              dan keadaan kosong mengantar ke langkah berikutnya (CTA). */}
           <p style={{ fontSize: '13px', color: 'var(--ez-color-text-muted)', maxWidth: '380px', margin: '0 0 16px 0', lineHeight: 1.5 }}>
-            {t('proj.done.empty_b')}
+            {searchQuery.trim()
+              ? `${t('proj.all.empty_search_a')}${searchQuery.trim()}${t('proj.all.empty_search_b')}`
+              : t('proj.done.empty_b')}
           </p>
+          {searchQuery.trim() ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              style={{ height: '38px', padding: '0 16px', borderRadius: 'var(--ez-radius-control)', background: 'var(--ez-color-surface-secondary)', color: 'var(--ez-color-text-primary)', fontSize: '13px', fontWeight: 700, border: '1px solid var(--ez-color-border)', cursor: 'pointer' }}
+            >
+              {t('common.hapus')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onCreateProject}
+              style={{ height: '38px', padding: '0 16px', borderRadius: 'var(--ez-radius-control)', background: 'var(--ez-color-primary)', color: '#FFFFFF', fontSize: '13px', fontWeight: 700, border: 'none', cursor: 'pointer' }}
+            >
+              + {t('proj.create_project')}
+            </button>
+          )}
         </div>
       ) : (
         <div
@@ -335,13 +360,18 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
                     }}
                   >
                     {proj.name}
+                    {proj.isDemo && (
+                      <span style={{ marginLeft: '8px', fontSize: '10px', fontWeight: 800, letterSpacing: '0.05em', padding: '2px 8px', borderRadius: '99px', background: '#FEF3C7', color: '#92400E', verticalAlign: 'middle' }}>
+                        CONTOH
+                      </span>
+                    )}
                   </h4>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--ez-color-text-muted)', marginBottom: '12px' }}>
                     <MapPin size={12} color="var(--ez-color-text-faint)" />
-                    <span>{proj.location || t('proj.done.loc_default')}</span>
+                    <span>{proj.location || '—'}</span>
                     <span>•</span>
-                    <span>{proj.clientName || proj.client || t('proj.done.client_default')}</span>
+                    <span>{proj.clientName || proj.client || '—'}</span>
                   </div>
 
                   {/* Financial Evaluation Box (Closeout Reconciliation) */}
@@ -359,7 +389,7 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--ez-color-text-muted)' }}>
                       <span>{t('proj.done.contract_t')}</span>
-                      <span style={{ fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{formatRupiah(totalRab)}</span>
+                      <span style={{ fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{totalRab != null ? formatRupiah(totalRab) : t('proj.all.no_value')}</span>
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--ez-color-text-muted)' }}>

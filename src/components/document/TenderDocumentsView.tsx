@@ -21,6 +21,8 @@ import { useNarrowMobile } from '../mobile/useNarrowMobile';
 import { MobileDokumenProyek, MobileDokumenPilihPekerjaan } from '../mobile/MobileDokumenProyek';
 import { formatRupiah } from '../../document-engine/templateEngine';
 import { computeSourceHash } from '../../document-engine/sourceChangeDetector';
+import { resolveProjectIdentity } from '../../lib/projectIdentity';
+import { ProjectSourceDrawerModal, type ProjectSourceTab } from '../project-source/ProjectSourceDrawerModal';
 
 type Workflow = 'tender' | 'technical' | 'hse' | 'commercial' | 'schedule';
 
@@ -34,7 +36,7 @@ const workflows: { id: Workflow; icon: React.ComponentType<{ size?: number; styl
 
 export interface TenderDocumentsViewProps {
   /** Navigasi silang ke menu workspace lain (mis. 'dokumen-ai' = AI Document). Opsional: tanpa prop ini tombol tautan silang tidak dirender. */
-  onNavigateToTab?: (tab: string) => void;
+  onNavigateToTab?: (tab: string, projectId?: string | null) => void;
   currentProject?: Project | null;
   projects?: Project[];
   onSelectProject?: (project: Project) => void;
@@ -80,13 +82,14 @@ export const TenderDocumentsView: React.FC<TenderDocumentsViewProps> = ({
         projectNumber: projectId,
       };
     }
+    const resolved = resolveProjectIdentity(activeProject);
     return {
       ...EMPTY_MASTER_DATA,
       projectName: activeProject.name || 'Proyek Tanpa Nama',
       projectNumber: projectId,
-      owner: activeProject.clientName || '',
+      owner: resolved.clientName || '',
       contractor: '',
-      location: activeProject.location || '',
+      location: resolved.location || '',
       contractValue: activeProject.totalRab || 0,
       duration: activeProject.startDate && activeProject.targetDate
         ? `${activeProject.startDate} s/d ${activeProject.targetDate}`
@@ -104,6 +107,7 @@ export const TenderDocumentsView: React.FC<TenderDocumentsViewProps> = ({
 
   const [wizard, setWizard] = useState(false);
   const [isAiWizardOpen, setIsAiWizardOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<ProjectSourceTab | null>(null);
   const [selectedCategoryTab, setSelectedCategoryTab] = useState<'ALL' | 'ADMINISTRATION' | 'TECHNICAL' | 'COMMERCIAL' | 'SCHEDULE' | 'HSE'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'INCOMPLETE' | 'COMPLETE'>('ALL');
@@ -298,6 +302,8 @@ export const TenderDocumentsView: React.FC<TenderDocumentsViewProps> = ({
         scheduleTasks={scheduleTasks}
         kurvaSData={kurvaSData}
         onSourceDataChanged={reloadActiveRecords}
+        onNavigateToTab={onNavigateToTab}
+        projectId={activeProject?.id ?? null}
       />
     );
   }
@@ -699,6 +705,18 @@ export const TenderDocumentsView: React.FC<TenderDocumentsViewProps> = ({
             onNavigateToTab?.(tab);
           }
         }}
+        onOpenProjectSource={(tab) => {
+          setIsAiWizardOpen(false);
+          setDrawerTab(tab);
+        }}
+      />
+      <ProjectSourceDrawerModal
+        isOpen={Boolean(drawerTab)}
+        onClose={() => setDrawerTab(null)}
+        initialTab={drawerTab || 'personnel'}
+        projectId={activeProject?.id || projectId}
+        projectName={masterData.projectName}
+        onDataSaved={reloadActiveRecords}
       />
     </>
   );

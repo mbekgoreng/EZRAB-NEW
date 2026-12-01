@@ -11,6 +11,7 @@ import { Project } from '../../types';
 import { useProject } from '../../context/ProjectContext';
 import { DeleteProjectModal } from './DeleteProjectModal';
 import { useI18n } from '../../i18n/I18nContext';
+import { buildCanonicalRabValues, canonicalRabValue, getProjectStatusKey } from './projectListMetrics';
 
 interface ArchivedProjectsViewProps {
   projects: Project[];
@@ -33,9 +34,8 @@ export const ArchivedProjectsView: React.FC<ArchivedProjectsViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [yearFilter, setYearFilter] = useState<string>('all');
 
-  const archivedProjects = projects.filter(
-    (p) => p.status === 'archived' || p.isArchived
-  );
+  const archivedProjects = projects.filter((p) => getProjectStatusKey(p) === 'arsip');
+  const canonicalRabValues = buildCanonicalRabValues(projects, allRabItems);
 
   const formatRupiah = (val: number) => {
     return 'Rp ' + (val || 0).toLocaleString('id-ID');
@@ -55,7 +55,7 @@ export const ArchivedProjectsView: React.FC<ArchivedProjectsViewProps> = ({
   });
 
   const totalArchivedValue = archivedProjects.reduce(
-    (acc, p) => acc + (p.totalRab || p.costSummary?.grandTotal || 0),
+    (acc, p) => acc + (canonicalRabValue(canonicalRabValues, p) ?? 0),
     0
   );
 
@@ -68,6 +68,9 @@ export const ArchivedProjectsView: React.FC<ArchivedProjectsViewProps> = ({
       updateProject(proj.id, {
         status: 'in_progress',
         isArchived: false,
+        // Audit Area A (2026-12-02): cap waktu arsip dibersihkan —
+        // proyek aktif tidak boleh membawa archivedAt lama.
+        archivedAt: undefined,
       });
       alert(t('proj.arch.restore_ok_a') + proj.name + t('proj.arch.restore_ok_b'));
     }
@@ -284,8 +287,27 @@ export const ArchivedProjectsView: React.FC<ArchivedProjectsViewProps> = ({
             {t('proj.arch.empty_t')}
           </h3>
           <p style={{ fontSize: '13px', color: 'var(--ez-color-text-muted)', maxWidth: '380px', margin: '0 0 16px 0', lineHeight: 1.5 }}>
-            {t('proj.arch.empty_b')}
+            {searchQuery.trim() || yearFilter !== 'all'
+              ? `${t('proj.all.empty_search_a')}${searchQuery.trim() || yearFilter}${t('proj.all.empty_search_b')}`
+              : t('proj.arch.empty_b')}
           </p>
+          {searchQuery.trim() || yearFilter !== 'all' ? (
+            <button
+              type="button"
+              onClick={() => { setSearchQuery(''); setYearFilter('all'); }}
+              style={{ height: '38px', padding: '0 16px', borderRadius: 'var(--ez-radius-control)', background: 'var(--ez-color-surface-secondary)', color: 'var(--ez-color-text-primary)', fontSize: '13px', fontWeight: 700, border: '1px solid var(--ez-color-border)', cursor: 'pointer' }}
+            >
+              {t('common.hapus')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onCreateProject}
+              style={{ height: '38px', padding: '0 16px', borderRadius: 'var(--ez-radius-control)', background: 'var(--ez-color-primary)', color: '#FFFFFF', fontSize: '13px', fontWeight: 700, border: 'none', cursor: 'pointer' }}
+            >
+              + {t('proj.create_project')}
+            </button>
+          )}
         </div>
       ) : (
         <div
@@ -296,7 +318,7 @@ export const ArchivedProjectsView: React.FC<ArchivedProjectsViewProps> = ({
           }}
         >
           {filteredProjects.map((proj) => {
-            const totalCost = proj.totalRab || proj.costSummary?.grandTotal || 0;
+            const totalCost = canonicalRabValue(canonicalRabValues, proj);
 
             return (
               <div
@@ -362,13 +384,18 @@ export const ArchivedProjectsView: React.FC<ArchivedProjectsViewProps> = ({
                     }}
                   >
                     {proj.name}
+                    {proj.isDemo && (
+                      <span style={{ marginLeft: '8px', fontSize: '10px', fontWeight: 800, letterSpacing: '0.05em', padding: '2px 8px', borderRadius: '99px', background: '#FEF3C7', color: '#92400E', verticalAlign: 'middle' }}>
+                        CONTOH
+                      </span>
+                    )}
                   </h4>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--ez-color-text-muted)', marginBottom: '12px' }}>
                     <MapPin size={12} color="var(--ez-color-text-faint)" />
-                    <span>{proj.location || t('proj.arch.loc_default')}</span>
+                    <span>{proj.location || '—'}</span>
                     <span>•</span>
-                    <span>{proj.clientName || proj.client || t('proj.arch.client_default')}</span>
+                    <span>{proj.clientName || proj.client || '—'}</span>
                   </div>
 
                   {/* Summary Box */}
@@ -386,7 +413,7 @@ export const ArchivedProjectsView: React.FC<ArchivedProjectsViewProps> = ({
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--ez-color-text-muted)' }}>
                       <span>{t('proj.arch.hist_t')}</span>
-                      <span style={{ fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{formatRupiah(totalCost)}</span>
+                      <span style={{ fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{totalCost != null ? formatRupiah(totalCost) : t('proj.all.no_value')}</span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--ez-color-text-muted)' }}>
                       <span>{t('proj.arch.type_t')}</span>
