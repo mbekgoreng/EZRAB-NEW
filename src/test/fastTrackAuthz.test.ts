@@ -352,7 +352,18 @@ function section4(): void {
     check(`FT4-${key} tanpa capability DITOLAK`, refused.ok === false);
     const allowed = authorizeChatAiMutation(key, true);
     check(`FT4-${key} dengan capability DIIZINKAN`, allowed.ok === true);
+    // Koreksi scoping origin 2026-12-02: origin 'ui' HANYA
+    // melonggarkan entri finalize-click menu DED — gerbang cakupan
+    // draft permukaan chat ini tetap menolak tanpa capability
+    // walau origin 'ui' diteruskan.
+    const refusedUi = authorizeChatAiMutation(key, false, 'ui');
+    check(`FT4-${key} origin ui tanpa capability TETAP DITOLAK`, refusedUi.ok === false);
   }
+  // Pasangan scoping-nya: kunci finalize DED ber-origin chat-ai
+  // tetap butuh Admin; origin ui (klik menu DED) diizinkan.
+  check('FT4-DED_FINALIZE origin chat-ai tanpa capability DITOLAK', authorizeChatAiMutation('DED_FINALIZE', false, 'chat-ai').ok === false);
+  check('FT4-DED_FINALIZE origin ui tanpa capability DIIZINKAN (cacat live 2026-12-02)', authorizeChatAiMutation('DED_FINALIZE', false, 'ui').ok === true);
+  check('FT4-DED_FINALIZE_FULL_AI origin ui tanpa capability DIIZINKAN', authorizeChatAiMutation('DED_FINALIZE_FULL_AI', false, 'ui').ok === true);
 }
 
 /* ------------------------------------------------------------------ */

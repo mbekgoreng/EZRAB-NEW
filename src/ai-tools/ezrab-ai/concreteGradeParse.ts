@@ -117,6 +117,29 @@ export function fmtConcreteFc(fc: number): string {
 }
 
 /**
+ * Hitung baris yang menampilkan mutu target pada daftar nama item
+ * hasil: item beton struktural yang token mutunya cocok pasangan
+ * kanonis target (K-xxx sama ATAU f'c sama — item "… (f'c 21 MPa)"
+ * menampilkan mutu setara K-250). Satu sumber untuk semua jalur
+ * pengungkapan mutu (universal, direct, spec, revisi): angka
+ * pengungkapan wajib sama dengan baris tabel hasil bermutu target,
+ * termasuk item bawaan template yang sudah bermutu target
+ * (MINOR live18).
+ */
+export function countItemsAtConcreteGrade(
+  names: string[],
+  target: ConcreteGradeTarget,
+): number {
+  let n = 0;
+  for (const name of names) {
+    if (!isStructuralConcreteItem(name)) continue;
+    const { k, fc } = concreteGradeTokens(name);
+    if (k === target.pair.kLabel || (fc != null && Math.abs(fc - target.pair.fc) < 1e-9)) n += 1;
+  }
+  return n;
+}
+
+/**
  * Ganti token mutu pada deskripsi ke pasangan kanonis target.
  * Mengembalikan null bila deskripsi tidak memuat token mutu.
  */

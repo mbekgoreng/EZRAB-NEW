@@ -36,6 +36,7 @@ import type { UniversalDraft } from './universalRab';
 
 import {
   parseConcreteGradeTarget,
+  countItemsAtConcreteGrade,
   isStructuralConcreteItem,
   isUnlabelledConcreteItem,
   renameConcreteGrade,
@@ -47,6 +48,7 @@ export {
   CONCRETE_GRADE_SERIES,
   parseConcreteGradeTarget,
   concreteGradeTokens,
+  countItemsAtConcreteGrade,
   isStructuralConcreteItem,
   isUnlabelledConcreteItem,
   renameConcreteGrade,
@@ -224,6 +226,15 @@ export interface ConcreteGradeApplyOutcome {
   unapplied: Array<{ item: string; reason: string }>;
   /** Item beton tanpa label mutu — tidak diubah, dinyatakan terbuka. */
   unlabelled: string[];
+  /**
+   * Jumlah baris item struktural pada tabel HASIL yang menampilkan
+   * mutu target (label K pasangan kanonis ATAU f'c pasangan kanonis)
+   * — inilah angka pengungkapan yang jujur (MINOR live18: hitungan
+   * lama hanya menghitung item yang BERGANTI mutu sehingga item
+   * bawaan template yang sudah bermutu target tidak terhitung dan
+   * angka pengungkapan < baris tabel bermutu target).
+   */
+  atTargetCount: number;
 }
 
 /**
@@ -237,7 +248,7 @@ export function applyConcreteGradeToParts(
   parts: UniversalDraft['parts'],
   target: ConcreteGradeTarget,
 ): ConcreteGradeApplyOutcome {
-  const outcome: ConcreteGradeApplyOutcome = { applied: [], unapplied: [], unlabelled: [] };
+  const outcome: ConcreteGradeApplyOutcome = { applied: [], unapplied: [], unlabelled: [], atTargetCount: 0 };
   const price = resolveConcreteGradePrice(target);
   for (const part of parts) {
     for (const it of part.generation.items) {
@@ -310,6 +321,19 @@ export function applyConcreteGradeToParts(
       outcome.applied.push({ item: from, from, to: renamed });
     }
   }
+  // Pengungkapan = baris tabel hasil yang menampilkan mutu target
+  // (termasuk item bawaan template yang sudah bermutu target dan
+  // item f'c-saja setara pasangan kanonis) — dihitung dari tabel
+  // hasil, bukan dari daftar perubahan.
+  const resultNames: string[] = [];
+  for (const part of parts) {
+    for (const it of part.generation.items) {
+      const key = `${it.description.trim().toLowerCase()}|${it.unit}`;
+      if (part.removedKeys.includes(key)) continue;
+      resultNames.push(it.description);
+    }
+  }
+  outcome.atTargetCount = countItemsAtConcreteGrade(resultNames, target);
   return outcome;
 }
 
@@ -329,14 +353,21 @@ export function concreteGradeOutcomeNotes(
   const assumptionNotes: string[] = [];
   const warningNotes: string[] = [];
   const changed = outcome.applied.filter((a) => a.from !== a.to);
+  const already = outcome.applied.length - changed.length;
+  // Angka pengungkapan = baris tabel hasil yang menampilkan mutu
+  // target (atTargetCount) — bukan hanya item yang berganti mutu:
+  // item bawaan template yang sudah bermutu target tampil di tabel
+  // dan wajib ikut terhitung (MINOR live18).
+  const shown = outcome.atTargetCount > 0 ? outcome.atTargetCount : outcome.applied.length;
   if (changed.length > 0) {
     assumptionNotes.push(
-      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda diterapkan ke ${changed.length} item beton struktural ` +
-        `(harga AHSP kanonis ${target.pair.ahspCode}, f'c ${fmtConcreteFc(target.pair.fc)} MPa): ${changed.map((a) => a.to).join('; ')}.`,
+      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda diterapkan ke ${shown} item beton struktural ` +
+        `(harga AHSP kanonis ${target.pair.ahspCode}, f'c ${fmtConcreteFc(target.pair.fc)} MPa): ${changed.map((a) => a.to).join('; ')}` +
+        `${already > 0 ? `; ${already} item lain sudah bermutu ${target.pair.kLabel} dari template` : ''}.`,
     );
   } else if (outcome.applied.length > 0) {
     assumptionNotes.push(
-      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda sudah sesuai pada ${outcome.applied.length} item beton struktural — tidak ada perubahan harga.`,
+      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda sudah sesuai pada ${shown} item beton struktural — tidak ada perubahan harga.`,
     );
   }
   if (target.downgraded) {

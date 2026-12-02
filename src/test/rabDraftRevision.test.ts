@@ -11,6 +11,7 @@ import {
   shouldRouteToDraftRevision,
   buildDraftRevisionPrompt,
   parseDraftRevisionPlan,
+  parseDraftRevisionPlanDetailed,
   applyDraftRevisionPlan,
   formatDraftRevisionMessage,
   draftRevisionNoDraftMessage,
@@ -23,6 +24,12 @@ import {
   applyUniversalDraftRevisionPlan,
   universalDraftRevisionFallbackMessage,
   universalRevisionNeedsPlan,
+  applyDirectRevisionFromReply,
+  applyUniversalRevisionFromReply,
+  extractExplicitDirectRevisionPlan,
+  extractExplicitUniversalRevisionPlan,
+  revisionCallFailureMessage,
+  explicitNetDisclosure,
   type DraftRevisionPlan,
 } from '../ai-tools/ezrab-ai/chatDraftRevision';
 import { extractRabNeeds } from '../ai-tools/ezrab-ai/rabNeeds';
@@ -34,7 +41,7 @@ import {
   isPriceValidForTotal,
   reviseUniversalDraft,
 } from '../ai-tools/ezrab-ai/universalRab';
-import { buildPlanRevisionPreview } from '../ai-tools/ezrab-ai/draftRevision';
+import { buildPlanRevisionPreview, buildRevisionPreview } from '../ai-tools/ezrab-ai/draftRevision';
 import {
   captureDisplayedDraft,
   currentSlotFingerprints,
@@ -43,7 +50,7 @@ import {
   resetConversationDraftRegistryForTest,
   seedConversationDraftFromMessages,
 } from '../ai-tools/ezrab-ai/conversationDraft';
-import { isStructuralConcreteItem } from '../ai-tools/ezrab-ai/concreteGradeParse';
+import { countItemsAtConcreteGrade, isStructuralConcreteItem, parseConcreteGradeTarget } from '../ai-tools/ezrab-ai/concreteGradeParse';
 import { mapDirectRabPushItems } from '../ai-tools/ezrab-ai/directRabPush';
 import type {
   TemplateGenerationResult,
@@ -752,6 +759,196 @@ if (t36) {
   // 1.325.155) = 3.971.730 — nilai besi+bekisting tidak dihapus.
   const revSloof = revStructural.find((it) => /sloof/i.test(it.name));
   check('A2: harga komposit disesuaikan selisih mutu (3.971.730)', revSloof?.unitPrice === 3971730);
+}
+
+/* ================================================================== */
+/* CACAT 1 live18 (2026-12-02) — kontrak rencana revisi model asli    */
+/* ================================================================== */
+/*
+ * Live Push #18: revisi majemuk + tunggal villa universal ditolak
+ * "tidak memuat perubahan yang bisa dipetakan" walau suite stub
+ * hijau. Akar: prompt tanpa id/luas paket/contoh, parser
+ * men-null-kan seluruh rencana karena satu change cacat, pemetaan
+ * nama kaku, kegagalan panggilan menyamar sebagai rencana kosong,
+ * dan frasa tunggal "jadi 40m2" tidak dikenali deterministik.
+ */
+
+console.log('== (f) Kontrak prompt live18: katalog id + luas paket + contoh ==');
+if (liveVillaDraft) {
+  const uprompt = buildUniversalDraftRevisionPrompt(liveVillaDraft, LIVE_REVISION_TEXT, 'id');
+  check('L18: prompt universal memuat id paket pkg:olahraga', uprompt.includes('pkg:olahraga'));
+  check('L18: prompt universal memuat luas paket saat ini (312,5)', uprompt.includes('312,5'));
+  check('L18: prompt universal memuat kata kunci kolam', /kata kunci:[^\n]*kolam/.test(uprompt));
+  check('L18: prompt universal memuat id item I11 dinding', uprompt.includes('id="I11"') && uprompt.includes('Pasangan Dinding Bata Ringan'));
+  check('L18: prompt universal memuat contoh scaleScope pkg', uprompt.includes('"action":"scaleScope"') || uprompt.includes('"action": "scaleScope"'));
+  check('L18: prompt universal memuat contoh setGrade K-200', uprompt.includes('setGrade') && uprompt.includes('K-200'));
+  check('L18: prompt universal bebas stall', isRevisionStallText(uprompt) === false);
+}
+check('L18: prompt direct memuat id item', promptId.includes('id="I1"'));
+check('L18: prompt direct memuat contoh setGrade', promptId.includes('setGrade') && promptId.includes('K-200'));
+
+console.log('== (g) Parser toleran: keluaran model realistis-berantakan ==');
+const messyCases: Array<[string, string, number]> = [
+  ['newAreaM2 string "40"', '```json\n{"changes":[{"item":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":"40"}]}\n```', 1],
+  ['newAreaM2 "40 m2"', '```json\n{"changes":[{"item":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":"40 m2"}]}\n```', 1],
+  ['field area bukan newAreaM2', '```json\n{"changes":[{"item":"Fasilitas Olahraga","action":"scaleScope","area":40}]}\n```', 1],
+  ['fence tanpa tag json', '```\n{"changes":[{"item":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":40}]}\n```', 1],
+  ['prosa mengelilingi JSON', 'Baik, ini rencananya:\n{"changes":[{"item":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":40}]}\nSemoga membantu.', 1],
+  ['array polos', '[{"item":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":40}]', 1],
+  ['reason null', '```json\n{"changes":[{"item":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":40,"reason":null}]}\n```', 1],
+  ['aksi changeGrade', '```json\n{"changes":[{"item":"beton","action":"changeGrade","newGrade":"K-200"}]}\n```', 1],
+  ['field name bukan item', '```json\n{"changes":[{"name":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":40}]}\n```', 1],
+  ['koma menggantung', '```json\n{"changes":[{"item":"Fasilitas Olahraga","action":"scaleScope","newAreaM2":40,},]}\n```', 1],
+  ['harga string Rp120.000', '```json\n{"changes":[{"item":"Granit impor","action":"setPrice","newUnitPrice":"Rp120.000","priceAssumption":true}]}\n```', 1],
+];
+for (const [label, text, n] of messyCases) {
+  check(`L18 parse: ${label}`, parseDraftRevisionPlan(text)?.changes.length === n);
+}
+const salvageText =
+  '```json\n' +
+  JSON.stringify({
+    changes: [
+      { item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40 },
+      { item: 'beton', action: 'setGrade', newGrade: 'K-200' },
+      { item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm', action: 'setSpec' },
+      { item: ceramicItem?.description ?? 'Lantai Granit Tile 60x60 cm Polished', action: 'setSpec', newName: 'Lantai Keramik 60x60 cm Ekonomis', newUnitPrice: 120000, priceAssumption: true },
+    ],
+    notes: [],
+  }) +
+  '\n```';
+const salvage = parseDraftRevisionPlanDetailed(salvageText);
+check('L18 parse: satu change cacat dibuang, 3 valid selamat', salvage.plan?.changes.length === 3 && salvage.dropped.length === 1);
+check('L18 parse: buangan dinyatakan di notes', (salvage.plan?.notes ?? []).some((n) => n.includes('dibuang')));
+check('L18 parse: tanpa JSON = failure no-json', parseDraftRevisionPlanDetailed('maaf tidak bisa').failure === 'no-json');
+check('L18 parse: changes kosong = failure empty', parseDraftRevisionPlanDetailed('{"changes":[]}').failure === 'empty');
+
+console.log('== (h) Pemetaan toleran saat apply ==');
+if (liveVillaDraft) {
+  const paraPlan = parseDraftRevisionPlan(
+    '```json\n' + JSON.stringify({ changes: [{ item: 'Kolam renang', action: 'scaleScope', newAreaM2: 40 }] }) + '\n```',
+  );
+  const paraApplied = paraPlan ? applyUniversalDraftRevisionPlan(liveVillaDraft, paraPlan) : null;
+  check('L18 apply: parafrase paket "Kolam renang" teraplikasi', (paraApplied?.applied.length ?? 0) === 1);
+  const qtyPoolPlan = parseDraftRevisionPlan(
+    '```json\n' + JSON.stringify({ changes: [{ item: 'Kolam renang', action: 'setQty', newQty: 40 }] }) + '\n```',
+  );
+  const qtyPoolApplied = qtyPoolPlan ? applyUniversalDraftRevisionPlan(liveVillaDraft, qtyPoolPlan) : null;
+  check('L18 apply: setQty kolam disilang menjadi skala paket', (qtyPoolApplied?.applied.length ?? 0) === 1);
+  const ceramicAsciiPlan = parseDraftRevisionPlan(
+    '```json\n' +
+      JSON.stringify({
+        changes: [{ item: 'Keramik lantai 60x60', action: 'setSpec', newName: 'Lantai Keramik 60x60 cm Ekonomis', newUnitPrice: 120000, priceAssumption: true }],
+      }) +
+      '\n```',
+  );
+  const ceramicAsciiApplied = ceramicAsciiPlan ? applyUniversalDraftRevisionPlan(liveVillaDraft, ceramicAsciiPlan) : null;
+  const ceramicAsciiItems = ceramicAsciiApplied ? effectiveItems(ceramicAsciiApplied.candidate) : [];
+  check(
+    'L18 apply: "Keramik lantai 60x60" memetakan item lantai 60x60 (token dimensi)',
+    ceramicAsciiItems.some((it) => it.description === 'Lantai Keramik 60x60 cm Ekonomis'),
+  );
+  const wallParaPlan = parseDraftRevisionPlan(
+    '```json\n' +
+      JSON.stringify({
+        changes: [{ item: 'Dinding bata ringan', action: 'setSpec', newName: 'Pasangan Dinding Batako t=10 cm', newSpec: 'batako' }],
+      }) +
+      '\n```',
+  );
+  const wallParaApplied = wallParaPlan ? applyUniversalDraftRevisionPlan(liveVillaDraft, wallParaPlan) : null;
+  check('L18 apply: parafrase "Dinding bata ringan" teraplikasi', (wallParaApplied?.applied.length ?? 0) === 1);
+  const wallAmbPlan = parseDraftRevisionPlan(
+    '```json\n' + JSON.stringify({ changes: [{ item: 'Dinding', action: 'setSpec', newName: 'Pasangan Dinding Batako t=10 cm' }] }) + '\n```',
+  );
+  const wallAmbApplied = wallAmbPlan ? applyUniversalDraftRevisionPlan(liveVillaDraft, wallAmbPlan) : null;
+  check(
+    'L18 apply: "Dinding" ambigu tetap jujur unapplied + kandidat disebut',
+    (wallAmbApplied?.applied.length ?? 0) === 0 &&
+      (wallAmbApplied?.unapplied[0]?.reason.includes('ambigu') ?? false),
+  );
+  const idPlan = parseDraftRevisionPlan(
+    '```json\n' + JSON.stringify({ changes: [{ itemId: 'I11', item: 'apa saja', action: 'setSpec', newName: 'Pasangan Dinding Batako t=10 cm', newSpec: 'batako' }] }) + '\n```',
+  );
+  const idApplied = idPlan ? applyUniversalDraftRevisionPlan(liveVillaDraft, idPlan) : null;
+  check('L18 apply: itemId I11 mengalahkan nama parafrase', (idApplied?.applied.length ?? 0) === 1);
+}
+
+console.log('== (i) Orkestrasi: jaring eksplisit + pesan per penyebab ==');
+if (liveVillaDraft) {
+  const netPlan = extractExplicitUniversalRevisionPlan(liveVillaDraft, LIVE_REVISION_TEXT);
+  check('L18 jaring: pesan majemuk villa → 4 klausa terpetakan', netPlan?.changes.length === 4);
+  check(
+    'L18 jaring: klausa = scaleScope+setGrade+2 setSpec',
+    netPlan != null &&
+      netPlan.changes.filter((c) => c.action === 'scaleScope').length === 1 &&
+      netPlan.changes.filter((c) => c.action === 'setGrade').length === 1 &&
+      netPlan.changes.filter((c) => c.action === 'setSpec').length === 2,
+  );
+  check('L18 jaring: gypsum dinyatakan tak terpetakan di notes', (netPlan?.notes ?? []).some((n) => /Gypsum/.test(n)));
+  const netOutcome = applyUniversalRevisionFromReply(liveVillaDraft, 'Maaf, saya tidak bisa menyusun rencana.', LIVE_REVISION_TEXT, 'id', {});
+  check('L18 orkestrasi: balasan sampah → jaring menyala', netOutcome.kind === 'applied' && netOutcome.source === 'explicit-net');
+  check('L18 orkestrasi: jaring menerapkan 4 perubahan', (netOutcome.result?.applied.length ?? 0) === 4);
+  if (netOutcome.result) {
+    const netItems = effectiveItems(netOutcome.result.candidate);
+    const netTotals = computeTotals(netOutcome.result.candidate);
+    const netSum = netItems.filter((it) => isPriceValidForTotal(it)).reduce((s, it) => s + it.volume * (it.unitPrice as number), 0);
+    check('L18 orkestrasi: total jaring konsisten Σ volume×harga', Math.abs(netTotals.estimatedTotal - netSum) < 1);
+    check('L18 orkestrasi: total jaring turun dari draft awal', netTotals.estimatedTotal < liveVillaTotalBefore);
+    const netPreview = buildPlanRevisionPreview(liveVillaDraft, netOutcome.result.candidate, LIVE_REVISION_TEXT, 'proj-1');
+    check('L18 orkestrasi: pratinjau Gate 3 jaring membawa total benar', netPreview.after.estimatedTotal === netTotals.estimatedTotal);
+  }
+  const aiGoodText =
+    '```json\n' + JSON.stringify({ changes: [{ itemId: 'pkg:olahraga', item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 60, reason: 'x' }], notes: [] }) + '\n```';
+  const aiOutcome = applyUniversalRevisionFromReply(liveVillaDraft, aiGoodText, LIVE_REVISION_TEXT, 'id', {});
+  check('L18 orkestrasi: rencana AI terpetakan → jaring TIDAK menyala (60, bukan 40)', aiOutcome.source === 'ai' && (aiOutcome.result?.applied[0]?.detail.includes('60') ?? false));
+  const judgeOutcome = applyUniversalRevisionFromReply(liveVillaDraft, 'tidak ada rencana', 'ganti item termahal dengan yang lebih murah', 'id', {});
+  check('L18 orkestrasi: revisi penilaian tanpa rencana AI → gagal jujur, bukan karangan jaring', judgeOutcome.kind === 'failed' && extractExplicitUniversalRevisionPlan(liveVillaDraft, 'ganti item termahal dengan yang lebih murah') === null);
+  check('L18 orkestrasi: gagal penilaian = pesan rencana tak terbaca', (judgeOutcome.message ?? '').includes('tidak mengembalikan rencana'));
+  const providerOutcome = applyUniversalRevisionFromReply(liveVillaDraft, '', 'ganti item termahal dengan yang lebih murah', 'id', { callFailed: true });
+  check('L18 orkestrasi: kegagalan panggilan = pesan panggilan gagal', (providerOutcome.message ?? '').includes('Panggilan AI'));
+  const truncOutcome = applyUniversalRevisionFromReply(liveVillaDraft, aiGoodText, 'ganti item termahal dengan yang lebih murah', 'id', { truncated: true });
+  check('L18 orkestrasi: balasan terpotong = pesan terpotong (rencana parsial tidak diterapkan diam-diam)', truncOutcome.kind === 'failed' && (truncOutcome.message ?? '').includes('terpotong'));
+  const unmappableOutcome = applyUniversalRevisionFromReply(
+    liveVillaDraft,
+    '```json\n' + JSON.stringify({ changes: [{ item: 'Marmer Italia Impor', action: 'setPrice', newUnitPrice: 900000, priceAssumption: true }], notes: [] }) + '\n```',
+    'ganti marmer italia',
+    'id',
+    {},
+  );
+  check('L18 orkestrasi: rencana sah tapi 0 terpetakan = fallback tak-terpetakan per item', unmappableOutcome.kind === 'failed' && (unmappableOutcome.message ?? '').includes('tidak ada di draft'));
+  const cfMsg = revisionCallFailureMessage(liveVillaDraft.title, LIVE_REVISION_TEXT, 'id', 'provider');
+  const fbMsg = universalDraftRevisionFallbackMessage(liveVillaDraft, LIVE_REVISION_TEXT, 'id', []);
+  check('L18 pesan: kegagalan panggilan BERBEDA dari tak-terpetakan', cfMsg !== fbMsg && cfMsg.includes('Panggilan AI') && fbMsg.includes('tidak memuat perubahan'));
+  check('L18 pesan: pengungkapan jaring menyebut instruksi eksplisit', explicitNetDisclosure('id').includes('instruksi eksplisit Anda'));
+  check('L18 pesan: tanpa stall di pesan baru', isRevisionStallText(cfMsg) === false && isRevisionStallText(explicitNetDisclosure('id')) === false);
+}
+if (t36) {
+  const directNetOutcome = applyDirectRevisionFromReply(t36, 'garbage', 'beton ganti K-200', 'id', {});
+  check('L18 direct: balasan sampah + klausa mutu eksplisit → jaring setGrade', directNetOutcome.kind === 'applied' && directNetOutcome.source === 'explicit-net');
+  check('L18 direct: jaring direct tidak mengarang revisi penilaian', extractExplicitDirectRevisionPlan(t36, 'turunkan kualitas yang mahal tapi terbaik') === null);
+}
+
+console.log('== (j) Deterministik tunggal live18 ==');
+if (liveVillaDraft) {
+  const singlePreview = buildRevisionPreview(liveVillaDraft, 'kolam renang jadi 40m2', 'proj-1');
+  check('L18 deterministik: "kolam renang jadi 40m2" → pratinjau (dulu unrecognized)', singlePreview.kind === 'preview');
+  const compoundGuard = buildRevisionPreview(liveVillaDraft, 'kolam jadi 40m2, keramik diganti', 'proj-1');
+  check('L18 deterministik: majemuk tak tertelan cabang ukuran (unrecognized → rencana AI)', compoundGuard.kind === 'unrecognized');
+}
+
+console.log('== (k) MINOR live18: hitungan pengungkapan = baris tabel bermutu target ==');
+if (liveVillaDraft) {
+  const target250 = parseConcreteGradeTarget('K-250')!;
+  const shownRows = countItemsAtConcreteGrade(liveVillaItems.map((it) => it.description), target250);
+  const disclosure = (liveVillaDraft.assumptions ?? []).find((a) => /Mutu beton.*K-250/.test(a)) ?? '';
+  const disclosed = Number(disclosure.match(/diterapkan ke (\d+) item/)?.[1] ?? -1);
+  check('L18 minor: pengungkapan universal = baris tabel K-250', disclosed === shownRows && shownRows >= 5);
+}
+if (t36Grade) {
+  const target250 = parseConcreteGradeTarget('K-250')!;
+  const shownRows = countItemsAtConcreteGrade(t36Grade.calc.items.map((it) => it.name), target250);
+  const disclosure = (t36Grade.warnings ?? []).find((w) => w.includes('Mutu beton K-250')) ?? '';
+  const disclosed = Number(disclosure.match(/diterapkan ke (\d+) item/)?.[1] ?? -1);
+  check('L18 minor: pengungkapan direct = baris tabel K-250', disclosed === shownRows && shownRows === 5);
 }
 
 console.log(`\nTOTAL: ${pass} PASS, ${fail} FAIL`);

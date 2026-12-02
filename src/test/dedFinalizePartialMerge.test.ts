@@ -34,6 +34,10 @@ import {
   decideDedFinalizeMerge,
 } from '../ai-tools/ded-ai-estimate/dedFinalizeValidation';
 import { DedAiCalculator, areaScaleVerdict } from '../ai-tools/ded-ai-estimate/calculator';
+import {
+  authorizeChatAiMutation,
+  CHAT_AI_ADMIN_ONLY_MESSAGE,
+} from '../ai-tools/ezrab-ai/mutationInventory';
 import type { DedAiItem } from '../ai-tools/ded-ai-estimate/types';
 import type { FullAiItem } from '../ai-tools/ded-full-ai/types';
 
@@ -329,6 +333,88 @@ check('e.2 item REJECTED berharga tidak savable (layar & handler sepakat)', () =
   const v = validateDedFinalizeBatch(items, 'FULL_AI');
   assert.equal(v.savable.length, 0, 'tidak savable');
   assert.equal(decideDedFinalizeMerge(v).action, 'REFUSE');
+});
+
+// ------------------ (f) gerbang origin: demo non-Admin bisa finalisasi
+console.log('== (f) Origin UI: peran demo non-Admin mencapai merge + navigasi ==');
+
+check('f.1 pola live Push #18 (1 valid + 62 terblokir + 6 tanpa harga): gerbang origin ui lolos untuk demo non-Admin → MERGE parsial 1 item', () => {
+  // Peran demo "Tamu" tanpa sesi PIN: writesEnabled=false. Sebelum
+  // koreksi scoping 2026-12-02 gerbang Chat AI menolak di sini
+  // dengan kalimat owner dan merge+navigasi tak pernah tercapai.
+  const gate = authorizeChatAiMutation('DED_FINALIZE', false, 'ui');
+  assert.equal(gate.ok, true, 'origin ui (klik menu DED) tidak dicegat gerbang Chat AI');
+  const valid = mkDed({
+    id: 'valid-live', name: 'Pekerjaan valid live', units: 'm3',
+    quantity: 8, unitPrice: 950000, priceSource: 'AI_ESTIMATE',
+  });
+  const blocked = Array.from({ length: 62 }, (_, i) =>
+    mkDed({ id: `blk-${i}`, name: `Pekerjaan terblokir ${i}`, quantity: null, quantitySource: 'UNRESOLVED' }));
+  const noPrice = Array.from({ length: 6 }, (_, i) =>
+    mkDed({ id: `np-${i}`, name: `Pekerjaan tanpa harga ${i}`, quantity: 3, unitPrice: null, priceSource: 'UNRESOLVED' }));
+  const d = decideDedFinalizeMerge(validateDedFinalizeBatch(finalized([valid, ...blocked, ...noPrice]), 'FULL_AI'));
+  assert.equal(d.action, 'MERGE', 'keputusan gabung tercapai sesudah gerbang');
+  assert.equal(d.mergeCount, 1, '1 item valid digabung');
+  assert.equal(d.partial, true, 'penggabungan parsial diungkap');
+  assert.equal(d.heldBlockedCount, 62, '62 terblokir dilaporkan');
+  assert.equal(d.heldNoPriceCount, 6, '6 tanpa harga dilaporkan');
+});
+
+check('f.2 Full AI: gerbang origin ui lolos untuk demo non-Admin → MERGE parsial', () => {
+  const gate = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', false, 'ui');
+  assert.equal(gate.ok, true, 'origin ui Full AI tidak dicegat');
+  const items = [
+    mkFullAi({ id: 'fa-ready', name: 'Item siap Full AI' }),
+    mkFullAi({ id: 'fa-noprice', name: 'Item tanpa harga Full AI', subtotal: null, price: { unitPrice: null } }),
+  ];
+  const d = decideDedFinalizeMerge(validateFullAiFinalizeBatch(items, 'FULL_AI'));
+  assert.equal(d.action, 'MERGE');
+  assert.equal(d.mergeCount, 1);
+  assert.equal(d.partial, true);
+});
+
+check('f.3 origin chat-ai pada kunci finalize tetap ditolak kalimat owner; kunci tak dikenal fail-closed di kedua origin', () => {
+  const chatGate = authorizeChatAiMutation('DED_FINALIZE', false, 'chat-ai');
+  assert.equal(chatGate.ok, false, 'jalur chat tetap tergate Admin');
+  assert.equal(!chatGate.ok && chatGate.message, CHAT_AI_ADMIN_ONLY_MESSAGE, 'kalimat owner persis');
+  assert.equal(authorizeChatAiMutation('DED_FINALIZE_FULL_AI', false).ok, false, 'default origin = chat-ai');
+  assert.equal(authorizeChatAiMutation('KUNCI_ASING', false, 'ui').ok, false, 'kunci asing origin ui ditolak');
+  assert.equal(authorizeChatAiMutation('REVISION_ACTIVATE', false, 'ui').ok, false, 'gerbang permukaan chat tidak dilonggarkan origin ui');
+});
+
+check('f.4 handler menu DED meneruskan origin ui; permukaan chat tidak memakai kunci finalize', () => {
+  const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
+  assert.ok(dedView.includes("authorizeChatAiMutation('DED_FINALIZE', hasCapability('edit-estimate'), 'ui')"),
+    'handler standar meneruskan origin ui');
+  assert.ok(dedView.includes("authorizeChatAiMutation('DED_FINALIZE_FULL_AI', hasCapability('edit-estimate'), 'ui')"),
+    'handler Full AI meneruskan origin ui');
+  assert.ok(!dedView.includes('aturan owner §4.2 mutlak'),
+    'klaim cakupan lama (§4.2 mutlak untuk finalisasi menu DED) sudah dikoreksi');
+  const chatView = srcOf('../ai-tools/ezrab-ai/view.tsx');
+  const registry = srcOf('../ai-tools/ezrab-ai/actionRegistry.ts');
+  assert.ok(!chatView.includes("'DED_FINALIZE'") && !chatView.includes("'DED_FINALIZE_FULL_AI'"),
+    'permukaan chat tidak memfinalisasi DED lewat kunci finalize');
+  assert.ok(!registry.includes("'DED_FINALIZE'") && !registry.includes("'DED_FINALIZE_FULL_AI'"),
+    'registry perintah langsung tidak memakai kunci finalize');
+  assert.ok(!chatView.includes("authorizeChatAiMutation(key, hasCapability('edit-estimate'), 'ui')"),
+    'gerbang push chat tidak meneruskan origin ui');
+  // Navigasi sesudah sukses tetap terikat res.ok (keputusan navigasi
+  // Push #18): standar c.3 + Full AI D-05.
+  assert.ok(fullView.includes('onOpenSpreadsheet'), 'Full AI: navigasi spreadsheet sesudah sukses tersedia');
+});
+
+check('f.5 sesudah gerbang origin ui tidak ada gerbang kapabilitas kedua di jalur handler', () => {
+  const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
+  const hIdx = dedView.indexOf('const handleFinalize = async');
+  const seg = dedView.slice(hIdx, hIdx + 6000);
+  assert.ok(seg.includes('validateDedFinalizeBatch(items'), 'validasi berjalan sesudah gerbang');
+  assert.ok(seg.includes('bulkAddRabItems(mappedInputs, projectId, { finalizationKey })'), 'merge store tercapai');
+  assert.ok(seg.includes('appendMutationAuditRecord({'), 'audit mutation-log tetap ditulis');
+  assert.equal((seg.match(/authorizeChatAiMutation/g) ?? []).length, 1, 'tepat satu konsultasi otorisasi di handler standar');
+  const fIdx = dedView.indexOf('const handleFullAiFinalize = async');
+  const fSeg = dedView.slice(fIdx, fIdx + 6000);
+  assert.equal((fSeg.match(/authorizeChatAiMutation/g) ?? []).length, 1, 'tepat satu konsultasi otorisasi di handler Full AI');
+  assert.ok(fSeg.includes('bulkAddRabItems(mappedInputs, projectId, { finalizationKey })'), 'merge Full AI tercapai');
 });
 
 console.log(`\ndedFinalizePartialMerge: ${passed} passed, ${failed} failed`);

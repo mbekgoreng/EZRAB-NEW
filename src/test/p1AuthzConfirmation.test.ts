@@ -724,6 +724,39 @@ async function main(): Promise<void> {
     check('INV-07 PUSH_UNIVERSAL tanpa capability → DITOLAK kalimat owner', u7.ok === false && !u7.ok && u7.message === CHAT_AI_ADMIN_ONLY_MESSAGE);
     const u8 = authorizeChatAiMutation('DED_FINALIZE', true);
     check('INV-08 DED_FINALIZE dengan capability → diizinkan', u8.ok === true);
+
+    // Koreksi scoping origin 2026-12-02 (cacat live Push #18:
+    // finalisasi menu DED tak terjangkau user demo "Tamu" karena
+    // gerbang Chat AI mencegat klik "Finalisasi & Simpan"). Gerbang
+    // §4.2 hanya mengatur mutasi MELALUI Chat AI; klik finalisasi
+    // eksplisit di menu DED (origin 'ui', konfirmasi
+    // 'finalize-click') diizinkan tanpa capability — validasi +
+    // audit tetap jalan di handler. Semua jalur chat tetap persis
+    // seperti sebelumnya.
+    const u9 = authorizeChatAiMutation('DED_FINALIZE', false, 'ui');
+    check('INV-09 DED_FINALIZE origin ui tanpa capability → DIIZINKAN (klik menu DED, cacat live 2026-12-02)', u9.ok === true);
+    const u9b = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', false, 'ui');
+    check('INV-09b DED_FINALIZE_FULL_AI origin ui tanpa capability → DIIZINKAN', u9b.ok === true);
+    const u9c = authorizeChatAiMutation('DED_FINALIZE', undefined, 'ui');
+    check('INV-09c DED_FINALIZE origin ui writesEnabled undefined → DIIZINKAN (origin UI tidak bergantung bit peran demo)', u9c.ok === true);
+    const u10 = authorizeChatAiMutation('DED_FINALIZE', false, 'chat-ai');
+    check('INV-10 DED_FINALIZE origin chat-ai tanpa capability → TETAP DITOLAK kalimat owner', u10.ok === false && !u10.ok && u10.message === CHAT_AI_ADMIN_ONLY_MESSAGE);
+    const u10b = authorizeChatAiMutation('DED_FINALIZE', false);
+    check('INV-10b DED_FINALIZE tanpa argumen origin (default chat-ai) → TETAP DITOLAK', u10b.ok === false && u10b.reason === 'CAPABILITY_REQUIRED');
+    const u10c = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', false, 'chat-ai');
+    check('INV-10c DED_FINALIZE_FULL_AI origin chat-ai tanpa capability → TETAP DITOLAK', u10c.ok === false);
+    const u11 = authorizeChatAiMutation('MUTASI_TIDAK_DIKENAL_XYZ', false, 'ui');
+    check('INV-11 kunci tak dikenal origin ui → TETAP DITOLAK fail-closed', u11.ok === false && u11.reason === 'UNKNOWN_KEY');
+    const u12 = authorizeChatAiMutation('PUSH_UNIVERSAL', false, 'ui');
+    check('INV-12 PUSH_UNIVERSAL origin ui tanpa capability → TETAP DITOLAK (origin ui hanya melonggarkan finalize-click)', u12.ok === false && !u12.ok && u12.message === CHAT_AI_ADMIN_ONLY_MESSAGE);
+    const u13 = authorizeChatAiMutation('REVISION_ACTIVATE', false, 'ui');
+    check('INV-13 REVISION_ACTIVATE origin ui tanpa capability → TETAP DITOLAK (gerbang permukaan chat utuh)', u13.ok === false && u13.reason === 'CAPABILITY_REQUIRED');
+    const u13b = authorizeChatAiMutation('FULL_AI_COMPLETE', false, 'ui');
+    check('INV-13b FULL_AI_COMPLETE origin ui tanpa capability → TETAP DITOLAK', u13b.ok === false);
+    const u13c = authorizeChatAiMutation('QTO_CORRECTION', false, 'ui');
+    check('INV-13c QTO_CORRECTION origin ui tanpa capability → TETAP DITOLAK', u13c.ok === false);
+    const u13d = authorizeChatAiMutation('DED_SPEC_REVISION', false, 'ui');
+    check('INV-13d DED_SPEC_REVISION origin ui tanpa capability → TETAP DITOLAK', u13d.ok === false);
   }
 
   /* ================================================================

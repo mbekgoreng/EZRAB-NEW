@@ -138,13 +138,18 @@ const initialStages = (t: (key: string) => string, mode: DedRabAiMode = 'EZRAB_A
 export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   const { t } = useI18n();
   const { projects, createProject, bulkAddRabItems, getLastBulkAddOutcome, setCurrentProjectId, currentProjectId } = useProject();
-  // P1-B — Gerbang kapabilitas finalisasi DED: peran aktif dibaca
-  // LANGSUNG dari useRole (view DED tidak memasang konteks operasi
-  // asisten chat — getAssistantOperationContext() di sini null karena
-  // view chat tidak ter-mount, sehingga memakainya akan menolak
-  // SEMUA finalisasi). Peta "Admin" §4.2 = edit-estimate, sama
-  // seperti gerbang Chat AI. KEJUJURAN (WC-06): gerbang UX sisi
-  // klien — lihat mutationInventory.ts.
+  // P1-B — Otorisasi finalisasi DED: peran aktif dibaca LANGSUNG
+  // dari useRole (view DED tidak memasang konteks operasi asisten
+  // chat — getAssistantOperationContext() di sini null karena view
+  // chat tidak ter-mount). Koreksi scoping 2026-12-02 (cacat live
+  // Push #18): gerbang kapabilitas §4.2 hanya mengatur mutasi
+  // MELALUI Chat AI — finalisasi adalah aksi sengaja user di menu
+  // DED ini sendiri (klik Finalisasi = konfirmasi 'finalize-click'),
+  // jadi handler di bawah meneruskan origin 'ui' dan tidak dicegat
+  // gerbang Chat AI. Bit edit-estimate tetap diteruskan apa adanya
+  // (syarat origin 'chat-ai'; penegakan kapabilitas sesungguhnya
+  // milik peran server saat mendarat — WC-06/P1-03 di
+  // mutationInventory.ts).
   const { activeRole, hasCapability } = useRole();
   // Saldo kredit simulasi (store bersama mockAdapter — angka yang sama
   // dengan yang dilihat InputView) untuk chip Kredit AI di bar atas shell.
@@ -1028,13 +1033,20 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   };
 
   const handleFinalize = async (items: DedAiItem[]): Promise<{ ok: boolean; message: string }> => {
-    // P1-B: gerbang kapabilitas — finalisasi DED adalah mutasi persisten
-    // (menulis RAB + bisa membuat proyek). Digunakan SEBELUM validasi:
-    // tombol Finalisasi adalah pemicu mutasi murni (tanpa input yang
-    // perlu diklarifikasi), dan aturan owner §4.2 mutlak — non-admin
-    // ditolak apa pun keadaan batch-nya. Penolakan memakai kalimat
-    // owner persis (lihat mutationInventory.ts).
-    const cap = authorizeChatAiMutation('DED_FINALIZE', hasCapability('edit-estimate'));
+    // P1-B (koreksi scoping 2026-12-02): finalisasi DED adalah
+    // mutasi persisten (menulis RAB + bisa membuat proyek), tetapi
+    // asal-nya adalah aksi sengaja user di menu DED ini — klik
+    // "Finalisasi & Simpan" SENDIRI adalah konfirmasi
+    // 'finalize-click'-nya, disusul validate-before-insert + audit
+    // mutation-log di bawah. Aturan owner §4.2 mengatur perubahan
+    // data MELALUI Chat AI (kalimatnya sendiri membatasi cakupan
+    // itu), jadi gerbang Chat AI tidak mencegat origin 'ui' ini —
+    // cacat live Push #18 membuktikan gerbang lama membuat
+    // finalisasi tak terjangkau user demo. Konsultasi inventaris
+    // tetap berjalan SEBELUM validasi (kunci tak dikenal tetap
+    // fail-closed; penolakan apa pun memakai kalimat owner persis
+    // — lihat mutationInventory.ts).
+    const cap = authorizeChatAiMutation('DED_FINALIZE', hasCapability('edit-estimate'), 'ui');
     if (!cap.ok) {
       // Penolakan tidak boleh diam: notifikasi global + pesan hasil.
       notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message: cap.message });
@@ -1165,11 +1177,13 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   // yang dilaporkan owner 2026-11-21 04:19 — DIHAPUS.)
 
   const handleFullAiFinalize = async (items: FullAiItem[]): Promise<{ ok: boolean; message: string }> => {
-    // P1-B: gerbang kapabilitas — sama seperti handleFinalize standar
-    // (mutasi persisten; non-admin ditolak dengan kalimat owner persis,
-    // sebelum validasi). §4.5 tidak mengubah jalur ini (klik
-    // Finalisasi SENDIRI adalah konfirmasi eksplisitnya).
-    const cap = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', hasCapability('edit-estimate'));
+    // P1-B (koreksi scoping 2026-12-02): sama seperti handleFinalize
+    // standar — origin 'ui' (klik Finalisasi menu DED = konfirmasi
+    // 'finalize-click' itu sendiri) tidak dicegat gerbang Chat AI
+    // §4.2, yang cakupannya mutasi melalui Chat AI. Konsultasi
+    // inventaris tetap sebelum validasi. §4.5 tidak mengubah jalur
+    // ini (klik Finalisasi SENDIRI adalah konfirmasi eksplisitnya).
+    const cap = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', hasCapability('edit-estimate'), 'ui');
     if (!cap.ok) {
       notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message: cap.message });
       return { ok: false, message: cap.message };

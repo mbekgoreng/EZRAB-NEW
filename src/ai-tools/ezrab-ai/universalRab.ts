@@ -4716,6 +4716,17 @@ export interface ScopeRegenOutcome {
   achievedAreaM2: number | null;
 }
 
+/**
+ * Luas paket SAAT INI dari parameter terevaluasi part (panjang×lebar
+ * atau parameter luas) — dipakai konteks prompt rencana revisi AI
+ * agar model tahu luas paket sekarang (mis. kolam 25×12,5=312,5 m²),
+ * bukan menebaknya dari parameter mentah. null bila tak terukur.
+ */
+export function partAchievedAreaM2(part: DraftPart): number | null {
+  const params = (part.evaluatedParams ?? {}) as Record<string, unknown>;
+  return achievedAreaFromParams(part.template, params);
+}
+
 /** Luas tercapai satu pemetaan parameter (panjang×lebar atau parameter luas). */
 function achievedAreaFromParams(
   template: RabTemplate,
@@ -5103,6 +5114,33 @@ export function reviseUniversalDraft(draft: UniversalDraft, rawText: string, pro
     const v = NUM(mm[2]);
     if (Number.isFinite(v) && v > 0) {
       pendingUpdates.push({ entry: m, value: v, segment: mm[1]?.trim() || undefined });
+    }
+  }
+  // CACAT 1 live18 — frasa luas berawalan kata kunci cakupan tanpa
+  // kata "luas" ("kolam renang jadi 40m2") sebelumnya tidak dikenali
+  // pola di atas (mensyaratkan "luas/area"), jatuh ke rencana AI,
+  // dan ditolak. Pola tambahan: "<frasa cakupan> jadi/menjadi N m2"
+  // dengan frasa yang beralamat ke TEPAT SATU cakupan draft.
+  // Penjaga majemuk: bila sisa pesan di luar klausa luas ini memuat
+  // sinyal klausa lain (mutu/material/harga/hapus/tambah), pola
+  // tambahan TIDAK dipakai — pesan majemuk milik rencana AI agar
+  // klausa lain tidak ditelan diam-diam cabang ukuran tunggal.
+  if (!pendingUpdates.some((u) => u.entry.field === 'areaM2')) {
+    const kwArea = t.match(/([a-z][a-z\s]{1,40}?)\s*(?:jadi|menjadi)\s*(\d+(?:[.,]\d+)?)\s*(?:m2|m²)\b/);
+    if (kwArea) {
+      const phrase = kwArea[1].trim();
+      const segmentWords = phrase.split(/\s+/).slice(-4).join(' ');
+      const addressed = resolveScopeAddress(segmentWords, spec.scopes);
+      const clauseText = kwArea[0];
+      const remainder = t.replace(clauseText, ' ');
+      const hasOtherClause =
+        /\bk-?\s*\d{3}\b|f'?c\s*\d|\b(batako|gypsum|gipsum|keramik|granit|marmer|hebel|bata|vinyl|parket|genteng|spandek|hapus|hilangkan|tambah|murah|mahal|termurah|termahal|harga|ganti|pakai|beton)\b/.test(
+          remainder,
+        );
+      const v = NUM(kwArea[2]);
+      if (addressed.length === 1 && !hasOtherClause && Number.isFinite(v) && v > 0) {
+        pendingUpdates.push({ entry: measureUpdates[0], value: v, segment: segmentWords });
+      }
     }
   }
   const actions: Array<{ apply: () => void; label: string }> = [];

@@ -49,6 +49,7 @@ import {
   computeTotals,
   effectiveItems,
   itemKey,
+  partAchievedAreaM2,
   regeneratePartForScopeSpec,
   setDraftScopeArea,
   snapshotVersion,
@@ -59,6 +60,7 @@ import {
 import { booleanParamOverrides, selectParamOverrides } from './specChain';
 import {
   applyConcreteGradeToUniversalDraft,
+  countItemsAtConcreteGrade,
   fmtConcreteFc,
   isStructuralConcreteItem,
   parseConcreteGradeTarget,
@@ -75,9 +77,16 @@ import type { RabItem } from '../../types';
 /* ------------------------------------------------------------------ */
 
 export interface DraftRevisionChange {
-  /** Nama item PERSIS seperti di data draft (dicocokkan ternormalisasi).
-   *  Untuk scaleScope: label paket/cakupan (mis. "Fasilitas Olahraga"). */
+  /** Nama item seperti di data draft (dicocokkan toleran: persis →
+   *  substring unik → skor token unik). Untuk scaleScope: label
+   *  paket/cakupan (mis. "Fasilitas Olahraga"). */
   item: string;
+  /** Id stabil dari katalog prompt ("I12" item, "pkg:olahraga"
+   *  paket) — resolusi utama bila ada; nama menjadi cadangan. */
+  itemId?: string;
+  /** Label/id paket pemilik item (pembatas resolusi bila nama
+   *  item mirip lintas paket). */
+  scope?: string;
   action: 'setQty' | 'setSpec' | 'setPrice' | 'drop' | 'scaleScope' | 'setGrade';
   /** Kuantitas BARU total (bukan selisih) — setQty. */
   newQty?: number;
@@ -148,9 +157,61 @@ function activeRevisionItems(
 function normalizeRevisionName(name: string): string {
   return (name ?? '')
     .toLowerCase()
+    // CACAT 1 live18: lipat varian tulis yang wajar dari model —
+    // "60x60" (ASCII) harus cocok item "60×60", "m2" cocok "m²",
+    // "fc 21" cocok "f'c 21". Tanpa lipatan ini nama parafrase
+    // model gagal cocok dan revisi ditolak sebagai tak terpetakan.
+    .replace(/[×✕]/g, 'x')
+    .replace(/²/g, '2')
+    .replace(/³/g, '3')
+    .replace(/['’`]/g, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ');
+}
+
+/** Token nama ternormalisasi untuk pencocokan skor (live18). */
+function revisionNameTokens(name: string): string[] {
+  return normalizeRevisionName(name).split(' ').filter(Boolean);
+}
+
+const REVISION_TOKEN_STOPWORDS = new Set([
+  'dan', 'atau', 'di', 'ke', 'dari', 'yang', 'cm', 'mm', 'm', 'the', 'of', 'and',
+]);
+
+/** Sinonim lintas bahasa yang wajar dari model (pool = kolam). */
+const REVISION_TOKEN_SYNONYMS: Record<string, string> = {
+  pool: 'kolam',
+  swimming: 'kolam',
+  wall: 'dinding',
+  floor: 'lantai',
+  ceramic: 'keramik',
+  granite: 'granit',
+  concrete: 'beton',
+};
+
+function foldRevisionToken(tok: string): string {
+  return REVISION_TOKEN_SYNONYMS[tok] ?? tok;
+}
+
+/**
+ * Skor kecocokan nama change ↔ nama item: token dimensi (60x60,
+ * 10x20, 15/20) berbobot tinggi karena paling membedakan (mis.
+ * "keramik 60x60" → item lantai 60x60, bukan keramik dinding
+ * 10x20); token isi berbobot 1; kata henti berbobot kecil.
+ */
+function revisionTokenScore(changeTokens: string[], itemTokens: string[]): number {
+  const itemSet = new Set(itemTokens.map(foldRevisionToken));
+  let score = 0;
+  for (const raw of changeTokens) {
+    const tok = foldRevisionToken(raw);
+    if (!itemSet.has(tok)) continue;
+    if (/^\d+x\d+$/.test(tok) || /^\d+\/\d+$/.test(tok)) score += 3;
+    else if (REVISION_TOKEN_STOPWORDS.has(tok)) score += 0.25;
+    else if (tok.length >= 3) score += 1;
+    else score += 0.5;
+  }
+  return score;
 }
 
 function fmtQty(v: number, en: boolean): string {
@@ -267,6 +328,137 @@ export function looksLikeNewRabRequest(text: string): boolean {
 }
 
 /* ------------------------------------------------------------------ */
+/* Contoh few-shot rencana (dari katalog draft ini — live18)           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Contoh JSON per jenis aksi memakai id + nama NYATA dari katalog
+ * draft ini. Tanpa contoh konkret model asli menghasilkan varian
+ * skema (field/aksi lain) yang gagal terpetakan. Contoh tidak
+ * memuat angka Rp berformat dan tidak memuat frasa stall.
+ */
+function buildDirectRevisionExamples(
+  items: Array<{ name: string; unit: string }>,
+  en: boolean,
+): { id: string; en: string } {
+  const find = (re: RegExp) => items.findIndex((it) => re.test(it.name));
+  const poolIdx = find(/kolam/i);
+  const wallIdx = find(/pasangan dinding|dinding bata|dinding.*bata/i);
+  const floorIdx = find(/lantai.*(granit|keramik|tile)|keramik.*lantai|granit/i);
+  const ex: Array<Record<string, unknown>> = [];
+  if (poolIdx >= 0) {
+    ex.push({
+      itemId: `I${poolIdx + 1}`,
+      item: items[poolIdx].name,
+      action: 'setQty',
+      newQty: 40,
+      reason: en ? 'example: pool area becomes 40 m2' : 'contoh: luas kolam menjadi 40 m2',
+    });
+  }
+  ex.push({
+    item: 'beton',
+    action: 'setGrade',
+    newGrade: 'K-200',
+    reason: en ? 'example: concrete grade becomes K-200' : 'contoh: mutu beton menjadi K-200',
+  });
+  if (wallIdx >= 0) {
+    ex.push({
+      itemId: `I${wallIdx + 1}`,
+      item: items[wallIdx].name,
+      action: 'setSpec',
+      newSpec: 'batako',
+      newName: 'Pasangan Dinding Batako t=10 cm',
+      reason: en ? 'example: wall material becomes batako' : 'contoh: material dinding menjadi batako',
+    });
+  }
+  if (floorIdx >= 0) {
+    ex.push({
+      itemId: `I${floorIdx + 1}`,
+      item: items[floorIdx].name,
+      action: 'setSpec',
+      newSpec: 'keramik 60x60 murah',
+      newName: 'Lantai Keramik 60x60 cm Ekonomis',
+      newUnitPrice: 120000,
+      priceAssumption: true,
+      reason: en ? 'example: cheaper 60x60 ceramic (labelled price assumption)' : 'contoh: keramik 60x60 lebih murah (harga asumsi berlabel)',
+    });
+  }
+  const compound = JSON.stringify({ changes: ex, notes: [] });
+  const single = JSON.stringify({ changes: [ex[0]], notes: [] });
+  return {
+    id:
+      'Contoh format (id + nama dari katalog di atas; sesuaikan isinya dengan permintaan pengguna):\n' +
+      `- Satu perubahan: ${single}\n- Permintaan majemuk = beberapa entri changes dalam satu blok: ${compound}`,
+    en:
+      'Format examples (ids + names from the catalog above; adapt the content to the user request):\n' +
+      `- One change: ${single}\n- A compound request = several changes entries in one block: ${compound}`,
+  };
+}
+
+/** Contoh few-shot universal: paket kolam (id pkg:) + mutu + material. */
+function buildUniversalRevisionExamples(
+  draft: UniversalDraft,
+  items: Array<{ description: string; __partScope?: string }>,
+  en: boolean,
+): { id: string; en: string } {
+  const poolPart =
+    draft.parts.find((p) => p.scope.keywords.some((kw) => /kolam/.test(kw))) ?? draft.parts[1] ?? draft.parts[0];
+  const findItem = (re: RegExp) => items.findIndex((it) => re.test(it.description));
+  const wallIdx = findItem(/pasangan dinding/i);
+  const floorIdx = findItem(/lantai.*(granit|keramik|tile)|keramik.*lantai/i);
+  const ex: Array<Record<string, unknown>> = [];
+  if (poolPart) {
+    ex.push({
+      itemId: `pkg:${poolPart.scope.id}`,
+      item: poolPart.scope.label,
+      action: 'scaleScope',
+      newAreaM2: 40,
+      reason: en ? 'example: pool package area becomes 40 m2' : 'contoh: luas paket kolam menjadi 40 m2',
+    });
+  }
+  ex.push({
+    item: 'beton',
+    action: 'setGrade',
+    newGrade: 'K-200',
+    reason: en ? 'example: concrete grade becomes K-200' : 'contoh: mutu beton menjadi K-200',
+  });
+  if (wallIdx >= 0) {
+    ex.push({
+      itemId: `I${wallIdx + 1}`,
+      item: items[wallIdx].description,
+      scope: items[wallIdx].__partScope,
+      action: 'setSpec',
+      newSpec: 'batako',
+      newName: 'Pasangan Dinding Batako t=10 cm',
+      reason: en ? 'example: wall material becomes batako' : 'contoh: material dinding menjadi batako',
+    });
+  }
+  if (floorIdx >= 0) {
+    ex.push({
+      itemId: `I${floorIdx + 1}`,
+      item: items[floorIdx].description,
+      scope: items[floorIdx].__partScope,
+      action: 'setSpec',
+      newSpec: 'keramik 60x60 murah',
+      newName: 'Lantai Keramik 60x60 cm Ekonomis',
+      newUnitPrice: 120000,
+      priceAssumption: true,
+      reason: en ? 'example: cheaper 60x60 ceramic (labelled price assumption)' : 'contoh: keramik 60x60 lebih murah (harga asumsi berlabel)',
+    });
+  }
+  const compound = JSON.stringify({ changes: ex, notes: [] });
+  const single = JSON.stringify({ changes: [ex[0]], notes: [] });
+  return {
+    id:
+      'Contoh format (id + nama dari katalog di atas; sesuaikan isinya dengan permintaan pengguna):\n' +
+      `- Satu perubahan: ${single}\n- Permintaan majemuk = beberapa entri changes dalam satu blok: ${compound}`,
+    en:
+      'Format examples (ids + names from the catalog above; adapt the content to the user request):\n' +
+      `- One change: ${single}\n- A compound request = several changes entries in one block: ${compound}`,
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Prompt revisi (envelope composedReply)                              */
 /* ------------------------------------------------------------------ */
 
@@ -298,7 +490,10 @@ export function buildDraftRevisionPrompt(
         hasRevisionPrice(it) && typeof it.totalPrice === 'number'
           ? formatRupiah(it.totalPrice)
           : '—';
-      return `${i + 1}. "${it.name}" — ${en ? 'volume' : 'volume'} ${fmtQty(it.volume, en)} ${it.unit}, ${en ? 'unit price' : 'harga satuan'} ${price}, ${en ? 'amount' : 'jumlah'} ${amount}`;
+      // CACAT 1 live18: id stabil per item (I1..In) — model merujuk
+      // item lewat itemId, nama menjadi cadangan; tanpa id model
+      // parafrase nama dan pemetaan gagal.
+      return `id="I${i + 1}" "${it.name}" — ${en ? 'volume' : 'volume'} ${fmtQty(it.volume, en)} ${it.unit}, ${en ? 'unit price' : 'harga satuan'} ${price}, ${en ? 'amount' : 'jumlah'} ${amount}`;
     })
     .join('\n');
   const dataLines: string[] = [];
@@ -333,12 +528,15 @@ export function buildDraftRevisionPrompt(
     en
       ? `Status: ${g.totalStatus ?? 'INDICATIVE'} — ${items.length} work items from a verified EZRAB template${unpricedCount > 0 ? `; ${unpricedCount} item(s) still unpriced and not counted in the total` : ''}.`
       : `Status total: ${g.totalStatus ?? 'INDICATIVE'} — ${items.length} item pekerjaan dari template terverifikasi EZRAB${unpricedCount > 0 ? `; ${unpricedCount} item belum berharga dan tidak masuk total` : ''}.`,
-    en ? 'ITEMS — refer to items using the EXACT names below:' : 'ITEM — pakai nama PERSIS seperti di bawah saat merujuk item:',
+    en ? 'ITEM CATALOG — refer to items by itemId (the id="I.." value) and copy the name as backup:' : 'KATALOG ITEM — rujuk item lewat itemId (nilai id="I..") dan salin namanya sebagai cadangan:',
     itemLines,
   );
   const reading = en
     ? 'The user asks for a REVISION of the active RAB draft above — not a new RAB and not a needs summary. Read the request, map it onto the draft items in the data, and decide the changes per item.'
     : 'Pengguna meminta REVISI atas draft RAB yang sedang aktif di atas — bukan RAB baru dan bukan ringkasan kebutuhan. Baca permintaannya, petakan ke item-item draft di data, dan putuskan perubahannya per item.';
+  // Contoh few-shot dari item draft INI (live18): model asli gagal
+  // memetakan tanpa contoh konkret per jenis aksi.
+  const directExamples = buildDirectRevisionExamples(items, en);
   // CATATAN: larangan menunda di butir 2 SENGAJA tidak mengutip frasa
   // stall apa pun — prompt ini sendiri tidak boleh mengandungnya (pin
   // tes: isRevisionStallText(prompt) === false).
@@ -347,8 +545,9 @@ export function buildDraftRevisionPrompt(
         '1. Decide the changes PER ITEM using only the data above — one change entry per item the user asked to change.',
         '2. Do not stall with a promise of any kind: your answer IS the change plan — output it directly, right now.',
         '3. Keep the introductory prose SHORT (1–2 sentences), with NO totals and NO Rp figures — the total is computed by the engine after this and shown separately.',
-        '4. Output the plan as ONE ```json block with this schema (a single block, nothing else after it):',
-        '{ "changes": [{ "item": "<item name EXACTLY as in the data>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <number — the NEW total quantity, not a delta; setQty only>, "newSpec": "<new specification; setSpec only>", "newName": "<full replacement item name when the material itself changes, e.g. a wall material swap>", "newUnitPrice": <number, rupiah per unit; setPrice only>, "priceAssumption": <true when this price is an assumption, not from the data>, "newAreaM2": <number — new area in m² of an area-based item; scaleScope only>, "newGrade": "<concrete grade like K-200; setGrade only — applies to structural concrete items>", "reason": "<one-sentence reason>" }], "notes": ["<what was asked but cannot be mapped onto an item in the data, with the reason>"] }',
+        '4. Output the plan as ONE ```json block with this schema (a single block, nothing else after it). Numbers must be JSON numbers (40, not "40"):',
+        '{ "changes": [{ "itemId": "<catalog id, e.g. I3>", "item": "<item name copied from the catalog>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <number — the NEW total quantity, not a delta; setQty only>, "newSpec": "<new specification; setSpec only>", "newName": "<full replacement item name when the material itself changes, e.g. a wall material swap>", "newUnitPrice": <number, rupiah per unit; setPrice only>, "priceAssumption": <true when this price is an assumption, not from the data>, "newAreaM2": <number — new area in m² of an area-based item; scaleScope only>, "newGrade": "<concrete grade like K-200; setGrade only — applies to structural concrete items>", "reason": "<one-sentence reason>" }], "notes": ["<what was asked but cannot be mapped onto an item in the data, with the reason>"] }',
+        directExamples.en,
         '5. One change may carry two effects at once (for example setSpec + newUnitPrice to change the specification and its price together) — fill in every field that applies.',
         '6. When the user asks for "the cheapest", "lower the quality", or a replacement without naming one exactly, pick a reasonable replacement from the data context and mark it as an assumption (priceAssumption: true) + write it in notes.',
         '7. Items that are not in the data must NOT be invented — write them in "notes" with the reason. A replacement price comes from the data when one exists there; when it does not exist in the data, fill newUnitPrice as a labelled assumption (priceAssumption: true) and write it in notes.',
@@ -360,8 +559,9 @@ export function buildDraftRevisionPrompt(
         '1. Putuskan perubahan PER ITEM hanya dari data di atas — satu entri perubahan per item yang diminta diubah.',
         '2. Jangan menunda dengan janji apa pun: jawabanmu ADALAH rencana perubahannya — langsung keluarkan rencananya.',
         '3. Prosa pengantar SINGKAT (1–2 kalimat), TANPA total dan TANPA angka Rp — total dihitung mesin sesudah ini dan ditampilkan terpisah.',
-        '4. Keluarkan rencana sebagai SATU blok ```json dengan skema berikut (satu blok saja, tanpa teks lain sesudahnya):',
-        '{ "changes": [{ "item": "<nama item PERSIS seperti di data>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <angka — kuantitas BARU total, bukan selisih; hanya untuk setQty>, "newSpec": "<spesifikasi baru; hanya untuk setSpec>", "newName": "<nama item pengganti utuh bila materialnya yang berganti, mis. ganti material dinding>", "newUnitPrice": <angka rupiah per satuan; hanya untuk setPrice>, "priceAssumption": <true bila harga ini asumsi, bukan dari data>, "newAreaM2": <angka — luas baru m² untuk item berbasis luas; hanya scaleScope>, "newGrade": "<mutu beton seperti K-200; hanya setGrade — berlaku item beton struktural>", "reason": "<alasan satu kalimat>" }], "notes": ["<yang diminta tapi tidak bisa dipetakan ke item di data + alasannya>"] }',
+        '4. Keluarkan rencana sebagai SATU blok ```json dengan skema berikut (satu blok saja, tanpa teks lain sesudahnya). Angka harus angka JSON (40, bukan "40"):',
+        '{ "changes": [{ "itemId": "<id katalog, mis. I3>", "item": "<nama item disalin dari katalog>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <angka — kuantitas BARU total, bukan selisih; hanya untuk setQty>, "newSpec": "<spesifikasi baru; hanya untuk setSpec>", "newName": "<nama item pengganti utuh bila materialnya yang berganti, mis. ganti material dinding>", "newUnitPrice": <angka rupiah per satuan; hanya untuk setPrice>, "priceAssumption": <true bila harga ini asumsi, bukan dari data>, "newAreaM2": <angka — luas baru m² untuk item berbasis luas; hanya scaleScope>, "newGrade": "<mutu beton seperti K-200; hanya setGrade — berlaku item beton struktural>", "reason": "<alasan satu kalimat>" }], "notes": ["<yang diminta tapi tidak bisa dipetakan ke item di data + alasannya>"] }',
+        directExamples.id,
         '5. Satu perubahan boleh membawa dua efek sekaligus (mis. setSpec + newUnitPrice untuk ganti spesifikasi sekaligus harganya) — isi field yang berlaku.',
         '6. Bila pengguna meminta "yang termurah", "turunkan kualitas", atau pengganti tanpa menyebut pasti, pilih pengganti yang wajar dari konteks data dan nyatakan sebagai asumsi (priceAssumption: true) + tulis di notes.',
         '7. Item yang tidak ada di data JANGAN dikarang — tulis di "notes" beserta alasannya. Harga pengganti hanya dari data bila ada; bila tidak ada di data, isi newUnitPrice sebagai asumsi berlabel (priceAssumption: true) dan tulis di notes.',
@@ -378,87 +578,242 @@ export function buildDraftRevisionPrompt(
 
 const REVISION_ACTIONS = new Set(['setQty', 'setSpec', 'setPrice', 'drop', 'scaleScope', 'setGrade']);
 
+/** Alias aksi yang wajar dari model asli (live18). */
+const REVISION_ACTION_ALIASES: Record<string, DraftRevisionChange['action']> = {
+  setqty: 'setQty', set_qty: 'setQty', changeqty: 'setQty', updateqty: 'setQty', quantity: 'setQty',
+  setspec: 'setSpec', set_spec: 'setSpec', changespec: 'setSpec', updatespec: 'setSpec',
+  replace: 'setSpec', replacespec: 'setSpec', ganti: 'setSpec',
+  setprice: 'setPrice', set_price: 'setPrice', changeprice: 'setPrice', updateprice: 'setPrice',
+  drop: 'drop', remove: 'drop', delete: 'drop', hapus: 'drop',
+  scalescope: 'scaleScope', scale_scope: 'scaleScope', scale: 'scaleScope',
+  setarea: 'scaleScope', resize: 'scaleScope', scalearea: 'scaleScope',
+  setgrade: 'setGrade', set_grade: 'setGrade', changegrade: 'setGrade', grade: 'setGrade',
+};
+
 /**
- * Ambil blok ```json pertama; bila tidak ada fence, coba parse seluruh
- * balasan sebagai JSON. Validasi bentuk penuh — SATU change tak valid
- * menggugurkan SELURUH rencana (null, bukan parsial): rencana setengah
- * jadi lebih berbahaya daripada fallback jujur. Rencana kosong
- * (changes []) juga null.
+ * Angka longgar dari keluaran model: 40, "40", "40 m2", "Rp120.000",
+ * "120.000" (ribuan titik), "40,5" (koma desimal), "1.296.885".
+ * null bila tidak terbaca sebagai angka positif.
  */
-export function parseDraftRevisionPlan(replyText: string): DraftRevisionPlan | null {
-  const text = replyText ?? '';
-  const fence = text.match(/```json\s*([\s\S]*?)```/i);
-  let parsed: unknown = null;
+function parseLooseRevisionNumber(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : null;
+  if (typeof v !== 'string') return null;
+  let s = v.trim().toLowerCase().replace(/^rp\.?\s*/, '').replace(/\s*(m2|m²|m3|m³|m|unit|buah|titik|kg|ls|set)$/, '').trim();
+  if (!s) return null;
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d+,\d+$/.test(s)) s = s.replace(',', '.');
+  else if (/^\d+\.\d+$/.test(s)) { /* desimal titik — biarkan */ }
+  else if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function looseString(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
+}
+
+function looseBool(v: unknown): boolean | undefined {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'string') {
+    if (/^(true|ya|yes|1)$/i.test(v.trim())) return true;
+    if (/^(false|tidak|no|0)$/i.test(v.trim())) return false;
+  }
+  return undefined;
+}
+
+/** Ambil field pertama yang terisi dari daftar alias. */
+function pickField(ch: Record<string, unknown>, aliases: string[]): unknown {
+  for (const a of aliases) if (ch[a] !== undefined && ch[a] !== null) return ch[a];
+  return undefined;
+}
+
+/**
+ * Koersi satu change mentah → change sah, atau alasan buang.
+ * Toleran terhadap varian wajar model (alias field/aksi, angka
+ * string, reason null) tetapi tetap menolak change yang tidak
+ * bisa dihargai/diterapkan engine (mutu tak terbaca, angka ≤ 0,
+ * aksi tanpa field wajibnya).
+ */
+function coerceRevisionChange(
+  c: unknown,
+): { change: DraftRevisionChange } | { dropReason: string } {
+  if (c == null || typeof c !== 'object' || Array.isArray(c)) {
+    return { dropReason: 'entri perubahan bukan objek' };
+  }
+  const ch = c as Record<string, unknown>;
+  const itemId = looseString(pickField(ch, ['itemId', 'id', 'ref']));
+  const itemName = looseString(pickField(ch, ['item', 'name', 'target', 'package', 'paket', 'itemName', 'description']));
+  const item = itemName ?? itemId;
+  if (!item) return { dropReason: 'perubahan tanpa item/itemId' };
+  const scope = looseString(pickField(ch, ['scope', 'packageLabel', 'part'])) ?? undefined;
+  const newQty = parseLooseRevisionNumber(pickField(ch, ['newQty', 'qty', 'quantity', 'volume', 'newVolume']));
+  const newAreaM2 = parseLooseRevisionNumber(pickField(ch, ['newAreaM2', 'area', 'areaM2', 'newArea', 'luas']));
+  const newUnitPrice = parseLooseRevisionNumber(pickField(ch, ['newUnitPrice', 'unitPrice', 'price', 'harga']));
+  const newSpec = looseString(pickField(ch, ['newSpec', 'spec', 'spesifikasi']));
+  const newName = looseString(pickField(ch, ['newName', 'replacement', 'replacementName', 'namaBaru']));
+  const newGradeRaw = looseString(pickField(ch, ['newGrade', 'grade', 'mutu']));
+  const newGrade = newGradeRaw && parseConcreteGradeTarget(newGradeRaw) ? newGradeRaw : null;
+  if (newGradeRaw && !newGrade) {
+    return { dropReason: `mutu "${newGradeRaw}" pada "${item}" tidak terbaca sebagai K-xxx / f'c` };
+  }
+  const rawAction = looseString(pickField(ch, ['action', 'aksi', 'type']));
+  let action: DraftRevisionChange['action'] | null = null;
+  if (rawAction) {
+    if (REVISION_ACTIONS.has(rawAction)) action = rawAction as DraftRevisionChange['action'];
+    else action = REVISION_ACTION_ALIASES[rawAction.toLowerCase().replace(/[\s-]/g, '_')] ?? REVISION_ACTION_ALIASES[rawAction.toLowerCase()] ?? null;
+  }
+  if (!action) {
+    // Inferensi aksi dari field yang terisi (hanya bila tak ambigu).
+    if (newGrade) action = 'setGrade';
+    else if (newAreaM2 != null) action = 'scaleScope';
+    else if (newName || newSpec) action = 'setSpec';
+    else if (newQty != null) action = 'setQty';
+    else if (newUnitPrice != null) action = 'setPrice';
+  }
+  if (!action) return { dropReason: `aksi "${rawAction ?? ''}" pada "${item}" tidak dikenal` };
+  const change: DraftRevisionChange = { item, action };
+  if (itemId) change.itemId = itemId;
+  if (scope) change.scope = scope;
+  if (newQty != null) change.newQty = newQty;
+  if (newAreaM2 != null) change.newAreaM2 = newAreaM2;
+  if (newUnitPrice != null) change.newUnitPrice = newUnitPrice;
+  if (newSpec) change.newSpec = newSpec;
+  if (newName) change.newName = newName;
+  if (newGrade) change.newGrade = newGrade;
+  const pa = looseBool(pickField(ch, ['priceAssumption', 'asumsi']));
+  if (pa !== undefined) change.priceAssumption = pa;
+  const reason = looseString(pickField(ch, ['reason', 'alasan']));
+  if (reason) change.reason = reason;
+  // Field wajib per aksi — dengan penyelamatan niat yang jelas:
+  // setSpec ber-harga tanpa spek/nama = perubahan harga; setQty
+  // ber-luas = penskalaan; scaleScope ber-qty = luas dari qty.
+  if (change.action === 'setSpec' && change.newSpec == null && change.newName == null) {
+    if (change.newUnitPrice != null) change.action = 'setPrice';
+    else return { dropReason: `setSpec pada "${item}" tanpa spesifikasi/nama pengganti` };
+  }
+  if (change.action === 'setQty' && change.newQty == null) {
+    if (change.newAreaM2 != null) change.action = 'scaleScope';
+    else return { dropReason: `setQty pada "${item}" tanpa kuantitas baru` };
+  }
+  if (change.action === 'scaleScope' && change.newAreaM2 == null) {
+    if (change.newQty != null) change.newAreaM2 = change.newQty;
+    else return { dropReason: `scaleScope pada "${item}" tanpa luas baru` };
+  }
+  if (change.action === 'setPrice' && change.newUnitPrice == null) {
+    return { dropReason: `setPrice pada "${item}" tanpa harga baru` };
+  }
+  if (change.action === 'setGrade' && change.newGrade == null) {
+    return { dropReason: `setGrade pada "${item}" tanpa mutu baru` };
+  }
+  return { change };
+}
+
+/** Perbaikan JSON ringan: koma menggantung sebelum } atau ]. */
+function repairRevisionJson(s: string): string {
+  return s.replace(/,\s*([}\]])/g, '$1');
+}
+
+function tryParseRevisionJson(s: string): unknown {
   try {
-    parsed = JSON.parse((fence ? fence[1] : text).trim());
+    return JSON.parse(s.trim());
   } catch {
-    return null;
+    try {
+      return JSON.parse(repairRevisionJson(s.trim()));
+    } catch {
+      return undefined;
+    }
   }
-  if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+}
+
+/** Potongan {...} seimbang pertama yang memuat kunci rencana. */
+function extractBalancedRevisionObject(text: string): string | null {
+  const keyIdx = text.search(/"(changes|perubahan|plan|revisions)"/);
+  const start = keyIdx >= 0 ? text.lastIndexOf('{', keyIdx) : text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function revisionChangesFromParsed(parsed: unknown): { rawChanges: unknown[]; notes: string[] } | null {
+  if (Array.isArray(parsed)) return { rawChanges: parsed, notes: [] };
+  if (parsed == null || typeof parsed !== 'object') return null;
   const raw = parsed as Record<string, unknown>;
-  if (!Array.isArray(raw.changes) || raw.changes.length === 0) return null;
-  const changes: DraftRevisionChange[] = [];
-  for (const c of raw.changes) {
-    if (c == null || typeof c !== 'object' || Array.isArray(c)) return null;
-    const ch = c as Record<string, unknown>;
-    if (typeof ch.item !== 'string' || ch.item.trim() === '') return null;
-    if (typeof ch.action !== 'string' || !REVISION_ACTIONS.has(ch.action)) return null;
-    const change: DraftRevisionChange = {
-      item: ch.item.trim(),
-      action: ch.action as DraftRevisionChange['action'],
-    };
-    if (ch.newQty !== undefined) {
-      if (typeof ch.newQty !== 'number' || !Number.isFinite(ch.newQty) || ch.newQty <= 0) return null;
-      change.newQty = ch.newQty;
-    }
-    if (ch.newSpec !== undefined) {
-      if (typeof ch.newSpec !== 'string' || ch.newSpec.trim() === '') return null;
-      change.newSpec = ch.newSpec.trim();
-    }
-    if (ch.newUnitPrice !== undefined) {
-      if (typeof ch.newUnitPrice !== 'number' || !Number.isFinite(ch.newUnitPrice) || ch.newUnitPrice <= 0) {
-        return null;
-      }
-      change.newUnitPrice = ch.newUnitPrice;
-    }
-    if (ch.priceAssumption !== undefined) {
-      if (typeof ch.priceAssumption !== 'boolean') return null;
-      change.priceAssumption = ch.priceAssumption;
-    }
-    if (ch.reason !== undefined) {
-      if (typeof ch.reason !== 'string') return null;
-      change.reason = ch.reason;
-    }
-    if (ch.newName !== undefined) {
-      if (typeof ch.newName !== 'string' || ch.newName.trim() === '') return null;
-      change.newName = ch.newName.trim();
-    }
-    if (ch.newAreaM2 !== undefined) {
-      if (typeof ch.newAreaM2 !== 'number' || !Number.isFinite(ch.newAreaM2) || ch.newAreaM2 <= 0) return null;
-      change.newAreaM2 = ch.newAreaM2;
-    }
-    if (ch.newGrade !== undefined) {
-      if (typeof ch.newGrade !== 'string' || ch.newGrade.trim() === '') return null;
-      // Mutu harus terbaca sebagai K-xxx / f'c — mutu karangan bebas
-      // ("mutu bagus") bukan rencana yang bisa dihargai engine.
-      if (!parseConcreteGradeTarget(ch.newGrade)) return null;
-      change.newGrade = ch.newGrade.trim();
-    }
-    // Aksi butuh field-nya: setQty tanpa newQty / setSpec tanpa newSpec /
-    // setPrice tanpa newUnitPrice = rencana tak lengkap → tolak.
-    if (change.action === 'setQty' && change.newQty == null) return null;
-    if (change.action === 'setSpec' && change.newSpec == null && change.newName == null) return null;
-    if (change.action === 'setPrice' && change.newUnitPrice == null) return null;
-    if (change.action === 'scaleScope' && change.newAreaM2 == null) return null;
-    if (change.action === 'setGrade' && change.newGrade == null) return null;
-    changes.push(change);
-  }
-  const notes: string[] = Array.isArray(raw.notes)
-    ? (raw.notes as unknown[])
-        .filter((n): n is string => typeof n === 'string' && n.trim() !== '')
-        .map((n) => n.trim())
+  const rawChanges = pickField(raw, ['changes', 'perubahan', 'plan', 'revisions']);
+  if (!Array.isArray(rawChanges)) return null;
+  const notesRaw = pickField(raw, ['notes', 'catatan']);
+  const notes: string[] = Array.isArray(notesRaw)
+    ? (notesRaw as unknown[]).filter((n): n is string => typeof n === 'string' && n.trim() !== '').map((n) => n.trim())
     : [];
-  return { changes, notes };
+  return { rawChanges, notes };
+}
+
+export interface DraftRevisionPlanParse {
+  plan: DraftRevisionPlan | null;
+  /** Change yang dibuang parser + alasannya (dinyatakan terbuka). */
+  dropped: string[];
+  failure: 'none' | 'no-json' | 'empty' | 'no-valid-changes';
+}
+
+/**
+ * Parse rencana revisi dari balasan model — TOLERAN (CACAT 1
+ * live18): pagar ```json, pagar polos, JSON berbalut prosa, array
+ * polos, koma menggantung, alias field/aksi, angka string. Change
+ * cacat dibuang PER-CHANGE dengan catatan — tidak lagi
+ * men-null-kan seluruh rencana (satu change rusak di antara yang
+ * valid sebelumnya menolak revisi majemuk live secara total).
+ * Plan null hanya bila JSON tidak ditemukan, changes kosong, atau
+ * tidak ada satu pun change sah.
+ */
+export function parseDraftRevisionPlanDetailed(replyText: string): DraftRevisionPlanParse {
+  const text = replyText ?? '';
+  const candidates: string[] = [];
+  const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let fm: RegExpExecArray | null;
+  while ((fm = fenceRe.exec(text)) !== null) candidates.push(fm[1]);
+  const balanced = extractBalancedRevisionObject(text);
+  if (balanced) candidates.push(balanced);
+  candidates.push(text);
+  let found: { rawChanges: unknown[]; notes: string[] } | null = null;
+  for (const cand of candidates) {
+    const parsed = tryParseRevisionJson(cand);
+    if (parsed === undefined) continue;
+    const got = revisionChangesFromParsed(parsed);
+    if (got) { found = got; break; }
+  }
+  if (!found) return { plan: null, dropped: [], failure: 'no-json' };
+  if (found.rawChanges.length === 0) return { plan: null, dropped: [], failure: 'empty' };
+  const changes: DraftRevisionChange[] = [];
+  const dropped: string[] = [];
+  for (const c of found.rawChanges) {
+    const r = coerceRevisionChange(c);
+    if ('change' in r) changes.push(r.change);
+    else dropped.push(r.dropReason);
+  }
+  if (changes.length === 0) return { plan: null, dropped, failure: 'no-valid-changes' };
+  const notes = [...found.notes];
+  for (const d of dropped) notes.push(`Perubahan tidak terbaca dan dibuang: ${d}.`);
+  return { plan: { changes, notes }, dropped, failure: 'none' };
+}
+
+export function parseDraftRevisionPlan(replyText: string): DraftRevisionPlan | null {
+  return parseDraftRevisionPlanDetailed(replyText).plan;
 }
 
 /* ------------------------------------------------------------------ */
@@ -466,26 +821,65 @@ export function parseDraftRevisionPlan(replyText: string): DraftRevisionPlan | n
 /* ------------------------------------------------------------------ */
 
 /**
- * Cocokkan nama change ke TEPAT SATU item draft: persis ternormalisasi
- * dulu, lalu substring unik (nama change terkandung di nama item atau
- * sebaliknya). Tidak cocok / ambigu → unapplied + alasan jujur.
+ * Cocokkan nama change ke TEPAT SATU item draft (CACAT 1 live18 —
+ * pemetaan toleran berlapis): persis ternormalisasi → substring
+ * unik → skor token unik-terbaik (parafrase wajar model, mis.
+ * "Dinding bata ringan" → "Pasangan Dinding Bata Ringan t=10 cm";
+ * "keramik 60x60" → item lantai 60x60 lewat token dimensi).
+ * Bila change membawa scope paket, kandidat dibatasi paket itu.
+ * Tidak cocok / ambigu → unapplied + alasan jujur (ambigu
+ * menyebut kandidatnya agar pengguna bisa memperjelas).
  */
 function findRevisionItemIndex(
   items: Array<{ name: string }>,
   changeItem: string,
+  opts?: { scope?: string; itemScopes?: Array<string | undefined> },
 ): { ok: true; index: number } | { ok: false; reason: string } {
   const norm = normalizeRevisionName(changeItem);
-  const norms = items.map((it) => normalizeRevisionName(it.name));
-  const exact = norms.findIndex((n) => n === norm);
-  if (exact >= 0) return { ok: true, index: exact };
-  const subs = norms
-    .map((n, i) => ({ n, i }))
-    .filter(({ n }) => n.includes(norm) || norm.includes(n));
-  if (subs.length === 1) return { ok: true, index: subs[0].i };
-  if (subs.length === 0) {
-    return { ok: false, reason: `item "${changeItem}" tidak ada di draft ini` };
+  if (!norm) return { ok: false, reason: `item "${changeItem}" tidak ada di draft ini` };
+  let candidates = items.map((_, i) => i);
+  if (opts?.scope && opts.itemScopes) {
+    const scopeNorm = normalizeRevisionName(opts.scope.replace(/^pkg:/i, ''));
+    const scoped = candidates.filter((i) => {
+      const s = opts.itemScopes![i];
+      if (!s) return false;
+      const sn = normalizeRevisionName(s);
+      return sn === scopeNorm || sn.includes(scopeNorm) || scopeNorm.includes(sn);
+    });
+    if (scoped.length > 0) candidates = scoped;
   }
-  return { ok: false, reason: `item "${changeItem}" ambigu — cocok dengan ${subs.length} item di draft` };
+  const norms = items.map((it) => normalizeRevisionName(it.name));
+  const exact = candidates.find((i) => norms[i] === norm);
+  if (exact != null) return { ok: true, index: exact };
+  const subs = candidates.filter((i) => norms[i].includes(norm) || norm.includes(norms[i]));
+  if (subs.length === 1) return { ok: true, index: subs[0] };
+  // Skor token: parafrase wajar yang bukan substring utuh.
+  const changeTokens = revisionNameTokens(changeItem);
+  const scored = candidates
+    .map((i) => ({ i, score: revisionTokenScore(changeTokens, revisionNameTokens(items[i].name)) }))
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score || a.i - b.i);
+  if (scored.length > 0) {
+    const best = scored[0];
+    const second = scored[1];
+    if (best.score >= 2 && (!second || best.score > second.score)) {
+      return { ok: true, index: best.i };
+    }
+    if (subs.length > 0 || best.score >= 1) {
+      const names = (subs.length > 0 ? subs : scored.map((s) => s.i))
+        .slice(0, 4)
+        .map((i) => `"${items[i].name}"`)
+        .join(', ');
+      return {
+        ok: false,
+        reason: `item "${changeItem}" ambigu — cocok dengan beberapa item di draft (${names}); sebutkan nama item yang lebih lengkap`,
+      };
+    }
+  }
+  if (subs.length > 1) {
+    return { ok: false, reason: `item "${changeItem}" ambigu — cocok dengan ${subs.length} item di draft` };
+  }
+  return { ok: false, reason: `item "${changeItem}" tidak ada di draft ini` };
 }
 
 export function applyDraftRevisionPlan(
@@ -507,6 +901,24 @@ export function applyDraftRevisionPlan(
       (w) => (wbsCode != null && w.wbsCode === wbsCode) || (name != null && w.name === name),
     );
   const changedTotalIdx = new Set<number>();
+  // Katalog id prompt (I1..In) → objek item klon (identitas objek
+  // bertahan melewati rename/drop item lain — live18).
+  const catalogById = new Map<string, (typeof items)[number]>();
+  items.forEach((it, i) => catalogById.set(`I${i + 1}`, it));
+  const resolveDirectIndex = (
+    change: DraftRevisionChange,
+  ): { ok: true; index: number } | { ok: false; reason: string } => {
+    const idRef = change.itemId ?? (/^I\d+$/i.test(change.item.trim()) ? change.item.trim() : null);
+    if (idRef) {
+      const obj = catalogById.get(idRef.toUpperCase());
+      if (obj) {
+        const idx = items.indexOf(obj);
+        if (idx >= 0) return { ok: true, index: idx };
+        return { ok: false, reason: `item ${idRef.toUpperCase()} sudah dihapus dari draft revisi ini` };
+      }
+    }
+    return findRevisionItemIndex(items, change.item);
+  };
   let priceChangedCount = 0;
   let qtyChangedCount = 0;
   let assumedTotal = 0;
@@ -531,7 +943,7 @@ export function applyDraftRevisionPlan(
         });
         continue;
       }
-      const specific = findRevisionItemIndex(items, change.item);
+      const specific = resolveDirectIndex(change);
       let targets: number[] = [];
       if (specific.ok && isStructuralConcreteItem(items[specific.index].name)) {
         targets = [specific.index];
@@ -598,11 +1010,13 @@ export function applyDraftRevisionPlan(
       applied.push({
         change,
         itemName: renamedNames.length === 1 ? renamedNames[0] : 'Beton struktural',
-        detail: `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${renamedNames.length} item struktural — ${anyOfficial && !anyAdjusted ? `harga seri AHSP resmi ${priced.ahspCode}` : 'harga disesuaikan selisih mutu AHSP resmi (basis harga asal dipertahankan)'}${target.downgraded ? ` (mutu diminta di atas seri AHSP tertinggi — memakai f'c ${fmtConcreteFc(target.pair.fc)} MPa)` : ''}`,
+        // Pengungkapan = baris tabel hasil yang menampilkan mutu
+        // target (MINOR live18), dihitung dari tabel hasil.
+        detail: `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${countItemsAtConcreteGrade(items.map((x) => x.name), target)} item struktural — ${anyOfficial && !anyAdjusted ? `harga seri AHSP resmi ${priced.ahspCode}` : 'harga disesuaikan selisih mutu AHSP resmi (basis harga asal dipertahankan)'}${target.downgraded ? ` (mutu diminta di atas seri AHSP tertinggi — memakai f'c ${fmtConcreteFc(target.pair.fc)} MPa)` : ''}`,
       });
       continue;
     }
-    const found = findRevisionItemIndex(items, change.item);
+    const found = resolveDirectIndex(change);
     if (!found.ok) {
       unapplied.push({ change, reason: found.reason });
       continue;
@@ -1004,18 +1418,30 @@ export function buildUniversalDraftRevisionPrompt(
   const totals = computeTotals(draft);
   const items = effectiveItems(draft);
   const partLines = draft.parts.map((part) => {
-    const params = Object.entries(part.evaluatedParams ?? {})
-      .filter(([, v]) => typeof v === 'number' || typeof v === 'string')
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
     const partItems = items.filter((it) => it.__partScope === part.scope.label);
     const partTotal = partItems.reduce(
       (s, it) => s + (typeof it.amount === 'number' ? it.amount : 0),
       0,
     );
+    // CACAT 1 live18: katalog paket membawa id stabil + luas
+    // SAAT INI + kata kunci — model harus bisa tahu paket mana
+    // yang dimaksud "kolam renang" dan luasnya sekarang tanpa
+    // menebak dari parameter mentah (pool_area pada part gedung
+    // menyesatkan; luas kolam adalah panjang×lebar part kolam).
+    const scopedArea = draft.spec.scopeSpecs?.[part.scope.id]?.areaM2;
+    const currentArea = scopedArea ?? partAchievedAreaM2(part);
+    const areaText =
+      currentArea != null
+        ? en
+          ? `current area ±${fmtQty(Math.round(currentArea * 100) / 100, en)} m²`
+          : `luas saat ini ±${fmtQty(Math.round(currentArea * 100) / 100, en)} m²`
+        : en
+          ? 'current area not measured'
+          : 'luas saat ini tidak terukur';
+    const keywords = part.scope.keywords.slice(0, 8).join(', ');
     return en
-      ? `- Package "${part.scope.label}" (template: ${part.template.name}${params ? `; parameters: ${params}` : ''}) — ${partItems.length} items, subtotal ${formatRupiah(partTotal)}`
-      : `- Paket "${part.scope.label}" (template: ${part.template.name}${params ? `; parameter: ${params}` : ''}) — ${partItems.length} item, subtotal ${formatRupiah(partTotal)}`;
+      ? `- Package id="pkg:${part.scope.id}" label="${part.scope.label}" — ${areaText}; keywords: ${keywords}; template: ${part.template.name} — ${partItems.length} items, subtotal ${formatRupiah(partTotal)}`
+      : `- Paket id="pkg:${part.scope.id}" label="${part.scope.label}" — ${areaText}; kata kunci: ${keywords}; template: ${part.template.name} — ${partItems.length} item, subtotal ${formatRupiah(partTotal)}`;
   });
   const itemLines = items
     .map((it, i) => {
@@ -1026,26 +1452,27 @@ export function buildUniversalDraftRevisionPrompt(
             ? '(no price yet)'
             : '(belum berharga)';
       const amount = typeof it.amount === 'number' ? formatRupiah(it.amount) : '—';
-      return `${i + 1}. "${it.description}" [${it.__partScope ?? ''}] — volume ${fmtQty(it.volume, en)} ${it.unit}, ${en ? 'unit price' : 'harga satuan'} ${price}, ${en ? 'amount' : 'jumlah'} ${amount}`;
+      return `id="I${i + 1}" "${it.description}" [${it.__partScope ?? ''}] — volume ${fmtQty(it.volume, en)} ${it.unit}, ${en ? 'unit price' : 'harga satuan'} ${price}, ${en ? 'amount' : 'jumlah'} ${amount}`;
     })
     .join('\n');
+  const universalExamples = buildUniversalRevisionExamples(draft, items, en);
   const dataLines: string[] = [];
   if (en) {
     dataLines.push(
       `ACTIVE UNIVERSAL RAB DRAFT — "${draft.title}" (version ${draft.version})`,
       `Estimated total: ${formatRupiah(totals.estimatedTotal)}${totals.unpricedCount > 0 ? ` (PARTIAL — ${totals.unpricedCount} item(s) unpriced)` : ''}`,
-      'PACKAGES (scopes) — a package area change is ONE scaleScope change:',
+      'PACKAGE CATALOG — a package area change is ONE scaleScope change naming the package id (itemId "pkg:<id>"):',
       ...partLines,
-      'ITEMS — refer to items using the EXACT names below:',
+      'ITEM CATALOG — refer to items by itemId (the id="I.." value), copy the name as backup, and add scope when the name resembles items in other packages:',
       itemLines,
     );
   } else {
     dataLines.push(
       `DRAFT RAB UNIVERSAL AKTIF — "${draft.title}" (versi ${draft.version})`,
       `Total estimasi: ${formatRupiah(totals.estimatedTotal)}${totals.unpricedCount > 0 ? ` (PARSIAL — ${totals.unpricedCount} item belum berharga)` : ''}`,
-      'PAKET (cakupan) — perubahan luas paket adalah SATU perubahan scaleScope:',
+      'KATALOG PAKET — perubahan luas paket adalah SATU perubahan scaleScope yang menyebut id paket (itemId "pkg:<id>"):',
       ...partLines,
-      'ITEM — pakai nama PERSIS seperti di bawah saat merujuk item:',
+      'KATALOG ITEM — rujuk item lewat itemId (nilai id="I.."), salin namanya sebagai cadangan, dan tambahkan scope bila namanya mirip item paket lain:',
       itemLines,
     );
   }
@@ -1057,9 +1484,10 @@ export function buildUniversalDraftRevisionPrompt(
         '1. Decide the changes from the data above only.',
         '2. Do not stall with a promise of any kind: your answer IS the change plan — output it directly, right now.',
         '3. Keep the introductory prose SHORT (1–2 sentences), with NO totals and NO Rp figures — the engine computes the new total after this.',
-        '4. Output the plan as ONE ```json block with this schema (a single block, nothing else after it):',
-        '{ "changes": [{ "item": "<item or package name EXACTLY as in the data>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <number — NEW total quantity; setQty only>, "newSpec": "<new specification; setSpec only>", "newName": "<full replacement item name when the material changes>", "newUnitPrice": <number, rupiah per unit; setPrice only>, "priceAssumption": <true when this price is an assumption, not from the data>, "newAreaM2": <number — new package area in m²; scaleScope only>, "newGrade": "<concrete grade like K-200; setGrade only>", "reason": "<one-sentence reason>" }], "notes": ["<what was asked but cannot be mapped, with the reason>"] }',
-        '5. PACKAGE AREA changes (e.g. "make the pool 40m2") are ONE scaleScope change naming the package (item: the package label) with newAreaM2 — the template engine rescales every package item consistently. Do NOT emit per-item quantities for package items.',
+        '4. Output the plan as ONE ```json block with this schema (a single block, nothing else after it). Numbers must be JSON numbers (40, not "40"):',
+        '{ "changes": [{ "itemId": "<catalog id: I3 for an item, pkg:olahraga for a package>", "item": "<item or package name copied from the catalog>", "scope": "<package label of the item, when needed>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <number — NEW total quantity; setQty only>, "newSpec": "<new specification; setSpec only>", "newName": "<full replacement item name when the material changes>", "newUnitPrice": <number, rupiah per unit; setPrice only>, "priceAssumption": <true when this price is an assumption, not from the data>, "newAreaM2": <number — new package area in m²; scaleScope only>, "newGrade": "<concrete grade like K-200; setGrade only>", "reason": "<one-sentence reason>" }], "notes": ["<what was asked but cannot be mapped, with the reason>"] }',
+        universalExamples.en,
+        '5. PACKAGE AREA changes (e.g. "make the pool 40m2") are ONE scaleScope change naming the package id (itemId "pkg:<id>", item: the package label) with newAreaM2 — match the user wording to the package keywords (pool wording = the package whose keywords contain kolam). The template engine rescales every package item consistently. Do NOT emit per-item quantities for package items.',
         '6. Concrete grade changes ("use K-200 concrete") are ONE setGrade change (item: "beton", newGrade: "K-200") — the engine renames and reprices structural concrete from the official AHSP series.',
         '7. Material replacements (walls to batako/gypsum, cheaper 60x60 ceramic) are setSpec with newName = the full replacement item name. Add newUnitPrice only when that price exists in the data; otherwise mark priceAssumption: true and explain in notes — the engine first tries the official AHSP catalog for the new name.',
         '8. Items or packages not in the data must NOT be invented — write them in "notes" with the reason.',
@@ -1069,9 +1497,10 @@ export function buildUniversalDraftRevisionPrompt(
         '1. Putuskan perubahan hanya dari data di atas.',
         '2. Jangan menunda dengan janji apa pun: jawabanmu ADALAH rencana perubahannya — langsung keluarkan rencananya.',
         '3. Prosa pengantar SINGKAT (1–2 kalimat), TANPA total dan TANPA angka Rp — total baru dihitung mesin sesudah ini.',
-        '4. Keluarkan rencana sebagai SATU blok ```json dengan skema berikut (satu blok saja, tanpa teks lain sesudahnya):',
-        '{ "changes": [{ "item": "<nama item atau paket PERSIS seperti di data>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <angka — kuantitas BARU total; hanya setQty>, "newSpec": "<spesifikasi baru; hanya setSpec>", "newName": "<nama item pengganti utuh bila material berganti>", "newUnitPrice": <angka rupiah per satuan; hanya setPrice>, "priceAssumption": <true bila harga ini asumsi, bukan dari data>, "newAreaM2": <angka — luas paket baru m²; hanya scaleScope>, "newGrade": "<mutu beton seperti K-200; hanya setGrade>", "reason": "<alasan satu kalimat>" }], "notes": ["<yang diminta tapi tidak bisa dipetakan + alasannya>"] }',
-        '5. Perubahan LUAS PAKET (mis. "kolam renang jadi 40m2") adalah SATU perubahan scaleScope yang menyebut paketnya (item: label paket) dengan newAreaM2 — mesin template menskalakan semua item paket secara konsisten. JANGAN keluarkan kuantitas per item untuk item paket.',
+        '4. Keluarkan rencana sebagai SATU blok ```json dengan skema berikut (satu blok saja, tanpa teks lain sesudahnya). Angka harus angka JSON (40, bukan "40"):',
+        '{ "changes": [{ "itemId": "<id katalog: I3 untuk item, pkg:olahraga untuk paket>", "item": "<nama item atau paket disalin dari katalog>", "scope": "<label paket pemilik item, bila perlu>", "action": "setQty" | "setSpec" | "setPrice" | "drop" | "scaleScope" | "setGrade", "newQty": <angka — kuantitas BARU total; hanya setQty>, "newSpec": "<spesifikasi baru; hanya setSpec>", "newName": "<nama item pengganti utuh bila material berganti>", "newUnitPrice": <angka rupiah per satuan; hanya setPrice>, "priceAssumption": <true bila harga ini asumsi, bukan dari data>, "newAreaM2": <angka — luas paket baru m²; hanya scaleScope>, "newGrade": "<mutu beton seperti K-200; hanya setGrade>", "reason": "<alasan satu kalimat>" }], "notes": ["<yang diminta tapi tidak bisa dipetakan + alasannya>"] }',
+        universalExamples.id,
+        '5. Perubahan LUAS PAKET (mis. "kolam renang jadi 40m2") adalah SATU perubahan scaleScope yang menyebut id paketnya (itemId "pkg:<id>", item: label paket) dengan newAreaM2 — cocokkan kata pengguna dengan kata kunci paket (kata kolam = paket yang kata kuncinya memuat kolam). Mesin template menskalakan semua item paket secara konsisten. JANGAN keluarkan kuantitas per item untuk item paket.',
         '6. Perubahan mutu beton ("beton ganti K-200") adalah SATU perubahan setGrade (item: "beton", newGrade: "K-200") — mesin mengganti nama + menghargai ulang beton struktural dari seri AHSP resmi.',
         '7. Penggantian material (dinding menjadi batako/gypsum, keramik 60x60 yang murah) adalah setSpec dengan newName = nama item pengganti utuh. Tambahkan newUnitPrice hanya bila harga itu ada di data; selain itu tandai priceAssumption: true dan jelaskan di notes — mesin lebih dulu mencoba katalog AHSP resmi untuk nama baru itu.',
         '8. Item atau paket yang tidak ada di data JANGAN dikarang — tulis di "notes" beserta alasannya.',
@@ -1086,25 +1515,68 @@ export function buildUniversalDraftRevisionPrompt(
   });
 }
 
-/** Cari part untuk scaleScope: label persis → substring label →
- *  kata kunci cakupan yang muncul di teks change. */
+/**
+ * Cari part untuk scaleScope (CACAT 1 live18 — berlapis toleran):
+ * id katalog (pkg:<scopeId> / scopeId) → label persis → substring
+ * label/template → kata kunci cakupan dua arah (teks memuat kata
+ * kunci ATAU kata kunci memuat teks, mis. "renang" ⊂ "kolam
+ * renang") → keanggotaan item (teks cocok item di tepat satu
+ * paket, mis. "Galian Kolam" → paket kolam) → skor token atas
+ * label+template+kata kunci unik-terbaik.
+ */
 function findScalePart(
   draft: UniversalDraft,
   changeItem: string,
+  itemId?: string,
 ): { ok: true; part: DraftPart } | { ok: false; reason: string } {
+  const idRef = (itemId ?? changeItem).trim();
+  const pkgMatch = idRef.match(/^pkg:(.+)$/i);
+  const bareId = pkgMatch ? pkgMatch[1].trim() : idRef;
+  const byId = draft.parts.find((p) => p.scope.id === bareId);
+  if (byId && (pkgMatch || draft.parts.some((p) => p.scope.id === idRef))) return { ok: true, part: byId };
   const norm = normalizeRevisionName(changeItem);
+  if (!norm) {
+    return { ok: false, reason: `paket "${changeItem}" tidak ada di draft ini (paket tersedia: ${draft.parts.map((p) => p.scope.label).join(', ')})` };
+  }
   const exact = draft.parts.find((p) => normalizeRevisionName(p.scope.label) === norm);
   if (exact) return { ok: true, part: exact };
   const subs = draft.parts.filter((p) => {
     const label = normalizeRevisionName(p.scope.label);
     const tpl = normalizeRevisionName(p.template.name);
-    return label.includes(norm) || norm.includes(label) || tpl.includes(norm);
+    return label.includes(norm) || norm.includes(label) || tpl.includes(norm) || norm.includes(tpl);
   });
   if (subs.length === 1) return { ok: true, part: subs[0] };
+  const foldedNorm = revisionNameTokens(changeItem).map(foldRevisionToken).join(' ');
   const byKeyword = draft.parts.filter((p) =>
-    p.scope.keywords.some((kw) => norm.includes(normalizeRevisionName(kw))),
+    p.scope.keywords.some((kw) => {
+      const kwn = normalizeRevisionName(kw);
+      return foldedNorm.includes(kwn) || kwn.includes(foldedNorm);
+    }),
   );
   if (byKeyword.length === 1) return { ok: true, part: byKeyword[0] };
+  // Keanggotaan item: teks change cocok (persis/substring/skor)
+  // item di tepat satu paket → paket itu.
+  const flat = draft.parts.flatMap((part) =>
+    part.generation.items
+      .filter((it) => !part.removedKeys.includes(itemKey(it)))
+      .map((it) => ({ part, name: it.description })),
+  );
+  const itemHit = findRevisionItemIndex(flat.map((f) => ({ name: f.name })), changeItem);
+  if (itemHit.ok) return { ok: true, part: flat[itemHit.index].part };
+  const changeTokens = revisionNameTokens(changeItem);
+  const scored = draft.parts
+    .map((p) => ({
+      p,
+      score: revisionTokenScore(
+        changeTokens,
+        revisionNameTokens(`${p.scope.label} ${p.template.name} ${p.scope.keywords.join(' ')}`),
+      ),
+    }))
+    .filter((s) => s.score > 0)
+    .sort((a, b) => b.score - a.score);
+  if (scored.length > 0 && scored[0].score >= 2 && (!scored[1] || scored[0].score > scored[1].score)) {
+    return { ok: true, part: scored[0].p };
+  }
   if (byKeyword.length > 1) {
     return {
       ok: false,
@@ -1241,14 +1713,103 @@ export function applyUniversalDraftRevisionPlan(
     return map;
   };
 
+  // Katalog id prompt (I1..In urutan effectiveItems draft aktif)
+  // → kunci stabil (indeks part + sourceComponentId/deskripsi).
+  // Regenerasi paket dapat mengganti objek item (bahkan template),
+  // jadi resolusi selalu lewat kunci, bukan referensi objek.
+  interface CatalogEntry { partIndex: number; srcId: string | null; description: string; unit: string; scopeLabel: string }
+  const catalogById = new Map<string, CatalogEntry>();
+  {
+    let n = 0;
+    active.parts.forEach((part, partIndex) => {
+      for (const it of part.generation.items) {
+        if (part.removedKeys.includes(itemKey(it))) continue;
+        n += 1;
+        catalogById.set(`I${n}`, {
+          partIndex,
+          srcId: it.sourceComponentId ?? null,
+          description: it.description,
+          unit: it.unit,
+          scopeLabel: part.scope.label,
+        });
+      }
+    });
+  }
+  const renamedAlias = new Map<string, string>();
+  const flatCandidate = () =>
+    candidate.parts.flatMap((part, partIndex) =>
+      part.generation.items
+        .filter((it) => !part.removedKeys.includes(itemKey(it)))
+        .map((it) => ({ part, partIndex, it })),
+    );
+  const resolveUniversalItem = (
+    change: DraftRevisionChange,
+  ): { ok: true; part: DraftPart; it: RabItem } | { ok: false; reason: string } => {
+    const idRef = change.itemId ?? (/^I\d+$/i.test(change.item.trim()) ? change.item.trim() : null);
+    if (idRef) {
+      const entry = catalogById.get(idRef.toUpperCase());
+      if (entry) {
+        const part = candidate.parts[entry.partIndex];
+        if (part) {
+          const live = part.generation.items.filter((x) => !part.removedKeys.includes(itemKey(x)));
+          const bySrc = entry.srcId ? live.find((x) => x.sourceComponentId === entry.srcId) : undefined;
+          if (bySrc) return { ok: true, part, it: bySrc };
+          const alias = renamedAlias.get(`${entry.partIndex}|${entry.description}`) ?? entry.description;
+          const byDesc = live.find((x) => x.description === alias);
+          if (byDesc) return { ok: true, part, it: byDesc };
+          const inPart = findRevisionItemIndex(live.map((x) => ({ name: x.description })), entry.description);
+          if (inPart.ok) return { ok: true, part, it: live[inPart.index] };
+        }
+      }
+    }
+    const flat = flatCandidate();
+    const scopeLabel = change.scope
+      ? (candidate.parts.find((p) => p.scope.id === change.scope!.replace(/^pkg:/i, ''))?.scope.label ?? change.scope)
+      : undefined;
+    const found = findRevisionItemIndex(
+      flat.map((f) => ({ name: f.it.description })),
+      change.item,
+      { scope: scopeLabel, itemScopes: flat.map((f) => f.part.scope.label) },
+    );
+    if (!found.ok) return { ok: false, reason: found.reason };
+    return { ok: true, part: flat[found.index].part, it: flat[found.index].it };
+  };
+
+  // Pra-proses silang (live18): setQty yang menunjuk PAKET (model
+  // menulis setQty untuk kolam) adalah penskalaan paket; item
+  // tidak ditemukan tetapi paket ditemukan → scaleScope.
+  const effectiveChanges: DraftRevisionChange[] = plan.changes.map((c) => {
+    if (c.action !== 'setQty' || c.newQty == null) return c;
+    const itemHit = resolveUniversalItem(c);
+    if (itemHit.ok) return c;
+    const pkgHit = findScalePart(candidate, c.item, c.itemId);
+    if (pkgHit.ok) return { ...c, action: 'scaleScope' as const, newAreaM2: c.newQty };
+    return c;
+  });
+
   // 1) scaleScope — penskalaan paket oleh engine template.
-  for (const change of plan.changes.filter((c) => c.action === 'scaleScope')) {
+  for (const change of effectiveChanges.filter((c) => c.action === 'scaleScope')) {
     if (change.newAreaM2 == null || !(change.newAreaM2 > 0)) {
       unapplied.push({ change, reason: 'luas paket baru tidak valid (harus angka > 0)' });
       continue;
     }
-    const found = findScalePart(candidate, change.item);
+    const found = findScalePart(candidate, change.item, change.itemId);
     if (!found.ok) {
+      // Silang: scaleScope menunjuk item berbasis luas (bukan
+      // paket) → luas item itu yang diubah.
+      const itemHit = resolveUniversalItem(change);
+      if (itemHit.ok) {
+        const unitNorm = (itemHit.it.unit ?? '').toLowerCase().replace('²', '2');
+        if (unitNorm === 'm2') {
+          itemHit.it.volume = change.newAreaM2;
+          itemHit.it.amount = typeof itemHit.it.unitPrice === 'number' ? Math.round(itemHit.it.volume * itemHit.it.unitPrice) : null;
+          itemHit.it.totalPrice = itemHit.it.amount;
+          const detail = `Luas item "${itemHit.it.description}" menjadi ${fmtQty(change.newAreaM2, false)} ${itemHit.it.unit}`;
+          applied.push({ change, itemName: itemHit.it.description, detail });
+          changesSummary.push(detail);
+          continue;
+        }
+      }
       unapplied.push({ change, reason: found.reason });
       continue;
     }
@@ -1271,7 +1832,13 @@ export function applyUniversalDraftRevisionPlan(
     );
     const scaledLines: string[] = [];
     for (const it of part.generation.items) {
-      const prev = before.get(it.sourceComponentId ?? it.description);
+      // Template dapat berganti saat penskalaan (sourceComponentId
+      // berubah) — cocokkan juga lewat deskripsi agar rincian
+      // tidak mengaku "volume tidak berubah" padahal item hasil
+      // regenerasi template baru.
+      const prev =
+        before.get(it.sourceComponentId ?? it.description) ??
+        [...before.values()].find((v) => v.name === it.description);
       if (prev && Math.abs(prev.volume - it.volume) > 1e-9) {
         scaledLines.push(`${it.description} ${fmtQty(prev.volume, false)}→${fmtQty(it.volume, false)} ${it.unit}`);
       }
@@ -1280,29 +1847,26 @@ export function applyUniversalDraftRevisionPlan(
       `Paket "${part.scope.label}" diskalakan ke ${fmtQty(change.newAreaM2, false)} m²` +
       (scaledLines.length > 0
         ? `: ${scaledLines.slice(0, 6).join('; ')}${scaledLines.length > 6 ? `; dan ${scaledLines.length - 6} item lain` : ''}`
-        : ' (volume item tidak berubah — parameter template tidak bergantung luas)') +
+        : regen.templateChanged
+          ? ' (item paket diregenerasi dari template pengganti)'
+          : ' (volume item tidak berubah — parameter template tidak bergantung luas)') +
       (regen.notes.length > 0 ? `. ${regen.notes.join('. ')}` : '');
     applied.push({ change, itemName: part.scope.label, detail });
     changesSummary.push(detail);
   }
 
   // 2) setGrade — mutu beton struktural dari seri AHSP resmi.
-  for (const change of plan.changes.filter((c) => c.action === 'setGrade')) {
+  for (const change of effectiveChanges.filter((c) => c.action === 'setGrade')) {
     const target = change.newGrade ? parseConcreteGradeTarget(change.newGrade) : null;
     if (!target) {
       unapplied.push({ change, reason: `mutu beton "${change.newGrade ?? ''}" tidak terbaca sebagai K-xxx / f'c` });
       continue;
     }
-    // Target spesifik bila change.item menunjuk tepat satu item.
-    const flat = candidate.parts.flatMap((part) =>
-      part.generation.items.map((it) => ({ part, it })),
-    );
-    const specific = findRevisionItemIndex(
-      flat.map((f) => ({ name: f.it.description })),
-      change.item,
-    );
+    // Target spesifik bila change menunjuk tepat satu item (id
+    // katalog atau nama unik); "beton" generik → semua struktural.
+    const specific = resolveUniversalItem(change);
     if (specific.ok) {
-      const { part, it } = flat[specific.index];
+      const { part, it } = specific;
       if (!isStructuralConcreteItem(it.description)) {
         unapplied.push({
           change,
@@ -1370,7 +1934,10 @@ export function applyUniversalDraftRevisionPlan(
       continue;
     }
     const detail =
-      `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${changedGrade.length} item struktural` +
+      // Pengungkapan = baris tabel hasil yang menampilkan mutu
+      // target (atTargetCount — MINOR live18), dengan rincian
+      // berapa yang berganti vs sudah sesuai.
+      `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${outcome.atTargetCount > 0 ? outcome.atTargetCount : outcome.applied.length} item struktural` +
       (changedGrade.length > 0 ? `: ${changedGrade.map((r) => r.to).join('; ')}` : '') +
       (alreadyGrade.length > 0
         ? ` (${alreadyGrade.length} item sudah ${target.pair.kLabel})`
@@ -1386,23 +1953,15 @@ export function applyUniversalDraftRevisionPlan(
   }
 
   // 3) Perubahan per item atas item hasil regenerasi.
-  for (const change of plan.changes.filter(
+  for (const change of effectiveChanges.filter(
     (c) => c.action !== 'scaleScope' && c.action !== 'setGrade',
   )) {
-    const flat = candidate.parts.flatMap((part) =>
-      part.generation.items
-        .filter((it) => !part.removedKeys.includes(itemKey(it)))
-        .map((it) => ({ part, it })),
-    );
-    const found = findRevisionItemIndex(
-      flat.map((f) => ({ name: f.it.description })),
-      change.item,
-    );
+    const found = resolveUniversalItem(change);
     if (!found.ok) {
       unapplied.push({ change, reason: found.reason });
       continue;
     }
-    const { part, it } = flat[found.index];
+    const { part, it } = found;
     const origName = it.description;
     if (
       change.newQty != null &&
@@ -1437,9 +1996,11 @@ export function applyUniversalDraftRevisionPlan(
     const renamed = change.newName != null || change.newSpec != null;
     if (change.newName != null) {
       it.description = change.newName;
+      renamedAlias.set(`${candidate.parts.indexOf(part)}|${origName}`, change.newName);
       parts.push(`Item diganti menjadi ${change.newName}${change.newSpec ? ` (${change.newSpec})` : ''}`);
     } else if (change.newSpec != null) {
       it.description = `${origName} (revisi: ${change.newSpec})`;
+      renamedAlias.set(`${candidate.parts.indexOf(part)}|${origName}`, it.description);
       parts.push(`Spesifikasi menjadi ${change.newSpec}`);
     }
     if (change.newUnitPrice != null) {
@@ -1486,6 +2047,476 @@ export function applyUniversalDraftRevisionPlan(
     snapshotVersion(candidate, changesSummary.join('; '));
   }
   return { candidate, applied, unapplied, changesSummary };
+}
+
+/* ------------------------------------------------------------------ */
+/* Kegagalan panggilan rencana — pesan jujur BERBEDA (live18)          */
+/* ------------------------------------------------------------------ */
+
+export type RevisionCallFailureCause = 'provider' | 'truncated' | 'held' | 'unreadable';
+
+/**
+ * Jujur bila PANGGILAN rencana gagal (provider error / balasan
+ * terpotong / ditahan gate kualitas / AI tidak mengembalikan
+ * rencana terbaca) — BERBEDA dari "rencana tidak memuat perubahan
+ * terpetakan": kegagalan panggilan tidak boleh menyamar sebagai
+ * rencana kosong (CACAT 1 live18: semua kegagalan runtuh ke satu
+ * pesan generik yang sama).
+ */
+export function revisionCallFailureMessage(
+  draftLabel: string,
+  rawText: string,
+  language: ChatLanguage,
+  cause: RevisionCallFailureCause,
+  dropped: string[] = [],
+): string {
+  const en = language === 'en';
+  const req = (rawText ?? '').trim().replace(/\s+/g, ' ');
+  const short = req.length > 100 ? `${req.slice(0, 100)}…` : req;
+  const droppedLines = dropped.map((d) => `• ${d}`);
+  if (en) {
+    const head =
+      cause === 'provider'
+        ? `The AI call to build the revision plan failed, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`
+        : cause === 'truncated'
+          ? `The AI reply for the revision plan was cut off before the plan was complete, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`
+          : cause === 'held'
+            ? `The AI reply for the revision plan was held by the quality check, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`
+            : `The AI did not return a readable change plan, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`;
+    return [
+      head,
+      ...droppedLines,
+      'Please send the revision again — if it keeps failing, name the item and its exact replacement (for example, "make the pool 40m2" or "use K-200 concrete").',
+    ].join('\n');
+  }
+  const head =
+    cause === 'provider'
+      ? `Panggilan AI untuk menyusun rencana revisi gagal, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`
+      : cause === 'truncated'
+        ? `Balasan AI untuk rencana revisi terpotong sebelum rencananya lengkap, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`
+        : cause === 'held'
+          ? `Balasan AI untuk rencana revisi ditahan pemeriksaan kualitas, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`
+          : `AI tidak mengembalikan rencana perubahan yang terbaca, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`;
+  return [
+    head,
+    ...droppedLines,
+    'Kirim ulang revisinya — bila tetap gagal, sebutkan item dan pengganti pastinya (mis. "kolam renang jadi 40m2" atau "beton ganti K-200").',
+  ].join('\n');
+}
+
+/** Baris pengungkapan jaring pengaman klausa eksplisit. */
+export function explicitNetDisclosure(language: ChatLanguage): string {
+  return language === 'en'
+    ? 'Note: the AI plan produced no mappable change, so the changes below were filled from your explicit instruction (safety net) and computed by the EZRAB engine.'
+    : 'Catatan: rencana AI tidak menghasilkan perubahan terpetakan, jadi perubahan di bawah diisi dari instruksi eksplisit Anda (jaring pengaman) dan dihitung mesin EZRAB.';
+}
+
+/* ------------------------------------------------------------------ */
+/* Jaring pengaman TERAKHIR: klausa eksplisit (live18)                 */
+/* ------------------------------------------------------------------ */
+/*
+ * Hanya menyala bila rencana AI tidak menghasilkan perubahan
+ * terpetakan (dijaga pemanggil/orkestrasi di bawah) DAN klausa
+ * instruksi eksplisit tak ambigu: luas paket berangka, mutu beton
+ * bernama, material pengganti bernama eksplisit. Revisi yang
+ * butuh penilaian ("item termahal", "yang super murah menurutmu")
+ * TIDAK PERNAH diisi jaring — tetap jalur AI / jujur gagal.
+ * Harga pengganti tidak dikarang jaring: engine mencoba katalog
+ * AHSP resmi; tidak teresolusi → null parsial berlabel.
+ */
+
+const NET_REASON =
+  'Diisi dari instruksi eksplisit Anda (jaring pengaman — rencana AI tidak menghasilkan perubahan terpetakan)';
+
+interface NetCatalogItem {
+  itemId: string;
+  name: string;
+  unit: string;
+  volume: number;
+  scopeLabel?: string;
+}
+
+const NET_WALL_MATERIALS: Array<{ re: RegExp; label: string; masonry: boolean }> = [
+  { re: /\bbatako\b/, label: 'Batako', masonry: true },
+  { re: /\bbata\s+ringan\b|\bhebel\b/, label: 'Bata Ringan', masonry: true },
+  { re: /\bbata\s+merah\b/, label: 'Bata Merah', masonry: true },
+  { re: /\bgypsum\b|\bgipsum\b/, label: 'Gypsum', masonry: false },
+];
+
+const NET_SWAP_MATERIALS = [
+  'bata ringan', 'bata merah', 'batako', 'gypsum', 'gipsum', 'hebel',
+  'granit', 'keramik', 'marmer', 'vinyl', 'parket', 'genteng', 'spandek',
+  'baja ringan', 'aluminium', 'kayu', 'homogenous tile',
+];
+
+function netAreaClauses(t: string): Array<{ area: number; phrase: string }> {
+  const out: Array<{ area: number; phrase: string }> = [];
+  const re = /([a-z][a-z\s]{0,40}?)\s*(?:jadi|menjadi|=)\s*(\d+(?:[.,]\d+)?)\s*(?:m2|m²)\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t)) !== null) {
+    const area = parseLooseRevisionNumber(m[2]);
+    if (area == null) continue;
+    const phrase = m[1].trim().split(/\s+/).slice(-4).join(' ');
+    out.push({ area, phrase });
+  }
+  const reLuas = /\bluas\s+([a-z\s]{1,30}?)\s*(?:menjadi|=)?\s*(\d+(?:[.,]\d+)?)\s*(?:m2|m²)\b/g;
+  while ((m = reLuas.exec(t)) !== null) {
+    const area = parseLooseRevisionNumber(m[2]);
+    if (area == null) continue;
+    out.push({ area, phrase: m[1].trim() });
+  }
+  return out;
+}
+
+function swapWallMaterialName(origName: string, label: string): string {
+  if (/(bata ringan|bata merah|batako|hebel)/i.test(origName)) {
+    return origName.replace(/(bata ringan|bata merah|batako|hebel)/i, label);
+  }
+  const thick = origName.match(/t\s*=\s*\d+\s*cm/i)?.[0];
+  return `Pasangan Dinding ${label}${thick ? ` ${thick}` : ''}`;
+}
+
+function extractExplicitClauses(
+  rawText: string,
+  catalog: NetCatalogItem[],
+  resolveArea: (phrase: string) => { change: DraftRevisionChange } | { note: string } | null,
+): DraftRevisionPlan | null {
+  const t = (rawText ?? '').toLowerCase();
+  if (!t.trim()) return null;
+  const changes: DraftRevisionChange[] = [];
+  const notes: string[] = [];
+  const usedItems = new Set<string>();
+
+  // 1) Luas eksplisit berangka.
+  const areaByKey = new Map<string, { change: DraftRevisionChange; areas: Set<number> }>();
+  for (const clause of netAreaClauses(t)) {
+    const r = resolveArea(clause.phrase);
+    if (!r) continue;
+    if ('note' in r) { notes.push(r.note); continue; }
+    const key = r.change.itemId ?? r.change.item;
+    const prev = areaByKey.get(key);
+    if (prev) prev.areas.add(clause.area);
+    else areaByKey.set(key, { change: { ...r.change, newAreaM2: clause.area, reason: NET_REASON }, areas: new Set([clause.area]) });
+  }
+  for (const { change, areas } of areaByKey.values()) {
+    if (areas.size > 1) {
+      notes.push(`Luas untuk "${change.item}" disebut lebih dari satu nilai (${[...areas].join(', ')} m²) — tidak dipetakan jaring pengaman.`);
+      continue;
+    }
+    changes.push(change);
+    if (change.itemId) usedItems.add(change.itemId);
+  }
+
+  // 2) Mutu beton eksplisit.
+  const gradeTarget = parseConcreteGradeTarget(t);
+  if (gradeTarget && /\b(beton|mutu)\b/.test(t)) {
+    changes.push({ item: 'beton', action: 'setGrade', newGrade: gradeTarget.requestedLabel, reason: NET_REASON });
+  }
+
+  // 3) Material dinding eksplisit ("dinding pakai batako dan gypsum").
+  if (/\b(dinding|tembok|wall)\b/.test(t)) {
+    const wallItems = catalog.filter((c) => /pasangan dinding/i.test(c.name));
+    const partisiItems = catalog.filter((c) => /partisi/i.test(c.name));
+    for (const mat of NET_WALL_MATERIALS) {
+      if (!mat.re.test(t)) continue;
+      if (mat.masonry) {
+        if (wallItems.length === 1 && !usedItems.has(wallItems[0].itemId)) {
+          changes.push({
+            itemId: wallItems[0].itemId,
+            item: wallItems[0].name,
+            scope: wallItems[0].scopeLabel,
+            action: 'setSpec',
+            newSpec: mat.label.toLowerCase(),
+            newName: swapWallMaterialName(wallItems[0].name, mat.label),
+            reason: NET_REASON,
+          });
+          usedItems.add(wallItems[0].itemId);
+        } else if (wallItems.length !== 1) {
+          notes.push(`Material dinding ${mat.label}: item pasangan dinding tidak tunggal di draft — tidak dipetakan jaring pengaman.`);
+        }
+      } else if (partisiItems.length === 1 && !usedItems.has(partisiItems[0].itemId)) {
+        changes.push({
+          itemId: partisiItems[0].itemId,
+          item: partisiItems[0].name,
+          scope: partisiItems[0].scopeLabel,
+          action: 'setSpec',
+          newSpec: 'gypsum',
+          newName: /gypsum|gipsum/i.test(partisiItems[0].name)
+            ? partisiItems[0].name
+            : `Partisi Gypsum ${partisiItems[0].name.replace(/^partisi\s*/i, '')}`.trim(),
+          reason: NET_REASON,
+        });
+        usedItems.add(partisiItems[0].itemId);
+      } else {
+        notes.push('Gypsum: tidak ada item partisi dinding di draft ini — klausa gypsum tidak dipetakan jaring pengaman.');
+      }
+    }
+  }
+
+  // 4) Keramik lantai berukuran eksplisit ("keramik 60x60 yang murah").
+  const floorMatch =
+    t.match(/\b(?:keramik|ceramic)\s*(?:lantai\s*)?(\d+)\s*[x×]\s*(\d+)/) ??
+    t.match(/\b(\d+)\s*[x×]\s*(\d+)\s*(?:cm\s*)?(?:keramik|ceramic)\b/);
+  if (floorMatch) {
+    const a = floorMatch[1];
+    const b = floorMatch[2];
+    const sizeToken = `${a}x${b}`;
+    const scored = catalog
+      .map((c) => {
+        const n = c.name.toLowerCase();
+        let s = 0;
+        if (n.includes(sizeToken) || n.includes(`${a}×${b}`)) s += 3;
+        if (/lantai/.test(n)) s += 2;
+        if (/(granit|keramik|tile|homogenous)/.test(n)) s += 1;
+        if (/kamar mandi/.test(n)) s -= 2;
+        if (/dinding/.test(n)) s -= 3;
+        if (/kolam/.test(n)) s -= 3;
+        return { c, s };
+      })
+      .filter((x) => x.s > 0)
+      .sort((x, y) => y.s - x.s);
+    if (scored.length > 0 && scored[0].s >= 4 && (!scored[1] || scored[0].s > scored[1].s)) {
+      const target = scored[0].c;
+      if (!usedItems.has(target.itemId)) {
+        const cheap = /\b(murah|ekonomis|cheap)\b/.test(t);
+        changes.push({
+          itemId: target.itemId,
+          item: target.name,
+          scope: target.scopeLabel,
+          action: 'setSpec',
+          newSpec: `keramik ${sizeToken}${cheap ? ' murah' : ''}`,
+          newName: `Lantai Keramik ${sizeToken} cm${cheap ? ' Ekonomis' : ''}`,
+          reason: NET_REASON,
+        });
+        usedItems.add(target.itemId);
+      }
+    } else {
+      notes.push(`Keramik ${sizeToken}: item lantai tujuan tidak tunggal di draft — tidak dipetakan jaring pengaman.`);
+    }
+  }
+
+  // 5) Ganti material bernama eksplisit dua sisi ("ganti granit dengan keramik").
+  const matAlt = NET_SWAP_MATERIALS.map((m) => m.replace(/\s+/g, '\\s+')).join('|');
+  const swapRe = new RegExp(
+    `\\b(?:ganti|replace)\\b[^.!?]{0,50}?\\b(${matAlt})\\b[^.!?]{0,40}?\\b(?:dengan|menjadi|jadi|ke|to|with)\\s+(?:\\w+\\s+){0,2}?(${matAlt})\\b`,
+  );
+  const swap = t.match(swapRe);
+  if (swap) {
+    const fromMat = swap[1].replace(/\s+/g, ' ');
+    const toMat = swap[2].replace(/\s+/g, ' ');
+    if (fromMat !== toMat) {
+      const hit = findRevisionItemIndex(catalog.map((c) => ({ name: c.name })), fromMat);
+      if (hit.ok) {
+        const target = catalog[hit.index];
+        if (!usedItems.has(target.itemId)) {
+          const toLabel = toMat.replace(/\b\w/g, (ch) => ch.toUpperCase());
+          const newName = target.name.replace(new RegExp(fromMat.replace(/\s+/g, '\\s+'), 'i'), toLabel);
+          if (newName !== target.name) {
+            changes.push({
+              itemId: target.itemId,
+              item: target.name,
+              scope: target.scopeLabel,
+              action: 'setSpec',
+              newSpec: toMat,
+              newName,
+              reason: NET_REASON,
+            });
+            usedItems.add(target.itemId);
+          }
+        }
+      }
+    }
+  }
+
+  if (changes.length === 0) return null;
+  return { changes, notes };
+}
+
+/** Jaring pengaman klausa eksplisit untuk draft universal. */
+export function extractExplicitUniversalRevisionPlan(
+  draft: UniversalDraft,
+  rawText: string,
+): DraftRevisionPlan | null {
+  const catalog: NetCatalogItem[] = [];
+  let n = 0;
+  for (const part of draft.parts) {
+    for (const it of part.generation.items) {
+      if (part.removedKeys.includes(itemKey(it))) continue;
+      n += 1;
+      catalog.push({ itemId: `I${n}`, name: it.description, unit: it.unit, volume: it.volume, scopeLabel: part.scope.label });
+    }
+  }
+  return extractExplicitClauses(rawText, catalog, (phrase) => {
+    const hit = findScalePart(draft, phrase);
+    if (!hit.ok) return null;
+    if (hit.part.spec) {
+      return { note: `Luas paket "${hit.part.scope.label}" adalah bagian gedung berspek sendiri — tidak dipetakan jaring pengaman.` };
+    }
+    return {
+      change: {
+        itemId: `pkg:${hit.part.scope.id}`,
+        item: hit.part.scope.label,
+        action: 'scaleScope' as const,
+        newAreaM2: 0,
+      },
+    };
+  });
+}
+
+/** Jaring pengaman klausa eksplisit untuk draft langsung. */
+export function extractExplicitDirectRevisionPlan(
+  draft: DirectRabResult,
+  rawText: string,
+): DraftRevisionPlan | null {
+  const items = activeRevisionItems(draft);
+  const catalog: NetCatalogItem[] = items.map((it, i) => ({
+    itemId: `I${i + 1}`,
+    name: it.name,
+    unit: it.unit,
+    volume: it.volume,
+  }));
+  return extractExplicitClauses(rawText, catalog, (phrase) => {
+    const hit = findRevisionItemIndex(catalog.map((c) => ({ name: c.name })), phrase);
+    if (!hit.ok) return null;
+    const target = catalog[hit.index];
+    if (target.unit.toLowerCase().replace('²', '2') !== 'm2') return null;
+    return {
+      change: {
+        itemId: target.itemId,
+        item: target.name,
+        action: 'scaleScope' as const,
+        newAreaM2: 0,
+      },
+    };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Orkestrasi balasan → penerapan (parse → AI → jaring → pesan)        */
+/* ------------------------------------------------------------------ */
+
+export interface RevisionFromReplyOpts {
+  /** Panggilan provider gagal (res.success false). */
+  callFailed?: boolean;
+  truncated?: boolean;
+  /** Balasan ditahan gate kualitas. */
+  held?: boolean;
+}
+
+export interface DirectRevisionFromReply {
+  kind: 'applied' | 'failed';
+  result?: DraftRevisionApplyResult;
+  source?: 'ai' | 'explicit-net';
+  dropped: string[];
+  /** Pesan siap tampil bila kind failed. */
+  message?: string;
+}
+
+export interface UniversalRevisionFromReply {
+  kind: 'applied' | 'failed';
+  result?: UniversalRevisionApplyResult;
+  source?: 'ai' | 'explicit-net';
+  dropped: string[];
+  message?: string;
+}
+
+/**
+ * Satu jalur keputusan revisi draft langsung dari balasan LLM:
+ * rencana AI terpetakan dipakai apa adanya (jaring TIDAK menyala);
+ * rencana kosong/gagal → jaring klausa eksplisit; tetap kosong →
+ * pesan jujur sesuai penyebab (kegagalan panggilan BERBEDA dari
+ * rencana tak terpetakan).
+ */
+export function applyDirectRevisionFromReply(
+  draft: DirectRabResult,
+  replyText: string,
+  rawText: string,
+  language: ChatLanguage,
+  opts: RevisionFromReplyOpts = {},
+): DirectRevisionFromReply {
+  const detailed = parseDraftRevisionPlanDetailed(replyText);
+  const gateOk =
+    !opts.callFailed && !opts.held && revisionReplyPassesGate(replyText, detailed.plan, opts.truncated);
+  let aiUnapplied: DraftRevisionUnappliedChange[] = [];
+  if (gateOk && detailed.plan) {
+    const result = applyDraftRevisionPlan(draft, detailed.plan);
+    if (result.applied.length > 0) {
+      return { kind: 'applied', result, source: 'ai', dropped: detailed.dropped };
+    }
+    aiUnapplied = result.unapplied;
+  }
+  const netPlan = extractExplicitDirectRevisionPlan(draft, rawText);
+  if (netPlan) {
+    const result = applyDraftRevisionPlan(draft, netPlan);
+    if (result.applied.length > 0) {
+      return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
+    }
+    aiUnapplied = [...aiUnapplied, ...result.unapplied];
+  }
+  if (opts.callFailed) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'provider', detailed.dropped) };
+  }
+  if (opts.truncated) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'truncated', detailed.dropped) };
+  }
+  if (opts.held) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'held', detailed.dropped) };
+  }
+  if (!detailed.plan) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'unreadable', detailed.dropped) };
+  }
+  return {
+    kind: 'failed',
+    dropped: detailed.dropped,
+    message: draftRevisionFallbackMessage(draft, rawText, language, aiUnapplied),
+  };
+}
+
+/** Cerminan universal dari applyDirectRevisionFromReply (Gate 3
+ *  tetap milik pemanggil: hasil applied adalah kandidat). */
+export function applyUniversalRevisionFromReply(
+  draft: UniversalDraft,
+  replyText: string,
+  rawText: string,
+  language: ChatLanguage,
+  opts: RevisionFromReplyOpts = {},
+): UniversalRevisionFromReply {
+  const detailed = parseDraftRevisionPlanDetailed(replyText);
+  const gateOk =
+    !opts.callFailed && !opts.held && revisionReplyPassesGate(replyText, detailed.plan, opts.truncated);
+  let aiUnapplied: DraftRevisionUnappliedChange[] = [];
+  if (gateOk && detailed.plan) {
+    const result = applyUniversalDraftRevisionPlan(draft, detailed.plan);
+    if (result.applied.length > 0) {
+      return { kind: 'applied', result, source: 'ai', dropped: detailed.dropped };
+    }
+    aiUnapplied = result.unapplied;
+  }
+  const netPlan = extractExplicitUniversalRevisionPlan(draft, rawText);
+  if (netPlan) {
+    const result = applyUniversalDraftRevisionPlan(draft, netPlan);
+    if (result.applied.length > 0) {
+      return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
+    }
+    aiUnapplied = [...aiUnapplied, ...result.unapplied];
+  }
+  if (opts.callFailed) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'provider', detailed.dropped) };
+  }
+  if (opts.truncated) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'truncated', detailed.dropped) };
+  }
+  if (opts.held) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'held', detailed.dropped) };
+  }
+  if (!detailed.plan) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'unreadable', detailed.dropped) };
+  }
+  return {
+    kind: 'failed',
+    dropped: detailed.dropped,
+    message: universalDraftRevisionFallbackMessage(draft, rawText, language, aiUnapplied),
+  };
 }
 
 /** Jujur bila rencana revisi universal tidak menghasilkan perubahan

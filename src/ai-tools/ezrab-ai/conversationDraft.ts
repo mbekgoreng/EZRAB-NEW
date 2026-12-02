@@ -25,6 +25,7 @@ import type { DirectRabResult } from './directRab';
 import { getLastDirectRab } from './directRab';
 import type { UniversalDraft } from './universalRab';
 import { getLastUniversalDraft } from './universalRab';
+import type { RabNeeds } from './rabNeeds';
 
 export type ConversationDraftEntry =
   | { kind: 'direct'; draft: DirectRabResult; projectId: string | null; seq: number }
@@ -78,7 +79,97 @@ export function clearConversationDraft(conversationId: string): void {
 /** Untuk tes: kosongkan registry. */
 export function resetConversationDraftRegistryForTest(): void {
   registry.clear();
+  repeatBasisRegistry.clear();
   seqCounter = 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Basis repeat "ulang" per percakapan (Cacat 2 ronde 2, 2026-12-02).  */
+/*                                                                     */
+/* Akar masalah live (Push #18): basis repeat adalah slot global      */
+/* tunggal ber-scope proyek — percakapan 2 yang membuat draft villa    */
+/* menimpa basis Type 36 percakapan 1, sehingga "ulang" di            */
+/* percakapan 1 meregenerasi villa. Basis kini terindeks              */
+/* conversationId di registry yang sama dengan kepemilikan draft:     */
+/* snapshot kebutuhan + jalur builder + teks asal + anggaran yang     */
+/* BENAR-BENAR menghasilkan RAB sukses terakhir PERCAKAPAN ITU.       */
+/* Pembacaan hanya mengembalikan basis percakapan yang diminta;       */
+/* percakapan tanpa basis tidak pernah meminjam basis percakapan      */
+/* lain. Isolasi proyek tetap ditegakkan di dalam basis (B-gap-3):    */
+/* basis proyek A tidak terlihat dari proyek B maupun chat global,    */
+/* dan sebaliknya — conversationId saja tidak cukup bila percakapan   */
+/* berpindah proyek.                                                  */
+/* ------------------------------------------------------------------ */
+
+/** Jalur builder yang menghasilkan RAB basis repeat. */
+export type RabRepeatRoute = 'template' | 'spec' | 'universal';
+
+export interface ConversationRepeatBasis {
+  /** Snapshot kebutuhan penghasil RAB (null untuk basis universal —
+   *  draft universal disajikan kembali, bukan dibangun ulang dari
+   *  kebutuhan). RabNeeds seluruhnya field primitif, jadi salinan
+   *  dangkal adalah snapshot yang aman dari mutasi pemanggil. */
+  needs: RabNeeds | null;
+  route: RabRepeatRoute;
+  /** Teks asal yang menghasilkan RAB basis (penyebutan tipe untuk
+   *  rebuild template hidup di teks ini, bukan fragmen refinement). */
+  raw: string;
+  /** Anggaran yang dipakai hasil asal (verdict ikut identik). */
+  budgetIdr: number | null;
+  /** Proyek pemilik basis (null = ditangkap tanpa proyek aktif). */
+  projectId: string | null;
+  /** Draft universal basis (route 'universal'): referensi objek yang
+   *  sama dengan kepemilikan draft — slot universal global bisa
+   *  ditimpa percakapan lain tanpa menghilangkan draft ini. */
+  universalDraftId: string | null;
+  universalDraft: UniversalDraft | null;
+  seq: number;
+}
+
+const repeatBasisRegistry = new Map<string, ConversationRepeatBasis>();
+
+/** Catat basis repeat sebagai milik percakapan (menimpa basis lama
+ *  percakapan itu saja — basis percakapan lain tidak tersentuh). */
+export function recordConversationRepeatBasis(
+  conversationId: string,
+  basis: Omit<ConversationRepeatBasis, 'seq'>,
+): void {
+  if (!conversationId) return;
+  seqCounter += 1;
+  repeatBasisRegistry.set(conversationId, {
+    ...basis,
+    needs: basis.needs ? { ...basis.needs } : null,
+    seq: seqCounter,
+  });
+}
+
+/**
+ * Basis repeat milik percakapan ini, atau null. Isolasi proyek
+ * STRICT (B-gap-3, cermin scopedRepeatRoute lama): konteks global
+ * (stored null) tidak terlihat di dalam proyek dan sebaliknya;
+ * antar-proyek tidak terlihat — semuanya return null TANPA
+ * self-clean (basis tetap utuh untuk scope asalnya; "tidak
+ * terlihat" ≠ "basi"). projectId undefined = pemanggil lama tanpa
+ * scope proyek (tanpa filter).
+ */
+export function getConversationRepeatBasis(
+  conversationId: string | null | undefined,
+  projectId?: string | null,
+): ConversationRepeatBasis | null {
+  if (!conversationId) return null;
+  const basis = repeatBasisRegistry.get(conversationId);
+  if (!basis) return null;
+  if (projectId === undefined) return basis;
+  const stored = basis.projectId;
+  if (stored === null && projectId !== null) return null;
+  if (stored !== null && projectId === null) return null;
+  if (stored !== null && projectId !== null && stored !== projectId) return null;
+  return basis;
+}
+
+/** Hapus basis repeat percakapan ini saja. */
+export function clearConversationRepeatBasis(conversationId: string): void {
+  repeatBasisRegistry.delete(conversationId);
 }
 
 /* ------------------------------------------------------------------ */

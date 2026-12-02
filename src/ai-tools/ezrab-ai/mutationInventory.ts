@@ -273,12 +273,12 @@ export const MUTATION_INVENTORY: MutationInventoryEntry[] = [
   {
     key: 'DED_FINALIZE', kind: 'ui-action', classification: 'PERSISTENT_MUTATION', scope: 'project',
     capability: 'edit-estimate', confirmation: 'finalize-click', audit: 'mutation-log', gatedInP1: true,
-    notes: 'Finalize DED standar (validate-before-insert + klik Finalize; membuat proyek bila belum ada target — klik Finalize adalah konfirmasi pembuatan itu). P1-B: gerbang kapabilitas di handler.',
+    notes: 'Finalize DED standar (validate-before-insert + klik Finalize; membuat proyek bila belum ada target — klik Finalize adalah konfirmasi pembuatan itu). Koreksi scoping 2026-12-02 (cacat live Push #18: finalisasi tak terjangkau user demo "Tamu" — gerbang Chat AI mencegat klik menu DED): gerbang kapabilitas §4.2 hanya berlaku untuk mutasi MELALUI Chat AI; handler menu DED meneruskan origin \'ui\' sehingga klik eksplisit ini diizinkan (validasi + audit mutation-log tetap jalan). Origin \'chat-ai\' pada kunci ini tetap butuh Admin. capability \'edit-estimate\' dipertahankan sebagai syarat origin chat-ai + penegakan kapabilitas sesungguhnya milik peran server saat mendarat (P1-03, WC-06).',
   },
   {
     key: 'DED_FINALIZE_FULL_AI', kind: 'ui-action', classification: 'PERSISTENT_MUTATION', scope: 'project',
     capability: 'edit-estimate', confirmation: 'finalize-click', audit: 'mutation-log', gatedInP1: true,
-    notes: 'Finalize DED Full AI — sama seperti DED_FINALIZE.',
+    notes: 'Finalize DED Full AI — sama seperti DED_FINALIZE, termasuk koreksi scoping origin 2026-12-02 (origin \'ui\' dari handler menu DED diizinkan; origin \'chat-ai\' tetap butuh Admin).',
   },
   // ---- Aksi UI: cakupan draft (PERSISTENT_MUTATION draft; DIGERBANG Fast Track §7) --
   {
@@ -325,22 +325,58 @@ export type ChatAiAuthorization =
   | { ok: false; reason: 'UNKNOWN_KEY' | 'CAPABILITY_REQUIRED'; message: string };
 
 /**
+ * Asal (origin) mutasi — koreksi scoping 2026-12-02 (cacat live
+ * Push #18: finalisasi DED tak terjangkau user demo).
+ *
+ * Gerbang P1-B menegakkan aturan owner §4.2 yang cakupannya sendiri
+ * tertulis di kalimatnya: "perubahan data MELALUI Chat AI". Mutasi
+ * yang dimulai jalur Chat AI (intent chat, perintah langsung
+ * actionRegistry, handler push + gerbang permukaan chat di view.tsx)
+ * ber-origin 'chat-ai' dan tetap butuh Admin persis seperti semula.
+ * Aksi sengaja user di menu-nya sendiri — klik "Finalisasi & Simpan"
+ * di menu DED — ber-origin 'ui': klik eksplisit itu SENDIRI adalah
+ * konfirmasi 'finalize-click'-nya, disusul validate-before-insert +
+ * audit mutation-log di handler. Itu bukan mutasi yang dimulai Chat
+ * AI, jadi gerbang Chat AI tidak boleh mencegatnya.
+ */
+export type MutationOrigin = 'chat-ai' | 'ui';
+
+/**
  * SATU-SATUNYA pemeriksaan kapabilitas mutasi Chat AI (P1-B, WC-01).
  *
  * Dipakai SEMUA batas mutasi: gerbang perintah langsung (actionRegistry),
  * handler push (view.tsx), finalize DED (ded-ai-estimate/view.tsx).
  *
  * Aturan (berurutan):
- *  1. Kunci tidak ada di inventaris → TOLAK (fail-closed).
+ *  1. Kunci tidak ada di inventaris → TOLAK (fail-closed) — berlaku
+ *     untuk kedua origin; origin 'ui' tidak pernah menghidupkan
+ *     kunci tak dikenal.
  *  2. Klasifikasi READ_ONLY / SIMULATION_ONLY → IZINKAN (tanpa capability).
  *  3. PERSISTENT_MUTATION tanpa capability terdaftar → IZINKAN.
  *     (Tidak ada entri saat ini yang mengandalkan aturan ini — sejak
  *     Fast Track §7, SEMUA entri PERSISTENT_MUTATION membawa
  *     capability. Aturan ini dipertahankan sebagai jaring pengaman
  *     klasifikasi, bukan sebagai pengecualian yang aktif.)
- *  4. PERSISTENT_MUTATION dengan capability → izinkan HANYA bila
+ *  4. Origin 'ui' pada entri ui-action berkonfirmasi 'finalize-click'
+ *     (DED_FINALIZE / DED_FINALIZE_FULL_AI dari handler menu DED
+ *     sendiri) → IZINKAN: klik Finalisasi eksplisit adalah
+ *     konfirmasinya, dan validate-before-insert + audit mutation-log
+ *     tetap berjalan di handler sesudah gerbang ini. Aturan ini
+ *     SENGAJA sempit — origin 'ui' pada kunci lain (push, cakupan
+ *     draft, perintah langsung) TIDAK melonggarkan apa pun; kunci
+ *     itu tetap jatuh ke aturan 5.
+ *  5. PERSISTENT_MUTATION dengan capability → izinkan HANYA bila
  *     `writesEnabled === true`. Nilai null/undefined/false (identitas /
  *     otorisasi tidak dapat ditegakkan) → TOLAK dengan kalimat owner.
+ *
+ * `origin` default 'chat-ai': pemanggil lama (gerbang perintah
+ * langsung actionRegistry, handler push + gerbang permukaan chat
+ * view.tsx) tidak berubah perilakunya sama sekali — aturan P1-B
+ * persis seperti sebelum koreksi scoping 2026-12-02. Hanya handler
+ * finalisasi menu DED (ded-ai-estimate/view.tsx) yang meneruskan
+ * origin 'ui'. Tidak ada jalur chat yang memakai kunci
+ * DED_FINALIZE* (terverifikasi 2026-12-02); bila suatu saat ada,
+ * jalur itu wajib ber-origin 'chat-ai' dan tetap tergate Admin.
  *
  * `writesEnabled` dipasok pemanggil dari sumbernya masing-masing:
  * Chat AI → `getAssistantOperationContext()?.writesEnabled` (berasal dari
@@ -354,6 +390,7 @@ export type ChatAiAuthorization =
 export function authorizeChatAiMutation(
   key: string,
   writesEnabled: boolean | null | undefined,
+  origin: MutationOrigin = 'chat-ai',
 ): ChatAiAuthorization {
   const entry = INVENTORY_MAP.get(key);
   if (!entry) {
@@ -367,6 +404,13 @@ export function authorizeChatAiMutation(
   }
   if (entry.classification !== 'PERSISTENT_MUTATION') return { ok: true };
   if (!entry.capability) return { ok: true };
+  // Koreksi scoping 2026-12-02: aksi UI eksplisit menu DED (klik
+  // Finalisasi = konfirmasi 'finalize-click' itu sendiri) bukan
+  // mutasi yang dimulai Chat AI — gerbang §4.2 ("melalui Chat AI")
+  // tidak mencegatnya. Validasi + audit tetap jalan di handler.
+  if (origin === 'ui' && entry.kind === 'ui-action' && entry.confirmation === 'finalize-click') {
+    return { ok: true };
+  }
   if (writesEnabled === true) return { ok: true };
   return { ok: false, reason: 'CAPABILITY_REQUIRED', message: CHAT_AI_ADMIN_ONLY_MESSAGE };
 }
