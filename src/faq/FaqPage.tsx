@@ -11,6 +11,7 @@ import {
   buildFaqPageJsonLd,
 } from './faqData';
 import '../styles/faq.css';
+import '../styles/landing-critical.css';
 
 interface FaqPageProps {
   onOpenAuth: (tab: 'masuk' | 'daftar') => void;
@@ -51,6 +52,13 @@ export const FaqPage: React.FC<FaqPageProps> = ({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string>('semua');
   const pageRef = useRef<HTMLDivElement>(null);
+
+  // ExactNavbar/ExactFooter memakai exact-landing.css (pola sama dengan
+  // PricingPage/landing): tanpa impor ini, masuk langsung ke halaman ini
+  // me-render footer tanpa gaya (temuan audit Preview nightly 2026-12-02).
+  useEffect(() => {
+    void import('../styles/exact-landing.css');
+  }, []);
 
   // Animasi masuk halaman (split-text judul + reveal blok) — sama seperti
   // beranda; grup hasil pencarian yang me-render ulang tampil normal.

@@ -187,6 +187,10 @@ function magicAiRealFormula(item: AiEstimateWorkItem): string | undefined {
   if (!f) return undefined;
   const name = item.item || item.workName;
   if (f === `Volume geometri ${name} (${item.unit || 'm2'})`) return undefined;
+  // Push #16 (Audit Area C): fallback pipeline kini placeholder jujur
+  // "Formula tidak tercatat …" — teks itu pernyataan ketiadaan rumus,
+  // bukan rumus; jangan naik menjadi calculationFormula.
+  if (f === 'Formula tidak tercatat dari pembacaan DED — kuantitas perlu diverifikasi.') return undefined;
   const evidenceJoined = (item.assumptions ?? []).join('; ');
   if (evidenceJoined !== '' && f === evidenceJoined) return undefined;
   return f;
@@ -439,6 +443,26 @@ export function mapMagicAiItemToRabInput(
   if (item.priceSource === 'UNRESOLVED' || item.priceStatus === 'PRICE_UNRESOLVED') return null;
   const effectivePrice = item.unitPrice ?? item.estimatedUnitPrice ?? null;
   if (effectivePrice === null || !Number.isFinite(effectivePrice) || effectivePrice <= 0) return null;
+  // Audit sesudah Push #16 (2026-12-02): gerbang kuantitas mapper
+  // WAJIB sejajar AiEstimateCalculator.calculateSubtotal — item yang
+  // total pipeline kecualikan tidak boleh hidup lagi di RAB:
+  // - BLOCKED_FROM_TOTAL: ditahan walau status item bukan BLOCKED.
+  // - SUSPICIOUS katastrofik (C-01): acceptedQuantity null berarti
+  //   gate menolak kuantitas dari total; cabang gate itu tidak
+  //   men-null-kan `quantity`, jadi membaca quantity mentah di sini
+  //   memasukkan kuantitas katastrofik × harga ke spreadsheet.
+  // - Kuantitas efektif (acceptedQuantity ?? quantity) hilang/
+  //   non-positif: tahap harga menghargai item tanpa kuantitas juga;
+  //   honestVolume(null) = 0 akan mengarang baris Rp0.
+  if (item.quantityStatus === 'BLOCKED_FROM_TOTAL') return null;
+  if (item.quantityStatus === 'SUSPICIOUS' && item.acceptedQuantity === null) return null;
+  const effectiveQty = item.acceptedQuantity ?? item.quantity;
+  if (effectiveQty === null || effectiveQty === undefined || !Number.isFinite(effectiveQty) || effectiveQty <= 0) return null;
+  // Satuan tidak terbaca (pipeline Push #16 mengosongkannya +
+  // peringatan item): baris RAB tanpa satuan dinyatakan tidak jujur,
+  // dan mengarang 'ls' mengubah basis harga satuan yang diestimasi
+  // model. Tahan item — dashboard melaporkan jumlah tertahan.
+  if (!item.unit || item.unit.trim() === '') return null;
   const calculationFormula = magicAiRealFormula(item);
   // G-PV-2: jalur Magic AI memakai kontrak S2 yang sama — klaim
   // ESTIMATED → PRICE_ESTIMATED + NEEDS_VERIFICATION.
@@ -451,8 +475,10 @@ export function mapMagicAiItemToRabInput(
   const wbs = magicAiCategoryToWbs(item.category);
   return {
     description: item.item || item.workName,
-    volume: honestVolume(item.quantity),
-    unit: item.unit || 'ls',
+    // Volume = kuantitas efektif kalkulator (acceptedQuantity ??
+    // quantity) — gerbang di atas sudah memastikan finite > 0.
+    volume: honestVolume(effectiveQty),
+    unit: item.unit.trim(),
     unitPrice: effectivePrice,
     category: wbs ? wbs.sectionName : item.category,
     // S5 (P3C-F2): rumus nyata Magic AI diteruskan; fallback sintetis

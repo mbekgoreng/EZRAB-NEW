@@ -173,7 +173,13 @@ export class FullAiDedRabPipeline {
         { pagesRead: totalPages, totalPages }
       );
 
-      let items: FullAiWorkItem[] = await dedWorkInventoryEngine.discoverWorkInventory(context, synthesis);
+      const inventory = await dedWorkInventoryEngine.discoverWorkInventory(context, synthesis);
+      let items: FullAiWorkItem[] = inventory.items;
+      // E-02: inventaris terpotong dinyatakan ke hasil (warnings),
+      // bukan diterima sebagai daftar utuh.
+      const pipelineWarnings: string[] = inventory.truncated
+        ? ['Respons inventaris pekerjaan AI terpotong batas token — daftar pekerjaan mungkin belum lengkap; sebagian pekerjaan dari DED bisa belum terdaftar.']
+        : [];
 
       // STAGE 3B: DUPLICATE DETECTION & MERGE (Prevent redundant occurrences)
       const dedupResult = duplicateDetector.deduplicate(items);
@@ -338,6 +344,7 @@ export class FullAiDedRabPipeline {
         grandTotalRab,
         diagnostics: selfReview.diagnostics,
         selfReviewReport: selfReview.report,
+        warnings: pipelineWarnings,
       };
     } catch (err: any) {
       console.error('[FullAiDedRabPipeline] Execution failed:', err);

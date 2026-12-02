@@ -276,7 +276,10 @@ console.log('\n[3] Tes kesepakatan server <-> klien');
     { type: 'content_reset', data: { messageId: 'm9', leg: 0 } },
     { type: 'stage', data: { messageId: 'm9', stage: 'contacting-model' } },
     { type: 'content_complete', data: { messageId: 'm9', leg: 1 } },
-    { type: 'message_complete', data: { messageId: 'm9', requestId: 'r9', usage: { inputTokens: 10, outputTokens: 5 }, usageStatus: 'measured', durationMs: 321, model: 'Ezrab-flash-v1' } },
+    // E-02: server kini selalu mengirim `truncated` pada message_complete;
+    // sampel mencerminkan payload server nyata agar round-trip tetap identik
+    // sekaligus memin bahwa validator klien mempertahankannya.
+    { type: 'message_complete', data: { messageId: 'm9', requestId: 'r9', usage: { inputTokens: 10, outputTokens: 5 }, usageStatus: 'measured', durationMs: 321, model: 'Ezrab-flash-v1', truncated: true } },
     { type: 'stream_error', data: { messageId: 'm9', errorCode: 'AI_UNAVAILABLE', message: 'AI sedang tidak tersedia.', retryable: true } },
   ];
   for (const s of samples) {

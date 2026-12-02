@@ -706,7 +706,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         ? 'Masuk dengan kata sandi pemilik — atau lewat peran demo di bawah kartu.'
                         : 'Login email belum diaktifkan — masuk lewat peran demo untuk mencoba EZRAB.'
                     : isSignUp
-                      ? 'Daftar gratis dan susun RAB pertama Anda dalam hitungan menit'
+                      ? 'Daftar gratis dan susun draf RAB pertama Anda dengan bantuan AI'
                       : 'Masuk untuk melanjutkan proyek, QTO, dan RAB Anda'}
                 </p>
               </div>

@@ -597,3 +597,42 @@ export function estimateKeySheetCost(
 export function costEstimateNeedsConfirmation(est: CostEstimate): boolean {
   return est.creditsCeil > CREDIT_CONFIRM_THRESHOLD_CREDITS;
 }
+
+/**
+ * Keputusan gerbang kredit pra-run (audit sesudah Push #16,
+ * 2026-12-02) — fungsi murni agar semantik gerbang teruji tanpa UI:
+ * - 'WAIT_ESTIMATE': estimasi masih dihitung. Run TIDAK boleh jalan
+ *   (dulu gerbang hanya memeriksa status 'ready', sehingga klik
+ *   Jalankan saat panel masih "Menghitung estimasi…" melewati
+ *   gerbang >1.500 kredit sepenuhnya).
+ * - 'NEEDS_CONFIRMATION': estimasi siap, plafon > ambang, user belum
+ *   mengonfirmasi.
+ * - 'PROCEED': estimasi siap di bawah ambang / sudah dikonfirmasi /
+ *   estimasi gagal dihitung (gerbang tidak memblokir analisis karena
+ *   panelnya sendiri gagal — perilaku lama dipertahankan) / auto-start
+ *   dokumen contoh owner (fixture 1 lantai yang terbukti di bawah
+ *   ambang pada suite pathC; panel estimasi tetap tampil).
+ * `confirmed` harus nilai EFEKTIF pemanggil (state UI ATAU override
+ * eksplisit dari tombol konfirmasi) — membaca state basi sesudah
+ * setState membuat user mengonfirmasi dua kali.
+ */
+export type CreditGateDecision = 'PROCEED' | 'WAIT_ESTIMATE' | 'NEEDS_CONFIRMATION';
+
+export function creditGateDecision(input: {
+  estimateStatus: 'idle' | 'loading' | 'ready' | 'error';
+  estimate: CostEstimate | null;
+  confirmed: boolean;
+  fromSampleAutoStart?: boolean;
+}): CreditGateDecision {
+  if (input.fromSampleAutoStart) return 'PROCEED';
+  if (input.estimateStatus === 'loading') return 'WAIT_ESTIMATE';
+  if (
+    input.estimateStatus === 'ready' &&
+    input.estimate &&
+    costEstimateNeedsConfirmation(input.estimate) &&
+    !input.confirmed
+  ) {
+    return 'NEEDS_CONFIRMATION';
+  }
+  return 'PROCEED';
+}

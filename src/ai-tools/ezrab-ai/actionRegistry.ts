@@ -499,13 +499,99 @@ let lastRabRaw = '';
 /** Proyek pemilik lastRabNeeds (null = ditangkap tanpa proyek aktif). */
 let lastRabNeedsProjectId: string | null = null;
 
+/* ------------------------------------------------------------------ */
+/* Basis repeat "ulang" (2026-12-02, keputusan owner): kebutuhan yang  */
+/* BENAR-BENAR menghasilkan RAB sukses terakhir + jalur builder-nya,    */
+/* agar "ulang" meregenerasi RAB yang sama lewat mesin yang sama.       */
+/* Sebelumnya jalur sukses CREATE_RAB_DIRECT kembali tanpa menyimpan    */
+/* kebutuhan (hanya cabang klarifikasi yang menyimpan), sehingga       */
+/* "ulang" tidak punya basis dan jatuh ke LLM. Slot route/budget hanya  */
+/* sah untuk build sukses terakhir: setiap penulisan kebutuhan biasa    */
+/* (klarifikasi/ringkasan/advisory) membatalkannya lewat                */
+/* setLastRabNeeds; hanya saveRabRepeatBasis yang memasangnya.          */
+/* ------------------------------------------------------------------ */
+type RabRepeatRoute = 'template' | 'spec' | 'universal';
+let lastRabRepeatRoute: RabRepeatRoute | null = null;
+let lastRabRepeatBudgetIdr: number | null = null;
+/** Proyek pemilik basis repeat (scope sama dengan lastRabNeeds). */
+let lastRabRepeatProjectId: string | null = null;
+/**
+ * Teks asal yang menghasilkan RAB basis repeat. Terpisah dari
+ * lastRabRaw: refinement kebutuhan menimpa lastRabRaw dengan fragmen
+ * koreksi ("ulang tapi 2 lantai") yang tidak lagi memuat penyebutan
+ * tipe — rebuild template membutuhkan teks asal utuh.
+ */
+let lastRabRepeatRaw = '';
+
+function clearRabRepeatBasis(): void {
+  lastRabRepeatRoute = null;
+  lastRabRepeatBudgetIdr = null;
+  lastRabRepeatProjectId = null;
+  lastRabRepeatRaw = '';
+}
+
+/**
+ * Simpan basis repeat sesudah RAB berhasil dibangun: kebutuhan yang
+ * menghasilkan tabel itu + teks asal + jalur builder + anggaran yang
+ * dipakai hasil (verdict ikut identik saat regenerasi). Meniru
+ * penyimpanan cabang klarifikasi, ditambah penanda jalur.
+ */
+function saveRabRepeatBasis(
+  needs: RabNeeds,
+  raw: string,
+  route: RabRepeatRoute,
+  budgetIdr: number | null,
+  projectId?: string | null,
+): void {
+  setLastRabNeeds(needs, projectId);
+  if (raw) lastRabRaw = raw;
+  lastRabRepeatRoute = route;
+  lastRabRepeatBudgetIdr = budgetIdr;
+  lastRabRepeatProjectId = projectId ?? null;
+  if (raw) lastRabRepeatRaw = raw;
+}
+
+/**
+ * Baca jalur repeat yang masih berlaku untuk proyek ini — isolasi
+ * konteks yang sama dengan scopedLastRabNeeds (B-gap-3): konteks
+ * global tidak terlihat di dalam proyek dan sebaliknya; antar-proyek
+ * tidak terlihat. Tanpa route yang terlihat, repeat membangun dari
+ * kebutuhan tersimpan lewat rantai fallback.
+ */
+function scopedRepeatRoute(projectId?: string | null): RabRepeatRoute | null {
+  if (!lastRabRepeatRoute) return null;
+  if (projectId === undefined) return lastRabRepeatRoute;
+  const stored = lastRabRepeatProjectId;
+  if (stored === null && projectId !== null) return null;
+  if (stored !== null && projectId === null) return null;
+  if (stored !== null && projectId !== null && stored !== projectId) return null;
+  return lastRabRepeatRoute;
+}
+
 /** Tulis kebutuhan + scope proyeknya (null = hapus state + scope).
  *  Diekspor (W11 §11) untuk hidrasi state rumah sesudah muat ulang
  *  (efek pemulihan view.tsx) — pemanggil produksi lain tidak berubah. */
-export function setLastRabNeeds(needs: RabNeeds | null, projectId?: string | null): void {
+export function setLastRabNeeds(
+  needs: RabNeeds | null,
+  projectId?: string | null,
+  opts?: { preserveRepeatBasis?: boolean },
+): void {
   lastRabNeeds = needs;
   lastRabNeedsProjectId = needs ? (projectId ?? null) : null;
   if (!needs) lastRabRaw = '';
+  // Basis repeat hanya sah untuk build sukses terakhir — penulisan
+  // kebutuhan biasa (klarifikasi/ringkasan segar/advisory)
+  // membatalkannya; saveRabRepeatBasis memasangnya kembali sesudah
+  // panggilan ini. Refinement yang MENGGABUNG ke basis yang sama
+  // (rabSummaryResult dengan base) mempertahankan jalur builder-nya:
+  // kebutuhan berubah, keluarga builder tidak — rebuild template
+  // tetap sah dengan kebutuhan terkoreksi.
+  const preserve =
+    opts?.preserveRepeatBasis === true &&
+    needs != null &&
+    lastRabRepeatRoute != null &&
+    (projectId ?? null) === lastRabRepeatProjectId;
+  if (!preserve) clearRabRepeatBasis();
 }
 
 /**
@@ -2305,7 +2391,10 @@ function rabSummaryResult(raw: string, base?: RabNeeds, projectId?: string | nul
   setPendingSubtypeNeeds(null);
   const needs = extractRabNeeds(raw, base);
   applySubtypeDetection(needs, raw);
-  setLastRabNeeds(needs, projectId);
+  // Refinement (base ada) menggabung ke basis yang sama — jalur
+  // builder repeat dipertahankan agar finalisasi/repeat sesudah
+  // koreksi tetap membangun lewat template asal.
+  setLastRabNeeds(needs, projectId, { preserveRepeatBasis: base != null });
   if (raw) lastRabRaw = raw;
   const missing = missingNeeds(needs);
 
@@ -2532,8 +2621,22 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
   const needs = scopedLastRabNeeds(projectId);
   if (!needs || needs.kind !== 'rumah') return null;
 
+  // Basis repeat template (2026-12-02): kebutuhan dari RAB bertipe
+  // (mis. "type 36") tidak membawa luas/dimensi — basisnya adalah tipe
+  // pada teks asal. Bila RAB sukses terakhir dibangun jalur template,
+  // finalisasi membangun ulang lewat template yang sama (lantai/kamar
+  // terkoreksi dari needs menang) alih-alih mentok di gerbang luas
+  // atau builder spek yang tidak bisa mewakili basis tipe. Tanpa basis
+  // template, perilaku lama persis (gerbang luas → builder spek).
+  const finalizeBudget = getLastRabIntentSpec()?.budgetIdr ?? null;
+  let built: DirectRabResult | null = null;
+  const repeatRaw = lastRabRepeatRaw || lastRabRaw;
+  if (scopedRepeatRoute(projectId) === 'template' && repeatRaw) {
+    built = buildDirectRab(templateRebuildText(repeatRaw, needs), needs, lastRabRepeatBudgetIdr ?? finalizeBudget);
+  }
+
   const hasAreaBasis = Boolean(needs.buildingArea || (needs.landLength && needs.landWidth));
-  if (!hasAreaBasis) {
+  if (!built && !hasAreaBasis) {
     // Finalisasi LOKAL (pin rabFinalizeFlow:105): cabang ini TIDAK
     // mengembalikan fullAiPrompt. Finalisasi adalah EKSEKUSI langkah
     // yang menunggu — pesan deterministik di bawah adalah jawabannya;
@@ -2558,7 +2661,7 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
   // aktif diteruskan eksplisit — RabNeeds tidak punya field budget, dan
   // tanpa ini draft finalisasi tidak pernah membandingkan total vs
   // anggaran. Budget HANYA pembanding verdict, bukan pemangkas lingkup.
-  const built = buildSpecRabFromNeeds(needs, getLastRabIntentSpec()?.budgetIdr ?? null);
+  if (!built) built = buildSpecRabFromNeeds(needs, finalizeBudget);
   if (!built) {
     return {
       ok: true,
@@ -2572,6 +2675,12 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
       ],
     };
   }
+
+  // Draft finalisasi adalah RAB sukses terakhir — basis repeat
+  // mengikutinya agar "ulang" meregenerasi draft ini, bukan RAB
+  // sebelum finalisasi. Raw basis = teks asal penghasil RAB (bukan
+  // fragmen refinement terakhir di lastRabRaw).
+  saveRabRepeatBasis(needs, lastRabRepeatRaw || lastRabRaw, built.sourceKind, built.budgetIdr ?? null, projectId);
 
   const num = (v: number) => v.toLocaleString('id-ID', { maximumFractionDigits: 1 });
   const facts: string[] = [`${built.floors} lantai`, `luas bangunan ${num(built.totalArea)} m²`];
@@ -2598,6 +2707,168 @@ export function continueRabFinalize(text: string, projectId?: string | null): Ac
     ...localTable,
     message: `${finalizeNote}\n\n` + table.message,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Repeat "ulang" (2026-12-02, keputusan owner): regenerasi RAB       */
+/* sukses terakhir dari basis tersimpan (saveRabRepeatBasis) lewat     */
+/* mesin yang sama — total identik; presentasi tetap disusun AI dari   */
+/* data hasil regenerasi (fullAiPrompt directRabTableResult). Tanpa    */
+/* basis untuk proyek ini, jawab jujur meminta basisnya — tidak pernah */
+/* mengarang regenerasi. Deteksi teksnya di chatRepeat.ts; view        */
+/* memanggil handler ini pada pre-route sebelum revisi draft.          */
+/* ------------------------------------------------------------------ */
+
+/** Total biaya langsung hasil RAB (completion Full AI menang bila ada). */
+function directRabTotal(built: DirectRabResult): number {
+  return built.fullAiCompletion?.summary.estimatedTotal ?? built.generation.totalDirectCost;
+}
+
+/**
+ * Teks efektif untuk rebuild jalur template: pemilihan template
+ * (1 lantai vs 2 lantai) digerakkan penyebutan lantai pada TEKS,
+ * sedangkan koreksi lantai sesudah generate hidup di needs. Bila
+ * lantai terkoreksi berbeda dari lantai yang tersirat teks asal,
+ * teks disusun ulang dari tipe yang sama + lantai terkoreksi agar
+ * template yang terpilih sama dengan permintaan segar — parameter
+ * lain (luas eksplisit, kamar, lokasi, dimensi) tetap dibawa
+ * needsOverride, bukan teks.
+ */
+function templateRebuildText(basisRaw: string, needs: RabNeeds): string {
+  if (!basisRaw || needs.floors == null) return basisRaw;
+  const m = findDirectTemplate(basisRaw);
+  if (!m || m.floors === needs.floors) return basisRaw;
+  return `buatkan rab rumah type ${m.item.area} ${needs.floors} lantai`;
+}
+
+/** Jawaban jujur bila tidak ada basis RAB tersimpan untuk diulang. */
+export function repeatNoBasisMessage(language: ChatLanguage): string {
+  return language === 'en'
+    ? 'There is no previous RAB in this project to repeat yet. Tell me the basis and I will build it — for example "build a type 36 house RAB" or "house 6x15, 2 floors".'
+    : 'Belum ada RAB sebelumnya di proyek ini yang bisa diulang. Sebutkan basisnya, nanti saya susunkan — misalnya "buatkan RAB rumah type 36" atau "rumah 6x15, 2 lantai".';
+}
+
+/** Jawaban jujur bila basis tersimpan ada tetapi tidak terbangun ulang. */
+export function repeatBasisUnbuildableMessage(language: ChatLanguage): string {
+  return language === 'en'
+    ? 'I still have your previous RAB basis, but it cannot be rebuilt as-is (the measurable basis is incomplete). Please restate the key spec — building area or dimensions, and floors — and I will regenerate it from there.'
+    : 'Basis RAB Anda sebelumnya masih tersimpan, tetapi belum bisa dibangun ulang apa adanya (basis terukurnya belum lengkap). Sebutkan lagi spek intinya — luas bangunan atau dimensinya, dan jumlah lantai — nanti saya generate ulang dari situ.';
+}
+
+/**
+ * Bangun ulang RAB rumah dari kebutuhan tersimpan. Jalur builder
+ * mengikuti jalur yang menghasilkan RAB asal (slot repeat): template
+ * dibangun dari teks asal + kebutuhan (koreksi kartu/sesi ikut),
+ * spek dievaluasi ulang dari teks asal (keputusan rute yang sama),
+ * tanpa slot (basis klarifikasi/advisory) rantai fallback sintetis
+ * pola RAB_FULL_AI (c). Mengembalikan null bila basis tidak terbangun
+ * — pemanggil menjawab jujur, tidak mengarang.
+ */
+function rebuildHouseRabForRepeat(needs: RabNeeds, route: RabRepeatRoute | null): DirectRabResult | null {
+  const budget = route ? lastRabRepeatBudgetIdr : (getLastRabIntentSpec()?.budgetIdr ?? null);
+  // Teks asal penghasil RAB (bukan fragmen refinement terakhir) —
+  // penyebutan tipe untuk match template hidup di teks asal.
+  const basisRaw = lastRabRepeatRaw || lastRabRaw;
+  if (route === 'template') {
+    return (
+      buildDirectRab(templateRebuildText(basisRaw, needs), needs, budget) ??
+      buildDirectRab(syntheticHouseRawText(needs) ?? '', needs, budget)
+    );
+  }
+  if (route === 'spec') {
+    const flow = basisRaw ? runRabIntentFlow(basisRaw) : null;
+    return flow?.built ?? buildSpecRabFromNeeds(needs, budget);
+  }
+  const flow = basisRaw ? runRabIntentFlow(basisRaw) : null;
+  if (flow?.built) return flow.built;
+  const synthetic = syntheticHouseRawText(needs);
+  return (
+    (synthetic
+      ? buildDirectRab(synthetic, needs, budget) ?? buildSpecRab(synthetic, { budgetCap: budget })
+      : null) ?? buildSpecRabFromNeeds(needs, budget)
+  );
+}
+
+/**
+ * Sajikan kembali draft universal tersimpan sebagai hasil repeat.
+ * Draft universal adalah state berversi hasil mesin (parts terhitung
+ * engine) — menyajikannya kembali menjaga total identik sekaligus
+ * versi/revisi/transfer; membangun ulang dari teks mentah berisiko
+ * memicu ulang gerbang material dan membuang spek terstruktur.
+ * Gerbang budget OVER tetap dihormati (overBudgetAskBack).
+ */
+function repeatUniversalResult(draft: UniversalDraft, language: ChatLanguage, rawText: string): ActionResult {
+  const base = formatUniversalDraftMessage(draft);
+  const askBack = overBudgetAskBack(draft, base, [], language, rawText);
+  if (askBack) return askBack;
+  const note =
+    language === 'en'
+      ? 'Repeating your last RAB — the same draft, shown again with the same total:'
+      : 'Mengulang RAB terakhir Anda — draft yang sama, ditampilkan kembali dengan total yang sama:';
+  return {
+    ok: true,
+    message: `${note}\n\n${base}`,
+    actions: [
+      { label: 'Push ke Spreadsheet', action: { kind: 'push-universal' } },
+      { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi' } },
+    ],
+  };
+}
+
+/**
+ * Tangani pengulangan murni ("ulang", "iya generate lagi", "repeat").
+ * Basis dicari ber-scope proyek (isolasi B-gap-3): kebutuhan/draft
+ * proyek lain tidak pernah dipakai. Hasil regenerasi rumah lewat
+ * directRabTableResult (tabel deterministik + prompt tersusun AI);
+ * bila draft aktif berbeda dari hasil regenerasi (ada revisi sesudah
+ * generate), catatan jujur menyatakan revisi tidak ikut terbawa.
+ */
+export function repeatLastRab(rawText: string, projectId?: string | null): ActionResult {
+  const language = detectChatLanguage(rawText);
+  const route = scopedRepeatRoute(projectId);
+  const needs = scopedLastRabNeeds(projectId);
+
+  if (route === 'universal') {
+    const draft = getLastUniversalDraft(projectId);
+    if (draft) return repeatUniversalResult(draft, language, rawText);
+  }
+
+  if (needs && (!needs.kind || needs.kind === 'rumah')) {
+    // Draft aktif ditangkap SEBELUM rebuild — builder menimpa slot
+    // lastDirectRab sebagai efek samping.
+    const activeBefore = getLastDirectRab();
+    const built = rebuildHouseRabForRepeat(needs, route);
+    if (built) {
+      // Regenerasi menjadi RAB sukses terakhir — basis repeat segar
+      // (jalur + anggaran hasil regenerasi) agar "ulang" berikutnya
+      // tetap identik.
+      saveRabRepeatBasis(needs, lastRabRepeatRaw || lastRabRaw, built.sourceKind, built.budgetIdr ?? null, projectId);
+      const revisionDropped =
+        activeBefore != null && Math.round(directRabTotal(activeBefore)) !== Math.round(directRabTotal(built));
+      const note = revisionDropped
+        ? language === 'en'
+          ? 'Regenerated from your saved RAB basis. Note: the active draft had later revisions — those are not carried into this repeat; restate them if you want to keep them.'
+          : 'Digenerate ulang dari basis RAB tersimpan. Catatan: draft aktif saat ini berbeda karena ada revisi sesudahnya — revisi itu tidak ikut terbawa di pengulangan ini; sebutkan lagi bila ingin mempertahankannya.'
+        : language === 'en'
+          ? 'Regenerated from your saved RAB basis — the same RAB, recomputed by the EZRAB engine:'
+          : 'Digenerate ulang dari basis RAB tersimpan — RAB yang sama, dihitung ulang oleh mesin EZRAB:';
+      const table = directRabTableResult(built, language, rawText, note);
+      return { ...table, message: `${note}\n\n${table.message}` };
+    }
+    return { ok: true, message: repeatBasisUnbuildableMessage(language), awaitRabNeeds: true };
+  }
+
+  // Basis universal tanpa slot route terlihat (draft ada, kebutuhan
+  // rumah tidak): draft universal adalah RAB terakhir proyek ini.
+  const draft = getLastUniversalDraft(projectId);
+  if (draft && !needs) return repeatUniversalResult(draft, language, rawText);
+
+  // Kebutuhan tersimpan ada (jenis non-rumah / belum jadi RAB) tetapi
+  // tidak terbangun ulang sebagai RAB rumah — jujur soal itu, bukan
+  // mengklaim tidak ada basis sama sekali.
+  if (needs) return { ok: true, message: repeatBasisUnbuildableMessage(language), awaitRabNeeds: true };
+
+  return { ok: true, message: repeatNoBasisMessage(language), awaitRabNeeds: true };
 }
 
 /* ------------------------------------------------------------------ */
@@ -2901,6 +3172,12 @@ export function universalResultFor(raw: string, forcedTemplateId?: string, mater
         }
       }
     }
+    // Basis repeat (2026-12-02): draft universal adalah RAB sukses
+    // terakhir — "ulang" menyajikannya kembali (repeatUniversalResult).
+    // Scope mengikuti ikatan draft (getLastUniversalDraftProjectId).
+    lastRabRepeatRoute = 'universal';
+    lastRabRepeatBudgetIdr = null;
+    lastRabRepeatProjectId = getLastUniversalDraftProjectId();
     // D5 (2026-11-26, perintah owner): draft OVER — JANGAN sajikan
     // Push; tanyakan balik (kurangi lingkup / tambah budget / ganti
     // spek) dan kunci transfer sampai dijawab. Kalimat Push disaring
@@ -3173,6 +3450,9 @@ export function continueRabChoice(text: string, projectId?: string | null): Acti
     if (specBuilt) {
       pendingChoice = null;
       setPendingSubtypeNeeds(null);
+      // Basis repeat: RAB spek ini adalah sukses terakhir — kebutuhan
+      // dari spek terkoreksi menghasilkan tabelnya.
+      saveRabRepeatBasis(specToRabNeeds(mergedSpec), mergedSpec.rawText, 'spec', specBuilt.budgetIdr ?? null, projectId);
       const correctionNote =
         `Koreksi dicatat: ${unsupported.join('; ')} — spesifikasi itu bukan parameter template ${p.match.item.label}, ` +
         'jadi kartu pilihan tidak lagi berlaku dan RAB dihitung dari spesifikasi Anda:';
@@ -5528,7 +5808,20 @@ export function executeIntent(
         setPendingSubtypeNeeds(null);
         return choiceCardResult(pendingChoice, false, ctx.activeProject?.id ?? null, ev.recommendation);
       }
-      if (flow.built) return directRabTableResult(flow.built, detectChatLanguage(raw), raw);
+      if (flow.built) {
+        // Basis repeat (2026-12-02): jalur sukses menyimpan kebutuhan
+        // yang menghasilkan tabel ini — meniru cabang klarifikasi —
+        // agar "ulang" bisa meregenerasi RAB yang sama. Template:
+        // kebutuhan match template; spek: kebutuhan dari spek intent.
+        saveRabRepeatBasis(
+          ev.route === 'template' && ev.templateMatch ? ev.templateMatch.needs : specToRabNeeds(ev.spec),
+          raw,
+          ev.route === 'template' ? 'template' : 'spec',
+          flow.built.budgetIdr ?? null,
+          ctx.activeProject?.id ?? null,
+        );
+        return directRabTableResult(flow.built, detectChatLanguage(raw), raw);
+      }
       if (ev.route === 'universal') {
         // FASE 4 (CHAT-05): teks DIRECT non-rumah (termasuk primer
         // non-rumah yang dijaga dari specRab, mis. kolam) ditangani
@@ -5558,6 +5851,15 @@ export function executeIntent(
       const built = usePending ? buildDirectRab(p.rawText, p.needs) : buildDirectRab(rawParam);
       if (!built) return rabSummaryResult(rawParam, undefined, ctx.activeProject?.id ?? null);
       if (usePending) pendingChoice = null;
+      // Basis repeat: kebutuhan yang menghasilkan tabel (koreksi kartu
+      // bila pending dipakai; kebutuhan match template bila parse segar).
+      saveRabRepeatBasis(
+        usePending ? p.needs : (findDirectTemplate(rawParam)?.needs ?? extractRabNeeds(rawParam)),
+        usePending ? p.rawText : rawParam,
+        'template',
+        built.budgetIdr ?? null,
+        ctx.activeProject?.id ?? null,
+      );
       // B5-3 direct: lewat corong yang sama (hasil identik: tabel +
       // tiga tombol yang sama) agar klik "Pakai Template" juga
       // memastikan proyek sementara bila belum ada proyek aktif.
@@ -5933,6 +6235,7 @@ export function executeIntent(
         const built = buildDirectRab(p.rawText, p.needs, cardBudget);
         if (built) {
           pendingChoice = null;
+          saveRabRepeatBasis(p.needs, p.rawText, 'template', built.budgetIdr ?? null, ctx.activeProject?.id ?? null);
           return directRabTableResult(built, detectChatLanguage(p.rawText), p.rawText);
         }
       }
@@ -5941,8 +6244,17 @@ export function executeIntent(
       // hasil buildFullAiPrompt (teks prompt tidak boleh di-parse sebagai
       // perintah mentah): coba template tipe terdaftar, lalu spek bebas.
       if (rawParam && !isBuiltFullAiPrompt(rawParam)) {
-        const built = buildDirectRab(rawParam) ?? buildSpecRab(rawParam);
-        if (built) return directRabTableResult(built, detectChatLanguage(rawParam), rawParam);
+        const directBuilt = buildDirectRab(rawParam);
+        if (directBuilt) {
+          const m = findDirectTemplate(rawParam);
+          if (m) saveRabRepeatBasis(m.needs, rawParam, 'template', directBuilt.budgetIdr ?? null, ctx.activeProject?.id ?? null);
+          return directRabTableResult(directBuilt, detectChatLanguage(rawParam), rawParam);
+        }
+        const specBuilt = buildSpecRab(rawParam);
+        if (specBuilt) {
+          saveRabRepeatBasis(specToRabNeeds(extractRabIntentSpec(rawParam)), rawParam, 'spec', specBuilt.budgetIdr ?? null, ctx.activeProject?.id ?? null);
+          return directRabTableResult(specBuilt, detectChatLanguage(rawParam), rawParam);
+        }
       }
 
       // (c) Kebutuhan terakhir berupa rumah: susun teks sintetis minimal
@@ -5962,7 +6274,12 @@ export function executeIntent(
         const built = synthetic
           ? buildDirectRab(synthetic, n, specBudget) ?? buildSpecRab(synthetic, { budgetCap: specBudget })
           : null;
-        if (built) return directRabTableResult(built, detectChatLanguage(ctx.rawText ?? rawParam), ctx.rawText ?? rawParam);
+        if (built) {
+          // Basis repeat segar dari hasil ini (kebutuhan sama; jalur +
+          // anggaran mengikuti hasil yang baru dibangun).
+          saveRabRepeatBasis(n, lastRabRepeatRaw || lastRabRaw, built.sourceKind, built.budgetIdr ?? null, ctx.activeProject?.id ?? null);
+          return directRabTableResult(built, detectChatLanguage(ctx.rawText ?? rawParam), ctx.rawText ?? rawParam);
+        }
       }
 
       // (d) Kebutuhan terakhir yang bisa dikomposisi katalog universal

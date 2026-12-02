@@ -168,6 +168,12 @@ export const DedAiResultView: React.FC<Props> = ({
   const [editing, setEditing] = useState<string | null>(null);
   const [editVals, setEditVals] = useState<{ name: string; quantity: string; units: string }>({ name: '', quantity: '', units: '' });
   const [finalizing, setFinalizing] = useState(false);
+  // Penjaga in-flight SINKRON (sejajar FullAiResultView D-05): state
+  // `finalizing` belum ter-update antar-render, jadi dua klik dalam
+  // tick yang sama sama-sama lolos cek state dan memanggil onFinalize
+  // dua kali — handler induk lalu bisa membuat dua proyek. Ref ini
+  // menutup celah antar-render itu (audit sesudah Push #16).
+  const finalizeInFlightRef = useRef(false);
   const [finalMsg, setFinalMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [bulkFill, setBulkFill] = useState(false);
   const [bulkVals, setBulkVals] = useState<Record<string, string>>({});
@@ -633,7 +639,7 @@ export const DedAiResultView: React.FC<Props> = ({
   };
 
   const handleFinalize = async () => {
-    if (finalizing || finalized) return;
+    if (finalizing || finalized || finalizeInFlightRef.current) return;
     // Pertahanan lapis kedua: tombol sudah disabled saat gerbang belum
     // lengkap, tapi handler WAJIB memeriksa lagi sebelum memanggil
     // onFinalize (disable saja tidak cukup). Validator fail-closed di
@@ -647,6 +653,7 @@ export const DedAiResultView: React.FC<Props> = ({
       setFinalMsg({ ok: false, text: 'Tidak ada item yang bisa difinalisasi — semua item belum lengkap (tanpa kuantitas/harga).' });
       return;
     }
+    finalizeInFlightRef.current = true;
     setFinalizing(true);
     setFinalMsg(null);
     try {
@@ -655,6 +662,7 @@ export const DedAiResultView: React.FC<Props> = ({
     } catch (e: any) {
       setFinalMsg({ ok: false, text: e?.message || t('ai.ded.result.err_finalize') });
     } finally {
+      finalizeInFlightRef.current = false;
       setFinalizing(false);
     }
   };

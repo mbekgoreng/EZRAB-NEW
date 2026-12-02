@@ -34,6 +34,7 @@ import {
   selectKeySheets,
   estimateKeySheetCost,
   costEstimateNeedsConfirmation,
+  creditGateDecision,
   CREDIT_CONFIRM_THRESHOLD_CREDITS,
   type KeySheetSelection,
   type CostEstimate,
@@ -328,7 +329,10 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
 
       if (startAuto) {
         setTimeout(() => {
-          runAnalysisPipeline(sampleFile, buffer);
+          // Auto-start contoh owner: gerbang kredit dilewati eksplisit
+          // (fixture 1 lantai terbukti di bawah ambang — suite pathC;
+          // panel estimasi tetap tampil untuk berkas contoh ini).
+          runAnalysisPipeline(sampleFile, buffer, { fromSampleAutoStart: true });
         }, 100);
       }
     } catch (err: any) {
@@ -347,7 +351,11 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
   };
 
   // Run the full AI Estimate Pipeline
-  const runAnalysisPipeline = async (fileToUse?: File, bufferToUse?: ArrayBuffer) => {
+  const runAnalysisPipeline = async (
+    fileToUse?: File,
+    bufferToUse?: ArrayBuffer,
+    opts?: { creditConfirmed?: boolean; fromSampleAutoStart?: boolean },
+  ) => {
     // Pagar ganda (Ulangi Proses 2026-11-28): tombol sudah disabled
     // saat lari berjalan, tapi pemanggilan langsung (mis. klik ganda
     // cepat sebelum render berikutnya) juga ditahan di sini — lari
@@ -364,12 +372,22 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
     // kerja. Bila estimasi tidak tersedia (gagal dihitung), run tetap
     // diizinkan — gerbang tidak boleh memblokir analisis karena panel
     // estimasinya sendiri yang gagal.
-    if (
-      preRunEstimateStatus === 'ready' &&
-      preRunEstimate &&
-      costEstimateNeedsConfirmation(preRunEstimate.estimate) &&
-      !creditConfirmed
-    ) {
+    // Audit sesudah Push #16: keputusan lewat creditGateDecision
+    // (murni, teruji) — estimasi yang masih dihitung MENAHAN run
+    // (dulu klik saat panel loading melewati gerbang), dan tombol
+    // konfirmasi meneruskan override eksplisit (dulu membaca state
+    // basi sesudah setState → user mengonfirmasi dua kali).
+    const gate = creditGateDecision({
+      estimateStatus: preRunEstimateStatus,
+      estimate: preRunEstimate?.estimate ?? null,
+      confirmed: opts?.creditConfirmed === true || creditConfirmed,
+      fromSampleAutoStart: opts?.fromSampleAutoStart === true,
+    });
+    if (gate === 'WAIT_ESTIMATE') {
+      addLog('Estimasi biaya pra-run masih dihitung — tunggu panel estimasi selesai, lalu jalankan lagi.', 'WARN', 'INIT');
+      return;
+    }
+    if (gate === 'NEEDS_CONFIRMATION') {
       setShowCreditConfirm(true);
       return;
     }
@@ -947,7 +965,7 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
             <button
               type="button"
               onClick={() => runAnalysisPipeline()}
-              disabled={isAnalyzing || !selectedFile}
+              disabled={isAnalyzing || !selectedFile || preRunEstimateStatus === 'loading'}
               className="px-4 py-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#94A3B8] text-white text-[12px] font-bold rounded-[8px] transition shadow-xs flex items-center gap-1.5"
             >
               <Zap size={14} />
@@ -1026,7 +1044,11 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
                     onClick={() => {
                       setCreditConfirmed(true);
                       setShowCreditConfirm(false);
-                      runAnalysisPipeline();
+                      // Override eksplisit: state creditConfirmed belum
+                      // ter-update pada render ini — tanpa override
+                      // gerbang menyala lagi dan user mengonfirmasi
+                      // dua kali (audit sesudah Push #16).
+                      runAnalysisPipeline(undefined, undefined, { creditConfirmed: true });
                     }}
                     className="px-3.5 py-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12px] font-bold rounded-[8px] transition"
                   >

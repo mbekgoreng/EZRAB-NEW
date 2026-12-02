@@ -538,6 +538,7 @@ export class AiEstimatePipeline {
       dimensions: unknown[];
       rooms: unknown[];
       schedules: unknown[];
+      truncated?: boolean;
     },
   ): AiEstimateWarning[] {
     const elements = result.constructionElements ?? [];
@@ -549,12 +550,18 @@ export class AiEstimatePipeline {
       (result.rooms?.length ?? 0) === 0 &&
       (result.schedules?.length ?? 0) === 0;
     const noImage = !page.imageDataBase64;
-    if (!fallbackOnly && !empty && !noImage) return [];
+    // E-02 (audit sesudah Push #16): bacaan terpotong plafon token
+    // bisa membawa elemen parsial yang lolos ketiga cek di atas —
+    // tetap wajib diperingatkan.
+    const truncated = result.truncated === true;
+    if (!fallbackOnly && !empty && !noImage && !truncated) return [];
     const reason = noImage
       ? 'gambar halaman tidak tersedia untuk dibaca (render gagal), sehingga lembar ini tidak terbaca vision'
       : fallbackOnly
         ? 'pembacaan AI gagal — hanya teks native halaman yang dipakai, dimensi/ruang/jadwal tidak terbaca'
-        : 'tidak ada elemen, dimensi, ruang, atau jadwal yang terbaca dari lembar ini';
+        : truncated
+          ? 'respons pembacaan AI terpotong batas token — sebagian elemen/dimensi lembar ini mungkin belum terbaca'
+          : 'tidak ada elemen, dimensi, ruang, atau jadwal yang terbaca dari lembar ini';
     return [
       {
         type: 'PAGE_READ_INCOMPLETE',
@@ -565,6 +572,18 @@ export class AiEstimatePipeline {
         suggestedAction: `Periksa lembar ${page.pageNumber} dan lengkapi item yang belum terbaca.`,
       },
     ];
+  }
+
+  /** E-02: peringatan hasil-level untuk inventaris pekerjaan terpotong. */
+  private inventoryTruncatedWarning(): AiEstimateWarning {
+    return {
+      type: 'INVENTORY_RESPONSE_TRUNCATED',
+      level: 'WARNING',
+      message:
+        'Respons inventaris pekerjaan AI terpotong batas token — daftar pekerjaan di bawah mungkin belum lengkap; sebagian pekerjaan dari DED bisa belum terdaftar.',
+      suggestedAction:
+        'Jalankan ulang analisis untuk melengkapi daftar pekerjaan, atau tambahkan pekerjaan yang belum terdaftar secara manual.',
+    };
   }
 
   private async executeFastModeInternal(args: {
@@ -641,7 +660,11 @@ export class AiEstimatePipeline {
     });
 
     const synthesis = await dedDocumentSynthesizer.synthesize(context);
-    let v3Items = await dedWorkInventoryEngine.discoverWorkInventory(context, synthesis);
+    const inventory = await dedWorkInventoryEngine.discoverWorkInventory(context, synthesis);
+    let v3Items = inventory.items;
+    // E-02: inventaris terpotong = daftar pekerjaan mungkin belum
+    // lengkap — dinyatakan ke hasil, bukan diterima sebagai utuh.
+    if (inventory.truncated) pageWarnings.push(this.inventoryTruncatedWarning());
     const dedup = duplicateDetector.deduplicate(v3Items);
     v3Items = dedup.items;
 
@@ -775,7 +798,9 @@ export class AiEstimatePipeline {
       totalPages,
     });
 
-    let v3Items = await dedWorkInventoryEngine.discoverWorkInventory(context, synthesis);
+    const inventory = await dedWorkInventoryEngine.discoverWorkInventory(context, synthesis);
+    let v3Items = inventory.items;
+    if (inventory.truncated) pageWarnings.push(this.inventoryTruncatedWarning());
     const dedup = duplicateDetector.deduplicate(v3Items);
     v3Items = dedup.items;
 

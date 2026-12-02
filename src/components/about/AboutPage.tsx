@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import '../../styles/about-page.css';
+import '../../styles/landing-critical.css';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { AboutHeroSection } from './AboutHeroSection';
 import { AboutWhySection } from './AboutWhySection';
@@ -22,6 +23,13 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   onOpenWorkspace,
   onOpenFeatures,
 }) => {
+  // ExactFooter memakai exact-landing.css (pola sama dengan
+  // PricingPage/landing): tanpa impor ini, masuk langsung ke halaman ini
+  // me-render footer tanpa gaya (temuan audit Preview nightly 2026-12-02).
+  useEffect(() => {
+    void import('../../styles/exact-landing.css');
+  }, []);
+
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
     if (el) {

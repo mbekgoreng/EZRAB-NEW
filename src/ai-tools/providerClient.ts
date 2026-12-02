@@ -631,6 +631,11 @@ export class AiToolsProviderClient {
           model: typeof rawResult?.modelId === 'string' ? rawResult.modelId : (rawResult?.model ?? target.model),
           usage: nodeUsage.usage,
           usageStatus: nodeUsage.usageStatus,
+          // E-02 (audit gateway 2026-12-02): jalur Node meneruskan
+          // finishReason adapter sebagai truncated, sejajar jalur
+          // browser — sebelumnya hilang sehingga pemanggil JSON di
+          // Node tidak pernah melihat penanda terpotong.
+          truncated: rawResult?.finishReason === 'length' || rawResult?.finishReason === 'MAX_TOKENS',
         };
       } catch (err: any) {
         const code = this.classifyError(err);

@@ -163,6 +163,8 @@ export interface AiEstimatorRunContext {
 
 export interface AiEstimatorResult {
   success: boolean;
+  /** E-02: peringatan hasil-level dari pipeline (mis. inventaris terpotong). */
+  warnings?: string[];
   aiRunId: string;
   projectId: string;
   projectName: string;

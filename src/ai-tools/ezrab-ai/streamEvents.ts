@@ -198,6 +198,11 @@ export function validateStreamEvent(raw: unknown): StreamEvent | null {
         usageStatus: status,
         durationMs: typeof r.durationMs === 'number' && Number.isFinite(r.durationMs) ? r.durationMs : null,
         model: typeof r.model === 'string' ? r.model : null,
+        // E-02 (audit gateway 2026-12-02): `truncated` WAJIB diteruskan
+        // — sebelumnya field ini dibuang di validator sehingga
+        // providerClient selalu membaca complete.truncated=false dan
+        // gerbang truncated Chat AI tidak pernah menyala di jalur SSE.
+        truncated: r.truncated === true,
       };
     }
     case 'stream_error':

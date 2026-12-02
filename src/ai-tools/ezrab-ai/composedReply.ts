@@ -80,6 +80,7 @@ export function buildComposedReplyPrompt(opts: {
       '- Answer in English.',
       '- Do not add any figures, prices, or totals beyond the data above.',
       '- Do not output a raw list (catalog/templates) as the answer.',
+      '- Never claim a spec or detail the user stated is reflected or applied unless the DATA explicitly says so. Assumptions and limitations stated in the data are authoritative — repeat them faithfully and never contradict them.',
     ].join('\n');
   }
   return [
@@ -98,6 +99,7 @@ export function buildComposedReplyPrompt(opts: {
     '- Jawab dalam Bahasa Indonesia.',
     '- Jangan menambah angka, harga, atau total lain di luar data di atas.',
     '- Jangan menampilkan daftar mentah (katalog/template) sebagai jawaban.',
+    '- Jangan pernah mengklaim spek/detail yang disebut pengguna sudah tercermin atau diterapkan kecuali DATA menyatakannya secara eksplisit. Asumsi dan batasan yang tertulis di data adalah otoritatif — sampaikan apa adanya, jangan pernah membantahnya.',
   ].join('\n');
 }
 

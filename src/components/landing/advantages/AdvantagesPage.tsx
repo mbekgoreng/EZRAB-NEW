@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { ArrowRight } from 'lucide-react';
 import './advantages-page.css';
+import '../../../styles/landing-critical.css';
 import { ExactFooter } from '../exact/ExactFooter';
 import { ExactNavbar } from '../exact/ExactNavbar';
 import { AdvantagesHero } from './AdvantagesHero';
@@ -58,6 +59,13 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
   onOpenWorkspace,
   onOpenFeatures,
 }) => {
+  // ExactNavbar/ExactFooter memakai exact-landing.css (pola sama dengan
+  // PricingPage/landing): tanpa impor ini, masuk langsung ke halaman ini
+  // me-render footer tanpa gaya (temuan audit Preview nightly 2026-12-02).
+  useEffect(() => {
+    void import('../../../styles/exact-landing.css');
+  }, []);
+
   useEffect(() => {
     window.scrollTo(0, 0);
   }, []);

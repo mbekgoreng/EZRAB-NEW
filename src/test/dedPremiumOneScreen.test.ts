@@ -84,8 +84,12 @@ check('service Full AI memfilter halaman + mencatat peringatan',
 check('view meresolusi cakupan per berkas', view.includes('resolveSessionPageScope'));
 check('view meneruskan pageScope ke kedua service',
   view.includes('pageScope,') && view.includes('pageScope: fullAiScope'));
+// RE-BASELINE (audit sesudah Push #16, 2026-12-02): enam penanda di
+// bawah usang sejak teks UI pindah ke i18n (sebelum Push #16 —
+// terverifikasi absen juga di 91b6b3d). Substansi pin sama: teks
+// kini diperiksa di kamus id + kunci t() yang dirender komponen.
 check('view menggagalkan berkas tanpa halaman terpilih secara jujur',
-  view.includes('tidak memiliki halaman dalam rentang terpilih'));
+  view.includes("t('ai.ded.view.fullai_nopages_b')") && dict.includes('tidak memiliki halaman dalam rentang terpilih'));
 check('probe berkas tersedia di parser', parserSrc.includes('export async function probeDedPdf'));
 
 /* 3 — Preferensi Output terhubung nyata ------------------------------------ */
@@ -112,7 +116,7 @@ check('v4: InputView TANPA lastRunSummary', !input.includes('lastRunSummary'));
 check('v4: view TANPA komputasi lastRunSummary', !view.includes('const lastRunSummary') && !view.includes('pricesNeedVerify'));
 check('v4: view TIDAK meneruskan lastRunSummary ke InputView', !view.includes('lastRunSummary={lastRunSummary}'));
 check('v4: kartu hasil TIDAK dirender di InputView', !input.includes('dedai-preview-grid') && !input.includes('dedai-mk-prev') && !input.includes('Pratinjau Hasil'));
-check('sel dokumen dari probe berkas nyata', input.includes('probeDedPdf') && input.includes('halaman · '));
+check('sel dokumen dari probe berkas nyata', input.includes('probeDedPdf') && input.includes('probe.pages') && input.includes("t('ai.doc.lib.pages_suffix')"));
 
 /* 5 — Redesign premium -------------------------------------------------------- */
 check('palet spec terlingkup .dedai-input',
@@ -124,12 +128,15 @@ check('CTA memakai kunci kamus yang sama', input.includes("t('ai.ded.input.cta')
 check('kompleksitas hanya aktif pada DETAIL',
   input.includes("disabled={mode !== 'DETAIL' || !dedAllowed}"));
 check('cakupan: segmen Semua halaman / Halaman dipilih',
-  input.includes('Semua halaman') && input.includes('Halaman dipilih'));
+  input.includes("t('ai.ded.input.scope_all')") && input.includes("t('ai.ded.input.scope_selected')")
+  && dict.includes("scope_all: 'Semua halaman'") && dict.includes("scope_selected: 'Halaman dipilih'"));
 check('baris berkas: halaman nyata + lencana teks terbaca',
-  input.includes('halaman · ') && input.includes('Teks terbaca · siap'));
+  input.includes('probe.pages') && input.includes("t('ai.ded.input.probe_ok')") && dict.includes("probe_ok: 'Teks terbaca · siap'"));
 check('baris berkas: aksi ganti berkas ada', input.includes('startReplace') && input.includes('Ganti berkas'));
+// v4: catatan spec lama diganti catatan ekspektasi jujur K1
+// (mk4-expect, teks verbatim expect_note) tepat di atas CTA.
 check('catatan peninjauan di bawah CTA (spec)',
-  input.includes('Estimasi dapat ditinjau dan divalidasi sebelum disimpan ke proyek.'));
+  input.includes('mk4-expect') && input.includes("t('ai.ded.input.expect_note')") && dict.includes('expect_note:'));
 // PERBAIKAN E (2026-11-14): pin lama memeriksa string di DedAiInputView —
 // kedaluwarsa LOKASI. Program Dual Mode (W2 G-UI-1) menghapus seksi
 // Kebijakan Harga dan memindahkan catatan keterbukaannya ke kartu mode
@@ -144,7 +151,8 @@ check('catatan peninjauan di bawah CTA (spec)',
 // yang benar per mode. Dijaga juga oleh w2DedModeUi cek 1i.
 check('disclaimer harga AI bukan AHSP tetap utuh di kartu Full AI (dirender InputView)',
   modeCards.includes('bukan harga resmi AHSP') && modeCards.includes('pengadaan, tender, atau kontrak')
-  && input.includes('dedai-modecard-note') && input.includes('{card.note}'));
+  && dict.includes("modecard_full_note: 'Harga adalah estimasi AI, bukan harga resmi AHSP")
+  && input.includes('dedai-modecard-note') && input.includes("t('ai.ded.input.modecard_full_note')"));
 
 console.log(`\ndedPremiumOneScreen: ${pass} lulus, ${fail} gagal`);
 if (fail > 0) process.exit(1);

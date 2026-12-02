@@ -38,8 +38,21 @@ const drawings = read('src/components/landing/exact/DrawingsToDecisionsSection.t
 check("'DECISION ACCURACY 99.8%' hilang", !drawings.includes('99.8%'));
 const hero = read('src/components/landing/cinematic/CinematicHero.tsx');
 check("hero tidak lagi menjanjikan 'RAB siap tender'", !hero.includes('RAB siap tender'));
-check("hero tidak lagi menjanjikan 'dalam hitungan menit'", !hero.includes('dalam hitungan menit'));
-check('hero memakai bahasa draf yang dapat diperiksa', hero.includes('draf RAB'));
+// RE-PIN nightly 2026-12-02: copy hero kini hidup di kamus i18n
+// (landing.hero_sub), bukan literal di komponen. Klaim terverifikasi
+// tetap berdasar data ("membaca gambar kerja, menjawab dari data
+// proyek Anda") dan tanpa janji tender. KEPUTUSAN OWNER 2026-12-02:
+// klaim kecepatan "dipadatkan jadi hitungan menit" DILUNAKKAN — draf
+// memang cepat, tetapi memeriksa & mengunci angka bukan pekerjaan
+// "menit". Pin di bawah mengunci kalimat lunak baru + melarang klaim
+// menit kembali dalam bahasa apa pun.
+const dict = read('src/i18n/dictionaries.ts');
+check('hero_sub berdasar data (gambar kerja + data proyek), tanpa janji tender',
+  dict.includes('membaca gambar kerja, menjawab dari data proyek Anda') && !dict.includes('siap tender'));
+check('hero_sub ter-pin persis (perubahan copy memaksa tinjauan owner)',
+  dict.includes("hero_sub: 'EZRAB sekarang bertumpu pada AI: membaca gambar kerja, menjawab dari data proyek Anda, dan menyusun dokumen — draf RAB tersusun jauh lebih cepat, siap Anda periksa dan kunci.'"));
+check('klaim menit tidak kembali di hero_sub bahasa mana pun',
+  !dict.includes('hitungan menit') && !dict.includes('compressed into minutes') && !dict.includes('beberapa minit sahaja') && !dict.includes('几分钟内完成'));
 const showcase = read('src/components/landing/exact/ExactStackedShowcase.tsx');
 check('showcase berlabel ilustrasi antarmuka', showcase.includes('Ilustrasi antarmuka'));
 
@@ -83,13 +96,24 @@ check(
 console.log('=== NAV-01 / LAND-03 / GATE-01 ===');
 const navbar = read('src/components/landing/exact/ExactNavbar.tsx');
 check("label menyesatkan 'Masuk ke Workspace' hilang", !navbar.includes('Masuk ke Workspace'));
-check('menu mobile punya entri Coba Gratis', navbar.includes("onOpenAuth('daftar')") && navbar.includes('Coba Gratis'));
+// RE-PIN nightly 2026-12-02: label kini via i18n nav_coba_gratis.
+check('menu mobile punya entri Coba Gratis', navbar.includes("onOpenAuth('daftar')") && navbar.includes("t('landing.nav_coba_gratis')") && read('src/i18n/dictionaries.ts').includes("nav_coba_gratis: 'Coba Gratis'"));
 check('navbar gelap sejak load di halaman berlatar terang (/harga)', navbar.includes("'/harga'") && navbar.includes('isLightTopPage') && navbar.includes('window.scrollY > 30 || isLightTopPage(window.location.pathname)'));
 const infoPages = read('src/components/public/PublicInfoPages.tsx');
 check("judul lama 'Masuk/Daftar belum dibuka' hilang", !infoPages.includes("'Masuk belum dibuka'") && !infoPages.includes("'Daftar belum dibuka'") && !app.includes('belum dibuka — EZRAB'));
 check('AuthNoticePage tanpa janji peran demo (Opsi A 2026-11-24)', !infoPages.includes('peran demo'));
-check('AuthNoticePage menjelaskan jalur Buka Aplikasi -> kode akses', infoPages.includes('"Buka Aplikasi"') && infoPages.includes('lalu masukkan kode akses'));
-check('AuthNoticePage /daftar menyebut /daftar, /masuk menyebut /masuk (bukan hardcode /masuk untuk keduanya)', infoPages.includes("tab === 'daftar' ? '/daftar' : '/masuk'") && !infoPages.includes('<strong>/masuk</strong>'));
+// RE-PIN nightly 2026-12-02: copy AuthNotice kini via i18n
+// (info_open_app + auth_notice_p1_suffix; jalur /daftar vs /masuk via
+// isSignup). Maksud cek sama: jalur Buka Aplikasi -> kode akses
+// dijelaskan, dan rute disebut sesuai tab (bukan hardcode /masuk).
+check('AuthNoticePage menjelaskan jalur Buka Aplikasi -> kode akses',
+  infoPages.includes("t('landing.info_open_app')") && infoPages.includes("t('landing.auth_notice_p1_suffix')") &&
+  read('src/i18n/dictionaries.ts').includes("info_open_app: 'Buka Aplikasi'") &&
+  read('src/i18n/dictionaries.ts').includes('lalu masukkan kode akses'));
+check('AuthNoticePage /daftar menyebut /daftar, /masuk menyebut /masuk (bukan hardcode /masuk untuk keduanya)',
+  infoPages.includes("isSignup ? '/daftar' : '/masuk'") && !infoPages.includes('<strong>/masuk</strong>') &&
+  read('src/i18n/dictionaries.ts').includes("auth_notice_p1_signup_a: 'Halaman pendaftaran EZRAB tersedia di '") &&
+  read('src/i18n/dictionaries.ts').includes("auth_notice_p1_signin_a: 'Halaman masuk EZRAB tersedia di '"));
 const gate = read('src/auth/PasscodeGate.tsx');
 check("gate tidak lagi mengklaim '4 digit'", !gate.includes('4 digit'));
 check('gate input tanpa autoFocus (A11Y-02)', !gate.includes('autoFocus'));

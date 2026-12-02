@@ -24,11 +24,18 @@ export class DedWorkInventoryEngine {
 
   /**
    * Discovers the complete construction inventory derived directly from the DED drawings & synthesis.
+   *
+   * E-02 (audit sesudah Push #16): hasil membawa `truncated` — respons
+   * inventaris yang terpotong plafon token bisa ter-parse sebagai
+   * array parsial; item parsial tetap dipakai, tetapi pemanggil WAJIB
+   * memperingatkan bahwa sebagian pekerjaan mungkin belum terdaftar.
+   * Jalur fallback deterministik (provider gagal) truncated=false:
+   * kegagalannya sudah dinyatakan lewat fallback itu sendiri.
    */
   public async discoverWorkInventory(
     context: DedContextMemory,
     synthesis: DocumentSynthesisSummary
-  ): Promise<FullAiWorkItem[]> {
+  ): Promise<{ items: FullAiWorkItem[]; truncated: boolean }> {
     const pagesOverview = Array.from(context.pages.values())
       .map((p) => `Hal ${p.pageNumber}: ${p.drawingTitle} (${p.drawingType})`)
       .join('\n');
@@ -145,13 +152,13 @@ KEMBALIKAN HANYA ARRAY JSON DARI WORK ITEMS DENGAN STRUKTUR:
       // Save to context map
       workItems.forEach((it) => context.work_items.set(it.id, it));
 
-      return workItems;
+      return { items: workItems, truncated: resp.truncated === true };
     } catch (err: any) {
       console.error(`[AI-ESTIMATE-TRACE] INVENTORY_DISCOVERY_ERROR: ${err.message}. Stage: PARSER`);
       console.warn(`[DedWorkInventoryEngine] Fallback standard residential inventory used: ${err.message}`);
       const fallbackList = this.getStandardResidentialInventory(context, synthesis);
       fallbackList.forEach((it) => context.work_items.set(it.id, it));
-      return fallbackList;
+      return { items: fallbackList, truncated: false };
     }
   }
 

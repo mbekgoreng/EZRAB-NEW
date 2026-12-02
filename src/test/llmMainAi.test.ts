@@ -233,14 +233,20 @@ console.log('== 6 — Budget-max (villa 50jt) ==');
   const live = executeIntent('CREATE_RAB_SUMMARY', undefined, ctxFor('Budget saya Rp50jt, buatkan RAB villa 2 lantai 500 m² full finishing mewah'));
   check('6.1 ask-back muncul (awaitBudgetDecision)', (live as { awaitBudgetDecision?: boolean }).awaitBudgetDecision === true);
   check('6.2 membawa fullAiPrompt (prosa "tidak cukup" disusun AI)', typeof live.fullAiPrompt === 'string' && live.fullAiPrompt.length > 0);
-  check('6.3 prompt memuat angka mesin digit-per-digit (cap 50jt, total Rp2.550.132.381, Tahap 1 Rp47.501.176)',
-    replyContainsFigures(live.fullAiPrompt ?? '', [50000000, 2550132381, 47501176]),
+  // RE-PIN nightly 2026-12-02 (B-01+B-02): total villa 2 lantai
+  // 2.550.132.381 → 2.584.570.631 (dinding/plester/cat kini berskala
+  // lantai; Δ +34.438.250). Tahap 1 TIDAK berubah (persiapan/pondasi/
+  // struktur — dinding belum masuk Tahap 1). Grounding terverifikasi
+  // probe nightly probe-llm6.log: figs [50jt, 2584570631.06,
+  // 2534570631.06, 47501176.32, 2537069454.74].
+  check('6.3 prompt memuat angka mesin digit-per-digit (cap 50jt, total Rp2.584.570.631, Tahap 1 Rp47.501.176)',
+    replyContainsFigures(live.fullAiPrompt ?? '', [50000000, 2584570631, 47501176]),
     (live.fullAiPrompt ?? '').slice(0, 300));
   check('6.4 groundingFigures memuat cap + total + Tahap 1',
-    figs(live).includes(50000000) && figs(live).includes(2550132381.0599995) && figs(live).includes(47501176.32),
+    figs(live).includes(50000000) && figs(live).includes(2584570631.0599995) && figs(live).includes(47501176.32),
     JSON.stringify(figs(live)));
   check('6.5 appendBlock memuat draf Tahap 1 + draf lengkap + pilihan',
-    (live.appendBlock ?? '').includes('Tahap 1') && (live.appendBlock ?? '').includes('Rp2.550.132.381') &&
+    (live.appendBlock ?? '').includes('Tahap 1') && (live.appendBlock ?? '').includes('Rp2.584.570.631') &&
     (live.appendBlock ?? '').includes('perlu keputusan Anda'), (live.appendBlock ?? '').slice(0, 200));
   check('6.6 fallback lengkap: message memuat Tahap 1 + "tidak cukup" + pilihan',
     live.message.includes('Tahap 1') && live.message.includes('tidak cukup untuk membangun proyek ini sampai selesai') &&
@@ -250,8 +256,8 @@ console.log('== 6 — Budget-max (villa 50jt) ==');
   const accepted = answerBudgetDecision('reduce-scope');
   check('6.8 terima Tahap 1: ok + membawa fullAiPrompt',
     accepted != null && accepted.ok === true && typeof accepted.fullAiPrompt === 'string' && accepted.fullAiPrompt.length > 0);
-  check('6.9 prompt penerimaan memuat angka Tahap 1 digit-per-digit (cap 50jt, Tahap 1 Rp47.501.176, lengkap Rp2.550.132.381)',
-    replyContainsFigures(accepted?.fullAiPrompt ?? '', [50000000, 47501176, 2550132381]));
+  check('6.9 prompt penerimaan memuat angka Tahap 1 digit-per-digit (cap 50jt, Tahap 1 Rp47.501.176, lengkap Rp2.584.570.631)',
+    replyContainsFigures(accepted?.fullAiPrompt ?? '', [50000000, 47501176, 2584570631]));
   check('6.10 fallback penerimaan memuat Tahap 1 final + total',
     (accepted?.message ?? '').includes('draf Tahap 1 sudah final') && (accepted?.message ?? '').includes('Rp47.501.176'));
   check('6.11 appendBlock penerimaan = tabel Tahap 1', (accepted?.appendBlock ?? '').includes('Tahap 1'));

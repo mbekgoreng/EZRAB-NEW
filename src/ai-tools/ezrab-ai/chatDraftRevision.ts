@@ -164,7 +164,7 @@ const COMPONENT_NOUN_RE =
  * Dimensi polos ("6x15") hanya dikecualikan bila tanpa nama item/
  * komponen ("keramik 40x40" tetap revisi item, bukan ukuran bangunan).
  */
-function looksLikeNeedsSpecCorrection(t: string): boolean {
+export function looksLikeNeedsSpecCorrection(t: string): boolean {
   if (/\b(?:luas(?:\s+bangunan)?|lb)\s*(?:=|sekitar|kurang lebih|jadi|menjadi)?\s*\d/.test(t)) return true;
   if (/\b\d+\s*lantai\b|\blantai\s*\d/.test(t)) return true;
   if (
@@ -183,8 +183,7 @@ function looksLikeNeedsSpecCorrection(t: string): boolean {
  * Konservatif: lebih baik false negative (jatuh ke LLM biasa) daripada
  * false positive menelan perintah baru / jawaban kebutuhan / finalisasi.
  */
-export function looksLikeDraftRevisionRequest(text: string): boolean {
-  const t = (text ?? '').toLowerCase();
+export function looksLikeDraftRevisionRequest(text: string): boolean {  const t = (text ?? '').toLowerCase();
   if (!t.trim()) return false;
   if (isRabFinalizeText(text)) return false;
   if (NEW_RAB_RE.test(t)) return false;
@@ -217,6 +216,16 @@ export function shouldRouteToDraftRevision(
   if (!opts.hasActiveDraft) return false;
   if (isRabFinalizeText(msg)) return false;
   return looksLikeDraftRevisionRequest(msg);
+}
+
+/** Apakah pesan menyebut komponen/item draft (konteks revisi per item). */
+export function hasRevisionComponentNoun(text: string): boolean {
+  return COMPONENT_NOUN_RE.test((text ?? '').toLowerCase());
+}
+
+/** Apakah pesan berbentuk permintaan RAB BARU ("buatkan ... rab"). */
+export function looksLikeNewRabRequest(text: string): boolean {
+  return NEW_RAB_RE.test((text ?? '').toLowerCase());
 }
 
 /* ------------------------------------------------------------------ */

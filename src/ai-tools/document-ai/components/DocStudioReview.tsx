@@ -58,6 +58,10 @@ interface Candidate {
   text: string;
   sourceLabel: string;
   findingId?: string;
+  /** E-02: keluaran revisi terpotong plafon token — kandidat mungkin
+   *  kehilangan bagian akhir dokumen; wajib diperingatkan sebelum
+   *  diterapkan (audit sesudah Push #16). */
+  truncated?: boolean;
 }
 
 export const DocStudioReview: React.FC<{
@@ -198,7 +202,7 @@ export const DocStudioReview: React.FC<{
       setReviewError(`${res.errorCode || 'ERROR'}: ${res.message || 'Revisi gagal.'}`);
       return;
     }
-    setCandidate({ text: res.content || '', sourceLabel, findingId });
+    setCandidate({ text: res.content || '', sourceLabel, findingId, truncated: res.truncated === true });
     // --- AI Credits: catat pemakaian SIMULASI (audit DocAI 2026-11-22:
     // revisi sebelumnya tidak memotong kredit). Kategori complex —
     // revisi dokumen utuh. ---
@@ -541,6 +545,14 @@ export const DocStudioReview: React.FC<{
             <strong>Kandidat revisi — belum diterapkan</strong>
             <span>{candidate.sourceLabel}</span>
           </div>
+          {candidate.truncated && (
+            <div className="docai-warn" role="alert" style={{ marginBottom: 8 }}>
+              <strong>Kandidat terpotong:</strong> keluaran AI berhenti di batas token sehingga
+              bagian akhir dokumen mungkin hilang dari kandidat ini. Menerapkannya akan mengganti
+              isi editor dengan versi yang belum tentu utuh — periksa akhir kandidat, atau batalkan
+              dan jalankan revisi lagi.
+            </div>
+          )}
           <pre className="docai-candidate-body">{candidate.text}</pre>
           <p className="docai-hint" style={{ marginTop: 0 }}>
             Kandidat adalah markdown hasil AI; menerapkan mengonversinya menjadi format editor (heading,

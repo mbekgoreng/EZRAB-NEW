@@ -78,6 +78,14 @@ check('funnel menerima missingLabels', creator.includes('missingLabels={genMissi
 check('createFromSample menulis durable', creator.includes('persistDraftDurable(rec);\n    loadIntoEditor(rec);'));
 const funnel = src('ai-tools/document-ai/components/DocFunnel.tsx');
 check('langkah Selesai menampilkan data belum lengkap', funnel.includes('Data belum lengkap'));
+// Audit sesudah Push #16: keluaran AI terpotong (E-02) wajib terlihat
+// di langkah Selesai funnel — banner truncated editor tidak terlihat
+// dari funnel, padahal unduhan PDF/Word terjadi di langkah itu.
+check('funnel menerima truncated dari genTruncated', creator.includes('truncated={genTruncated}'));
+check('langkah Selesai menampilkan peringatan terpotong', funnel.includes('Isi dokumen terpotong'));
+const review = src('ai-tools/document-ai/components/DocStudioReview.tsx');
+check('kandidat revisi membawa truncated orchestrator', review.includes('truncated: res.truncated === true'));
+check('dialog kandidat memperingatkan terpotong sebelum diterapkan', review.includes('Kandidat terpotong'));
 const paper = src('ai-tools/document-ai/paperExport.ts');
 check('footer PDF+DOCX memakai penanda DRAF', paper.includes('DRAFT_FOOTER_MARK') && (paper.match(/DRAFT_FOOTER_MARK/g) ?? []).length >= 3);
 

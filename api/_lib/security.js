@@ -442,8 +442,31 @@ export async function authenticateRequest(req, opts = {}) {
       console.error('[ai-gateway] REFUSED: AI_ALLOW_ANONYMOUS is set but VERCEL_ENV=production — anonymous AI access stays disabled.');
     }
     const v = await verifySupabaseJwt(token, opts.jwtVerifier);
-    if (!v.ok) return { ok: false, method: 'jwt', reason: v.reason };
-    return { ok: true, method: 'jwt', user: v.user };
+    if (v.ok) return { ok: true, method: 'jwt', user: v.user };
+    // FAILSAFE PREVIEW (audit gateway 2026-12-02): deployment Preview
+    // (VERCEL_ENV=preview/development) dengan Supabase server
+    // terkonfigurasi tetapi JWT klien hilang/tidak valid — persis
+    // keadaan mode failsafe-demo klien (auth Supabase tidak valid →
+    // klien tidak mengirim token) — sebelumnya menjawab 401 untuk
+    // SEMUA panggilan AI sehingga Chat AI mati total di Preview,
+    // padahal mode yang sama tanpa konfigurasi Supabase server berjalan
+    // degraded. Di Preview, kegagalan JWT kini jatuh berurutan ke
+    // token layanan (AI_GATEWAY_TOKEN bila cocok) lalu degraded
+    // (rate-limit ketat per IP + CORS allowlist di handleAiRequest).
+    // Produksi TIDAK berubah: tetap fail-closed. Lingkungan tanpa
+    // penanda Preview (lokal/tes) juga tetap fail-closed kecuali
+    // AI_ALLOW_ANONYMOUS=true — pin lama phase3/p0 dipertahankan.
+    // Identitas tidak pernah difabrikasi: degraded membawa user=null
+    // dan evaluateCreditAccess tetap menolaknya untuk kredit.
+    const isPreviewDeployment = vercelEnv === 'preview' || vercelEnv === 'development';
+    const anonymousAllowed = process.env.AI_ALLOW_ANONYMOUS === 'true' && !isProd;
+    if (!isProd && (isPreviewDeployment || anonymousAllowed)) {
+      const t = checkApiToken(req);
+      if (t.enforced && t.ok) return { ok: true, method: 'token', user: null };
+      console.error('[ai-gateway] DEGRADED PREVIEW: Supabase JWT gagal (' + String(v.reason || 'unknown') + ') — request dilayani degraded (rate-limited, tanpa identitas). Produksi tetap fail-closed.');
+      return { ok: true, method: 'none', user: null, degraded: true };
+    }
+    return { ok: false, method: 'jwt', reason: v.reason };
   }
   const t = checkApiToken(req);
   if (t.enforced) {

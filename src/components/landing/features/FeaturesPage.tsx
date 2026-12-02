@@ -1,6 +1,7 @@
 import React, { useEffect, lazy, Suspense } from 'react';
 import { ArrowRight, Zap, Check } from 'lucide-react';
 import './features-page.css';
+import '../../../styles/landing-critical.css';
 import { ExactFooter } from '../exact/ExactFooter';
 import { ExactNavbar } from '../exact/ExactNavbar';
 import { FeaturesHero } from './FeaturesHero';
@@ -68,6 +69,13 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
   onOpenPricing,
   onOpenAdvantages,
 }) => {
+  // ExactNavbar/ExactFooter memakai exact-landing.css (pola sama dengan
+  // PricingPage/landing): tanpa impor ini, masuk langsung ke /fitur
+  // me-render footer tanpa gaya (temuan audit Preview nightly 2026-12-02).
+  useEffect(() => {
+    void import('../../../styles/exact-landing.css');
+  }, []);
+
   // Satu momen gerak: reveal saat scroll, sekali saja per elemen.
   useEffect(() => {
     const els = Array.from(document.querySelectorAll('.fp-page .fp-reveal'));

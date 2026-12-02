@@ -236,7 +236,8 @@ export type WarningType =
   | 'PRICE_STAGE_FAILED'    // F5 (4.5): the whole AI pricing stage failed — result-level warning
   | 'PAGE_COVERAGE'         // Jalur C: cakupan lembar tidak penuh (disiplin kosong, scan mayoritas, lantai ambigu)
   | 'PAGE_READ_INCOMPLETE'  // Jalur C: lembar gambar kerja tidak terbaca penuh (tanpa elemen/dimensi/ruang/jadwal)
-  | 'PRICE_RESPONSE_TRUNCATED'; // E-02: respons tahap harga terpotong plafon token — sebagian item belum berharga
+  | 'PRICE_RESPONSE_TRUNCATED' // E-02: respons tahap harga terpotong plafon token — sebagian item belum berharga
+  | 'INVENTORY_RESPONSE_TRUNCATED'; // E-02: respons inventaris pekerjaan terpotong plafon token — sebagian pekerjaan mungkin belum terdaftar
 
 export interface AiEstimateWarning {
   type: WarningType;

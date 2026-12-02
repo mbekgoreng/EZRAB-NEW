@@ -87,6 +87,12 @@ export interface DocFunnelProps {
    * persis apa yang masih ditandai [ISI: ...] sebelum mengunduh (audit W2).
    */
   missingLabels?: string[];
+  /**
+   * Keluaran AI terpotong plafon token (E-02) — ditampilkan di langkah
+   * Selesai: banner truncated editor tidak terlihat dari funnel, padahal
+   * unduhan PDF/Word terjadi di langkah ini (audit sesudah Push #16).
+   */
+  truncated?: boolean;
 }
 
 const CATEGORY_ICONS: Record<FunnelCategoryId, React.ReactNode> = {
@@ -121,6 +127,7 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
   docAiAllowed,
   docAiLockedMsg,
   missingLabels,
+  truncated,
 }) => {
   const [step, setStep] = useState(1);
   const [category, setCategory] = useState<FunnelCategoryId | null>(null);
@@ -515,6 +522,13 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
             <div className="docai-warn" role="alert" style={{ marginTop: 8 }}>
               <strong>Data belum lengkap ({missingLabels.length}):</strong> {missingLabels.join('; ')}.
               Bagian tersebut ditandai [ISI: ...] pada draf dan berkas unduhan ditandai DRAF — lengkapi di editor sebelum dokumen dipakai secara resmi.
+            </div>
+          )}
+          {truncated && (
+            <div className="docai-warn" role="alert" style={{ marginTop: 8 }}>
+              <strong>Isi dokumen terpotong:</strong> keluaran AI berhenti di batas token sehingga
+              bagian akhir dokumen mungkin belum tertulis. Periksa akhir draf di editor dan lengkapi
+              sebelum dokumen dipakai secara resmi.
             </div>
           )}
           <div className="docai-funnel-paperwrap" aria-label="Pratinjau dokumen">

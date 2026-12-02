@@ -25,6 +25,14 @@ export interface PageReadingResult {
   schedules: ScheduleItem[];
   materials: Array<{ materialName: string; specification: string }>;
   notes: string[];
+  /**
+   * E-02 (audit sesudah Push #16): respons pembacaan AI terpotong
+   * plafon token — data ter-parse bisa parsial (sebagian elemen
+   * lembar belum terbaca). Pemanggil WAJIB memperingatkannya ke
+   * pengguna (aiEstimatePipeline.pageReadWarnings), bukan
+   * memperlakukannya sebagai bacaan utuh.
+   */
+  truncated?: boolean;
 }
 
 export class DedDocumentReader {
@@ -269,6 +277,10 @@ KEMBALIKAN HANYA OBJEK JSON DENGAN STRUKTUR BERIKUT:
         schedules,
         materials: Array.isArray(data.materials) ? data.materials : [],
         notes: Array.isArray(data.notes) ? data.notes : [],
+        // E-02: teruskan penanda terpotong — data parsial tetap dipakai
+        // (lebih baik daripada fallback teks), tetapi pemanggil wajib
+        // memperingatkan bahwa lembar ini mungkin belum terbaca penuh.
+        truncated: response.truncated === true,
       };
     } catch (err: any) {
       console.error(`[AI-ESTIMATE-TRACE] PAGE_READ_ERROR (Page ${page.pageNumber}): ${err.message}. Stage: PAGE_EXTRACTION`);

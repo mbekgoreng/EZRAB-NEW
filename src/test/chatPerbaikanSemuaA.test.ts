@@ -342,7 +342,13 @@ async function main() {
     assert(view.includes('lastAiErrorMessageIdRef.current = res.success ? null : persistedReplyId;'), 'cabang LLM harus melacak id error tersimpan');
     assert(view.includes('lastAiErrorMessageIdRef.current = persistedErrId;'), 'cabang catch harus melacak id error tersimpan');
     // Cabang retry mengisi penanda hanya bila yang dibersihkan error AI.
-    assert(view.includes('removedAiError = cleaned[i].fromAi === true;'), 'retry harus membedakan error AI dari error lokal');
+    // (2026-12-02: komputasi clean diekstrak ke chatSubmitState.ts agar
+    // urutan kirim-pertama bisa dites — pin mengikuti wiring baru:
+    // view memanggil helper dari cermin segar, helper membedakan
+    // error AI dari error lokal.)
+    assert(view.includes('cleanRetryMessages(messagesRef.current)'), 'retry harus membersihkan lewat helper dari cermin segar');
+    const submitState = readFileSync('src/ai-tools/ezrab-ai/chatSubmitState.ts', 'utf8');
+    assert(submitState.includes('removedAiError = cleaned[i].fromAi === true;'), 'helper retry harus membedakan error AI dari error lokal');
     assert(view.includes('if (removedAiError && lastAiErrorMessageIdRef.current)'), 'penggantian hanya bila error AI yang dibersihkan');
     // Penanda dibersihkan di awal setiap submit (anti-bocor).
     const submitHead = view.slice(view.indexOf('const submit = async'), view.indexOf('const submit = async') + 1200);

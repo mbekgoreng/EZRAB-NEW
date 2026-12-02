@@ -149,14 +149,24 @@ async function main(): Promise<void> {
   check('DocCreator: enhance memakai markdownToHtml', creatorSrc.includes('markdownToHtml(candidateText)'));
   check('DocCreator: jalur AI tidak lagi plainToHtml(...)', !creatorSrc.includes('= plainToHtml('));
   check('DocCreator: flag truncated ditampilkan', creatorSrc.includes('setGenTruncated(res.truncated') && creatorSrc.includes('genTruncated &&'));
-  check('DocCreator: petunjuk kop kosong di luar lembar', creatorSrc.includes('docai-kophint') && creatorSrc.includes('belum memiliki kop surat'));
+  // RE-BASELINE (audit sesudah Push #16, 2026-12-02): tiga penanda di
+  // bawah usang sejak jauh sebelum Push #16 — teks kop pindah ke i18n
+  // (724fc61) dan COMPARE ditulis ulang menjadi map-reduce utuh
+  // (compareDocuments; anggaran halfBudget + potong per dokumen
+  // DIHAPUS, lihat komentar DocAnalyzer). Substansi pin TIDAK berubah,
+  // malah lebih kuat: petunjuk kop tetap tampil (teks dari kamus),
+  // COMPARE membandingkan kedua dokumen UTUH per potongan, dan hasil
+  // sebagian dinyatakan terbuka lewat baris cakupan.
+  const dictSrc = read('../i18n/dictionaries.ts');
+  check('DocCreator: petunjuk kop kosong di luar lembar', creatorSrc.includes('docai-kophint') && creatorSrc.includes("t('ai.doc.create.kop_warn_a')") && dictSrc.includes('belum memiliki kop surat'));
   const reviewSrc = read('../ai-tools/document-ai/components/DocStudioReview.tsx');
   check('DocStudioReview: revisi mengirim markdown-lite', reviewSrc.includes('htmlToMarkdownLite(html)') && reviewSrc.includes('documentText: currentMarkdown()'));
   check('DocStudioReview: review tetap teks polos', reviewSrc.includes('documentText: currentPlain()'));
   const anaSrc = read('../ai-tools/document-ai/components/DocAnalyzer.tsx');
   check('DocAnalyzer: QA meneruskan history', anaSrc.includes('history: chat.map'));
-  check('DocAnalyzer: COMPARE anggaran per dokumen', anaSrc.includes('halfBudget') && anaSrc.includes('slice(0, halfBudget)'));
-  check('DocAnalyzer: peringatan menyebut dokumen terpotong', anaSrc.includes('Yang dipotong:'));
+  check('DocAnalyzer: COMPARE utuh via compareDocuments (tanpa potong anggaran)', anaSrc.includes('dokumenAiService.compareDocuments(') && !anaSrc.includes('slice(0, halfBudget)'));
+  const svcSrc = read('../ai-tools/document-ai/service.ts');
+  check('DocAnalyzer: hasil sebagian dinyatakan terbuka (baris cakupan)', anaSrc.includes('formatCoverageLine(currentResult.coverage)') && svcSrc.includes('hasil SEBAGIAN, tidak mencakup seluruh dokumen'));
   // RE-BASELINE v2.3 (2026-11-19, ACC owner 04:14): penulisan ulang DocAnalyzer
   // ke mockup v2.3 mengganti nama variabel hasil (`result` → `currentResult.reply`);
   // substansi pin TIDAK berubah — hasil tetap dirender terformat via markdownToHtml.

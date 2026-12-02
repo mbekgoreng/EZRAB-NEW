@@ -312,6 +312,9 @@ export class AiEstimatorAgent {
 
     return {
       success: true,
+      // E-02: peringatan pipeline (inventaris terpotong) diteruskan —
+      // hasil parsial tidak boleh tampak utuh di permukaan mana pun.
+      warnings: pipelineOutput.warnings ?? [],
       aiRunId,
       projectId: options.projectId,
       projectName: options.projectName,

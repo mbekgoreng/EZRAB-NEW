@@ -314,5 +314,11 @@ export interface FullAiDedRabOutput {
   grandTotalRab: number;
   diagnostics: EngineDiagnosticMetrics;
   selfReviewReport: AiSelfReviewReport;
+  /**
+   * E-02 (audit sesudah Push #16): peringatan hasil-level (mis.
+   * inventaris pekerjaan terpotong plafon token). Konsumen WAJIB
+   * menampilkannya — hasil parsial tidak boleh tampak utuh.
+   */
+  warnings?: string[];
   error?: string;
 }

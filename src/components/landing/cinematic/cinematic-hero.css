@@ -218,12 +218,11 @@
      mengelilingi tablet seperti contoh screenshot — versi rapat
      (-22%) DITOLAK user karena cahaya harus keluar banyak. Spektrum
      warna tetap hijau kiri -> biru kanan; posisi tetap terpusat,
-     bukan condong kiri. */
-     hijau konstruksi -> teal -> cyan blueprint -> biru EZRAB ->
-     emas hangat lampu proyek di ujung kanan. Hijau diletakkan di
-     26% (bukan 0%) supaya tetap terbaca — ujung gradient selalu
-     pudar oleh mask. Mask closest-side menjaga ujung terjauh tetap
-     pudar, jadi headline tetap terbaca. */
+     bukan condong kiri. Spektrum: hijau konstruksi -> teal -> cyan
+     blueprint -> biru EZRAB -> emas hangat lampu proyek di ujung
+     kanan. Hijau diletakkan di 26% (bukan 0%) supaya tetap terbaca
+     — ujung gradient selalu pudar oleh mask. Mask closest-side
+     menjaga ujung terjauh tetap pudar, jadi headline tetap terbaca. */
   background: linear-gradient(105deg, #166534 0%, #22c55e 26%, #14b8a6 44%, #38bdf8 60%, #2563eb 74%, #f59e0b 88%, #fbbf24 100%);
   -webkit-mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 5%, transparent 88%);
   mask-image: radial-gradient(ellipse closest-side at 50% 50%, #000 5%, transparent 88%);

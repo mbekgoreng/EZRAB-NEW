@@ -65,7 +65,7 @@ import { renderMarkdown, renderInline, markdownToPlainText } from './markdown';
 import { routeIntent, localGreeting, HELP_TEXT } from './intentRouter';
 import { extractSlashToken, filterSlashEntries, NAV_BY_ID, resolveNavCommand, type NavEntry } from './navRegistry';
 import { consumePendingAiEntry, requestAiEntry, consumePendingEzrabAiEntry, peekPendingEzrabAiEntry, ezrabAiEntryRemainingMs, openEzrabAI, type EzrabAiEntryContext } from '../aiNavigation';
-import { executeIntent, executeDirectConfirmation, executeBudgetFullAiRab, undoFullAiCompletion, acceptFullAiCompletion, discardFullAiCompletion, proposeUiActionConfirmation, claimUiActionConfirmation, takeUiActionConfirmationRef, buildAnswerPushFingerprint, formatAnswerPushPreviewMessage, qtoCorrectionMatchesDisplayed, validateDedSpecRevisionConfirm, DIRECT_COMMAND_CONFIRM_TTL_MS, continueRabNeeds, continueRabFinalize, hasActiveRabNeeds, continueRabChoice, continueBudgetDecision, answerBudgetDecision, tryContinueRabSubtype, tryContinueRabMaterial, tryContinueProjectContext, tryContinueUniversalContext, tryGreetingRabType, isUniversalContextForeign, getLastRabDesignPrompt, getLastRabNeeds, setLastRabNeeds, getPendingRabChoice, setPendingRabChoice, submitQuestionnaireAnswers, clearUniversalContext, restoreUniversalContext, getUniversalContextState, getProjectContextState, clearProjectContext, isProjectContextForeign, noteIntakeSnapshotVersion, getLastSeenIntakeVersion, takeIntakeDropOutcome, takeIntakePersistConflict, ChatActionContext, ChatActionButton, ActionResult, ProjectPriceOverrideInput } from './actionRegistry';
+import { executeIntent, executeDirectConfirmation, executeBudgetFullAiRab, undoFullAiCompletion, acceptFullAiCompletion, discardFullAiCompletion, proposeUiActionConfirmation, claimUiActionConfirmation, takeUiActionConfirmationRef, buildAnswerPushFingerprint, formatAnswerPushPreviewMessage, qtoCorrectionMatchesDisplayed, validateDedSpecRevisionConfirm, DIRECT_COMMAND_CONFIRM_TTL_MS, continueRabNeeds, continueRabFinalize, hasActiveRabNeeds, repeatLastRab, continueRabChoice, continueBudgetDecision, answerBudgetDecision, tryContinueRabSubtype, tryContinueRabMaterial, tryContinueProjectContext, tryContinueUniversalContext, tryGreetingRabType, isUniversalContextForeign, getLastRabDesignPrompt, getLastRabNeeds, setLastRabNeeds, getPendingRabChoice, setPendingRabChoice, submitQuestionnaireAnswers, clearUniversalContext, restoreUniversalContext, getUniversalContextState, getProjectContextState, clearProjectContext, isProjectContextForeign, noteIntakeSnapshotVersion, getLastSeenIntakeVersion, takeIntakeDropOutcome, takeIntakePersistConflict, ChatActionContext, ChatActionButton, ActionResult, ProjectPriceOverrideInput } from './actionRegistry';
 import { setActiveProjectSnapshot } from './tools';
 import { QuestionnaireCard } from './questionnaireCard';
 import type { QuestionnairePayload } from './questionnaire';
@@ -168,6 +168,7 @@ import './streaming.css';
 import { looksLikeNeedsAnswer, parseFloorsMention } from './rabNeeds';
 import { detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext } from './budgetAdvisory';
 import { appendTruncationNote, composedReplyPassesGate } from './composedReply';
+import { appendUserEntry, cleanRetryMessages } from './chatSubmitState';
 import { detectChatLanguage, type ChatLanguage } from './chatLanguage';
 /* Revisi draft RAB chat yang dikerjakan AI (2026-11-29) — modul murni
  * chatDraftRevision.ts (BUKAN draftRevision.ts universal). */
@@ -184,6 +185,8 @@ import {
   extractRevisionProse,
   isUsableRevisionProse,
 } from './chatDraftRevision';
+/* Repeat deterministik "ulang" (2026-12-02) — detektor murni chatRepeat.ts. */
+import { classifyRepeatRequest, shouldRouteRepeatWithChangeToRevision } from './chatRepeat';
 import { extractRabIntentSpec } from './rabIntentSpec';
 import { notificationBus } from '../../notifications/notificationBus';
 import { navigateTo, paths, routeForMenu } from '../../routing/routes';
@@ -469,6 +472,16 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
   onNavigate, currentMenu = 'ezrab-ai', activeProject = null, projects = [], projectTotal = null,
 }) => {
   const [messages, setMessages] = useState<ChatEntry[]>([]);
+  /* Cermin ref transkrip (perbaikan bug bubble kirim-pertama
+   * 2026-12-02): submit kedua hasil scheduleComposedReply/
+   * scheduleDraftRevision menangkap closure render SEBELUM append
+   * optimistis ter-commit — membaca `messages` dari closure itu
+   * berarti membaca [] basi, dan cabang echo=false menimpa state
+   * dengannya (bubble user hilang dari tampilan). Semua komputasi
+   * transkrip di submit membaca cermin ini (diperbarui sinkron di
+   * situs append/clean + tiap render), tidak pernah closure basi. */
+  const messagesRef = useRef<ChatEntry[]>([]);
+  messagesRef.current = messages;
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   /* S3-A (2026-11-23): cermin ref `busy` untuk listener storage
@@ -2868,7 +2881,9 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         closeSlash();
         autoresize();
         const userEntry: ChatEntry = { role: 'user', content: msg, ts: Date.now() };
-        setMessages((prev) => [...prev, userEntry]);
+        const withUser = appendUserEntry(messagesRef.current, userEntry);
+        messagesRef.current = withUser;
+        setMessages(withUser);
         persistMessage('user', userEntry.content);
         // Pacing (2026-11-28): dialog lokal juga balasan asisten — lewat
         // gerbang minimum-display. postAssistant belum terdefinisi di
@@ -2898,7 +2913,9 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         closeSlash();
         autoresize();
         const userEntry: ChatEntry = { role: 'user', content: msg, ts: Date.now() };
-        setMessages((prev) => [...prev, userEntry]);
+        const withUser = appendUserEntry(messagesRef.current, userEntry);
+        messagesRef.current = withUser;
+        setMessages(withUser);
         persistMessage('user', userEntry.content);
         const acts = chipRes.actions && chipRes.actions.length > 0 ? chipRes.actions : undefined;
         // Pacing (2026-11-28): seperti dialog di atas — postAssistant
@@ -3046,7 +3063,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     // Gerbang saldo memakai estimasi reservation berbasis token
     // (riwayat + pesan ini + tunjangan token keluar) — bukan tarif flat.
     const reservationEstimate = estimateReservationCredits(
-      [...messages.map((m) => m.content), msg].join('\n'),
+      [...messagesRef.current.map((m) => m.content), msg].join('\n'),
     );
     if (needsAi && !navHit && balance.total < reservationEstimate) {
       // Saldo simulasi tidak cukup → dialog konfirmasi (bukan blokir diam-diam).
@@ -3076,7 +3093,12 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     };
     let next: ChatEntry[];
     if (echo) {
-      next = [...messages, entry];
+      // Baca cermin ref (selalu segar), BUKAN closure `messages`:
+      // submit ini bisa dipanggil dari closure render lama (scheduler
+      // composed/revisi) — closure basi akan menimpa append yang
+      // sudah ter-commit (bug bubble kirim-pertama 2026-12-02).
+      next = appendUserEntry(messagesRef.current, entry);
+      messagesRef.current = next;
       setMessages(next);
       persistMessage('user', entry.content);
     } else {
@@ -3084,15 +3106,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // `next`), TIDAK ditampilkan sebagai gelembung baru dan tidak
       // dipersistensikan ulang. Tampilan dibersihkan dari entry error
       // asisten terakhir — percobaan ini menggantikannya.
-      const cleaned = [...messages];
-      let removedAiError = false;
-      for (let i = cleaned.length - 1; i >= 0; i--) {
-        if (cleaned[i].role === 'assistant' && cleaned[i].isError) {
-          removedAiError = cleaned[i].fromAi === true;
-          cleaned.splice(i, 1);
-          break;
-        }
-      }
+      // Pembersihan dihitung dari cermin ref segar: dengan closure
+      // basi ([] sebelum append kirim-pertama), setMessages(cleaned)
+      // menghapus bubble user yang baru saja tampil.
+      const { cleaned, removedAiError } = cleanRetryMessages(messagesRef.current);
       // F-6B: bila yang dibersihkan adalah error pipeline AI, balasan
       // retry ini juga MENGGANTIKAN record tersimpannya (bukan menambah
       // entry baru di samping error lama) — persistMessage asisten
@@ -3102,6 +3119,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         retryReplacesMessageIdRef.current = lastAiErrorMessageIdRef.current;
       }
       lastAiErrorMessageIdRef.current = null;
+      messagesRef.current = cleaned;
       setMessages(cleaned);
       next = [...cleaned, entry];
     }
@@ -3337,6 +3355,36 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * lewat routeIntent → RAB_BUDGET_ADVISORY di bawah. */
     const isAdvisoryFollowUp = !forcedAi &&
       detectBudgetAdvisoryFollowUp(msg, getLastBudgetAdvisoryContext(effProject?.id ?? null)) != null;
+    /* ---- Repeat deterministik "ulang" (2026-12-02, keputusan owner) ----
+     * Pengulangan murni ("ulang", "iya generate lagi", "repeat") adalah
+     * perintah regenerasi, BUKAN revisi dan BUKAN jawaban kebutuhan:
+     * tanpa jalur ini ia jatuh ke LLM yang mengarang menu klarifikasi
+     * (bug live 2026-11-27). Regenerasi dikerjakan mesin dari basis
+     * tersimpan (repeatLastRab); presentasi tetap disusun AI dari data
+     * hasil regenerasi. Pengulangan DENGAN perubahan per item adalah
+     * revisi draft; perubahan spek (lantai/luas/kamar) tetap milik
+     * jalur kebutuhan di bawah. Finalisasi/afirmasi tunggal tidak
+     * pernah tertangkap detektor (tanpa inti pengulangan). */
+    const repeatClass = !forcedAi ? classifyRepeatRequest(msg) : null;
+    if (repeatClass === 'pure') {
+      try {
+        const res = repeatLastRab(msg, effProject?.id ?? null);
+        const acts = res.actions && res.actions.length > 0 ? res.actions : undefined;
+        if (!scheduleComposedReply(res)) await postAssistant(res.message, acts);
+        setAwaitingNeeds(res.awaitRabNeeds === true);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (repeatClass === 'with-change' && getLastDirectRab() && shouldRouteRepeatWithChangeToRevision(msg)) {
+      try {
+        scheduleDraftRevision(getLastDirectRab() as DirectRabResult, msg, detectChatLanguage(msg));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     /* ---- Revisi draft RAB chat yang dikerjakan AI (2026-11-29) ----
      * Pesan yang mengubah draft RAB aktif ("kolam renang jadi 40m2",
      * "ganti item yang super murah") BUKAN jawaban kebutuhan dan BUKAN
@@ -4500,7 +4548,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         void postLocalAssistantPaced(res.message, { actions: fallbackActions, kind: 'rab' });
         return;
       }
-      void submit(fullAiPrompt, { echo: false });
+      // submitRef (bukan closure submit render ini): closure basi
+      // membawa `messages` sebelum append kirim-pertama — akar bug
+      // bubble hilang 2026-12-02.
+      void submitRef.current(fullAiPrompt, { echo: false });
     }, 0);
     return true;
   };
@@ -4531,7 +4582,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         void postLocalAssistantPaced(fallbackMessage, { actions, kind: 'rab' });
         return;
       }
-      void submit(prompt, { echo: false });
+      void submitRef.current(prompt, { echo: false });
     }, 0);
     return true;
   };

@@ -1329,6 +1329,7 @@ export const DocCreator: React.FC<{
           onEnhancePrompt={enhanceFunnelPromptAi}
           onExport={(kind) => void doExport(kind)}
           missingLabels={genMissing.map((m) => m.label)}
+          truncated={genTruncated}
           onOpenInEditor={() => { if (draft) setMode('editor'); }}
           onNavigateToMenu={onNavigateToMenu}
           onOpenAnalysis={onOpenAnalysis}
