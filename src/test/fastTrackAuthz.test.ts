@@ -67,6 +67,7 @@ import {
 import {
   MUTATION_INVENTORY,
   authorizeChatAiMutation,
+  authorizeRevisionActivation,
 } from '../ai-tools/ezrab-ai/mutationInventory';
 import type { ChatRabCompletionDeps } from '../ai-tools/ezrab-ai/fullAiRabCompletion';
 
@@ -364,6 +365,17 @@ function section4(): void {
   check('FT4-DED_FINALIZE origin chat-ai tanpa capability DITOLAK', authorizeChatAiMutation('DED_FINALIZE', false, 'chat-ai').ok === false);
   check('FT4-DED_FINALIZE origin ui tanpa capability DIIZINKAN (cacat live 2026-12-02)', authorizeChatAiMutation('DED_FINALIZE', false, 'ui').ok === true);
   check('FT4-DED_FINALIZE_FULL_AI origin ui tanpa capability DIIZINKAN', authorizeChatAiMutation('DED_FINALIZE_FULL_AI', false, 'ui').ok === true);
+  // Sisa 1 (2026-12-02, cacat live Push #19): aktivasi pratinjau
+  // Gate 3 terkonfirmasi (REVISION_ACTIVATE_CONFIRMED) origin ui
+  // diizinkan tanpa capability; REVISION_ACTIVATE polos di loop di
+  // atas tetap ditolak di kedua origin. Helper keadaan membedakan
+  // pratinjau-menunggu vs tanpa pratinjau.
+  const confirmedEntry = MUTATION_INVENTORY.find((e) => e.key === 'REVISION_ACTIVATE_CONFIRMED');
+  check('FT4-REVISION_ACTIVATE_CONFIRMED entri ada + two-step draft', confirmedEntry !== undefined && confirmedEntry!.confirmation === 'two-step' && confirmedEntry!.scope === 'draft');
+  check('FT4-REVISION_ACTIVATE_CONFIRMED origin ui tanpa capability DIIZINKAN', authorizeChatAiMutation('REVISION_ACTIVATE_CONFIRMED', false, 'ui').ok === true);
+  check('FT4-REVISION_ACTIVATE_CONFIRMED origin chat-ai tanpa capability DITOLAK', authorizeChatAiMutation('REVISION_ACTIVATE_CONFIRMED', false, 'chat-ai').ok === false);
+  check('FT4-authorizeRevisionActivation menunggu+Tamu DIIZINKAN', authorizeRevisionActivation({ previewAwaitingConfirmationHere: true, writesEnabled: false }).ok === true);
+  check('FT4-authorizeRevisionActivation tanpa-menunggu+Tamu DITOLAK', authorizeRevisionActivation({ previewAwaitingConfirmationHere: false, writesEnabled: false }).ok === false);
 }
 
 /* ------------------------------------------------------------------ */

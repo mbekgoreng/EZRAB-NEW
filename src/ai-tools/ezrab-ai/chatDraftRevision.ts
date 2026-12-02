@@ -60,8 +60,8 @@ import {
 import { booleanParamOverrides, selectParamOverrides } from './specChain';
 import {
   applyConcreteGradeToUniversalDraft,
-  countItemsAtConcreteGrade,
   fmtConcreteFc,
+  formatConcreteGradeCount,
   isStructuralConcreteItem,
   parseConcreteGradeTarget,
   renameConcreteGrade,
@@ -220,6 +220,157 @@ function fmtQty(v: number, en: boolean): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* Dua material untuk satu kategori dinding/partisi (Sisa 2 live19)   */
+/* ------------------------------------------------------------------ */
+/*
+ * Cacat live: "dinding pakai batako dan gypsum" hanya menerapkan
+ * batako pada satu item dinding — gypsum hilang diam-diam (tidak
+ * diterapkan DAN tidak disebut tidak diterapkan). Mekanisme umum
+ * (bukan khusus batako/gypsum): material dinding dikenali dari
+ * leksikon; dua material untuk kategori dinding/partisi dipetakan
+ * ke item yang tepat bila draft punya >1 item dinding/partisi,
+ * atau item dinding tunggal DIBELAH menjadi dua baris dengan
+ * proporsi dinyatakan terbuka. Setiap klausa material yang
+ * diminta terhitung: diterapkan, atau disebut tidak diterapkan
+ * beserta alasannya (akuntansi klausa di apply).
+ */
+
+export interface WallMaterialDef {
+  re: RegExp;
+  label: string;
+  /** true = pasangan bata/batako (dinding luar); false = papan
+   *  partisi (dinding dalam). */
+  masonry: boolean;
+  token: string;
+}
+
+const WALL_MATERIAL_LEXICON: WallMaterialDef[] = [
+  { re: /\bbatako\b/, label: 'Batako', masonry: true, token: 'batako' },
+  { re: /\bbata\s+ringan\b|\bhebel\b/, label: 'Bata Ringan', masonry: true, token: 'bata ringan' },
+  { re: /\bbata\s+merah\b/, label: 'Bata Merah', masonry: true, token: 'bata merah' },
+  { re: /\bgypsum\b|\bgipsum\b/, label: 'Gypsum', masonry: false, token: 'gypsum' },
+];
+
+/** Material dinding pertama yang disebut teks (nama item/spek). */
+function wallMaterialOfText(text: string): WallMaterialDef | null {
+  const t = (text ?? '').toLowerCase();
+  let best: { mat: WallMaterialDef; idx: number } | null = null;
+  for (const mat of WALL_MATERIAL_LEXICON) {
+    const m = t.match(mat.re);
+    if (m && m.index != null && (!best || m.index < best.idx)) best = { mat, idx: m.index };
+  }
+  return best?.mat ?? null;
+}
+
+/**
+ * Material dinding yang DIMINTA pengguna dalam teks revisi
+ * (konteks dinding/partisi, atau ≥2 material dinding disebut,
+ * atau satu material + kata kerja penggantian). Urutan = urutan
+ * kemunculan di teks.
+ */
+export function requestedWallMaterials(rawText: string): WallMaterialDef[] {
+  const t = (rawText ?? '').toLowerCase();
+  if (!t.trim()) return [];
+  const hits: Array<{ mat: WallMaterialDef; idx: number }> = [];
+  for (const mat of WALL_MATERIAL_LEXICON) {
+    const m = t.match(mat.re);
+    if (m && m.index != null) hits.push({ mat, idx: m.index });
+  }
+  if (hits.length === 0) return [];
+  const hasWallContext = /\b(dinding|tembok|partisi|wall|partition)\b/.test(t);
+  const hasSwapVerb = /\b(pakai|ganti|gantikan|menjadi|jadi|use|using|replace)\b/.test(t);
+  if (!hasWallContext && hits.length < 2 && !hasSwapVerb) return [];
+  return hits.sort((a, b) => a.idx - b.idx).map((h) => h.mat);
+}
+
+/** Item pasangan dinding/partisi (bukan plesteran/cat/keramik/plafon). */
+function isWallMasonryItemName(name: string): boolean {
+  const n = normalizeRevisionName(name);
+  if (/plester|acian|pengecatan|keramik|plafon|cat /.test(n)) return false;
+  return (
+    /pasangan dinding/.test(n) ||
+    /partisi/.test(n) ||
+    /^dinding (bata|batako|gypsum|gipsum|hebel)/.test(n)
+  );
+}
+
+function isPartitionItemName(name: string): boolean {
+  return /partisi/.test(normalizeRevisionName(name));
+}
+
+/** Material yang sedang dibawa item dinding (null bila tak terbaca). */
+function wallItemMaterial(name: string): WallMaterialDef | null {
+  if (!isWallMasonryItemName(name)) return null;
+  return wallMaterialOfText(name);
+}
+
+function swapWallMaterialName(origName: string, label: string): string {
+  if (/(bata ringan|bata merah|batako|hebel)/i.test(origName)) {
+    // Sinonim material lama dalam kurung ("(Hebel)") tidak boleh
+    // tertinggal pada nama material baru.
+    return origName
+      .replace(/(bata ringan|bata merah|batako|hebel)/i, label)
+      .replace(label === 'Bata Ringan' ? /$^/ : /\s*\(hebel\)/i, '');
+  }
+  const thick = origName.match(/t\s*=\s*\d+\s*cm/i)?.[0];
+  return `Pasangan Dinding ${label}${thick ? ` ${thick}` : ''}`;
+}
+
+/** Nama baris hasil pemetaan/pembelahan untuk satu material. */
+function wallMaterialRowName(origName: string, mat: WallMaterialDef): string {
+  if (mat.masonry) return swapWallMaterialName(origName, mat.label);
+  const thick = origName.match(/t\s*=\s*\d+\s*cm/i)?.[0];
+  return `Partisi ${mat.label}${thick ? ` ${thick}` : ''}`;
+}
+
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
+/**
+ * Proporsi belah dinding luar (pasangan) vs partisi dalam (papan):
+ * dari data draft bila ada — luas pengecatan eksterior adalah
+ * muka luar dinding luar, sehingga bagian dinding luar =
+ * luas cat eksterior / total dinding. Tanpa dasar data itu,
+ * asumsi 50/50 dinyatakan terbuka. Proporsi TIDAK PERNAH
+ * diam-diam: teks basis selalu menyertai pembelahan.
+ */
+function wallSplitProportion(
+  items: Array<{ name: string; volume: number; unit: string }>,
+  wallVolume: number,
+  mixedMasonryBoard: boolean,
+): { firstShare: number; basis: string } {
+  if (mixedMasonryBoard && wallVolume > 0) {
+    const ext = items.find(
+      (it) =>
+        /pengecatan.*eksterior|cat.*eksterior/i.test(it.name) &&
+        (it.unit ?? '').toLowerCase().replace('²', '2') === 'm2' &&
+        it.volume > 0,
+    );
+    if (ext && ext.volume < wallVolume) {
+      const share = ext.volume / wallVolume;
+      const pctOut = Math.round(share * 1000) / 10;
+      const pctIn = Math.round((1 - share) * 1000) / 10;
+      return {
+        firstShare: share,
+        basis:
+          `proporsi dari data draft: luas pengecatan eksterior ${fmtQty(ext.volume, false)} m² dari total dinding ${fmtQty(wallVolume, false)} m² ` +
+          `(dinding luar ${fmtQty(pctOut, false)}%, partisi dalam ${fmtQty(pctIn, false)}%) — asumsi terlabel, dapat diubah lewat revisi`,
+      };
+    }
+  }
+  return {
+    firstShare: 0.5,
+    basis:
+      'asumsi proporsi 50% / 50% antara dua material (template tidak memberi dasar proporsi pembagian — asumsi terlabel, dapat diubah lewat revisi)',
+  };
+}
+
+/** Volume dua baris hasil belah (jumlah = volume asal persis). */
+function splitWallVolumes(totalVolume: number, firstShare: number): { v1: number; v2: number } {
+  const v1 = round2(totalVolume * firstShare);
+  return { v1, v2: round2(totalVolume - v1) };
+}
+
+/* ------------------------------------------------------------------ */
 /* Deteksi stall ("saya cek dulu" dkk.) — TIDAK PERNAH tampil         */
 /* ------------------------------------------------------------------ */
 
@@ -370,6 +521,18 @@ function buildDirectRevisionExamples(
       newName: 'Pasangan Dinding Batako t=10 cm',
       reason: en ? 'example: wall material becomes batako' : 'contoh: material dinding menjadi batako',
     });
+    // Dua material dinding = dua entri setSpec pada item dinding
+    // yang sama — mesin memetakan/membelahnya (Sisa 2 live19).
+    ex.push({
+      itemId: `I${wallIdx + 1}`,
+      item: items[wallIdx].name,
+      action: 'setSpec',
+      newSpec: 'gypsum',
+      newName: 'Partisi Gypsum t=10 cm',
+      reason: en
+        ? 'example: second wall material (gypsum partitions) — one setSpec per material'
+        : 'contoh: material dinding kedua (partisi gypsum) — satu setSpec per material',
+    });
   }
   if (floorIdx >= 0) {
     ex.push({
@@ -431,6 +594,19 @@ function buildUniversalRevisionExamples(
       newSpec: 'batako',
       newName: 'Pasangan Dinding Batako t=10 cm',
       reason: en ? 'example: wall material becomes batako' : 'contoh: material dinding menjadi batako',
+    });
+    // Dua material dinding = dua entri setSpec pada item dinding
+    // yang sama — mesin memetakan/membelahnya (Sisa 2 live19).
+    ex.push({
+      itemId: `I${wallIdx + 1}`,
+      item: items[wallIdx].description,
+      scope: items[wallIdx].__partScope,
+      action: 'setSpec',
+      newSpec: 'gypsum',
+      newName: 'Partisi Gypsum t=10 cm',
+      reason: en
+        ? 'example: second wall material (gypsum partitions) — one setSpec per material'
+        : 'contoh: material dinding kedua (partisi gypsum) — satu setSpec per material',
     });
   }
   if (floorIdx >= 0) {
@@ -552,7 +728,7 @@ export function buildDraftRevisionPrompt(
         '6. When the user asks for "the cheapest", "lower the quality", or a replacement without naming one exactly, pick a reasonable replacement from the data context and mark it as an assumption (priceAssumption: true) + write it in notes.',
         '7. Items that are not in the data must NOT be invented — write them in "notes" with the reason. A replacement price comes from the data when one exists there; when it does not exist in the data, fill newUnitPrice as a labelled assumption (priceAssumption: true) and write it in notes.',
         '8. Concrete grade changes ("use K-200 concrete") are ONE setGrade change (item: "beton", newGrade: "K-200") — the engine renames and reprices every structural concrete item from the AHSP series; do not emit per-item prices for grade changes.',
-        '9. When a material itself is replaced (walls to batako/gypsum, cheaper 60x60 ceramic), emit setSpec with newName = the full replacement item name; add newUnitPrice only when the data has that price, otherwise mark priceAssumption: true.',
+        '9. When a material itself is replaced (walls to batako/gypsum, cheaper 60x60 ceramic), emit setSpec with newName = the full replacement item name; add newUnitPrice only when the data has that price, otherwise mark priceAssumption: true. When TWO wall materials are asked for ("walls with batako and gypsum"), emit ONE setSpec PER material on the wall item — the engine maps the second material onto a matching item or splits the wall quantity into two rows; never drop the second material.',
         '10. Do NOT call any tool — all the data you need is already above; answer directly.',
       ].join('\n')
     : [
@@ -566,7 +742,7 @@ export function buildDraftRevisionPrompt(
         '6. Bila pengguna meminta "yang termurah", "turunkan kualitas", atau pengganti tanpa menyebut pasti, pilih pengganti yang wajar dari konteks data dan nyatakan sebagai asumsi (priceAssumption: true) + tulis di notes.',
         '7. Item yang tidak ada di data JANGAN dikarang — tulis di "notes" beserta alasannya. Harga pengganti hanya dari data bila ada; bila tidak ada di data, isi newUnitPrice sebagai asumsi berlabel (priceAssumption: true) dan tulis di notes.',
         '8. Perubahan mutu beton ("beton ganti K-200") adalah SATU perubahan setGrade (item: "beton", newGrade: "K-200") — engine mengganti nama + menghargai ulang semua item beton struktural dari seri AHSP; jangan keluarkan harga per item untuk perubahan mutu.',
-        '9. Bila materialnya yang diganti (dinding menjadi batako/gypsum, keramik 60x60 yang murah), keluarkan setSpec dengan newName = nama item pengganti utuh; tambahkan newUnitPrice hanya bila harga itu ada di data, selain itu tandai priceAssumption: true.',
+        '9. Bila materialnya yang diganti (dinding menjadi batako/gypsum, keramik 60x60 yang murah), keluarkan setSpec dengan newName = nama item pengganti utuh; tambahkan newUnitPrice hanya bila harga itu ada di data, selain itu tandai priceAssumption: true. Bila DUA material dinding diminta ("dinding pakai batako dan gypsum"), keluarkan SATU setSpec PER material pada item dinding — mesin memetakan material kedua ke item yang tepat atau membelah kuantitas dinding menjadi dua baris; jangan hilangkan material kedua.',
         '10. JANGAN memanggil tool apa pun — semua data yang dibutuhkan sudah ada di atas; jawab langsung.',
       ].join('\n');
   return buildComposedReplyPrompt({ userText: rawText, language, reading, dataBlock: dataLines.join('\n'), instructions });
@@ -885,6 +1061,7 @@ function findRevisionItemIndex(
 export function applyDraftRevisionPlan(
   draft: DirectRabResult,
   plan: DraftRevisionPlan,
+  opts?: { rawText?: string },
 ): DraftRevisionApplyResult {
   const baseItems = activeRevisionItems(draft);
   const items = baseItems.map((it) => ({ ...it }));
@@ -900,7 +1077,10 @@ export function applyDraftRevisionPlan(
     workItems.find(
       (w) => (wbsCode != null && w.wbsCode === wbsCode) || (name != null && w.name === name),
     );
-  const changedTotalIdx = new Set<number>();
+  // Item yang totalnya dihitung ulang — berbasis identitas objek
+  // (pembelahan dinding menyisipkan baris baru sehingga indeks
+  // bergeser; Sisa 2 live19).
+  const changedTotalItems = new Set<(typeof items)[number]>();
   // Katalog id prompt (I1..In) → objek item klon (identitas objek
   // bertahan melewati rename/drop item lain — live18).
   const catalogById = new Map<string, (typeof items)[number]>();
@@ -924,7 +1104,133 @@ export function applyDraftRevisionPlan(
   let assumedTotal = 0;
   const filledDetails: FullAiCompletionSummary['filledDetails'] = [];
 
-  for (const change of plan.changes) {
+  // Sisa 2 live19: material dinding yang sudah diterapkan ke satu
+  // item pada rencana ini (material kedua → pemetaan/pembelahan,
+  // bukan penimpaan diam-diam).
+  const wallMatByItem = new Map<
+    (typeof items)[number],
+    { mat: WallMaterialDef; change: DraftRevisionChange }
+  >();
+  type DirectItem = (typeof items)[number];
+  type DirectWorkItem = (typeof workItems)[number];
+  const priceDirectWallRow = (
+    item: DirectItem,
+    mat: WallMaterialDef,
+    change: DraftRevisionChange,
+    wiForRow: DirectWorkItem | undefined,
+  ): string => {
+    if (change.newUnitPrice != null) {
+      item.unitPrice = change.newUnitPrice;
+      priceChangedCount += 1;
+      changedTotalItems.add(item);
+      if (change.priceAssumption) {
+        if (wiForRow) wiForRow.isPriceFabricated = true;
+        assumedTotal += change.newUnitPrice * item.volume;
+      }
+      filledDetails.push({
+        description: item.name,
+        unitPrice: change.newUnitPrice,
+        unit: item.unit,
+        spec: change.newSpec ?? mat.token,
+        basis: change.reason ?? 'revisi draft chat',
+      });
+      return `harga satuan diubah${change.priceAssumption ? ' (estimasi AI — asumsi, bukan harga resmi)' : ''}`;
+    }
+    const resolved = resolveReplacementAhspPrice(item.name, item.unit);
+    if (resolved) {
+      item.unitPrice = resolved.hspPrice;
+      priceChangedCount += 1;
+      changedTotalItems.add(item);
+      if (wiForRow) {
+        wiForRow.ahspCode = resolved.ahspCode;
+        wiForRow.isPriceFabricated = false;
+      }
+      filledDetails.push({
+        description: item.name,
+        unitPrice: resolved.hspPrice,
+        unit: item.unit,
+        spec: `material dinding ${mat.label}`,
+        basis: `AHSP ${resolved.ahspCode}`,
+      });
+      return `harga dari katalog AHSP resmi ${resolved.ahspCode}`;
+    }
+    // Harga tak teresolusi: sentinel tak berharga (tampil "—",
+    // total parsial) — tidak pernah Rp0 karangan.
+    item.unitPrice = 0;
+    changedTotalItems.add(item);
+    return 'harga pengganti belum teresolusi — item sementara tidak masuk total (parsial)';
+  };
+  const findUnusedDirectWallTarget = (
+    mat: WallMaterialDef,
+    exclude: DirectItem,
+  ): DirectItem | null => {
+    const wanted = items.filter(
+      (x) => x !== exclude && isWallMasonryItemName(x.name) && !wallMatByItem.has(x),
+    );
+    const preferred = mat.masonry
+      ? wanted.filter((x) => !isPartitionItemName(x.name))
+      : wanted.filter((x) => isPartitionItemName(x.name));
+    return preferred[0] ?? wanted[0] ?? null;
+  };
+  /** Belah satu item dinding direct menjadi dua baris material. */
+  const splitDirectWallItem = (
+    it: DirectItem,
+    wi: DirectWorkItem | undefined,
+    first: { mat: WallMaterialDef; change: DraftRevisionChange },
+    second: { mat: WallMaterialDef; change: DraftRevisionChange },
+    totalVolume: number,
+  ): { detail: string; row2: DirectItem } => {
+    // Akuntansi harga-asumsi perubahan pertama dihitung ulang atas
+    // volume baris hasil belah (bukan volume penuh asal).
+    if (first.change.priceAssumption && first.change.newUnitPrice != null) {
+      assumedTotal -= first.change.newUnitPrice * totalVolume;
+      priceChangedCount -= 1;
+    }
+    const prevDetailIdx = filledDetails.findIndex((d) => d.description === it.name);
+    if (prevDetailIdx >= 0) filledDetails.splice(prevDetailIdx, 1);
+    const origDesc = it.name;
+    const rows = first.mat.masonry || !second.mat.masonry ? [first, second] : [second, first];
+    const mixed = rows[0].mat.masonry !== rows[1].mat.masonry;
+    const { firstShare, basis } = wallSplitProportion(
+      items.map((x) => ({ name: x.name, volume: x.volume, unit: x.unit })),
+      totalVolume,
+      mixed,
+    );
+    const { v1, v2 } = splitWallVolumes(totalVolume, firstShare);
+    const row1Name = wallMaterialRowName(origDesc, rows[0].mat);
+    const row2Name = wallMaterialRowName(origDesc, rows[1].mat);
+    it.name = row1Name;
+    it.volume = v1;
+    if (wi) wi.name = row1Name;
+    const price1 = priceDirectWallRow(it, rows[0].mat, rows[0].change, wi);
+    const row2: DirectItem = { ...it, name: row2Name, volume: v2 };
+    items.splice(items.indexOf(it) + 1, 0, row2);
+    let wi2: DirectWorkItem | undefined;
+    if (wi) {
+      wi2 = {
+        ...wi,
+        workItemId: `${wi.workItemId}:split:${rows[1].mat.token.replace(/\s+/g, '-')}`,
+        name: row2Name,
+        quantity: v2,
+      };
+      workItems.splice(workItems.indexOf(wi) + 1, 0, wi2);
+    }
+    const price2 = priceDirectWallRow(row2, rows[1].mat, rows[1].change, wi2);
+    if (wi2) {
+      wi2.unitPrice = typeof row2.unitPrice === 'number' ? row2.unitPrice : 0;
+      wi2.totalPrice = Math.round(v2 * wi2.unitPrice);
+    }
+    wallMatByItem.set(it, rows[0]);
+    wallMatByItem.set(row2, rows[1]);
+    qtyChangedCount += 1;
+    const detail =
+      `Item dinding dibelah menjadi dua baris: ${row1Name} ${fmtQty(v1, false)} ${it.unit} (${price1}) + ` +
+      `${row2Name} ${fmtQty(v2, false)} ${it.unit} (${price2}); jumlah ${fmtQty(totalVolume, false)} ${it.unit} sama dengan volume asal; ${basis}. ` +
+      'Item turunan dinding (plesteran/acian/cat) tidak diubah.';
+    return { detail, row2 };
+  };
+
+  const applyDirectChange = (change: DraftRevisionChange): void => {
     // setGrade (Cacat A2): mutu beton berlaku ke item beton
     // struktural — target spesifik bila change.item menunjuk tepat
     // satu item struktural, selain itu semua item struktural.
@@ -933,7 +1239,7 @@ export function applyDraftRevisionPlan(
       const target = change.newGrade ? parseConcreteGradeTarget(change.newGrade) : null;
       if (!target) {
         unapplied.push({ change, reason: `mutu beton "${change.newGrade ?? ''}" tidak terbaca sebagai K-xxx / f'c` });
-        continue;
+        return;
       }
       const priced = resolveConcreteGradePrice(target);
       if (!priced) {
@@ -941,7 +1247,7 @@ export function applyDraftRevisionPlan(
           change,
           reason: `harga AHSP resmi untuk mutu ${target.pair.kLabel} tidak teresolusi penuh — mutu tidak diganti tanpa harga resmi`,
         });
-        continue;
+        return;
       }
       const specific = resolveDirectIndex(change);
       let targets: number[] = [];
@@ -952,7 +1258,7 @@ export function applyDraftRevisionPlan(
           change,
           reason: `item "${items[specific.index].name}" bukan item beton struktural bermutu — mutu beton tidak berlaku di sana`,
         });
-        continue;
+        return;
       } else {
         targets = items
           .map((it, i) => (isStructuralConcreteItem(it.name) ? i : -1))
@@ -960,7 +1266,7 @@ export function applyDraftRevisionPlan(
       }
       if (targets.length === 0) {
         unapplied.push({ change, reason: 'draft ini tidak memuat item beton struktural bermutu (K-xxx / f\'c)' });
-        continue;
+        return;
       }
       const renamedNames: string[] = [];
       let anyOfficial = false;
@@ -974,7 +1280,7 @@ export function applyDraftRevisionPlan(
         if (!adjusted) continue;
         it.name = renameConcreteGrade(it.name, target) ?? it.name;
         it.unitPrice = adjusted.unitPrice;
-        changedTotalIdx.add(idx);
+        changedTotalItems.add(it);
         priceChangedCount += 1;
         if (adjusted.official) anyOfficial = true;
         else anyAdjusted = true;
@@ -1005,21 +1311,22 @@ export function applyDraftRevisionPlan(
           change,
           reason: `penyesuaian harga mutu ${target.pair.kLabel} tidak menghasilkan harga sah pada item struktural draft ini`,
         });
-        continue;
+        return;
       }
       applied.push({
         change,
         itemName: renamedNames.length === 1 ? renamedNames[0] : 'Beton struktural',
         // Pengungkapan = baris tabel hasil yang menampilkan mutu
-        // target (MINOR live18), dihitung dari tabel hasil.
-        detail: `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${countItemsAtConcreteGrade(items.map((x) => x.name), target)} item struktural — ${anyOfficial && !anyAdjusted ? `harga seri AHSP resmi ${priced.ahspCode}` : 'harga disesuaikan selisih mutu AHSP resmi (basis harga asal dipertahankan)'}${target.downgraded ? ` (mutu diminta di atas seri AHSP tertinggi — memakai f'c ${fmtConcreteFc(target.pair.fc)} MPa)` : ''}`,
+        // target (MINOR live18), dihitung dari tabel hasil dan
+        // dirinci berlabel K + berlabel f'c setara (Sisa 3 live19).
+        detail: `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${formatConcreteGradeCount(items.map((x) => x.name), target)} — ${anyOfficial && !anyAdjusted ? `harga seri AHSP resmi ${priced.ahspCode}` : 'harga disesuaikan selisih mutu AHSP resmi (basis harga asal dipertahankan)'}${target.downgraded ? ` (mutu diminta di atas seri AHSP tertinggi — memakai f'c ${fmtConcreteFc(target.pair.fc)} MPa)` : ''}`,
       });
-      continue;
+      return;
     }
     const found = resolveDirectIndex(change);
     if (!found.ok) {
       unapplied.push({ change, reason: found.reason });
-      continue;
+      return;
     }
     const it = items[found.index];
     const origName = it.name;
@@ -1034,7 +1341,7 @@ export function applyDraftRevisionPlan(
         change,
         reason: `kuantitas baru "${change.newQty}" tidak valid (harus angka > 0)`,
       });
-      continue;
+      return;
     }
     if (
       change.newUnitPrice != null &&
@@ -1044,11 +1351,11 @@ export function applyDraftRevisionPlan(
         change,
         reason: `harga baru "${change.newUnitPrice}" tidak valid (harus angka > 0)`,
       });
-      continue;
+      return;
     }
     if (change.newSpec != null && change.newSpec.trim() === '') {
       unapplied.push({ change, reason: 'spesifikasi baru kosong' });
-      continue;
+      return;
     }
     const wi = findWorkItem(it.wbsCode, origName);
 
@@ -1056,7 +1363,7 @@ export function applyDraftRevisionPlan(
       items.splice(found.index, 1);
       if (wi) workItems.splice(workItems.indexOf(wi), 1);
       applied.push({ change, itemName: origName, detail: 'Item dihapus dari draft' });
-      continue;
+      return;
     }
 
     const parts: string[] = [];
@@ -1068,22 +1375,64 @@ export function applyDraftRevisionPlan(
       if (unitNorm === 'm2' && change.newAreaM2 != null) {
         it.volume = change.newAreaM2;
         qtyChangedCount += 1;
-        changedTotalIdx.add(found.index);
+        changedTotalItems.add(it);
         parts.push(`Luas menjadi ${fmtQty(change.newAreaM2, false)} ${it.unit}`);
       } else {
         unapplied.push({
           change,
           reason: `draft langsung tidak punya paket template untuk diskalakan — sebut item "${origName}" beserta kuantitas barunya`,
         });
-        continue;
+        return;
       }
     }
     // setQty (atau efek kuantitas pada change gabungan).
     if (change.newQty != null) {
       it.volume = change.newQty;
       qtyChangedCount += 1;
-      changedTotalIdx.add(found.index);
+      changedTotalItems.add(it);
       parts.push(`Volume menjadi ${fmtQty(change.newQty, false)} ${it.unit}`);
+    }
+    // Material dinding kedua untuk item yang sama (Sisa 2):
+    // petakan ke item lain yang tepat, atau belah itemnya.
+    const changeMat =
+      change.action === 'setSpec'
+        ? wallMaterialOfText(`${change.newName ?? ''} ${change.newSpec ?? ''}`)
+        : null;
+    if (changeMat && isWallMasonryItemName(origName)) {
+      const prev = wallMatByItem.get(it);
+      if (prev && prev.mat.label !== changeMat.label) {
+        const retarget = findUnusedDirectWallTarget(changeMat, it);
+        if (retarget) {
+          const targetOrig = retarget.name;
+          const targetWi = findWorkItem(retarget.wbsCode, targetOrig);
+          retarget.name = wallMaterialRowName(targetOrig, changeMat);
+          if (targetWi) targetWi.name = retarget.name;
+          const priceNote = priceDirectWallRow(retarget, changeMat, change, targetWi);
+          wallMatByItem.set(retarget, { mat: changeMat, change });
+          const detail =
+            `Material ${changeMat.label} dipetakan ke item "${targetOrig}" menjadi ${retarget.name} ` +
+            `(item dinding pertama tetap ${prev.mat.label}); ${priceNote}`;
+          applied.push({ change, itemName: targetOrig, detail });
+          return;
+        }
+        const { detail } = splitDirectWallItem(
+          it,
+          wi,
+          prev,
+          { mat: changeMat, change },
+          it.volume,
+        );
+        const prevApplied = applied.find((a) => a.change === prev.change);
+        if (prevApplied) {
+          prevApplied.detail += ` (volume akhir ${fmtQty(it.volume, false)} ${it.unit} sesudah pembelahan dua material)`;
+        }
+        applied.push({
+          change,
+          itemName: origName,
+          detail: parts.length > 0 ? `${parts.join('; ')}; ${detail}` : detail,
+        });
+        return;
+      }
     }
     // setSpec (atau efek spesifikasi pada change gabungan). newName =
     // ganti material utuh: nama diganti persis; tanpa newName nama
@@ -1102,7 +1451,7 @@ export function applyDraftRevisionPlan(
     if (change.newUnitPrice != null) {
       it.unitPrice = change.newUnitPrice;
       priceChangedCount += 1;
-      changedTotalIdx.add(found.index);
+      changedTotalItems.add(it);
       if (change.priceAssumption && wi) wi.isPriceFabricated = true;
       if (change.priceAssumption) assumedTotal += change.newUnitPrice * it.volume;
       filledDetails.push({
@@ -1128,11 +1477,133 @@ export function applyDraftRevisionPlan(
       // Tidak ada efek yang bisa diterapkan (tak mungkin lolos parse —
       // pertahanan saja).
       unapplied.push({ change, reason: `perubahan untuk "${origName}" tidak memuat efek yang bisa diterapkan` });
-      continue;
+      return;
     }
     // Kuantitas yang berubah tanpa harga baru tetap memakai volume
     // revisi di total (totalPrice dihitung ulang di bawah).
+    if (changeMat && isWallMasonryItemName(it.name)) {
+      wallMatByItem.set(it, { mat: changeMat, change });
+    }
     applied.push({ change, itemName: origName, detail: parts.join('; ') });
+  };
+
+  for (const change of plan.changes) {
+    applyDirectChange(change);
+  }
+
+  // Akuntansi klausa eksplisit (Sisa 2b live19) — cerminan jalur
+  // universal: material dinding yang hilang dilengkapi mesin,
+  // klausa lain yang tidak terpetakan dinyatakan terbuka.
+  if (opts?.rawText) {
+    const rawText = opts.rawText;
+    const requestedMats = requestedWallMaterials(rawText);
+    for (const mat of requestedMats) {
+      const represented = items.some((x) => wallItemMaterial(x.name)?.label === mat.label);
+      if (represented) continue;
+      const synthetic: DraftRevisionChange = {
+        item: mat.label,
+        action: 'setSpec',
+        newSpec: mat.token,
+        reason: 'Dilengkapi dari instruksi eksplisit Anda (rencana perubahan tidak memuat material ini)',
+      };
+      const wallItems = items.filter((x) => isWallMasonryItemName(x.name));
+      if (wallItems.length === 0) {
+        unapplied.push({
+          change: synthetic,
+          reason: `draft ini tidak memuat item dinding/partisi untuk material ${mat.label}`,
+        });
+        continue;
+      }
+      const splitHost =
+        wallItems.find((x) => wallMatByItem.has(x)) ??
+        wallItems.find((x) => !isPartitionItemName(x.name)) ??
+        wallItems[0];
+      const unused = findUnusedDirectWallTarget(mat, splitHost);
+      if (unused) {
+        synthetic.item = unused.name;
+        synthetic.newName = wallMaterialRowName(unused.name, mat);
+        applyDirectChange(synthetic);
+        continue;
+      }
+      const hostPrev = wallMatByItem.get(splitHost);
+      const hostMat =
+        hostPrev?.mat ??
+        wallItemMaterial(splitHost.name) ??
+        requestedMats.find((m) => m.label !== mat.label) ??
+        null;
+      if (!hostMat || hostMat.label === mat.label) {
+        synthetic.item = splitHost.name;
+        synthetic.newName = wallMaterialRowName(splitHost.name, mat);
+        applyDirectChange(synthetic);
+        continue;
+      }
+      const hostChange: DraftRevisionChange =
+        hostPrev?.change ?? {
+          item: splitHost.name,
+          action: 'setSpec',
+          newSpec: hostMat.token,
+          newName: wallMaterialRowName(splitHost.name, hostMat),
+          reason: synthetic.reason,
+        };
+      synthetic.item = splitHost.name;
+      synthetic.newName = wallMaterialRowName(splitHost.name, mat);
+      if (hostPrev) {
+        applyDirectChange(synthetic);
+      } else if (requestedMats.some((m) => m.label === hostMat.label)) {
+        applyDirectChange(hostChange);
+        applyDirectChange(synthetic);
+      } else {
+        const hostOrig = splitHost.name;
+        const { detail } = splitDirectWallItem(
+          splitHost,
+          findWorkItem(splitHost.wbsCode, hostOrig),
+          { mat: hostMat, change: hostChange },
+          { mat, change: synthetic },
+          splitHost.volume,
+        );
+        applied.push({ change: synthetic, itemName: hostOrig, detail });
+      }
+    }
+    const gradeTarget = parseConcreteGradeTarget(rawText);
+    if (
+      gradeTarget &&
+      /\b(beton|mutu)\b/.test(rawText.toLowerCase()) &&
+      !applied.some((a) => a.change.action === 'setGrade')
+    ) {
+      unapplied.push({
+        change: { item: 'beton', action: 'setGrade', newGrade: gradeTarget.requestedLabel },
+        reason: 'rencana perubahan tidak memuat penerapan mutu beton ini',
+      });
+    }
+    for (const clause of netAreaClauses(rawText.toLowerCase())) {
+      const hit = findRevisionItemIndex(items, clause.phrase);
+      if (!hit.ok) continue;
+      const target = items[hit.index];
+      if ((target.unit ?? '').toLowerCase().replace('²', '2') !== 'm2') continue;
+      const scaled = applied.some(
+        (a) =>
+          (a.change.action === 'scaleScope' || a.change.action === 'setQty') &&
+          a.itemName === target.name,
+      );
+      if (!scaled) {
+        unapplied.push({
+          change: { item: target.name, action: 'scaleScope', newAreaM2: clause.area },
+          reason: 'rencana perubahan tidak memuat penskalaan item ini',
+        });
+      }
+    }
+    const floorClause = floorCeramicClause(rawText.toLowerCase());
+    if (
+      floorClause &&
+      !applied.some((a) =>
+        `${a.change.newName ?? ''} ${a.change.newSpec ?? ''}`.toLowerCase().includes(floorClause),
+      )
+    ) {
+      unapplied.push({
+        change: { item: `keramik ${floorClause}`, action: 'setSpec', newSpec: `keramik ${floorClause}` },
+        reason: 'rencana perubahan tidak memuat penggantian keramik lantai ini',
+      });
+    }
   }
 
   // Hitung ulang per item totalPrice = volume × unitPrice — HANYA untuk
@@ -1140,8 +1611,8 @@ export function applyDraftRevisionPlan(
   // byte-identik dengan totalPrice engine. Item tak berharga →
   // totalPrice 0 (konvensi formatter: tampil "—", tidak masuk total,
   // TIDAK PERNAH Rp0 karangan), total tetap PARSIAL.
-  items.forEach((it, i) => {
-    if (!changedTotalIdx.has(i)) return;
+  items.forEach((it) => {
+    if (!changedTotalItems.has(it)) return;
     it.totalPrice = hasRevisionPrice(it) ? Math.round(it.volume * (it.unitPrice as number)) : 0;
   });
   const estimatedTotal = items.reduce(
@@ -1183,7 +1654,23 @@ export function applyDraftRevisionPlan(
     totalAtRequestedTier: null,
     budgetCap: draft.budgetIdr ?? null,
     feasibility,
-    warnings: plan.notes,
+    // Catatan rencana yang menyatakan klausa tidak terpetakan
+    // tampil sebagai "Tidak diterapkan:" (Sisa 2b); catatan
+    // material yang kini terwakili di hasil adalah basi.
+    warnings: plan.notes
+      .filter((note) => {
+        const mat = wallMaterialOfText(note);
+        return !(
+          mat &&
+          /tidak (dipetakan|terpetakan)|dibuang/.test(note.toLowerCase()) &&
+          items.some((x) => wallItemMaterial(x.name)?.label === mat.label)
+        );
+      })
+      .map((note) =>
+        /tidak (dipetakan|terpetakan)|dibuang|tidak tunggal/.test(note.toLowerCase())
+          ? `Tidak diterapkan: ${note}`
+          : note,
+      ),
     filledDetails,
     kind: 'revision',
   };
@@ -1216,7 +1703,7 @@ export function formatDraftRevisionMessage(
   if (unapplied.length > 0) {
     lines.push('');
     lines.push(en ? 'What I could not change:' : 'Yang belum bisa saya ubah:');
-    for (const u of unapplied) lines.push(`• ${u.change.item}: ${u.reason}`);
+    for (const u of unapplied) lines.push(`• Tidak diterapkan: ${u.change.item} — ${u.reason}`);
   }
   lines.push('');
   const full = formatDirectRabMessage(revised, language);
@@ -1257,7 +1744,7 @@ export function draftRevisionFallbackMessage(
       `I could not apply the revision "${short}" to the active RAB draft "${draft.displayLabel}".`,
     );
     if (unapplied.length > 0) {
-      for (const u of unapplied) lines.push(`• ${u.change.item}: ${u.reason}`);
+      for (const u of unapplied) lines.push(`• Tidak diterapkan: ${u.change.item} — ${u.reason}`);
     } else {
       lines.push('The change plan I put together does not contain any change that maps onto an item in this draft.');
     }
@@ -1269,7 +1756,7 @@ export function draftRevisionFallbackMessage(
       `Saya belum bisa menerapkan revisi "${short}" pada draft RAB "${draft.displayLabel}" yang aktif.`,
     );
     if (unapplied.length > 0) {
-      for (const u of unapplied) lines.push(`• ${u.change.item}: ${u.reason}`);
+      for (const u of unapplied) lines.push(`• Tidak diterapkan: ${u.change.item} — ${u.reason}`);
     } else {
       lines.push(
         'Rencana perubahan yang saya susun tidak memuat perubahan yang bisa dipetakan ke item draft ini.',
@@ -1405,6 +1892,9 @@ export function universalRevisionNeedsPlan(text: string): boolean {
   if (/\b(hapus|hilangkan|buang|remove|drop)\b/.test(t)) signals.add('drop');
   if (/\b(tambah|tambahkan|add)\b/.test(t)) signals.add('add');
   if (signals.has('grade')) return true;
+  // Dua material dinding dalam satu klausa ("dinding pakai batako
+  // dan gypsum") butuh rencana (pemetaan/pembelahan) — Sisa 2.
+  if (requestedWallMaterials(t).length >= 2) return true;
   return signals.size >= 2;
 }
 
@@ -1429,12 +1919,15 @@ export function buildUniversalDraftRevisionPrompt(
     // menebak dari parameter mentah (pool_area pada part gedung
     // menyesatkan; luas kolam adalah panjang×lebar part kolam).
     const scopedArea = draft.spec.scopeSpecs?.[part.scope.id]?.areaM2;
-    const currentArea = scopedArea ?? partAchievedAreaM2(part);
+    // Basis penskalaan = luas tercapai parameter (yang menggerakkan
+    // kuantitas item paket), bukan luas disebut — Sisa 4 live19.
+    const achievedArea = partAchievedAreaM2(part);
+    const currentArea = achievedArea ?? scopedArea;
     const areaText =
       currentArea != null
         ? en
-          ? `current area ±${fmtQty(Math.round(currentArea * 100) / 100, en)} m²`
-          : `luas saat ini ±${fmtQty(Math.round(currentArea * 100) / 100, en)} m²`
+          ? `current area ±${fmtQty(Math.round(currentArea * 100) / 100, en)} m²${scopedArea != null && achievedArea != null && Math.abs(scopedArea - achievedArea) > 0.5 ? ` (stated ${fmtQty(scopedArea, en)} m²)` : ''}`
+          : `luas saat ini ±${fmtQty(Math.round(currentArea * 100) / 100, en)} m²${scopedArea != null && achievedArea != null && Math.abs(scopedArea - achievedArea) > 0.5 ? ` (disebut ${fmtQty(scopedArea, en)} m²)` : ''}`
         : en
           ? 'current area not measured'
           : 'luas saat ini tidak terukur';
@@ -1489,7 +1982,7 @@ export function buildUniversalDraftRevisionPrompt(
         universalExamples.en,
         '5. PACKAGE AREA changes (e.g. "make the pool 40m2") are ONE scaleScope change naming the package id (itemId "pkg:<id>", item: the package label) with newAreaM2 — match the user wording to the package keywords (pool wording = the package whose keywords contain kolam). The template engine rescales every package item consistently. Do NOT emit per-item quantities for package items.',
         '6. Concrete grade changes ("use K-200 concrete") are ONE setGrade change (item: "beton", newGrade: "K-200") — the engine renames and reprices structural concrete from the official AHSP series.',
-        '7. Material replacements (walls to batako/gypsum, cheaper 60x60 ceramic) are setSpec with newName = the full replacement item name. Add newUnitPrice only when that price exists in the data; otherwise mark priceAssumption: true and explain in notes — the engine first tries the official AHSP catalog for the new name.',
+        '7. Material replacements (walls to batako/gypsum, cheaper 60x60 ceramic) are setSpec with newName = the full replacement item name. Add newUnitPrice only when that price exists in the data; otherwise mark priceAssumption: true and explain in notes — the engine first tries the official AHSP catalog for the new name. When TWO wall materials are asked for ("walls with batako and gypsum"), emit ONE setSpec PER material on the wall item — the engine maps the second material onto a matching item or splits the wall quantity into two rows; never drop the second material.',
         '8. Items or packages not in the data must NOT be invented — write them in "notes" with the reason.',
         '9. Do NOT call any tool — all the data you need is already above; answer directly.',
       ].join('\n')
@@ -1502,7 +1995,7 @@ export function buildUniversalDraftRevisionPrompt(
         universalExamples.id,
         '5. Perubahan LUAS PAKET (mis. "kolam renang jadi 40m2") adalah SATU perubahan scaleScope yang menyebut id paketnya (itemId "pkg:<id>", item: label paket) dengan newAreaM2 — cocokkan kata pengguna dengan kata kunci paket (kata kolam = paket yang kata kuncinya memuat kolam). Mesin template menskalakan semua item paket secara konsisten. JANGAN keluarkan kuantitas per item untuk item paket.',
         '6. Perubahan mutu beton ("beton ganti K-200") adalah SATU perubahan setGrade (item: "beton", newGrade: "K-200") — mesin mengganti nama + menghargai ulang beton struktural dari seri AHSP resmi.',
-        '7. Penggantian material (dinding menjadi batako/gypsum, keramik 60x60 yang murah) adalah setSpec dengan newName = nama item pengganti utuh. Tambahkan newUnitPrice hanya bila harga itu ada di data; selain itu tandai priceAssumption: true dan jelaskan di notes — mesin lebih dulu mencoba katalog AHSP resmi untuk nama baru itu.',
+        '7. Penggantian material (dinding menjadi batako/gypsum, keramik 60x60 yang murah) adalah setSpec dengan newName = nama item pengganti utuh. Tambahkan newUnitPrice hanya bila harga itu ada di data; selain itu tandai priceAssumption: true dan jelaskan di notes — mesin lebih dulu mencoba katalog AHSP resmi untuk nama baru itu. Bila DUA material dinding diminta ("dinding pakai batako dan gypsum"), keluarkan SATU setSpec PER material pada item dinding — mesin memetakan material kedua ke item yang tepat atau membelah kuantitas dinding menjadi dua baris; jangan hilangkan material kedua.',
         '8. Item atau paket yang tidak ada di data JANGAN dikarang — tulis di "notes" beserta alasannya.',
         '9. JANGAN memanggil tool apa pun — semua data yang dibutuhkan sudah ada di atas; jawab langsung.',
       ].join('\n');
@@ -1689,6 +2182,7 @@ function setUniversalItemPrice(
 export function applyUniversalDraftRevisionPlan(
   active: UniversalDraft,
   plan: DraftRevisionPlan,
+  opts?: { rawText?: string },
 ): UniversalRevisionApplyResult {
   const candidate: UniversalDraft = structuredClone(active);
   const applied: DraftRevisionAppliedChange[] = [];
@@ -1935,9 +2429,10 @@ export function applyUniversalDraftRevisionPlan(
     }
     const detail =
       // Pengungkapan = baris tabel hasil yang menampilkan mutu
-      // target (atTargetCount — MINOR live18), dengan rincian
-      // berapa yang berganti vs sudah sesuai.
-      `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${outcome.atTargetCount > 0 ? outcome.atTargetCount : outcome.applied.length} item struktural` +
+      // target (atTargetCount — MINOR live18), dirinci berlabel K +
+      // berlabel f'c setara (Sisa 3 live19), dengan rincian berapa
+      // yang berganti vs sudah sesuai.
+      `Mutu beton menjadi ${target.pair.kLabel} (f'c ${fmtConcreteFc(target.pair.fc)} MPa) pada ${outcome.atTargetCount > 0 ? formatConcreteGradeCount(flatCandidate().map((f) => f.it.description), target) : `${outcome.applied.length} item struktural`}` +
       (changedGrade.length > 0 ? `: ${changedGrade.map((r) => r.to).join('; ')}` : '') +
       (alreadyGrade.length > 0
         ? ` (${alreadyGrade.length} item sudah ${target.pair.kLabel})`
@@ -1953,13 +2448,105 @@ export function applyUniversalDraftRevisionPlan(
   }
 
   // 3) Perubahan per item atas item hasil regenerasi.
-  for (const change of effectiveChanges.filter(
-    (c) => c.action !== 'scaleScope' && c.action !== 'setGrade',
-  )) {
+  // Sisa 2 live19: material dinding yang sudah diterapkan ke satu
+  // item pada rencana ini — material KEDUA untuk item yang sama
+  // tidak menimpa material pertama diam-diam: ia dipetakan ke
+  // item dinding/partisi lain yang tepat bila ada, atau item
+  // dibelah menjadi dua baris berproporsi terbuka.
+  const wallMatByItem = new Map<RabItem, { mat: WallMaterialDef; change: DraftRevisionChange }>();
+  const priceUniversalWallRow = (
+    item: RabItem,
+    change: DraftRevisionChange,
+  ): string => {
+    if (change.newUnitPrice != null) {
+      setUniversalItemPrice(item, change.newUnitPrice, 'EZRAB_ASSUMPTION', {
+        explanation: change.priceAssumption
+          ? 'Harga asumsi AI dari revisi draft (berlabel) — bukan harga resmi AHSP.'
+          : 'Harga dari rencana revisi AI atas data draft.',
+      });
+      return `harga satuan diubah${change.priceAssumption ? ' (estimasi AI — asumsi, bukan harga resmi)' : ''}`;
+    }
+    const resolved = resolveReplacementAhspPrice(item.description, item.unit);
+    if (resolved) {
+      setUniversalItemPrice(item, resolved.hspPrice, 'OFFICIAL_AHSP', {
+        ahspCode: resolved.ahspCode,
+        materialPrice: resolved.materialPrice,
+        laborPrice: resolved.laborPrice,
+        equipmentPrice: resolved.equipmentPrice,
+        explanation: `Harga pengganti dari katalog AHSP 2026 (kode ${resolved.ahspCode}, resolver FULL, satuan cocok).`,
+      });
+      return `harga dari katalog AHSP resmi ${resolved.ahspCode}`;
+    }
+    setUniversalItemPrice(item, null, null, {
+      explanation: `Harga "${item.description}" belum teresolusi dari katalog AHSP 2026 — item tidak masuk total sampai harganya terisi.`,
+    });
+    return 'harga pengganti belum teresolusi — item sementara tidak masuk total (parsial)';
+  };
+  /** Item dinding/partisi lain yang tepat untuk material ini (belum
+   *  membawa material rencana lain) — pemetaan sebelum pembelahan. */
+  const findUnusedWallTarget = (
+    mat: WallMaterialDef,
+    exclude: RabItem,
+  ): { part: DraftPart; it: RabItem } | null => {
+    const flat = flatCandidate();
+    const wanted = flat.filter(
+      (f) =>
+        f.it !== exclude &&
+        isWallMasonryItemName(f.it.description) &&
+        !wallMatByItem.has(f.it),
+    );
+    const preferred = mat.masonry
+      ? wanted.filter((f) => !isPartitionItemName(f.it.description))
+      : wanted.filter((f) => isPartitionItemName(f.it.description));
+    const pick = preferred[0] ?? wanted[0];
+    return pick ? { part: pick.part, it: pick.it } : null;
+  };
+  /** Belah satu item dinding menjadi dua baris material. */
+  const splitUniversalWallItem = (
+    part: DraftPart,
+    it: RabItem,
+    first: { mat: WallMaterialDef; change: DraftRevisionChange },
+    second: { mat: WallMaterialDef; change: DraftRevisionChange },
+    totalVolume: number,
+  ): { detail: string; row2: RabItem } => {
+    const origDesc = it.description;
+    const rows = first.mat.masonry || !second.mat.masonry ? [first, second] : [second, first];
+    const mixed = rows[0].mat.masonry !== rows[1].mat.masonry;
+    const partItems = part.generation.items
+      .filter((x) => !part.removedKeys.includes(itemKey(x)))
+      .map((x) => ({ name: x.description, volume: x.volume, unit: x.unit }));
+    const { firstShare, basis } = wallSplitProportion(partItems, totalVolume, mixed);
+    const { v1, v2 } = splitWallVolumes(totalVolume, firstShare);
+    const row1Name = wallMaterialRowName(origDesc, rows[0].mat);
+    const row2Name = wallMaterialRowName(origDesc, rows[1].mat);
+    const partIndex = candidate.parts.indexOf(part);
+    it.description = row1Name;
+    it.volume = v1;
+    renamedAlias.set(`${partIndex}|${origDesc}`, row1Name);
+    const price1 = priceUniversalWallRow(it, rows[0].change);
+    const row2: RabItem = structuredClone(it);
+    row2.description = row2Name;
+    row2.volume = v2;
+    if (row2.sourceComponentId) {
+      row2.sourceComponentId = `${row2.sourceComponentId}:split:${rows[1].mat.token.replace(/\s+/g, '-')}`;
+    }
+    const price2 = priceUniversalWallRow(row2, rows[1].change);
+    const at = part.generation.items.indexOf(it);
+    part.generation.items.splice(at + 1, 0, row2);
+    wallMatByItem.set(it, rows[0]);
+    wallMatByItem.set(row2, rows[1]);
+    const detail =
+      `Item dinding dibelah menjadi dua baris: ${row1Name} ${fmtQty(v1, false)} ${it.unit} (${price1}) + ` +
+      `${row2Name} ${fmtQty(v2, false)} ${it.unit} (${price2}); jumlah ${fmtQty(totalVolume, false)} ${it.unit} sama dengan volume asal; ${basis}. ` +
+      'Item turunan dinding (plesteran/acian/cat) tidak diubah.';
+    return { detail, row2 };
+  };
+
+  const applyUniversalItemChange = (change: DraftRevisionChange): void => {
     const found = resolveUniversalItem(change);
     if (!found.ok) {
       unapplied.push({ change, reason: found.reason });
-      continue;
+      return;
     }
     const { part, it } = found;
     const origName = it.description;
@@ -1968,14 +2555,14 @@ export function applyUniversalDraftRevisionPlan(
       !(Number.isFinite(change.newQty) && change.newQty > 0)
     ) {
       unapplied.push({ change, reason: `kuantitas baru "${change.newQty}" tidak valid (harus angka > 0)` });
-      continue;
+      return;
     }
     if (
       change.newUnitPrice != null &&
       !(Number.isFinite(change.newUnitPrice) && change.newUnitPrice > 0)
     ) {
       unapplied.push({ change, reason: `harga baru "${change.newUnitPrice}" tidak valid (harus angka > 0)` });
-      continue;
+      return;
     }
 
     if (change.action === 'drop') {
@@ -1983,7 +2570,56 @@ export function applyUniversalDraftRevisionPlan(
       const detail = `Item "${origName}" dihapus dari draft`;
       applied.push({ change, itemName: origName, detail });
       changesSummary.push(detail);
-      continue;
+      return;
+    }
+
+    // Material dinding kedua untuk item yang sama (Sisa 2):
+    // petakan ke item lain yang tepat, atau belah itemnya.
+    const changeMat =
+      change.action === 'setSpec'
+        ? wallMaterialOfText(`${change.newName ?? ''} ${change.newSpec ?? ''}`)
+        : null;
+    if (changeMat && isWallMasonryItemName(origName)) {
+      const prev = wallMatByItem.get(it);
+      if (prev && prev.mat.label !== changeMat.label) {
+        const retarget = findUnusedWallTarget(changeMat, it);
+        if (retarget) {
+          const targetOrig = retarget.it.description;
+          retarget.it.description = wallMaterialRowName(targetOrig, changeMat);
+          renamedAlias.set(
+            `${candidate.parts.indexOf(retarget.part)}|${targetOrig}`,
+            retarget.it.description,
+          );
+          const priceNote = priceUniversalWallRow(retarget.it, change);
+          wallMatByItem.set(retarget.it, { mat: changeMat, change });
+          const detail =
+            `Material ${changeMat.label} dipetakan ke item "${targetOrig}" menjadi ${retarget.it.description} ` +
+            `(item dinding pertama tetap ${prev.mat.label}); ${priceNote}`;
+          applied.push({ change, itemName: targetOrig, detail });
+          changesSummary.push(`${targetOrig} — ${detail}`);
+          return;
+        }
+        const totalVolume = change.newQty ?? it.volume;
+        const { detail } = splitUniversalWallItem(
+          part,
+          it,
+          prev,
+          { mat: changeMat, change },
+          totalVolume,
+        );
+        // Baris pertama: volume akhir berubah karena pembelahan —
+        // rincian perubahan pertama dilengkapi agar pratinjau tidak
+        // mengaku volume penuh untuk material pertama.
+        const prevApplied = applied.find((a) => a.change === prev.change);
+        if (prevApplied) {
+          prevApplied.detail += ` (volume akhir ${fmtQty(it.volume, false)} ${it.unit} sesudah pembelahan dua material)`;
+          const sumIdx = changesSummary.findIndex((s) => s.startsWith(`${prevApplied.itemName} — `));
+          if (sumIdx >= 0) changesSummary[sumIdx] = `${prevApplied.itemName} — ${prevApplied.detail}`;
+        }
+        applied.push({ change, itemName: origName, detail });
+        changesSummary.push(`${origName} — ${detail}`);
+        return;
+      }
     }
 
     const parts: string[] = [];
@@ -2035,11 +2671,173 @@ export function applyUniversalDraftRevisionPlan(
     }
     if (parts.length === 0) {
       unapplied.push({ change, reason: `perubahan untuk "${origName}" tidak memuat efek yang bisa diterapkan` });
-      continue;
+      return;
+    }
+    if (changeMat && isWallMasonryItemName(it.description)) {
+      wallMatByItem.set(it, { mat: changeMat, change });
     }
     const detail = parts.join('; ');
     applied.push({ change, itemName: origName, detail });
     changesSummary.push(`${origName} — ${detail}`);
+  };
+
+  for (const change of effectiveChanges.filter(
+    (c) => c.action !== 'scaleScope' && c.action !== 'setGrade',
+  )) {
+    applyUniversalItemChange(change);
+  }
+
+  // 4) Akuntansi klausa eksplisit (Sisa 2b live19): setiap klausa
+  // yang diminta pengguna terhitung — diterapkan, atau disebut
+  // tidak diterapkan beserta alasannya. Material dinding yang
+  // hilang dari rencana AI dilengkapi mesin dari instruksi
+  // eksplisit (pemetaan/pembelahan yang sama); klausa lain yang
+  // tidak terpetakan rencana dinyatakan terbuka.
+  if (opts?.rawText) {
+    const rawText = opts.rawText;
+    const requestedMats = requestedWallMaterials(rawText);
+    for (const mat of requestedMats) {
+      const represented = flatCandidate().some(
+        (f) => wallItemMaterial(f.it.description)?.label === mat.label,
+      );
+      if (represented) continue;
+      const synthetic: DraftRevisionChange = {
+        item: mat.label,
+        action: 'setSpec',
+        newSpec: mat.token,
+        reason: 'Dilengkapi dari instruksi eksplisit Anda (rencana perubahan tidak memuat material ini)',
+      };
+      const wallItems = flatCandidate().filter((f) => isWallMasonryItemName(f.it.description));
+      if (wallItems.length === 0) {
+        unapplied.push({
+          change: synthetic,
+          reason: `draft ini tidak memuat item dinding/partisi untuk material ${mat.label}`,
+        });
+        continue;
+      }
+      const splitHost =
+        wallItems.find((f) => wallMatByItem.has(f.it)) ??
+        wallItems.find((f) => !isPartitionItemName(f.it.description)) ??
+        wallItems[0];
+      const unused = findUnusedWallTarget(mat, splitHost.it);
+      if (unused) {
+        synthetic.item = unused.it.description;
+        synthetic.newName = wallMaterialRowName(unused.it.description, mat);
+        applyUniversalItemChange(synthetic);
+        continue;
+      }
+      const host = splitHost;
+      const hostPrev = wallMatByItem.get(host.it);
+      const hostMat =
+        hostPrev?.mat ??
+        wallItemMaterial(host.it.description) ??
+        requestedMats.find((m) => m.label !== mat.label) ??
+        null;
+      if (!hostMat || hostMat.label === mat.label) {
+        synthetic.item = host.it.description;
+        synthetic.newName = wallMaterialRowName(host.it.description, mat);
+        applyUniversalItemChange(synthetic);
+        continue;
+      }
+      const hostChange: DraftRevisionChange =
+        hostPrev?.change ?? {
+          item: host.it.description,
+          action: 'setSpec',
+          newSpec: hostMat.token,
+          newName: wallMaterialRowName(host.it.description, hostMat),
+          reason: synthetic.reason,
+        };
+      synthetic.item = host.it.description;
+      synthetic.newName = wallMaterialRowName(host.it.description, mat);
+      if (hostPrev) {
+        // Tuan rumah sudah membawa material rencana pertama —
+        // perubahan sintetis memicu pembelahan di jalur per item.
+        applyUniversalItemChange(synthetic);
+      } else if (requestedMats.some((m) => m.label === hostMat.label)) {
+        // Tuan rumah belum membawa material permintaan pertama —
+        // terapkan dulu, lalu belah untuk material ini.
+        applyUniversalItemChange(hostChange);
+        applyUniversalItemChange(synthetic);
+      } else {
+        // Tuan rumah mempertahankan material asalnya sebagai baris
+        // pertama (bukan perubahan yang diminta pengguna) — belah
+        // langsung tanpa mengklaim penggantian material asal.
+        const hostOrig = host.it.description;
+        const { detail } = splitUniversalWallItem(
+          host.part,
+          host.it,
+          { mat: hostMat, change: hostChange },
+          { mat, change: synthetic },
+          host.it.volume,
+        );
+        applied.push({ change: synthetic, itemName: hostOrig, detail });
+        changesSummary.push(`${hostOrig} — ${detail}`);
+      }
+    }
+    // Mutu beton eksplisit tanpa setGrade terterapkan.
+    const gradeTarget = parseConcreteGradeTarget(rawText);
+    if (
+      gradeTarget &&
+      /\b(beton|mutu)\b/.test(rawText.toLowerCase()) &&
+      !applied.some((a) => a.change.action === 'setGrade')
+    ) {
+      unapplied.push({
+        change: { item: 'beton', action: 'setGrade', newGrade: gradeTarget.requestedLabel },
+        reason: 'rencana perubahan tidak memuat penerapan mutu beton ini',
+      });
+    }
+    // Luas paket eksplisit tanpa penskalaan terterapkan.
+    for (const clause of netAreaClauses(rawText.toLowerCase())) {
+      const pkg = findScalePart(candidate, clause.phrase);
+      if (!pkg.ok) continue;
+      const scaled = applied.some(
+        (a) => a.change.action === 'scaleScope' && a.itemName === pkg.part.scope.label,
+      );
+      if (!scaled) {
+        unapplied.push({
+          change: {
+            item: pkg.part.scope.label,
+            action: 'scaleScope',
+            newAreaM2: clause.area,
+          },
+          reason: 'rencana perubahan tidak memuat penskalaan paket ini',
+        });
+      }
+    }
+    // Keramik lantai berukuran eksplisit tanpa perubahan terterapkan.
+    const floorClause = floorCeramicClause(rawText.toLowerCase());
+    if (
+      floorClause &&
+      !applied.some((a) =>
+        `${a.change.newName ?? ''} ${a.change.newSpec ?? ''}`.toLowerCase().includes(floorClause),
+      )
+    ) {
+      unapplied.push({
+        change: { item: `keramik ${floorClause}`, action: 'setSpec', newSpec: `keramik ${floorClause}` },
+        reason: 'rencana perubahan tidak memuat penggantian keramik lantai ini',
+      });
+    }
+  }
+
+  // 5) Pelaporan per perubahan di pratinjau: yang tidak diterapkan
+  // disebut eksplisit (Sisa 2b) + catatan rencana yang memuat
+  // klausa tak terpetakan tidak lagi hilang diam-diam.
+  for (const u of unapplied) {
+    const line = `Tidak diterapkan: ${u.change.item} — ${u.reason}`;
+    if (!changesSummary.includes(line)) changesSummary.push(line);
+  }
+  for (const note of plan.notes) {
+    const noteMats = requestedWallMaterials(note);
+    const noteMatRepresented =
+      noteMats.length > 0 &&
+      noteMats.every((m) =>
+        flatCandidate().some((f) => wallItemMaterial(f.it.description)?.label === m.label),
+      );
+    if (noteMatRepresented) continue;
+    const line = /tidak dipetakan|tidak terpetakan|belum dipetakan|dibuang|tidak tunggal|tidak ada item/i.test(note)
+      ? `Tidak diterapkan: ${note}`
+      : `Catatan rencana: ${note}`;
+    if (!changesSummary.includes(line)) changesSummary.push(line);
   }
 
   if (applied.length > 0) {
@@ -2136,18 +2934,23 @@ interface NetCatalogItem {
   scopeLabel?: string;
 }
 
-const NET_WALL_MATERIALS: Array<{ re: RegExp; label: string; masonry: boolean }> = [
-  { re: /\bbatako\b/, label: 'Batako', masonry: true },
-  { re: /\bbata\s+ringan\b|\bhebel\b/, label: 'Bata Ringan', masonry: true },
-  { re: /\bbata\s+merah\b/, label: 'Bata Merah', masonry: true },
-  { re: /\bgypsum\b|\bgipsum\b/, label: 'Gypsum', masonry: false },
-];
+const NET_WALL_MATERIALS: Array<{ re: RegExp; label: string; masonry: boolean }> =
+  WALL_MATERIAL_LEXICON;
 
 const NET_SWAP_MATERIALS = [
   'bata ringan', 'bata merah', 'batako', 'gypsum', 'gipsum', 'hebel',
   'granit', 'keramik', 'marmer', 'vinyl', 'parket', 'genteng', 'spandek',
   'baja ringan', 'aluminium', 'kayu', 'homogenous tile',
 ];
+
+/** Token ukuran keramik lantai eksplisit ("keramik 60x60") — satu
+ *  sumber untuk jaring pengaman + akuntansi klausa (Sisa 2b). */
+function floorCeramicClause(t: string): string | null {
+  const m =
+    t.match(/\b(?:keramik|ceramic)\s*(?:lantai\s*)?(\d+)\s*[x×]\s*(\d+)/) ??
+    t.match(/\b(\d+)\s*[x×]\s*(\d+)\s*(?:cm\s*)?(?:keramik|ceramic)\b/);
+  return m ? `${m[1]}x${m[2]}` : null;
+}
 
 function netAreaClauses(t: string): Array<{ area: number; phrase: string }> {
   const out: Array<{ area: number; phrase: string }> = [];
@@ -2166,14 +2969,6 @@ function netAreaClauses(t: string): Array<{ area: number; phrase: string }> {
     out.push({ area, phrase: m[1].trim() });
   }
   return out;
-}
-
-function swapWallMaterialName(origName: string, label: string): string {
-  if (/(bata ringan|bata merah|batako|hebel)/i.test(origName)) {
-    return origName.replace(/(bata ringan|bata merah|batako|hebel)/i, label);
-  }
-  const thick = origName.match(/t\s*=\s*\d+\s*cm/i)?.[0];
-  return `Pasangan Dinding ${label}${thick ? ` ${thick}` : ''}`;
 }
 
 function extractExplicitClauses(
@@ -2213,54 +3008,76 @@ function extractExplicitClauses(
     changes.push({ item: 'beton', action: 'setGrade', newGrade: gradeTarget.requestedLabel, reason: NET_REASON });
   }
 
-  // 3) Material dinding eksplisit ("dinding pakai batako dan gypsum").
-  if (/\b(dinding|tembok|wall)\b/.test(t)) {
-    const wallItems = catalog.filter((c) => /pasangan dinding/i.test(c.name));
-    const partisiItems = catalog.filter((c) => /partisi/i.test(c.name));
-    for (const mat of NET_WALL_MATERIALS) {
-      if (!mat.re.test(t)) continue;
-      if (mat.masonry) {
-        if (wallItems.length === 1 && !usedItems.has(wallItems[0].itemId)) {
-          changes.push({
-            itemId: wallItems[0].itemId,
-            item: wallItems[0].name,
-            scope: wallItems[0].scopeLabel,
-            action: 'setSpec',
-            newSpec: mat.label.toLowerCase(),
-            newName: swapWallMaterialName(wallItems[0].name, mat.label),
-            reason: NET_REASON,
-          });
-          usedItems.add(wallItems[0].itemId);
-        } else if (wallItems.length !== 1) {
-          notes.push(`Material dinding ${mat.label}: item pasangan dinding tidak tunggal di draft — tidak dipetakan jaring pengaman.`);
-        }
-      } else if (partisiItems.length === 1 && !usedItems.has(partisiItems[0].itemId)) {
+  // 3) Material dinding eksplisit ("dinding pakai batako dan
+  // gypsum") — Sisa 2 live19: SATU perubahan per material.
+  // Material papan tanpa item partisi menargetkan item dinding
+  // (mesin apply membelahnya menjadi baris partisi); material
+  // pasangan dipetakan ke item dinding berbeda bila tersedia.
+  // Material yang benar-benar tanpa item tujuan menjadi catatan
+  // tidak-terpetakan yang kini tampil di pratinjau.
+  const requestedMats = requestedWallMaterials(t);
+  if (requestedMats.length > 0) {
+    const wallItems = catalog.filter(
+      (c) => isWallMasonryItemName(c.name) && !isPartitionItemName(c.name),
+    );
+    const partisiItems = catalog.filter((c) => isPartitionItemName(c.name));
+    let masonryIdx = 0;
+    for (const mat of requestedMats) {
+      if (!mat.masonry && partisiItems.length > 0) {
+        const target = partisiItems.find((c) => !usedItems.has(c.itemId)) ?? partisiItems[0];
         changes.push({
-          itemId: partisiItems[0].itemId,
-          item: partisiItems[0].name,
-          scope: partisiItems[0].scopeLabel,
+          itemId: target.itemId,
+          item: target.name,
+          scope: target.scopeLabel,
           action: 'setSpec',
-          newSpec: 'gypsum',
-          newName: /gypsum|gipsum/i.test(partisiItems[0].name)
-            ? partisiItems[0].name
-            : `Partisi Gypsum ${partisiItems[0].name.replace(/^partisi\s*/i, '')}`.trim(),
+          newSpec: mat.token,
+          newName: wallMaterialRowName(target.name, mat),
           reason: NET_REASON,
         });
-        usedItems.add(partisiItems[0].itemId);
-      } else {
-        notes.push('Gypsum: tidak ada item partisi dinding di draft ini — klausa gypsum tidak dipetakan jaring pengaman.');
+        usedItems.add(target.itemId);
+        continue;
       }
+      if (wallItems.length > 0) {
+        const target = mat.masonry
+          ? wallItems[Math.min(masonryIdx, wallItems.length - 1)]
+          : wallItems[0];
+        if (mat.masonry) masonryIdx += 1;
+        changes.push({
+          itemId: target.itemId,
+          item: target.name,
+          scope: target.scopeLabel,
+          action: 'setSpec',
+          newSpec: mat.token,
+          newName: wallMaterialRowName(target.name, mat),
+          reason: NET_REASON,
+        });
+        usedItems.add(target.itemId);
+        continue;
+      }
+      if (partisiItems.length > 0) {
+        const target = partisiItems[0];
+        changes.push({
+          itemId: target.itemId,
+          item: target.name,
+          scope: target.scopeLabel,
+          action: 'setSpec',
+          newSpec: mat.token,
+          newName: wallMaterialRowName(target.name, mat),
+          reason: NET_REASON,
+        });
+        usedItems.add(target.itemId);
+        continue;
+      }
+      notes.push(
+        `Material dinding ${mat.label}: tidak ada item dinding/partisi di draft ini — tidak dipetakan jaring pengaman.`,
+      );
     }
   }
 
   // 4) Keramik lantai berukuran eksplisit ("keramik 60x60 yang murah").
-  const floorMatch =
-    t.match(/\b(?:keramik|ceramic)\s*(?:lantai\s*)?(\d+)\s*[x×]\s*(\d+)/) ??
-    t.match(/\b(\d+)\s*[x×]\s*(\d+)\s*(?:cm\s*)?(?:keramik|ceramic)\b/);
-  if (floorMatch) {
-    const a = floorMatch[1];
-    const b = floorMatch[2];
-    const sizeToken = `${a}x${b}`;
+  const sizeToken = floorCeramicClause(t);
+  if (sizeToken) {
+    const [a, b] = sizeToken.split('x');
     const scored = catalog
       .map((c) => {
         const n = c.name.toLowerCase();
@@ -2439,7 +3256,7 @@ export function applyDirectRevisionFromReply(
     !opts.callFailed && !opts.held && revisionReplyPassesGate(replyText, detailed.plan, opts.truncated);
   let aiUnapplied: DraftRevisionUnappliedChange[] = [];
   if (gateOk && detailed.plan) {
-    const result = applyDraftRevisionPlan(draft, detailed.plan);
+    const result = applyDraftRevisionPlan(draft, detailed.plan, { rawText });
     if (result.applied.length > 0) {
       return { kind: 'applied', result, source: 'ai', dropped: detailed.dropped };
     }
@@ -2447,7 +3264,7 @@ export function applyDirectRevisionFromReply(
   }
   const netPlan = extractExplicitDirectRevisionPlan(draft, rawText);
   if (netPlan) {
-    const result = applyDraftRevisionPlan(draft, netPlan);
+    const result = applyDraftRevisionPlan(draft, netPlan, { rawText });
     if (result.applied.length > 0) {
       return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
     }
@@ -2486,7 +3303,7 @@ export function applyUniversalRevisionFromReply(
     !opts.callFailed && !opts.held && revisionReplyPassesGate(replyText, detailed.plan, opts.truncated);
   let aiUnapplied: DraftRevisionUnappliedChange[] = [];
   if (gateOk && detailed.plan) {
-    const result = applyUniversalDraftRevisionPlan(draft, detailed.plan);
+    const result = applyUniversalDraftRevisionPlan(draft, detailed.plan, { rawText });
     if (result.applied.length > 0) {
       return { kind: 'applied', result, source: 'ai', dropped: detailed.dropped };
     }
@@ -2494,7 +3311,7 @@ export function applyUniversalRevisionFromReply(
   }
   const netPlan = extractExplicitUniversalRevisionPlan(draft, rawText);
   if (netPlan) {
-    const result = applyUniversalDraftRevisionPlan(draft, netPlan);
+    const result = applyUniversalDraftRevisionPlan(draft, netPlan, { rawText });
     if (result.applied.length > 0) {
       return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
     }
@@ -2534,7 +3351,7 @@ export function universalDraftRevisionFallbackMessage(
   if (en) {
     lines.push(`I could not apply the revision "${short}" to the RAB draft "${draft.title}" in this conversation.`);
     if (unapplied.length > 0) {
-      for (const u of unapplied) lines.push(`• ${u.change.item}: ${u.reason}`);
+      for (const u of unapplied) lines.push(`• Tidak diterapkan: ${u.change.item} — ${u.reason}`);
     } else {
       lines.push('The change plan I put together does not contain any change that maps onto a package or item in this draft.');
     }
@@ -2542,7 +3359,7 @@ export function universalDraftRevisionFallbackMessage(
   } else {
     lines.push(`Saya belum bisa menerapkan revisi "${short}" pada draft RAB "${draft.title}" di percakapan ini.`);
     if (unapplied.length > 0) {
-      for (const u of unapplied) lines.push(`• ${u.change.item}: ${u.reason}`);
+      for (const u of unapplied) lines.push(`• Tidak diterapkan: ${u.change.item} — ${u.reason}`);
     } else {
       lines.push('Rencana perubahan yang saya susun tidak memuat perubahan yang bisa dipetakan ke paket atau item draft ini.');
     }

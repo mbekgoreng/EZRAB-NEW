@@ -64,6 +64,7 @@ import { setAssistantOperationContext } from '../ai-tools/ezrab-ai/operations';
 import { executeTool } from '../ai-tools/ezrab-ai/toolRegistry';
 import {
   authorizeChatAiMutation,
+  authorizeRevisionActivation,
   CHAT_AI_ADMIN_ONLY_MESSAGE,
 } from '../ai-tools/ezrab-ai/mutationInventory';
 import {
@@ -757,6 +758,25 @@ async function main(): Promise<void> {
     check('INV-13c QTO_CORRECTION origin ui tanpa capability → TETAP DITOLAK', u13c.ok === false);
     const u13d = authorizeChatAiMutation('DED_SPEC_REVISION', false, 'ui');
     check('INV-13d DED_SPEC_REVISION origin ui tanpa capability → TETAP DITOLAK', u13d.ok === false);
+
+    // Koreksi scoping Sisa 1 (2026-12-02, cacat live Push #19):
+    // aktivasi pratinjau revisi Gate 3 yang SEDANG menunggu
+    // konfirmasi adalah konfirmasi eksplisit user (kunci
+    // REVISION_ACTIVATE_CONFIRMED, origin 'ui') — demo Tamu boleh
+    // menyimpan revisi yang ia konfirmasi sendiri. Tanpa pratinjau
+    // menunggu, REVISION_ACTIVATE tetap Admin-only (INV-13 di atas).
+    const u14 = authorizeChatAiMutation('REVISION_ACTIVATE_CONFIRMED', false, 'ui');
+    check('INV-14 REVISION_ACTIVATE_CONFIRMED origin ui tanpa capability → DIIZINKAN (konfirmasi pratinjau Gate 3)', u14.ok === true);
+    const u15 = authorizeChatAiMutation('REVISION_ACTIVATE_CONFIRMED', false, 'chat-ai');
+    check('INV-15 REVISION_ACTIVATE_CONFIRMED origin chat-ai tanpa capability → TETAP DITOLAK kalimat owner', u15.ok === false && !u15.ok && u15.message === CHAT_AI_ADMIN_ONLY_MESSAGE);
+    const u16 = authorizeChatAiMutation('REVISION_ACTIVATE_CONFIRMED', false);
+    check('INV-16 REVISION_ACTIVATE_CONFIRMED tanpa argumen origin (default chat-ai) → TETAP DITOLAK', u16.ok === false && u16.reason === 'CAPABILITY_REQUIRED');
+    const u17 = authorizeRevisionActivation({ previewAwaitingConfirmationHere: true, writesEnabled: false });
+    check('INV-17 authorizeRevisionActivation pratinjau menunggu + Tamu → DIIZINKAN', u17.ok === true);
+    const u18 = authorizeRevisionActivation({ previewAwaitingConfirmationHere: false, writesEnabled: false });
+    check('INV-18 authorizeRevisionActivation tanpa pratinjau menunggu + Tamu → DITOLAK kalimat owner', u18.ok === false && !u18.ok && u18.message === CHAT_AI_ADMIN_ONLY_MESSAGE);
+    const u19 = authorizeRevisionActivation({ previewAwaitingConfirmationHere: false, writesEnabled: true });
+    check('INV-19 authorizeRevisionActivation tanpa pratinjau menunggu + capability → DIIZINKAN (Admin lama utuh)', u19.ok === true);
   }
 
   /* ================================================================

@@ -126,17 +126,72 @@ export function fmtConcreteFc(fc: number): string {
  * termasuk item bawaan template yang sudah bermutu target
  * (MINOR live18).
  */
+export interface ConcreteGradeCountBreakdown {
+  /** Total baris tabel hasil yang menampilkan mutu target. */
+  total: number;
+  /** Baris berlabel K pasangan kanonis (mis. "K-250"). */
+  kLabelCount: number;
+  /** Baris tanpa label K pasangan yang menampilkan f'c pasangan
+   *  kanonis (mis. pelat "f'c 21 MPa" setara K-250). */
+  fcOnlyCount: number;
+}
+
+/**
+ * Rincian hitungan mutu target pada daftar nama item hasil:
+ * berlabel K vs berlabel f'c setara (Sisa 3 live19 — pengungkapan
+ * "6 item" benar substansi tetapi pembaca menghitung 5 label
+ * "K-250" lalu mengira hitungannya salah; rincian ini menyebut
+ * kesetaraan f'c-nya). Satu sumber hitungan: countItemsAtConcreteGrade
+ * mendelegasikan ke sini.
+ */
+export function concreteGradeCountBreakdown(
+  names: string[],
+  target: ConcreteGradeTarget,
+): ConcreteGradeCountBreakdown {
+  let kLabelCount = 0;
+  let fcOnlyCount = 0;
+  for (const name of names) {
+    if (!isStructuralConcreteItem(name)) continue;
+    const { k, fc } = concreteGradeTokens(name);
+    if (k === target.pair.kLabel) kLabelCount += 1;
+    else if (fc != null && Math.abs(fc - target.pair.fc) < 1e-9) fcOnlyCount += 1;
+  }
+  return { total: kLabelCount + fcOnlyCount, kLabelCount, fcOnlyCount };
+}
+
 export function countItemsAtConcreteGrade(
   names: string[],
   target: ConcreteGradeTarget,
 ): number {
-  let n = 0;
-  for (const name of names) {
-    if (!isStructuralConcreteItem(name)) continue;
-    const { k, fc } = concreteGradeTokens(name);
-    if (k === target.pair.kLabel || (fc != null && Math.abs(fc - target.pair.fc) < 1e-9)) n += 1;
+  return concreteGradeCountBreakdown(names, target).total;
+}
+
+/**
+ * Wording pengungkapan hitungan mutu (Sisa 3 live19): menyebut
+ * kesetaraan f'c agar angka total cocok dengan label yang terlihat
+ * pembaca di tabel — mis. "6 item struktural bermutu K-250 (5
+ * berlabel K-250 + 1 berlabel f'c 21 MPa setara)". Dipakai SEMUA
+ * jalur pengungkapan mutu (universal, direct, spec, revisi).
+ */
+export function formatConcreteGradeCountBreakdown(
+  breakdown: ConcreteGradeCountBreakdown,
+  target: ConcreteGradeTarget,
+): string {
+  const fc = `f'c ${fmtConcreteFc(target.pair.fc)} MPa`;
+  if (breakdown.fcOnlyCount > 0) {
+    return (
+      `${breakdown.total} item struktural bermutu ${target.pair.kLabel} ` +
+      `(${breakdown.kLabelCount} berlabel ${target.pair.kLabel} + ${breakdown.fcOnlyCount} berlabel ${fc} setara)`
+    );
   }
-  return n;
+  return `${breakdown.total} item struktural bermutu ${target.pair.kLabel} (semua berlabel ${target.pair.kLabel})`;
+}
+
+export function formatConcreteGradeCount(
+  names: string[],
+  target: ConcreteGradeTarget,
+): string {
+  return formatConcreteGradeCountBreakdown(concreteGradeCountBreakdown(names, target), target);
 }
 
 /**

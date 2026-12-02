@@ -44,7 +44,7 @@ import {
 import type { DirectRabResult } from './directRab';
 import type { RabIntentSpec } from './rabIntentSpec';
 import { applyConcreteGradeToDirectCalc, applyRelevanceGateToDirectCalc } from './directRabGate';
-import { countItemsAtConcreteGrade, fmtConcreteFc, parseConcreteGradeTarget } from './concreteGradeParse';
+import { fmtConcreteFc, formatConcreteGradeCount, parseConcreteGradeTarget } from './concreteGradeParse';
 
 /* ------------------------------------------------------------------ */
 /* Parser spesifikasi bebas                                            */
@@ -399,10 +399,11 @@ function buildFromFreeSpec(
   if (gradeTarget && gradeOutcome) {
     if (gradeOutcome.renamed.length > 0 || gradeOutcome.alreadyAtGrade.length > 0) {
       // Pengungkapan = baris tabel hasil yang menampilkan mutu
-      // target (dihitung dari tabel hasil, bukan daftar perubahan).
-      const shownAtGrade = countItemsAtConcreteGrade(calc.items.map((it) => it.name), gradeTarget);
+      // target (dihitung dari tabel hasil, bukan daftar perubahan),
+      // dirinci berlabel K + berlabel f'c setara (Sisa 3 live19).
+      const shownAtGrade = formatConcreteGradeCount(calc.items.map((it) => it.name), gradeTarget);
       assumptions.push(
-        `Mutu beton ${gradeTarget.pair.kLabel} dari permintaan Anda diterapkan ke ${shownAtGrade} item beton struktural (harga seri AHSP resmi)${gradeTarget.downgraded ? ` — mutu diminta di atas seri AHSP tertinggi, memakai f'c ${fmtConcreteFc(gradeTarget.pair.fc)} MPa` : ''}.`,
+        `Mutu beton ${gradeTarget.pair.kLabel} dari permintaan Anda diterapkan ke ${shownAtGrade} (harga seri AHSP resmi)${gradeTarget.downgraded ? ` — mutu diminta di atas seri AHSP tertinggi, memakai f'c ${fmtConcreteFc(gradeTarget.pair.fc)} MPa` : ''}.`,
       );
     }
     if (gradeOutcome.unlabelledConcrete.length > 0) {

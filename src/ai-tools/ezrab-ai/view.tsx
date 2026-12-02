@@ -65,7 +65,7 @@ import { renderMarkdown, renderInline, markdownToPlainText } from './markdown';
 import { routeIntent, localGreeting, HELP_TEXT } from './intentRouter';
 import { extractSlashToken, filterSlashEntries, NAV_BY_ID, resolveNavCommand, type NavEntry } from './navRegistry';
 import { consumePendingAiEntry, requestAiEntry, consumePendingEzrabAiEntry, peekPendingEzrabAiEntry, ezrabAiEntryRemainingMs, openEzrabAI, type EzrabAiEntryContext } from '../aiNavigation';
-import { executeIntent, executeDirectConfirmation, executeBudgetFullAiRab, undoFullAiCompletion, acceptFullAiCompletion, discardFullAiCompletion, proposeUiActionConfirmation, claimUiActionConfirmation, takeUiActionConfirmationRef, buildAnswerPushFingerprint, formatAnswerPushPreviewMessage, qtoCorrectionMatchesDisplayed, validateDedSpecRevisionConfirm, DIRECT_COMMAND_CONFIRM_TTL_MS, continueRabNeeds, continueRabFinalize, hasActiveRabNeeds, repeatLastRab, continueRabChoice, continueBudgetDecision, answerBudgetDecision, tryContinueRabSubtype, tryContinueRabMaterial, tryContinueProjectContext, tryContinueUniversalContext, tryGreetingRabType, isUniversalContextForeign, getLastRabDesignPrompt, getLastRabNeeds, setLastRabNeeds, getPendingRabChoice, setPendingRabChoice, submitQuestionnaireAnswers, clearUniversalContext, restoreUniversalContext, getUniversalContextState, getProjectContextState, clearProjectContext, isProjectContextForeign, noteIntakeSnapshotVersion, getLastSeenIntakeVersion, takeIntakeDropOutcome, takeIntakePersistConflict, ChatActionContext, ChatActionButton, ActionResult, ProjectPriceOverrideInput } from './actionRegistry';
+import { executeIntent, executeDirectConfirmation, executeBudgetFullAiRab, undoFullAiCompletion, acceptFullAiCompletion, discardFullAiCompletion, proposeUiActionConfirmation, claimUiActionConfirmation, takeUiActionConfirmationRef, buildAnswerPushFingerprint, formatAnswerPushPreviewMessage, qtoCorrectionMatchesDisplayed, validateDedSpecRevisionConfirm, DIRECT_COMMAND_CONFIRM_TTL_MS, continueRabNeeds, continueRabFinalize, isRevisionPreviewAffirmation, hasActiveRabNeeds, repeatLastRab, continueRabChoice, continueBudgetDecision, answerBudgetDecision, tryContinueRabSubtype, tryContinueRabMaterial, tryContinueProjectContext, tryContinueUniversalContext, tryGreetingRabType, isUniversalContextForeign, getLastRabDesignPrompt, getLastRabNeeds, setLastRabNeeds, getPendingRabChoice, setPendingRabChoice, submitQuestionnaireAnswers, clearUniversalContext, restoreUniversalContext, getUniversalContextState, getProjectContextState, clearProjectContext, isProjectContextForeign, noteIntakeSnapshotVersion, getLastSeenIntakeVersion, takeIntakeDropOutcome, takeIntakePersistConflict, ChatActionContext, ChatActionButton, ActionResult, ProjectPriceOverrideInput } from './actionRegistry';
 import { setActiveProjectSnapshot } from './tools';
 import { QuestionnaireCard } from './questionnaireCard';
 import type { QuestionnairePayload } from './questionnaire';
@@ -90,7 +90,7 @@ import { buildFinalizationKey } from '../ded-ai-estimate/finalizationKey';
 import { getLastUniversalDraft, setLastUniversalDraft, looksLikeUniversalRevision, buildPushPreview, formatPushPreviewMessage, buildPushPayload, dedupePushPayload, validateTransfer, draftReadiness, effectiveItems, isPriceValidForTotal, overBudgetDecision, computeTotals } from './universalRab';
 import type { UniversalDraft } from './universalRab';
 import { setDraftProjectEnsurer, tempProjectNameForDraft, tempProjectDescriptionForDraft, TEMP_PROJECT_CREATION_METHOD, type DraftProjectEnsurer, type DraftProjectRequest, type EnsuredDraftProject } from './tempProject';
-import { authorizeChatAiMutation } from './mutationInventory';
+import { authorizeChatAiMutation, authorizeRevisionActivation } from './mutationInventory';
 import { appendMutationAuditRecord } from './mutationAuditLog';
 import { BUDGET_FULL_AI_FOLLOWUP_RE } from './fullAiRabCompletion';
 import { saveDraft, loadDraft, markTransferred, saveIntakeContext, loadIntakeContext, peekPersistedDraft, shouldRestoreIntakeSnapshot, saveHomeState, loadHomeState, draftFingerprint, AI_INTAKE_STORAGE_KEY, AI_HOME_STATE_STORAGE_KEY, AI_DRAFTS_STORAGE_KEY, createTransferApprovalBinding, checkTransferApprovalBinding, type TransferApprovalBinding, type LoadedHomeState } from './draftPersistence';
@@ -1831,13 +1831,30 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
   const runRevisionActivation = (
     pending: RevisionPreview,
   ): { message: string; actions?: ChatActionButton[] } => {
-    // Fast Track §7 — REVISION_ACTIVATE adalah mutasi persisten
-    // cakupan draft: hanya Admin (edit-estimate). Gerbang di sini
-    // (satu choke point) menutup KETIGA pemanggil: tombol
-    // "Aktifkan revisi", afirmasi teks, dan panel Review. Penolakan
-    // TIDAK menghapus pratinjau yang menunggu (Admin masih bisa
-    // mengaktifkannya); pemanggil bertanggung jawab menampilkan pesan.
-    const cap = authorizePushMutation('REVISION_ACTIVATE');
+    // Fast Track §7 + koreksi scoping Sisa 1 (2026-12-02, cacat live
+    // Push #19) — gerbang di sini (satu choke point) menutup KETIGA
+    // pemanggil: tombol "Aktifkan revisi", afirmasi teks, dan panel
+    // Review. Pembedanya KEADAAN NYATA, bukan teks: aktivasi atas
+    // pratinjau yang SEDANG menunggu di ref sesi ini (objek yang sama)
+    // DAN milik percakapan yang tampil adalah konfirmasi eksplisit
+    // user atas pratinjau yang ia lihat → origin 'ui'
+    // (REVISION_ACTIVATE_CONFIRMED, sejajar klik Finalisasi DED
+    // Push #19) sehingga demo Tamu bisa menyimpan revisi yang ia
+    // konfirmasi sendiri. Tanpa keadaan itu (pratinjau basi / milik
+    // percakapan lain / objek asing) jalur tetap origin 'chat-ai'
+    // Admin-only dengan kalimat owner. Validasi payload
+    // (stale/idempotent/BLOCKED) + jejak draft-versions di
+    // activateRevision tetap jalan sesudah gerbang ini. Penolakan
+    // TIDAK menghapus pratinjau yang menunggu; pemanggil
+    // bertanggung jawab menampilkan pesan.
+    const previewAwaitingConfirmationHere =
+      pendingRevisionRef.current === pending &&
+      (pendingRevisionConversationRef.current == null ||
+        pendingRevisionConversationRef.current === convIdRef.current);
+    const cap = authorizeRevisionActivation({
+      previewAwaitingConfirmationHere,
+      writesEnabled: hasCapability('edit-estimate'),
+    });
     if (!cap.ok) {
       return { message: cap.message };
     }
@@ -3561,6 +3578,22 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         return;
       }
     }
+    /* Cacat A1 + Sisa 1 (2026-12-02) — keadaan pratinjau Gate 3
+     * dihitung SEKALI di sini (dipakai cabang Gate 3 di bawah):
+     * pratinjau hanya bisa diputuskan dari percakapan pemiliknya.
+     * Bila pratinjau menunggu di percakapan ini dan pesan ini
+     * afirmasi konfirmasinya ("ya"/"itu aja"/…), afirmasi itu
+     * menjawab pratinjau — BUKAN finalisasi kebutuhan — sehingga
+     * blok finalisasi di bawah dilewati dan cabang Gate 3 yang
+     * mengaktifkan (origin 'ui' lewat runRevisionActivation).
+     * Tanpa pratinjau menunggu, perilaku finalisasi persis lama. */
+    const pendingOwnedHere =
+      pendingRevisionRef.current != null &&
+      (pendingRevisionConversationRef.current == null ||
+        pendingRevisionConversationRef.current === convIdRef.current);
+    const revisionPreviewAffirmation =
+      pendingOwnedHere &&
+      (isAffirmativeConfirmation(msg) || isRevisionPreviewAffirmation(msg));
     /* ---- Finalisasi & refinement sesi kebutuhan (perbaikan overhaul
      * 2026-11-06): selama sesi kebutuhan RAB aktif, frasa penutup
      * ("itu aja") menyusun draft nyata dan jawaban berbentuk kebutuhan
@@ -3568,7 +3601,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * karena flag awaitingNeeds (yang kini juga disetel ringkasan
      * pertama) sedang tidak aktif. Perintah baru berbentuk perintah
      * tidak tertangkap looksLikeNeedsAnswer dan diproses normal. */
-    if (!forcedAi && !isAdvisoryFollowUp && hasActiveRabNeeds(effProject?.id ?? null, convIdRef.current)) {
+    if (!forcedAi && !isAdvisoryFollowUp && !revisionPreviewAffirmation && hasActiveRabNeeds(effProject?.id ?? null, convIdRef.current)) {
       const fin = continueRabFinalize(msg, effProject?.id ?? null, convIdRef.current);
       if (fin) {
         try {
@@ -3726,20 +3759,20 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       }
     }
     /* ---- GATE 3 (5C) — konfirmasi / batal pratinjau revisi yang menunggu ----
-     * Afirmasi singkat ("ya", "aktifkan") = konfirmasi eksplisit aktivasi;
+     * Afirmasi singkat ("ya", "aktifkan") dan afirmasi penutup owner
+     * ("itu aja", "oke", "sudah cukup", … — Sisa 1: frasa penutup itu
+     * sebelumnya tidak dikenali di sini sehingga pratinjau tak pernah
+     * teraktivasi lewat teks) = konfirmasi eksplisit aktivasi;
      * penolakan singkat ("tidak", "batal") = buang pratinjau. Pesan lain
      * saat pratinjau menunggu DITANGANI cabang revisi di bawah (ditolak
-     * jujur — putuskan dulu pratinjau yang menunggu). */
-    /* Cacat A1: pratinjau hanya bisa diputuskan dari percakapan
-     * pemiliknya — afirmasi di percakapan lain bukan konfirmasi
-     * pratinjau ini. */
-    const pendingOwnedHere =
-      pendingRevisionRef.current != null &&
-      (pendingRevisionConversationRef.current == null ||
-        pendingRevisionConversationRef.current === convIdRef.current);
+     * jujur — putuskan dulu pratinjau yang menunggu). Aktivasi lewat
+     * afirmasi ini ber-origin 'ui' HANYA karena keadaan pratinjau
+     * menunggu di percakapan ini (pendingOwnedHere, dihitung di atas
+     * blok finalisasi) — runRevisionActivation menegakkannya lagi dari
+     * ref sebelum menulis. */
     if (!forcedAi && pendingRevisionRef.current && pendingOwnedHere) {
       const pending = pendingRevisionRef.current;
-      if (isAffirmativeConfirmation(msg)) {
+      if (isAffirmativeConfirmation(msg) || isRevisionPreviewAffirmation(msg)) {
         const res = runRevisionActivation(pending);
         await postAssistant(res.message, res.actions);
         setBusy(false);

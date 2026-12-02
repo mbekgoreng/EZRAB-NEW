@@ -1135,6 +1135,46 @@ export function specValueFor(spec: UniversalSpec, kind: ParamKind): number | nul
   }
 }
 
+/** Lipatan sinonim token identitas parameter (pool = kolam). */
+const PARAM_IDENTITY_TOKEN_FOLDS: Record<string, string> = {
+  pool: 'kolam',
+  swimming: 'kolam',
+};
+
+/** Token identitas satu parameter (key + label, terlipat sinonim). */
+function paramIdentityTokens(key: string, label: string): Set<string> {
+  const tokens = `${key} ${label}`
+    .toLowerCase()
+    .replace(/[_/]+/g, ' ')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((t) => PARAM_IDENTITY_TOKEN_FOLDS[t] ?? t);
+  return new Set(tokens);
+}
+
+/**
+ * Cakupan spek yang kata kuncinya cocok identitas parameter ini
+ * (mis. parameter pool_area berlabel "Luas Kolam Renang" cocok
+ * cakupan olahraga berkata kunci "kolam renang"). Dipakai aturan
+ * parameter luas lintas-cakupan (Sisa 4 live19): luas kolam di
+ * dalam template gedung tidak boleh diisi luas bangunan.
+ */
+function scopesMatchingParamIdentity(
+  spec: UniversalSpec,
+  key: string,
+  label: string,
+): ScopeGroup[] {
+  const tokens = paramIdentityTokens(key, label);
+  return spec.scopes.filter((s) =>
+    s.keywords.some((kw) =>
+      kw
+        .toLowerCase()
+        .split(/\s+/)
+        .every((w) => tokens.has(PARAM_IDENTITY_TOKEN_FOLDS[w] ?? w)),
+    ),
+  );
+}
+
 /**
  * Nilai parameter template dari spesifikasi pengguna. Mengembalikan null
  * bila spesifikasi tidak menyebut ukuran itu — pemanggil memakai default
@@ -1155,6 +1195,11 @@ export function mapSpecToParams(
   // hanya boleh berjalan bila luas belum terkonsumsi parameter luas
   // mana pun dan panjang/lebar belum diisi pengguna.
   const filledKinds = new Set<ParamKind>();
+  // Sisa 4 live19: label parameter luas PERTAMA template ini —
+  // parameter luas berikutnya yang terisi nilai spek yang sama
+  // dinyatakan sebagai asumsi mengikuti luas utama, bukan klaim
+  // "dari pesan Anda" (pengguna hanya menyebut satu luas).
+  let firstAreaParamLabel: string | null = null;
   const numberParamsByKind = new Map<ParamKind, Array<{ key: string; label: string; min?: number; max?: number; defaultValue?: unknown; unit?: string }>>();
   for (const p of template.parameters || []) {
     // BOOLEAN (Fase 2 Bagian B): override terstruktur dulu, lalu
@@ -1223,6 +1268,35 @@ export function mapSpecToParams(
       }
       continue;
     }
+    // Sisa 4 live19 — parameter luas LINTAS-CAKUPAN: parameter luas
+    // yang identitasnya milik cakupan LAIN (mis. pool_area "Luas
+    // Kolam Renang" di dalam template gedung) tidak boleh diisi
+    // luas utama cakupan ini (luas bangunan 500 m² sebelumnya
+    // mengisi pool_area gedung dan diungkapkan seolah pengguna
+    // menyebut kolam 500 m², sementara kuantitas kolam hidup di
+    // part olahraga dengan basis lain). Nilai yang sah hanyalah
+    // luas teratribusi cakupan pemilik identitas itu; tanpa
+    // atribusi, parameter memakai default template berlabel.
+    if (kind === 'area') {
+      const matchedScopes = scopesMatchingParamIdentity(spec, p.key, p.label);
+      const ownScopeMatched = scopeId != null && matchedScopes.some((s) => s.id === scopeId);
+      const crossScopes = matchedScopes.filter((s) => s.id !== scopeId);
+      if (crossScopes.length > 0 && !ownScopeMatched) {
+        const attributed = crossScopes
+          .map((s) => spec.scopeSpecs?.[s.id]?.areaM2)
+          .find((v) => v != null);
+        if (attributed != null) {
+          params[p.key] = attributed;
+          usedFromUser.push(`${p.label} = ${attributed}${p.unit ? ` ${p.unit}` : ''}`);
+        } else if (p.defaultValue !== undefined) {
+          params[p.key] = p.defaultValue;
+          defaulted.push(
+            `${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''}) — luas ${crossScopes[0].label} tidak disebut terpisah dari luas utama`,
+          );
+        }
+        continue;
+      }
+    }
     const raw = specValueFor(spec, kind);
     // Konversi satuan tebal (temuan samping audit §8): spek menyebut
     // cm; parameter bermeter (concrete_thickness_m, unit 'm') harus
@@ -1233,11 +1307,23 @@ export function mapSpecToParams(
     if (v != null) {
       params[p.key] = v;
       filledKinds.add(kind);
-      usedFromUser.push(
-        kind === 'thickness' && raw !== v
-          ? `${p.label} = ${v}${p.unit ? ` ${p.unit}` : ''} (dari ${raw} cm yang Anda sebut)`
-          : `${p.label} = ${v}${p.unit ? ` ${p.unit}` : ''}`
-      );
+      if (kind === 'area' && firstAreaParamLabel != null) {
+        // Parameter luas kedua dst. menerima nilai spek yang sama
+        // dengan parameter luas utama (mis. luas dek mengikuti luas
+        // kolam) — itu ASUMSI proporsi paket, bukan luas yang
+        // disebut pengguna terpisah (Sisa 4 live19). Nilai tidak
+        // berubah; label pengungkapannya yang diluruskan.
+        defaulted.push(
+          `${p.label} = ${v}${p.unit ? ` ${p.unit}` : ''} mengikuti ${firstAreaParamLabel} — luas ini tidak disebut terpisah`,
+        );
+      } else {
+        if (kind === 'area') firstAreaParamLabel = p.label;
+        usedFromUser.push(
+          kind === 'thickness' && raw !== v
+            ? `${p.label} = ${v}${p.unit ? ` ${p.unit}` : ''} (dari ${raw} cm yang Anda sebut)`
+            : `${p.label} = ${v}${p.unit ? ` ${p.unit}` : ''}`
+        );
+      }
     } else if (p.defaultValue !== undefined) {
       params[p.key] = p.defaultValue;
       defaulted.push(`${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''})`);
@@ -1293,9 +1379,18 @@ export function mapSpecToParams(
           }
         }
         const fmtD = (v: number) => v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+        // Sisa 4 live19: clamp batas dimensi dapat membuat luas
+        // tercapai menyimpang dari luas yang disebut (85 m² →
+        // 16×8=128 m²) — catatan derivasi wajib menyebut luas
+        // tercapai itu, bukan mengaku proporsi dipertahankan.
+        const derivedArea = Math.round(derivedL * derivedW * 100) / 100;
+        const derivationNote =
+          Math.abs(derivedArea - areaVal) / areaVal > 0.01
+            ? `diturunkan dari luas ${fmtD(areaVal)} m² yang Anda sebut; batas dimensi template membuat luas tercapai ±${fmtD(derivedArea)} m²`
+            : `diturunkan dari luas ${fmtD(areaVal)} m² yang Anda sebut, proporsi template ${fmtD(l0)}×${fmtD(w0)} dipertahankan`;
         usedFromUser.push(
-          `${lenP.label} = ${fmtD(derivedL)}${lenP.unit ? ` ${lenP.unit}` : ''} (diturunkan dari luas ${fmtD(areaVal)} m² yang Anda sebut, proporsi template ${fmtD(l0)}×${fmtD(w0)} dipertahankan)`,
-          `${widP.label} = ${fmtD(derivedW)}${widP.unit ? ` ${widP.unit}` : ''} (diturunkan dari luas ${fmtD(areaVal)} m² yang Anda sebut, proporsi template ${fmtD(l0)}×${fmtD(w0)} dipertahankan)`,
+          `${lenP.label} = ${fmtD(derivedL)}${lenP.unit ? ` ${lenP.unit}` : ''} (${derivationNote})`,
+          `${widP.label} = ${fmtD(derivedW)}${widP.unit ? ` ${widP.unit}` : ''} (${derivationNote})`,
         );
       }
     }
@@ -3223,6 +3318,48 @@ function buildDraftPart(
     return { kind: 'deduped' };
   }
   usedTemplateIds.set(dedupKey, tag);
+  // Sisa 4 live19 — pemilihan ulang template SAAT PEMBUATAN bila
+  // template terpilih tidak dapat mencapai luas cakupan yang
+  // disebut pengguna: kuantitas paket harus dihitung dari basis
+  // luas yang sama dengan yang diungkapkan (85 m² disebut →
+  // template publik ter-clamp 16×8=128 m² sebelumnya menghitung
+  // kuantitas dari 128 sambil mengungkapkan 85). Template paksa /
+  // deterministik (pilihan eksplisit) tidak diganti — luas
+  // tercapainya dinyatakan apa adanya di baris basis di bawah.
+  let mapped = mapSpecToParams(spec, template, boolOverrides, selectOverrides, scope.id);
+  let areaReselectedFrom: string | null = null;
+  {
+    const scopedTargetArea = spec.scopeSpecs?.[scope.id]?.areaM2 ?? null;
+    const areaDrivenBuild =
+      scopedTargetArea != null && spec.lengthM == null && spec.widthM == null;
+    const achievedBuild = achievedAreaFromParams(template, mapped.params);
+    if (
+      areaDrivenBuild &&
+      scopedTargetArea != null && scopedTargetArea > 0 &&
+      achievedBuild != null &&
+      Math.abs(achievedBuild - scopedTargetArea) / scopedTargetArea > 0.15 &&
+      !forcedTemplateId && !deterministicApplied
+    ) {
+      for (const candidate of areaAchievingCandidateTemplates(spec, scope, template)) {
+        if (candidate.id === template.id) continue;
+        const candidateKey = `${candidate.id}::${building ? building.id : 'project'}`;
+        if (usedTemplateIds.has(candidateKey)) continue;
+        const candidateMapped = mapSpecToParams(spec, candidate, boolOverrides, selectOverrides, scope.id);
+        const candidateAchieved = achievedAreaFromParams(candidate, candidateMapped.params);
+        if (
+          candidateAchieved != null &&
+          Math.abs(candidateAchieved - scopedTargetArea) / scopedTargetArea <= 0.15
+        ) {
+          areaReselectedFrom = template.name;
+          usedTemplateIds.delete(dedupKey);
+          usedTemplateIds.set(candidateKey, tag);
+          template = candidate;
+          mapped = candidateMapped;
+          break;
+        }
+      }
+    }
+  }
   // Pemilihan template dicatat transparan. Bila skor berdekatan
   // (closeCall), pemenang adalah urutan katalog yang stabil dan
   // alternatifnya dicatat sebagai asumsi yang bisa diubah lewat revisi
@@ -3248,6 +3385,10 @@ function buildDraftPart(
   } else if (demoted && template.id !== demoted.template.id) {
     assumptions.push(
       `[${tag}] Template "${demoted.template.name}" (skor tertinggi ${demoted.score}) TIDAK dipakai karena nilai Anda di luar batasnya (${demoted.outOfRange.join('; ')}); dipakai "${template.name}" yang masih dalam batas.`
+    );
+  } else if (areaReselectedFrom) {
+    assumptions.push(
+      `[${tag}] Template "${areaReselectedFrom}" diganti menjadi "${template.name}" agar luas paket ${fmtNum(spec.scopeSpecs?.[scope.id]?.areaM2 ?? 0)} m² yang Anda sebut tercapai (template awal tidak dapat mencapai luas itu) — kuantitas paket dihitung dari basis luas tersebut.`
     );
   } else if (!forcedTemplateId && !deterministicApplied && suitable.length >= 1) {
     const pickScore = chosenPick?.template.id === template.id
@@ -3371,7 +3512,6 @@ function buildDraftPart(
     }
   }
 
-  const mapped = mapSpecToParams(spec, template, boolOverrides, selectOverrides, scope.id);
   const generation = svc.generateRabFromTemplate(template, mapped.params, undefined, 'PROFESSIONAL', []);
   if (!generation.items || generation.items.length === 0) {
     return {
@@ -3382,6 +3522,33 @@ function buildDraftPart(
   }
   for (const u of mapped.usedFromUser) assumptions.push(`[${tag}] ${u} (dari pesan Anda).`);
   for (const d of mapped.defaulted) assumptions.push(`[${tag}] ${d} (asumsi — dapat diubah lewat revisi).`);
+  // Sisa 4 live19 — baris basis luas paket: SATU angka basis yang
+  // sama untuk pengungkapan pembuatan dan penskalaan revisi
+  // (luas tercapai dari parameter yang benar-benar menghasilkan
+  // kuantitas item paket ini). Luas bangunan (500 m²) dan luas
+  // kolam (85 m²) kini terlabel pada part-nya masing-masing,
+  // bukan satu angka ambigu.
+  {
+    const scopedTargetArea = spec.scopeSpecs?.[scope.id]?.areaM2 ?? null;
+    const achievedArea = achievedAreaFromParams(
+      template,
+      (generation.evaluatedParameters ?? mapped.params) as Record<string, unknown>,
+    );
+    if (achievedArea != null && achievedArea > 0) {
+      const achievedRounded = Math.round(achievedArea * 100) / 100;
+      if (scopedTargetArea != null) {
+        const deviatesBasis =
+          Math.abs(achievedArea - scopedTargetArea) / scopedTargetArea > 0.01;
+        assumptions.push(
+          `[${tag}] Basis luas paket: ${fmtNum(achievedRounded)} m²${deviatesBasis ? ` (luas disebut ${fmtNum(scopedTargetArea)} m² — batas template "${template.name}" membuat luas tercapai berbeda)` : ''} — kuantitas item paket dihitung dari basis ini.`,
+        );
+      } else if (scope.primaryMeasure === 'area') {
+        assumptions.push(
+          `[${tag}] Basis luas paket: ±${fmtNum(achievedRounded)} m² (default template "${template.name}" — luas paket tidak disebut) — kuantitas item paket dihitung dari basis ini.`,
+        );
+      }
+    }
+  }
   const missingParams = generation.missingRequiredParams ?? [];
   if (missingParams.length > 0) {
     warnings.push(
@@ -4749,6 +4916,54 @@ function achievedAreaFromParams(
 }
 
 /**
+ * Kandidat template pengganti untuk mencapai luas target cakupan:
+ * template se-cakupan dulu; bila tidak ada yang mencapai luas
+ * target, template berkategori lain yang namanya cocok kata kunci
+ * cakupan ikut dipertimbangkan (mis. kolam resort berkategori
+ * lanskap untuk cakupan olahraga — template kolam publik minimum
+ * 16×8 m tidak dapat menjadi kolam pribadi 40 m²). Syarat
+ * mutlaknya luas tercapai; skor template hanya urutan
+ * pertimbangan. Identitas paket: kata kunci cakupan pada NAMA
+ * template aktif (mis. "kolam renang") — kandidat pengganti WAJIB
+ * membawa identitas yang sama pada namanya; template lapangan yang
+ * kebetulan mencapai luas target bukan pengganti paket kolam.
+ * (Teks deskripsi tidak dipakai: deskripsi template kolam publik
+ * menyebut "olahraga" sehingga semua template olahraga lolos.)
+ * Dipakai regenerasi revisi DAN pembuatan draft (Sisa 4 live19:
+ * basis kuantitas paket saat pembuatan harus sama dengan luas
+ * yang diungkapkan — template yang tidak mencapai luas disebut
+ * diganti sejak pembuatan, bukan hanya saat revisi).
+ */
+function areaAchievingCandidateTemplates(
+  scopedSpec: UniversalSpec,
+  scope: ScopeGroup,
+  currentTemplate: RabTemplate,
+): RabTemplate[] {
+  const picked = pickTemplateForScope(scopedSpec, scope);
+  const identityKeywords = scope.keywords.filter((kw) =>
+    currentTemplate.name.toLowerCase().includes(kw.toLowerCase()),
+  );
+  const carriesIdentity = (t: RabTemplate): boolean =>
+    identityKeywords.length === 0 ||
+    identityKeywords.some((kw) => t.name.toLowerCase().includes(kw.toLowerCase()));
+  const candidateTemplates: RabTemplate[] = [];
+  if (picked.pick && carriesIdentity(picked.pick.template)) candidateTemplates.push(picked.pick.template);
+  const keywordCandidates = officialTemplates()
+    .filter(
+      (t) =>
+        t.id !== currentTemplate.id &&
+        !candidateTemplates.some((c) => c.id === t.id) &&
+        carriesIdentity(t) &&
+        scope.keywords.some((kw) => templateText(t).includes(kw.toLowerCase())),
+    )
+    .map((t, i) => ({ t, score: scoreTemplate(scopedSpec, scope, t).score, i }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((x) => x.t);
+  candidateTemplates.push(...keywordCandidates);
+  return candidateTemplates;
+}
+
+/**
  * Regenerasi part dari spek cakupannya dengan pemilihan ulang
  * template bila template aktif tidak dapat mencapai luas target
  * (Cacat A2): template kolam publik minimum 16×8 m tidak dapat
@@ -4768,6 +4983,14 @@ export function regeneratePartForScopeSpec(
 ): ScopeRegenOutcome {
   const notes: string[] = [];
   const targetArea = scopedSpec.areaM2;
+  // Sisa 4 live19: basis kuantitas SEBELUM regenerasi (luas
+  // tercapai dari parameter yang menghasilkan item saat ini) —
+  // faktor skala pratinjau dihitung dari basis ini, basis yang
+  // sama dengan pengungkapan pembuatan.
+  const beforeAchieved = achievedAreaFromParams(
+    part.template,
+    (part.evaluatedParams ?? {}) as Record<string, unknown>,
+  );
   let mapped = mapSpecToParams(scopedSpec, part.template, boolOverrides, selectOverrides, part.scope.id);
   let achieved = achievedAreaFromParams(part.template, mapped.params);
   let templateChanged = false;
@@ -4785,40 +5008,7 @@ export function regeneratePartForScopeSpec(
     targetArea != null && targetArea > 0 && achieved != null &&
     Math.abs(achieved - targetArea) / targetArea > 0.15;
   if (deviates) {
-    // Kandidat pengganti: template se-cakupan dulu; bila tidak ada
-    // yang mencapai luas target, template berkategori lain yang
-    // namanya cocok kata kunci cakupan ikut dipertimbangkan (mis.
-    // kolam resort berkategori lanskap untuk cakupan olahraga —
-    // template kolam publik minimum 16×8 m tidak dapat menjadi
-    // kolam pribadi 40 m²). Syarat mutlaknya luas tercapai; skor
-    // template hanya urutan pertimbangan.
-    const picked = pickTemplateForScope(scopedSpec, part.scope);
-    // Identitas paket: kata kunci cakupan pada NAMA template aktif
-    // (mis. "kolam renang") — kandidat pengganti WAJIB membawa
-    // identitas yang sama pada namanya; template lapangan yang
-    // kebetulan mencapai luas target bukan pengganti paket kolam.
-    // (Teks deskripsi tidak dipakai: deskripsi template kolam publik
-    // menyebut "olahraga" sehingga semua template olahraga lolos.)
-    const identityKeywords = part.scope.keywords.filter((kw) =>
-      part.template.name.toLowerCase().includes(kw.toLowerCase()),
-    );
-    const carriesIdentity = (t: RabTemplate): boolean =>
-      identityKeywords.length === 0 ||
-      identityKeywords.some((kw) => t.name.toLowerCase().includes(kw.toLowerCase()));
-    const candidateTemplates: RabTemplate[] = [];
-    if (picked.pick && carriesIdentity(picked.pick.template)) candidateTemplates.push(picked.pick.template);
-    const keywordCandidates = officialTemplates()
-      .filter(
-        (t) =>
-          t.id !== part.template.id &&
-          !candidateTemplates.some((c) => c.id === t.id) &&
-          carriesIdentity(t) &&
-          part.scope.keywords.some((kw) => templateText(t).includes(kw.toLowerCase())),
-      )
-      .map((t, i) => ({ t, score: scoreTemplate(scopedSpec, part.scope, t).score, i }))
-      .sort((a, b) => b.score - a.score || a.i - b.i)
-      .map((x) => x.t);
-    candidateTemplates.push(...keywordCandidates);
+    const candidateTemplates = areaAchievingCandidateTemplates(scopedSpec, part.scope, part.template);
     for (const candidate of candidateTemplates) {
       if (candidate.id === part.template.id) continue;
       const candidateMapped = mapSpecToParams(scopedSpec, candidate, boolOverrides, selectOverrides, part.scope.id);
@@ -4852,6 +5042,23 @@ export function regeneratePartForScopeSpec(
         `Luas paket "${part.scope.label}" tercapai ±${fmtNum(Math.round(achieved * 100) / 100)} m² dari target ${fmtNum(targetArea)} m² — batas dimensi template "${part.template.name}" tidak memungkinkan luas target persis`,
       );
     }
+  }
+  if (
+    areaDriven &&
+    beforeAchieved != null && beforeAchieved > 0 &&
+    targetArea != null && targetArea > 0 &&
+    Math.abs(beforeAchieved - targetArea) > 1e-9
+  ) {
+    const factor = (targetArea / beforeAchieved).toLocaleString('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    notes.push(
+      `Basis luas paket "${part.scope.label}": ${fmtNum(Math.round(beforeAchieved * 100) / 100)} m² → ${fmtNum(targetArea)} m² (×${factor})` +
+        (achieved != null && Math.abs(achieved - targetArea) / targetArea > 0.01
+          ? `; luas tercapai ±${fmtNum(Math.round(achieved * 100) / 100)} m²`
+          : ''),
+    );
   }
   regeneratePart(draft, part, mapped.params);
   return { templateChanged, notes, achievedAreaM2: achieved };

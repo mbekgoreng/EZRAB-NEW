@@ -40,6 +40,7 @@ import {
   effectiveItems,
   isPriceValidForTotal,
   reviseUniversalDraft,
+  partAchievedAreaM2,
 } from '../ai-tools/ezrab-ai/universalRab';
 import { buildPlanRevisionPreview, buildRevisionPreview } from '../ai-tools/ezrab-ai/draftRevision';
 import {
@@ -875,18 +876,18 @@ if (liveVillaDraft) {
 console.log('== (i) Orkestrasi: jaring eksplisit + pesan per penyebab ==');
 if (liveVillaDraft) {
   const netPlan = extractExplicitUniversalRevisionPlan(liveVillaDraft, LIVE_REVISION_TEXT);
-  check('L18 jaring: pesan majemuk villa → 4 klausa terpetakan', netPlan?.changes.length === 4);
+  check('L18 jaring: pesan majemuk villa → 5 klausa terpetakan (Sisa 2: gypsum ikut)', netPlan?.changes.length === 5);
   check(
-    'L18 jaring: klausa = scaleScope+setGrade+2 setSpec',
+    'L18 jaring: klausa = scaleScope+setGrade+3 setSpec (batako+gypsum+keramik)',
     netPlan != null &&
       netPlan.changes.filter((c) => c.action === 'scaleScope').length === 1 &&
       netPlan.changes.filter((c) => c.action === 'setGrade').length === 1 &&
-      netPlan.changes.filter((c) => c.action === 'setSpec').length === 2,
+      netPlan.changes.filter((c) => c.action === 'setSpec').length === 3,
   );
-  check('L18 jaring: gypsum dinyatakan tak terpetakan di notes', (netPlan?.notes ?? []).some((n) => /Gypsum/.test(n)));
+  check('L18 jaring: gypsum TIDAK lagi catatan hilang (Sisa 2)', !(netPlan?.notes ?? []).some((n) => /Gypsum/.test(n)));
   const netOutcome = applyUniversalRevisionFromReply(liveVillaDraft, 'Maaf, saya tidak bisa menyusun rencana.', LIVE_REVISION_TEXT, 'id', {});
   check('L18 orkestrasi: balasan sampah → jaring menyala', netOutcome.kind === 'applied' && netOutcome.source === 'explicit-net');
-  check('L18 orkestrasi: jaring menerapkan 4 perubahan', (netOutcome.result?.applied.length ?? 0) === 4);
+  check('L18 orkestrasi: jaring menerapkan 5 perubahan (gypsum terbelah)', (netOutcome.result?.applied.length ?? 0) === 5);
   if (netOutcome.result) {
     const netItems = effectiveItems(netOutcome.result.candidate);
     const netTotals = computeTotals(netOutcome.result.candidate);
@@ -949,6 +950,153 @@ if (t36Grade) {
   const disclosure = (t36Grade.warnings ?? []).find((w) => w.includes('Mutu beton K-250')) ?? '';
   const disclosed = Number(disclosure.match(/diterapkan ke (\d+) item/)?.[1] ?? -1);
   check('L18 minor: pengungkapan direct = baris tabel K-250', disclosed === shownRows && shownRows === 5);
+}
+
+/* ================================================================== */
+/* SISA 2/3/4 live19 (2026-12-02) — gypsum hilang, wording mutu,      */
+/* basis kolam tak konsisten pada pratinjau Push #19                  */
+/* ================================================================== */
+
+console.log('== (l) Sisa 2: dua material dinding — pemetaan/pembelahan + akuntansi klausa ==');
+check('S2 routing: "dinding pakai batako dan gypsum" butuh rencana', universalRevisionNeedsPlan('dinding pakai batako dan gypsum') === true);
+if (liveVillaDraft) {
+  // Rencana AI hanya memuat batako (cacat live19 persis) — mesin
+  // melengkapi gypsum dari instruksi eksplisit: dinding 1.100 m²
+  // dibelah 800 (cat eksterior) + 300.
+  const aiOneWall: DraftRevisionPlan = {
+    changes: [
+      { itemId: 'pkg:olahraga', item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40 },
+      { item: 'beton', action: 'setGrade', newGrade: 'K-200' },
+      { item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm', action: 'setSpec', newSpec: 'batako', newName: 'Pasangan Dinding Batako t=10 cm' },
+      { item: ceramicItem?.description ?? 'Lantai Granit Tile 60x60 cm Polished', action: 'setSpec', newSpec: 'keramik 60x60 murah', newName: 'Lantai Keramik 60x60 cm Ekonomis', newUnitPrice: 120000, priceAssumption: true },
+    ],
+    notes: [],
+  };
+  const s2 = applyUniversalDraftRevisionPlan(liveVillaDraft, aiOneWall, { rawText: LIVE_REVISION_TEXT });
+  const s2Items = effectiveItems(s2.candidate);
+  const s2Batako = s2Items.find((it) => it.description === 'Pasangan Dinding Batako t=10 cm');
+  const s2Gypsum = s2Items.find((it) => it.description === 'Partisi Gypsum t=10 cm');
+  check('S2: gypsum dilengkapi mesin (baris Partisi Gypsum ada)', s2Gypsum != null);
+  check('S2: pembelahan 800 + 300 = 1.100 m² asal', s2Batako?.volume === 800 && s2Gypsum?.volume === 300);
+  check('S2: harga baris belah resmi AHSP (225.677 / 471.536)', s2Batako?.unitPrice === 225677 && s2Gypsum?.unitPrice === 471536);
+  check(
+    'S2: pratinjau menyebut pembelahan + proporsi terlabel',
+    s2.changesSummary.some((s) => s.includes('dibelah menjadi dua baris') && s.includes('proporsi dari data draft') && s.includes('asumsi terlabel')),
+  );
+  check('S2: gypsum tidak lagi "Tidak diterapkan"', !s2.changesSummary.some((s) => s.startsWith('Tidak diterapkan:') && /gypsum/i.test(s)));
+  const s2Totals = computeTotals(s2.candidate);
+  const s2Sum = s2Items.filter((it) => isPriceValidForTotal(it)).reduce((s, it) => s + it.volume * (it.unitPrice as number), 0);
+  check('S2: total sesudah belah konsisten Σ volume×harga', Math.abs(s2Totals.estimatedTotal - s2Sum) < 1);
+  // Rencana AI dua setSpec pada item sama → belah, bukan timpa.
+  const aiTwoWall: DraftRevisionPlan = {
+    changes: [
+      { item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm', action: 'setSpec', newSpec: 'batako', newName: 'Pasangan Dinding Batako t=10 cm' },
+      { item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm', action: 'setSpec', newSpec: 'gypsum', newName: 'Partisi Gypsum t=10 cm' },
+    ],
+    notes: [],
+  };
+  const s2b = applyUniversalDraftRevisionPlan(liveVillaDraft, aiTwoWall, { rawText: 'dinding pakai batako dan gypsum' });
+  const s2bItems = effectiveItems(s2b.candidate);
+  check(
+    'S2: dua setSpec item sama → dua baris (bukan timpa)',
+    s2bItems.some((it) => it.description === 'Pasangan Dinding Batako t=10 cm') &&
+      s2bItems.some((it) => it.description === 'Partisi Gypsum t=10 cm'),
+  );
+  // Klausa tak terpetakan disebut eksplisit, klausa lain tetap jalan.
+  const partialPlan: DraftRevisionPlan = {
+    changes: [{ itemId: 'pkg:olahraga', item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40 }],
+    notes: [],
+  };
+  const s2c = applyUniversalDraftRevisionPlan(liveVillaDraft, partialPlan, { rawText: 'kolam renang jadi 40m2, beton ganti K-200' });
+  check('S2: klausa lain tetap diterapkan (skala kolam jalan)', s2c.applied.length === 1);
+  check(
+    'S2: klausa mutu disebut "Tidak diterapkan" + alasan di pratinjau',
+    s2c.changesSummary.some((s) => s.startsWith('Tidak diterapkan: beton —')),
+  );
+  // Catatan rencana tak-terpetakan kini tampil di pratinjau.
+  const notedPlan: DraftRevisionPlan = {
+    changes: [{ item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm', action: 'setSpec', newSpec: 'batako', newName: 'Pasangan Dinding Batako t=10 cm' }],
+    notes: ['Marmer Italia: tidak ada item marmer di draft — tidak dipetakan'],
+  };
+  const s2d = applyUniversalDraftRevisionPlan(liveVillaDraft, notedPlan, { rawText: 'dinding pakai batako' });
+  check('S2: catatan tak-terpetakan tampil sebagai Tidak diterapkan', s2d.changesSummary.some((s) => s.startsWith('Tidak diterapkan: Marmer Italia')));
+}
+if (t36) {
+  // Jalur direct: dinding T36 114 m² dibelah 78 + 36 (cat eksterior).
+  const dNet = extractExplicitDirectRevisionPlan(t36, 'dinding pakai batako dan gypsum');
+  check('S2 direct: jaring direct = 2 setSpec dinding', dNet?.changes.length === 2);
+  const dOut = dNet ? applyDraftRevisionPlan(t36, dNet, { rawText: 'dinding pakai batako dan gypsum' }) : null;
+  const dItems = dOut?.revised.fullAiCompletion?.items ?? [];
+  const dBatako = dItems.find((it) => /batako/i.test(it.name) && /dinding/i.test(it.name));
+  const dGypsum = dItems.find((it) => /partisi gypsum/i.test(it.name));
+  check('S2 direct: dua baris dinding 78 + 36 = 114 m²', dBatako?.volume === 78 && dGypsum?.volume === 36);
+  check('S2 direct: harga gypsum resmi 471.536, batako berharga > 0', dGypsum?.unitPrice === 471536 && (dBatako?.unitPrice ?? 0) > 0);
+  const dMsg = dOut ? formatDraftRevisionMessage(dOut.revised, dOut.applied, dOut.unapplied, 'id') : '';
+  check('S2 direct: pesan menyebut pembelahan', dMsg.includes('dibelah menjadi dua baris'));
+  const dSum = dItems.reduce((s, it) => s + (typeof it.totalPrice === 'number' ? it.totalPrice : 0), 0);
+  check('S2 direct: total revisi = Σ totalPrice baris', dOut?.revised.fullAiCompletion?.summary.estimatedTotal === dSum);
+}
+
+console.log('== (m) Sisa 3: wording hitungan mutu menyebut kesetaraan f\'c ==');
+if (liveVillaDraft) {
+  const disclosure250 = (liveVillaDraft.assumptions ?? []).find((a) => /Mutu beton.*K-250/.test(a)) ?? '';
+  check(
+    'S3: asumsi villa = "6 item struktural bermutu K-250 (5 berlabel K-250 + 1 berlabel f\'c 21 MPa setara)"',
+    disclosure250.includes("6 item struktural bermutu K-250 (5 berlabel K-250 + 1 berlabel f'c 21 MPa setara)"),
+  );
+  const s3Plan: DraftRevisionPlan = { changes: [{ item: 'beton', action: 'setGrade', newGrade: 'K-200' }], notes: [] };
+  const s3 = applyUniversalDraftRevisionPlan(liveVillaDraft, s3Plan, { rawText: 'beton ganti K-200' });
+  check(
+    'S3: detail revisi K-200 menyebut rincian label',
+    s3.changesSummary.some((s) => s.includes("6 item struktural bermutu K-200 (5 berlabel K-200 + 1 berlabel f'c 17 MPa setara)")),
+  );
+}
+if (t36Grade) {
+  const disclosureDirect = (t36Grade.warnings ?? []).find((w) => w.includes('Mutu beton K-250')) ?? '';
+  check('S3: pengungkapan direct menyebut rincian label', /item struktural bermutu K-250 \(/.test(disclosureDirect));
+}
+
+console.log('== (n) Sisa 4: basis luas paket konsisten pembuatan ↔ penskalaan ==');
+{
+  const villa85Res = buildUniversalDraft('Buatkan RAB villa 500 m2 kolam renang 85 m2, beton K-250', undefined, { projectId: 'proj-1' });
+  const villa85 = villa85Res.kind === 'draft' ? villa85Res.draft : null;
+  check('S4: draft villa kolam 85 terbentuk', villa85 != null);
+  if (villa85) {
+    const assumptions85 = villa85.assumptions ?? [];
+    check('S4: basis paket terungkap 85 m²', assumptions85.some((a) => a.includes('Basis luas paket: 85 m²')));
+    check('S4: pool_area gedung = 85 (bukan 500)', assumptions85.some((a) => a.includes('Luas Kolam Renang = 85 m²')));
+    check('S4: tidak ada klaim kolam 500 m²', !assumptions85.some((a) => a.includes('Luas Kolam Renang = 500')));
+    check('S4: basis gedung tetap 500 m²', assumptions85.some((a) => a.includes('Basis luas paket: 500 m²')));
+    const poolPart85 = villa85.parts.find((p) => p.scope.id === 'olahraga');
+    check('S4: luas tercapai paket kolam = 85', poolPart85 != null && Math.abs((partAchievedAreaM2(poolPart85) ?? 0) - 85) < 0.01);
+    const scalePlan: DraftRevisionPlan = {
+      changes: [{ itemId: 'pkg:olahraga', item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40 }],
+      notes: [],
+    };
+    const scaled = applyUniversalDraftRevisionPlan(villa85, scalePlan, { rawText: 'kolam renang jadi 40m2' });
+    check(
+      'S4: pratinjau skala menyebut basis yang sama 85 → 40 (×0,47)',
+      scaled.changesSummary.some((s) => s.includes('85 m² → 40 m² (×0,47)')),
+    );
+    const scaledItems = effectiveItems(scaled.candidate);
+    const scaledTotals = computeTotals(scaled.candidate);
+    const scaledSum = scaledItems.filter((it) => isPriceValidForTotal(it)).reduce((s, it) => s + it.volume * (it.unitPrice as number), 0);
+    check('S4: total sesudah skala konsisten Σ volume×harga', Math.abs(scaledTotals.estimatedTotal - scaledSum) < 1);
+    const scaledPool = scaled.candidate.parts.find((p) => p.scope.id === 'olahraga');
+    check('S4: luas tercapai sesudah skala = 40', scaledPool != null && Math.abs((partAchievedAreaM2(scaledPool) ?? 0) - 40) < 0.01);
+  }
+  if (liveVillaDraft) {
+    check(
+      'S4: villa tanpa luas kolam — basis default ±312,5 terungkap',
+      (liveVillaDraft.assumptions ?? []).some((a) => a.includes('±312,5 m²')),
+    );
+    const scaleDefault: DraftRevisionPlan = {
+      changes: [{ itemId: 'pkg:olahraga', item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40 }],
+      notes: [],
+    };
+    const scaledDefault = applyUniversalDraftRevisionPlan(liveVillaDraft, scaleDefault, { rawText: 'kolam renang jadi 40m2' });
+    check('S4: skala dari basis default ×0,13 (40/312,5)', scaledDefault.changesSummary.some((s) => s.includes('312,5 m² → 40 m² (×0,13)')));
+  }
 }
 
 console.log(`\nTOTAL: ${pass} PASS, ${fail} FAIL`);

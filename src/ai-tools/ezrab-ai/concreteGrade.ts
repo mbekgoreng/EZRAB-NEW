@@ -36,7 +36,8 @@ import type { UniversalDraft } from './universalRab';
 
 import {
   parseConcreteGradeTarget,
-  countItemsAtConcreteGrade,
+  concreteGradeCountBreakdown,
+  formatConcreteGradeCountBreakdown,
   isStructuralConcreteItem,
   isUnlabelledConcreteItem,
   renameConcreteGrade,
@@ -49,10 +50,14 @@ export {
   parseConcreteGradeTarget,
   concreteGradeTokens,
   countItemsAtConcreteGrade,
+  concreteGradeCountBreakdown,
+  formatConcreteGradeCount,
+  formatConcreteGradeCountBreakdown,
   isStructuralConcreteItem,
   isUnlabelledConcreteItem,
   renameConcreteGrade,
   fmtConcreteFc,
+  type ConcreteGradeCountBreakdown,
   type ConcreteGradePair,
   type ConcreteGradeTarget,
 } from './concreteGradeParse';
@@ -235,6 +240,10 @@ export interface ConcreteGradeApplyOutcome {
    * angka pengungkapan < baris tabel bermutu target).
    */
   atTargetCount: number;
+  /** Rincian atTargetCount (Sisa 3 live19): berlabel K vs berlabel
+   *  f'c setara — wording pengungkapan menyebut kesetaraannya. */
+  atTargetKLabelCount: number;
+  atTargetFcOnlyCount: number;
 }
 
 /**
@@ -248,7 +257,14 @@ export function applyConcreteGradeToParts(
   parts: UniversalDraft['parts'],
   target: ConcreteGradeTarget,
 ): ConcreteGradeApplyOutcome {
-  const outcome: ConcreteGradeApplyOutcome = { applied: [], unapplied: [], unlabelled: [], atTargetCount: 0 };
+  const outcome: ConcreteGradeApplyOutcome = {
+    applied: [],
+    unapplied: [],
+    unlabelled: [],
+    atTargetCount: 0,
+    atTargetKLabelCount: 0,
+    atTargetFcOnlyCount: 0,
+  };
   const price = resolveConcreteGradePrice(target);
   for (const part of parts) {
     for (const it of part.generation.items) {
@@ -333,7 +349,10 @@ export function applyConcreteGradeToParts(
       resultNames.push(it.description);
     }
   }
-  outcome.atTargetCount = countItemsAtConcreteGrade(resultNames, target);
+  const breakdown = concreteGradeCountBreakdown(resultNames, target);
+  outcome.atTargetCount = breakdown.total;
+  outcome.atTargetKLabelCount = breakdown.kLabelCount;
+  outcome.atTargetFcOnlyCount = breakdown.fcOnlyCount;
   return outcome;
 }
 
@@ -359,15 +378,29 @@ export function concreteGradeOutcomeNotes(
   // item bawaan template yang sudah bermutu target tampil di tabel
   // dan wajib ikut terhitung (MINOR live18).
   const shown = outcome.atTargetCount > 0 ? outcome.atTargetCount : outcome.applied.length;
+  // Wording hitungan menyebut kesetaraan f'c (Sisa 3 live19): total
+  // = baris tabel bermutu target, dirinci berlabel K + berlabel
+  // f'c setara agar cocok dengan label yang terlihat pembaca.
+  const shownText =
+    outcome.atTargetCount > 0
+      ? formatConcreteGradeCountBreakdown(
+          {
+            total: outcome.atTargetCount,
+            kLabelCount: outcome.atTargetKLabelCount,
+            fcOnlyCount: outcome.atTargetFcOnlyCount,
+          },
+          target,
+        )
+      : `${shown} item struktural`;
   if (changed.length > 0) {
     assumptionNotes.push(
-      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda diterapkan ke ${shown} item beton struktural ` +
+      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda diterapkan ke ${shownText} ` +
         `(harga AHSP kanonis ${target.pair.ahspCode}, f'c ${fmtConcreteFc(target.pair.fc)} MPa): ${changed.map((a) => a.to).join('; ')}` +
         `${already > 0 ? `; ${already} item lain sudah bermutu ${target.pair.kLabel} dari template` : ''}.`,
     );
   } else if (outcome.applied.length > 0) {
     assumptionNotes.push(
-      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda sudah sesuai pada ${shown} item beton struktural — tidak ada perubahan harga.`,
+      `Mutu beton struktur ${target.requestedLabel} dari permintaan Anda sudah sesuai pada ${shownText} — tidak ada perubahan harga.`,
     );
   }
   if (target.downgraded) {

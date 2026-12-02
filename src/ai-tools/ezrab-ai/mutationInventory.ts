@@ -289,7 +289,12 @@ export const MUTATION_INVENTORY: MutationInventoryEntry[] = [
   {
     key: 'REVISION_ACTIVATE', kind: 'ui-action', classification: 'PERSISTENT_MUTATION', scope: 'draft',
     capability: 'edit-estimate', confirmation: 'button-only', audit: 'draft-versions', gatedInP1: true,
-    notes: 'Gate 3: aktivasi pratinjau revisi (cakupan draft; ACCEPTABLE per audit). Tombol saja. Fast Track §7: DIGERBANG di runRevisionActivation (satu choke point: tombol + afirmasi teks + panel). Pembatalan revisi tidak digerbang (hanya membuang pratinjau memori). gatedInP1=true menandai mekanisme P1-B; gerbangnya mendarat di Fast Track.',
+    notes: 'Gate 3: aktivasi revisi TANPA pratinjau terkonfirmasi yang menunggu di percakapan ini (jalur Chat AI otonom / pratinjau basi / milik percakapan lain). Fast Track §7: DIGERBANG Admin di runRevisionActivation (satu choke point). Koreksi scoping Sisa 1 (2026-12-02, cacat live Push #19): aktivasi atas pratinjau yang SEDANG menunggu konfirmasi memakai kunci REVISION_ACTIVATE_CONFIRMED di bawah — kunci ini tetap Admin-only di kedua origin. Pembatalan revisi tidak digerbang (hanya membuang pratinjau memori). gatedInP1=true menandai mekanisme P1-B; gerbangnya mendarat di Fast Track.',
+  },
+  {
+    key: 'REVISION_ACTIVATE_CONFIRMED', kind: 'ui-action', classification: 'PERSISTENT_MUTATION', scope: 'draft',
+    capability: 'edit-estimate', confirmation: 'two-step', audit: 'draft-versions', gatedInP1: true,
+    notes: 'Gate 3 terkonfirmasi (Sisa 1, 2026-12-02 — cacat live Push #19: tombol aktivasi pratinjau revisi villa ditolak untuk demo "Tamu"). Aktivasi pratinjau revisi yang SEDANG menunggu konfirmasi di percakapan ini, sesudah user melihat pratinjau perubahan (perubahan + total sebelum→sesudah) lalu mengonfirmasi eksplisit: klik tombol "Aktifkan revisi", afirmasi teks sesudah pratinjau tampil, atau tombol panel Review. Pratinjau terikat payload (draftId + baseVersion + baseUpdatedAt + activationKey) dan activateRevision memvalidasi ikatan itu (stale/idempotent/BLOCKED) sebelum menulis — jejak draft-versions tetap jalan. Sama seperti klik Finalisasi DED (origin ui, Push #19), konfirmasi eksplisit user atas hasil yang ia lihat bukan mutasi Chat AI otonom, jadi origin ui diizinkan tanpa capability. KONTRAK PEMANGGIL: kunci ini HANYA boleh dikonsultasikan (lewat authorizeRevisionActivation) bila keadaan nyata membuktikan pratinjau yang diaktifkan adalah pratinjau yang menunggu di sesi ini DAN milik percakapan yang tampil; selain itu wajib kunci REVISION_ACTIVATE origin chat-ai. Origin chat-ai pada kunci ini tetap butuh Admin (capability dipertahankan). Cakupan DRAFT milik workspace user sendiri — push ke Spreadsheet RAB tetap digerbang terpisah (PUSH_UNIVERSAL).',
   },
   {
     key: 'QTO_CORRECTION', kind: 'ui-action', classification: 'PERSISTENT_MUTATION', scope: 'draft',
@@ -357,14 +362,23 @@ export type MutationOrigin = 'chat-ai' | 'ui';
  *     Fast Track §7, SEMUA entri PERSISTENT_MUTATION membawa
  *     capability. Aturan ini dipertahankan sebagai jaring pengaman
  *     klasifikasi, bukan sebagai pengecualian yang aktif.)
- *  4. Origin 'ui' pada entri ui-action berkonfirmasi 'finalize-click'
- *     (DED_FINALIZE / DED_FINALIZE_FULL_AI dari handler menu DED
- *     sendiri) → IZINKAN: klik Finalisasi eksplisit adalah
- *     konfirmasinya, dan validate-before-insert + audit mutation-log
- *     tetap berjalan di handler sesudah gerbang ini. Aturan ini
- *     SENGAJA sempit — origin 'ui' pada kunci lain (push, cakupan
- *     draft, perintah langsung) TIDAK melonggarkan apa pun; kunci
- *     itu tetap jatuh ke aturan 5.
+ *  4. Origin 'ui' pada entri ui-action yang mekanisme konfirmasinya
+ *     SENDIRI adalah konfirmasi eksplisit user atas payload yang ia
+ *     lihat — 'finalize-click' (DED_FINALIZE / DED_FINALIZE_FULL_AI
+ *     dari handler menu DED) dan 'two-step' (REVISION_ACTIVATE_CONFIRMED:
+ *     pratinjau Gate 3 terikat payload + tombol/afirmasi konfirmasi,
+ *     Sisa 1 2026-12-02) → IZINKAN: klik/konfirmasi eksplisit itu
+ *     adalah konfirmasinya, dan validasi + audit tetap berjalan di
+ *     handler sesudah gerbang ini (validate-before-insert + mutation-log
+ *     untuk DED; validasi stale/idempotent/BLOCKED + draft-versions
+ *     untuk revisi). Aturan ini SENGAJA sempit — origin 'ui' pada
+ *     kunci lain (push, REVISION_ACTIVATE tanpa pratinjau terkonfirmasi,
+ *     FULL_AI_COMPLETE/QTO_CORRECTION/DED_SPEC_REVISION yang
+ *     'button-only', perintah langsung) TIDAK melonggarkan apa pun;
+ *     kunci itu tetap jatuh ke aturan 5. Origin 'ui' untuk
+ *     REVISION_ACTIVATE_CONFIRMED hanya sah bila pemanggil membuktikan
+ *     keadaan pratinjau-menunggu (kontrak di catatan entri +
+ *     authorizeRevisionActivation di bawah).
  *  5. PERSISTENT_MUTATION dengan capability → izinkan HANYA bila
  *     `writesEnabled === true`. Nilai null/undefined/false (identitas /
  *     otorisasi tidak dapat ditegakkan) → TOLAK dengan kalimat owner.
@@ -372,11 +386,13 @@ export type MutationOrigin = 'chat-ai' | 'ui';
  * `origin` default 'chat-ai': pemanggil lama (gerbang perintah
  * langsung actionRegistry, handler push + gerbang permukaan chat
  * view.tsx) tidak berubah perilakunya sama sekali — aturan P1-B
- * persis seperti sebelum koreksi scoping 2026-12-02. Hanya handler
- * finalisasi menu DED (ded-ai-estimate/view.tsx) yang meneruskan
- * origin 'ui'. Tidak ada jalur chat yang memakai kunci
- * DED_FINALIZE* (terverifikasi 2026-12-02); bila suatu saat ada,
- * jalur itu wajib ber-origin 'chat-ai' dan tetap tergate Admin.
+ * persis seperti sebelum koreksi scoping 2026-12-02. Origin 'ui'
+ * diteruskan hanya oleh handler finalisasi menu DED
+ * (ded-ai-estimate/view.tsx) dan oleh authorizeRevisionActivation
+ * untuk aktivasi pratinjau Gate 3 yang terbukti menunggu konfirmasi
+ * di percakapan ini (Sisa 1). Tidak ada jalur chat yang memakai
+ * kunci DED_FINALIZE* (terverifikasi 2026-12-02); bila suatu saat
+ * ada, jalur itu wajib ber-origin 'chat-ai' dan tetap tergate Admin.
  *
  * `writesEnabled` dipasok pemanggil dari sumbernya masing-masing:
  * Chat AI → `getAssistantOperationContext()?.writesEnabled` (berasal dari
@@ -404,13 +420,55 @@ export function authorizeChatAiMutation(
   }
   if (entry.classification !== 'PERSISTENT_MUTATION') return { ok: true };
   if (!entry.capability) return { ok: true };
-  // Koreksi scoping 2026-12-02: aksi UI eksplisit menu DED (klik
-  // Finalisasi = konfirmasi 'finalize-click' itu sendiri) bukan
-  // mutasi yang dimulai Chat AI — gerbang §4.2 ("melalui Chat AI")
-  // tidak mencegatnya. Validasi + audit tetap jalan di handler.
-  if (origin === 'ui' && entry.kind === 'ui-action' && entry.confirmation === 'finalize-click') {
+  // Koreksi scoping 2026-12-02: aksi UI eksplisit yang konfirmasinya
+  // adalah klik/konfirmasi user itu sendiri atas payload yang ia
+  // lihat — klik Finalisasi menu DED ('finalize-click') dan aktivasi
+  // pratinjau Gate 3 terkonfirmasi ('two-step',
+  // REVISION_ACTIVATE_CONFIRMED) — bukan mutasi yang dimulai Chat AI,
+  // jadi gerbang §4.2 ("melalui Chat AI") tidak mencegatnya. Validasi
+  // + audit tetap jalan di handler. Entri 'button-only' (termasuk
+  // REVISION_ACTIVATE tanpa pratinjau terkonfirmasi) TIDAK ikut
+  // dilonggarkan.
+  if (
+    origin === 'ui' &&
+    entry.kind === 'ui-action' &&
+    (entry.confirmation === 'finalize-click' || entry.confirmation === 'two-step')
+  ) {
     return { ok: true };
   }
   if (writesEnabled === true) return { ok: true };
   return { ok: false, reason: 'CAPABILITY_REQUIRED', message: CHAT_AI_ADMIN_ONLY_MESSAGE };
+}
+
+/**
+ * Otorisasi aktivasi revisi Gate 3 (Sisa 1, 2026-12-02 — cacat live
+ * Push #19: pratinjau revisi villa terpetakan benar tetapi tombol
+ * aktivasinya ditolak untuk demo "Tamu", dan afirmasi "itu aja"
+ * sesudah pratinjau juga tidak mengaktifkan).
+ *
+ * Pembedanya adalah KEADAAN NYATA, bukan teks pesan:
+ * `previewAwaitingConfirmationHere` wajib dihitung pemanggil (view)
+ * dari state sesi — pratinjau yang diaktifkan adalah pratinjau yang
+ * SEDANG menunggu di ref sesi ini (identitas objek yang sama) DAN
+ * milik percakapan yang tampil. Bila benar, aktivasi adalah
+ * konfirmasi eksplisit user atas pratinjau yang ia lihat (klik tombol
+ * pratinjau / afirmasi sesudah pratinjau tampil / tombol panel
+ * Review) → kunci REVISION_ACTIVATE_CONFIRMED origin 'ui', sejajar
+ * klik Finalisasi DED Push #19. Bila salah (tidak ada pratinjau
+ * menunggu, pratinjau basi, atau milik percakapan lain) → kunci
+ * REVISION_ACTIVATE origin 'chat-ai': Admin saja, kalimat owner
+ * persis seperti sebelum koreksi ini.
+ *
+ * Validasi payload (stale/idempotent/BLOCKED di activateRevision) +
+ * jejak draft-versions tetap berjalan sesudah gerbang ini di kedua
+ * jalur. Cakupan tetap DRAFT milik workspace user sendiri; push ke
+ * Spreadsheet RAB digerbang terpisah dan tidak berubah.
+ */
+export function authorizeRevisionActivation(input: {
+  previewAwaitingConfirmationHere: boolean;
+  writesEnabled: boolean | null | undefined;
+}): ChatAiAuthorization {
+  return input.previewAwaitingConfirmationHere
+    ? authorizeChatAiMutation('REVISION_ACTIVATE_CONFIRMED', input.writesEnabled, 'ui')
+    : authorizeChatAiMutation('REVISION_ACTIVATE', input.writesEnabled, 'chat-ai');
 }

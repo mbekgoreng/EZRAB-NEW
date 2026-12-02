@@ -2909,6 +2909,30 @@ export function isRabFinalizeText(text: string): boolean {
   return FINALIZE_RE.test(t) || AFFIRM_RE.test(t);
 }
 
+/* Afirmasi penutup owner untuk pratinjau revisi Gate 3 (Sisa 1,
+ * 2026-12-02 — cacat live Push #19: "itu aja" sesudah pratinjau revisi
+ * tampil tidak mengaktifkan). isAffirmativeConfirmation
+ * (draftRevision.ts) mengenali "ya/iya/oke/aktifkan/…" tetapi TIDAK
+ * frasa penutup owner ("itu aja", "segitu aja", "sudah cukup",
+ * "baik/siap/boleh/gas", "lanjutkan"). Predikat ini HANYA menambah
+ * frasa yang hilang itu; view meng-OR-kannya dengan
+ * isAffirmativeConfirmation di cabang Gate 3 yang sudah terikat
+ * keadaan (pratinjau menunggu + milik percakapan ini), jadi frasa ini
+ * tidak pernah mengaktifkan apa pun tanpa pratinjau yang menunggu.
+ * Di luar keadaan itu frasa yang sama tetap milik jalur finalisasi
+ * kebutuhan (isRabFinalizeText) persis seperti sebelumnya. */
+const REVISION_AFFIRM_CLOSER_RE =
+  /^(?:(?:oke?|ok|ya|iya)\s+)?(?:itu\s*(?:aja|saja|dulu)|segitu\s*(?:aja|saja)|sudah\s+cukup|cukup(?:\s+itu)?|sudah|lanjutkan)$/;
+const REVISION_AFFIRM_SINGLE_RE =
+  /^(?:baik|siap|boleh|gas)(?:\s+(?:baik|siap|boleh|gas|oke?|ok|iya|ya|setuju|lanjut))?$/;
+
+/** Apakah teks ini afirmasi penutup owner yang mengonfirmasi pratinjau revisi yang menunggu? */
+export function isRevisionPreviewAffirmation(text: string): boolean {
+  const t = (text ?? '').trim().toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ');
+  if (!t) return false;
+  return REVISION_AFFIRM_CLOSER_RE.test(t) || REVISION_AFFIRM_SINGLE_RE.test(t);
+}
+
 /**
  * Tangani finalisasi. Mengembalikan null bila teks bukan finalisasi,
  * tidak ada sesi kebutuhan, atau jenisnya bukan rumah (jenis lain tetap
