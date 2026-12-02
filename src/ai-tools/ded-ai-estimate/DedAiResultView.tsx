@@ -43,6 +43,7 @@ import { validateDedAiItem, blockingSummary } from './dedRabValidationGate';
 // Phase C: live self-review audit (display only).
 import { runSelfReviewAudit, type SelfReviewAuditReport } from './dedSelfReviewAudit';
 import { AHSP_DATABASE_VERSION } from '../../data/nationalCostDatabase/types';
+import { notificationBus } from '../../notifications/notificationBus';
 import { useI18n } from '../../i18n/I18nContext';
 import { FsFooterPortal } from '../../components/feature-shell/FeatureFullscreenShell';
 // I7b — Tinjau visual (split-view, konsep ter-ACC owner 2026-10-07):
@@ -73,8 +74,19 @@ import '../../ai-credits/ai-credits.css';
 export type ItemStatus = 'valid' | 'review' | 'blocked' | 'no-price';
 
 export function getItemStatus(it: DedAiItem): ItemStatus {
-  if (it.quantity == null) return 'blocked';
-  if (it.unitPrice == null) return 'no-price';
+  // Selaras saringan savable finalisasi (dedFinalizeValidation:
+  // stage CALCULATED + subtotal + unitPrice) — perbaikan finalisasi
+  // diam 2026-12-02. Sebelumnya status hanya membaca kuantitas/harga
+  // mentah: item REJECTED kalkulator (kuantitas UNRESOLVED, bentuk
+  // satuan salah, skala tidak wajar) tampil "valid", menggelembungkan
+  // hitungan terhitung dan mengaktifkan tombol finalisasi, lalu
+  // handler menolaknya sebagai tidak savable — layar dan finalisasi
+  // tidak sepakat. Kini: REJECTED/kuantitas hilang = terblokir
+  // (alasannya di quantityNote item); harga hilang/subtotal belum
+  // terhitung (harga di luar kewajaran) = tanpa harga; valid/review
+  // persis item yang bisa digabung finalisasi.
+  if (it.quantity == null || it.stage === 'REJECTED') return 'blocked';
+  if (it.unitPrice == null || it.subtotal == null) return 'no-price';
   if (it.quantitySource === 'AI_INFERENCE' || it.quantitySource === 'ASSUMPTION') return 'review';
   return 'valid';
 }
@@ -174,7 +186,16 @@ export const DedAiResultView: React.FC<Props> = ({
   // dua kali — handler induk lalu bisa membuat dua proyek. Ref ini
   // menutup celah antar-render itu (audit sesudah Push #16).
   const finalizeInFlightRef = useRef(false);
-  const [finalMsg, setFinalMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Timer navigasi pasca-finalisasi sukses (paritas D-05 jalur Full
+  // AI): dibersihkan saat unmount agar tidak menavigasi dari view
+  // yang sudah ditinggalkan.
+  const finalizeNavTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (finalizeNavTimerRef.current != null) window.clearTimeout(finalizeNavTimerRef.current);
+  }, []);
+  // kind 'info' = keadaan netral yang wajib terlihat (sedang
+  // berjalan / sudah difinalisasi) — bukan sukses, bukan error.
+  const [finalMsg, setFinalMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [bulkFill, setBulkFill] = useState(false);
   const [bulkVals, setBulkVals] = useState<Record<string, string>>({});
   const [wbsExpanded, setWbsExpanded] = useState<Set<string>>(new Set());
@@ -638,19 +659,59 @@ export const DedAiResultView: React.FC<Props> = ({
     setItems((prev) => prev.map((it) => (it.id === id ? acceptCompletion(it) : it)));
   };
 
+  // Umpan balik finalisasi WAJIB terlihat dari posisi tombol (bar
+  // aksi menempel di bawah): pesan hasil digeser ke pandangan dan
+  // penolakan pra-handler juga diterbitkan sebagai notifikasi
+  // global. Tanpa ini, pesan yang dirender jauh di bawah tabel
+  // 47 item terbaca pengguna sebagai "klik tidak terjadi apa-apa"
+  // (bukti live 2026-12-02).
+  const scrollFinalizeFeedbackIntoView = (elementId: string) => {
+    window.setTimeout(() => {
+      document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+  const showFinalizeRefusal = (title: string, text: string, scrollTargetId: string) => {
+    setFinalMsg({ kind: 'error', text });
+    notificationBus.publish({ type: 'error', title, message: text });
+    scrollFinalizeFeedbackIntoView(scrollTargetId);
+  };
+
   const handleFinalize = async () => {
-    if (finalizing || finalized || finalizeInFlightRef.current) return;
-    // Pertahanan lapis kedua: tombol sudah disabled saat gerbang belum
-    // lengkap, tapi handler WAJIB memeriksa lagi sebelum memanggil
-    // onFinalize (disable saja tidak cukup). Validator fail-closed di
-    // handler (dedFinalizeValidation) tetap menjadi gerbang akhir.
+    // Tidak ada jalur diam (perbaikan 2026-12-02): setiap klik
+    // finalisasi berakhir dengan penggabungan + navigasi, ATAU
+    // pesan jujur yang menyebut alasannya. Penjaga in-flight tetap
+    // menutup klik ganda (satu finalisasi saja yang jalan), tetapi
+    // klik kedua kini MENDAPAT umpan balik terlihat, bukan ditelan.
+    if (finalized) {
+      setFinalMsg({ kind: 'info', text: t('ai.ded.result.finalize_already') });
+      scrollFinalizeFeedbackIntoView('dedai-final-msg');
+      return;
+    }
+    if (finalizing || finalizeInFlightRef.current) {
+      setFinalMsg({ kind: 'info', text: t('ai.ded.result.finalize_inflight') });
+      scrollFinalizeFeedbackIntoView('dedai-final-msg');
+      return;
+    }
+    // Pertahanan lapis kedua: handler WAJIB memeriksa gerbang lagi
+    // sebelum memanggil onFinalize (tombol kini tetap bisa diklik
+    // saat terkunci justru agar penolakan ini terlihat pengguna).
+    // Validator fail-closed di handler (dedFinalizeValidation)
+    // tetap menjadi gerbang akhir.
     if (!gateComplete) {
       const remaining = gateItems.length - gateCheckedCount;
-      setFinalMsg({ ok: false, text: `Finalisasi terkunci: masih ada ${remaining} item yang belum ditinjau di daftar tinjau di bawah tabel.` });
+      showFinalizeRefusal(
+        t('ai.ded.result.finalize_locked_title'),
+        t('ai.ded.result.finalize_locked_msg_a') + remaining + t('ai.ded.result.finalize_locked_msg_b'),
+        'dedai-review-gate',
+      );
       return;
     }
     if (!gateAllowsFinalize) {
-      setFinalMsg({ ok: false, text: 'Tidak ada item yang bisa difinalisasi — semua item belum lengkap (tanpa kuantitas/harga).' });
+      showFinalizeRefusal(
+        t('ai.ded.result.finalize_none_title'),
+        t('ai.ded.result.finalize_none_msg_a') + counts.blocked + t('ai.ded.result.finalize_none_msg_b') + counts['no-price'] + t('ai.ded.result.finalize_none_msg_c'),
+        'dedai-final-msg',
+      );
       return;
     }
     finalizeInFlightRef.current = true;
@@ -658,9 +719,21 @@ export const DedAiResultView: React.FC<Props> = ({
     setFinalMsg(null);
     try {
       const res = await onFinalize(items);
-      setFinalMsg({ ok: res.ok, text: res.message });
+      setFinalMsg({ kind: res.ok ? 'ok' : 'error', text: res.message });
+      scrollFinalizeFeedbackIntoView('dedai-final-msg');
+      if (res.ok) {
+        // Paritas D-05: finalisasi sukses (termasuk penggabungan
+        // parsial) membawa pengguna ke spreadsheet RAB proyek aktif
+        // sesudah jeda 2 detik agar pesan + notifikasi sempat
+        // terbaca. Penolakan tidak pernah menavigasi.
+        if (finalizeNavTimerRef.current != null) window.clearTimeout(finalizeNavTimerRef.current);
+        finalizeNavTimerRef.current = window.setTimeout(() => { onOpenSpreadsheet(); }, 2000);
+      }
     } catch (e: any) {
-      setFinalMsg({ ok: false, text: e?.message || t('ai.ded.result.err_finalize') });
+      const text = e?.message || t('ai.ded.result.err_finalize');
+      setFinalMsg({ kind: 'error', text });
+      notificationBus.publish({ type: 'error', title: t('ai.ded.result.finalize_none_title'), message: text });
+      scrollFinalizeFeedbackIntoView('dedai-final-msg');
     } finally {
       finalizeInFlightRef.current = false;
       setFinalizing(false);
@@ -1692,7 +1765,7 @@ export const DedAiResultView: React.FC<Props> = ({
           prefs.detailRab agar finalisasi selalu digerbang walau tabel
           detail disembunyikan. ---- */}
       {!finalized && (
-        <div className={`dedai-gate ${gateComplete ? 'complete' : 'locked'}`}>
+        <div id="dedai-review-gate" className={`dedai-gate ${gateComplete ? 'complete' : 'locked'}`}>
           <div className="dedai-gate-head">
             {gateComplete
               ? <CheckCircle2 size={18} className="dedai-gate-ico" />
@@ -1744,9 +1817,13 @@ export const DedAiResultView: React.FC<Props> = ({
       </div>
 
       {finalMsg && (
-        <div className={finalMsg.ok ? 'dedai-notice blue' : 'dedai-error'} style={{ marginTop: 16 }}>
-          {finalMsg.ok ? <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} /> : <XCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />}
-          <span>{finalMsg.text}</span>
+        <div id="dedai-final-msg" role="status" className={finalMsg.kind === 'error' ? 'dedai-error' : 'dedai-notice blue'} style={{ marginTop: 16 }}>
+          {finalMsg.kind === 'ok'
+            ? <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            : finalMsg.kind === 'info'
+              ? <Info size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              : <XCircle size={16} style={{ flexShrink: 0, marginTop: 2 }} />}
+          <span style={{ whiteSpace: 'pre-line' }}>{finalMsg.text}</span>
         </div>
       )}
 
@@ -1764,9 +1841,20 @@ export const DedAiResultView: React.FC<Props> = ({
           )}
           <div className="fs-actions-btns">
             <div className="dedai-actions-primary">
+              {/* Tombol TIDAK disabled oleh gerbang/kosongnya item
+                  savable (perbaikan 2026-12-02): tombol disabled
+                  menelan klik tanpa umpan balik apa pun — persis
+                  gejala live "klik Finalize & Save tidak terjadi
+                  apa-apa". Keadaan terkunci ditampilkan visual
+                  (ikon gembok + aria-disabled + redup) dan kliknya
+                  menjelaskan alasannya + menggeser ke daftar tinjau.
+                  Disabled hanya saat finalisasi berjalan / sudah
+                  difinalisasi (labelnya sendiri adalah umpan balik). */}
               <button
                 className="dedai-btn primary"
-                disabled={finalizing || finalized || calculableCount === 0 || !gateComplete}
+                disabled={finalizing || finalized}
+                aria-disabled={!gateComplete || calculableCount === 0}
+                style={!gateComplete || calculableCount === 0 ? { opacity: 0.65 } : undefined}
                 onClick={handleFinalize}
                 title={!gateComplete && !finalized ? `${t('ai.ded.result.finalize_locked_a')}${gateItems.length - gateCheckedCount}${t('ai.ded.result.finalize_locked_b')}` : undefined}
               >

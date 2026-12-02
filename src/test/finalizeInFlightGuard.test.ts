@@ -38,15 +38,37 @@ const src = (rel: string) => readFileSync(join(here, '..', rel), 'utf8');
 
 const std = src('ai-tools/ded-ai-estimate/DedAiResultView.tsx');
 ok(std.includes('finalizeInFlightRef'), 'standar: ref in-flight ada');
+// Perbaikan finalisasi diam 2026-12-02: penjaga in-flight tetap
+// menolak klik kedua (satu finalisasi saja), tetapi TIDAK lagi
+// dengan return diam — klik saat berjalan/sudah final mendapat
+// pesan terlihat. Pin lama ('if (...) return;') diganti pin
+// perilaku baru ini.
 ok(
-  std.includes('if (finalizing || finalized || finalizeInFlightRef.current) return;'),
-  'standar: handler memeriksa ref in-flight sinkron',
+  std.includes('if (finalizing || finalizeInFlightRef.current)') &&
+    std.includes("t('ai.ded.result.finalize_inflight')"),
+  'standar: klik saat in-flight ditolak dengan umpan balik (bukan diam)',
+);
+ok(
+  std.includes("t('ai.ded.result.finalize_already')"),
+  'standar: klik sesudah final diberi tahu sudah tersimpan',
+);
+ok(
+  !std.includes('if (finalizing || finalized || finalizeInFlightRef.current) return;'),
+  'standar: return diam lama sudah hilang',
 );
 ok(
   std.includes('finalizeInFlightRef.current = true;') && std.includes('finalizeInFlightRef.current = false;'),
   'standar: ref dipasang sebelum onFinalize dan dilepas di finally',
 );
 ok(std.includes('disabled={finalizing || finalized'), 'standar: tombol terkunci saat finalized');
+ok(
+  std.includes('disabled={finalizing || finalized}') && std.includes('aria-disabled={!gateComplete || calculableCount === 0}'),
+  'standar: tombol tidak disabled oleh gerbang — klik terkunci menjelaskan alasannya',
+);
+ok(
+  std.includes('window.setTimeout(() => { onOpenSpreadsheet(); }, 2000)'),
+  'standar: sukses finalisasi menavigasi ke spreadsheet (paritas D-05)',
+);
 
 const full = src('ai-tools/ded-full-ai/FullAiResultView.tsx');
 ok(full.includes('finalizeInFlight'), 'Full AI: ref in-flight ada (D-05)');

@@ -19,10 +19,31 @@ import {
   revisionReplyPassesGate,
   extractRevisionProse,
   isUsableRevisionProse,
+  buildUniversalDraftRevisionPrompt,
+  applyUniversalDraftRevisionPlan,
+  universalDraftRevisionFallbackMessage,
+  universalRevisionNeedsPlan,
   type DraftRevisionPlan,
 } from '../ai-tools/ezrab-ai/chatDraftRevision';
 import { extractRabNeeds } from '../ai-tools/ezrab-ai/rabNeeds';
-import { formatDirectRabMessage, type DirectRabResult } from '../ai-tools/ezrab-ai/directRab';
+import { buildDirectRab, formatDirectRabMessage, type DirectRabResult } from '../ai-tools/ezrab-ai/directRab';
+import {
+  buildUniversalDraft,
+  computeTotals,
+  effectiveItems,
+  isPriceValidForTotal,
+  reviseUniversalDraft,
+} from '../ai-tools/ezrab-ai/universalRab';
+import { buildPlanRevisionPreview } from '../ai-tools/ezrab-ai/draftRevision';
+import {
+  captureDisplayedDraft,
+  currentSlotFingerprints,
+  getConversationDraft,
+  recordConversationDraft,
+  resetConversationDraftRegistryForTest,
+  seedConversationDraftFromMessages,
+} from '../ai-tools/ezrab-ai/conversationDraft';
+import { isStructuralConcreteItem } from '../ai-tools/ezrab-ai/concreteGradeParse';
 import { mapDirectRabPushItems } from '../ai-tools/ezrab-ai/directRabPush';
 import type {
   TemplateGenerationResult,
@@ -487,6 +508,251 @@ check(
   'prosa: tidak layak bila JSON polos tanpa fence',
   isUsableRevisionProse('{"changes": [{"item": "Kolam renang", "action": "setQty", "newQty": 40}]}') === false,
 );
+
+/* ================================================================== */
+/* CACAT A (2026-12-02) — reproduksi skenario live Preview apd46dhl2  */
+/* ================================================================== */
+/*
+ * Live: percakapan 1 membuat draft "Rumah Type 36"; percakapan BARU
+ * membuat draft villa universal (kolam 312,5 m², K-250 hanya di 2
+ * item); revisi majemuk di percakapan villa DITOLAK karena handler
+ * menargetkan draft T36 percakapan sebelumnya. Tes di bawah
+ * mereproduksi urutan itu persis dengan builder nyata.
+ */
+
+const LIVE_VILLA_TEXT = 'Buatkan RAB villa 500 m2 dengan kolam renang, beton K-250';
+const LIVE_REVISION_TEXT =
+  'kolam renang jadi 40m2, beton ganti K-200, dinding pakai batako dan gypsum, keramik 60x60 yang murah';
+
+/* ---- A3: grade K-250 saat pembuatan draft universal ---- */
+const liveVillaRes = buildUniversalDraft(LIVE_VILLA_TEXT, undefined, { projectId: 'proj-1' });
+check('A3: draft villa universal terbentuk', liveVillaRes.kind === 'draft');
+const liveVillaDraft = liveVillaRes.kind === 'draft' ? liveVillaRes.draft : null;
+const liveVillaItems = liveVillaDraft ? effectiveItems(liveVillaDraft) : [];
+const structural = liveVillaItems.filter((it) => isStructuralConcreteItem(it.description));
+check('A3: ada item beton struktural', structural.length >= 5);
+check(
+  'A3: SEMUA item struktural K-250 (sloof/kolom/balok tidak tertinggal K-225)',
+  structural.every((it) => /K-250/.test(it.description) || /f'c 21/.test(it.description)),
+);
+check(
+  'A3: harga struktural = seri AHSP f\'c21 (1.347.155)',
+  structural.every((it) => it.unitPrice === 1347155),
+);
+check(
+  'A3: catatan asumsi mutu K-250 dinyatakan terbuka',
+  (liveVillaDraft?.assumptions ?? []).some((a) => /Mutu beton.*K-250/.test(a)),
+);
+check(
+  'A3: validasi rantai menandai spek mutu USED',
+  (liveVillaDraft?.chainValidation?.specCoverage ?? []).some(
+    (c) => c.key === 'structure-concrete-grade' && c.status === 'USED',
+  ),
+);
+const poolGalian = liveVillaItems.find((it) => /galian kolam/i.test(it.description));
+check('A3: kolam default 312,5 m² saat dibuat (galian 593,75)', poolGalian?.volume === 593.75);
+
+/* ---- A1: penargetan per percakapan (dua draft, satu proyek) ---- */
+resetConversationDraftRegistryForTest();
+const t36 = buildDirectRab('buatkan rab rumah type 36');
+check('A1: draft T36 percakapan 1 terbentuk', t36 != null);
+check('A1: emas T36-1FL tidak bergerak (Rp126.271.601)', t36?.generation.totalRabCost === 126271601);
+if (t36) recordConversationDraft('conv-1', { kind: 'direct', draft: t36 }, 'proj-1');
+if (liveVillaDraft) recordConversationDraft('conv-2', { kind: 'universal', draft: liveVillaDraft }, 'proj-1');
+
+const targetConv2 = getConversationDraft('conv-2', 'proj-1');
+check('A1: target revisi percakapan villa = draft universal villa', targetConv2?.kind === 'universal');
+check(
+  'A1: target percakapan villa BUKAN "Rumah Type 36"',
+  targetConv2?.kind === 'universal' && targetConv2.draft.title !== 'Rumah Type 36',
+);
+const targetConv1 = getConversationDraft('conv-1', 'proj-1');
+check('A1: target percakapan 1 tetap draft T36', targetConv1?.kind === 'direct' && targetConv1.draft.displayLabel === 'Rumah Type 36');
+check('A1: percakapan tanpa draft → null (bukan draft percakapan lain)', getConversationDraft('conv-3', 'proj-1') === null);
+check('A1: isolasi proyek — draft proj-1 tidak menjadi target proj-lain', getConversationDraft('conv-2', 'proj-lain') === null);
+const noDraftMsg = draftRevisionNoDraftMessage(LIVE_REVISION_TEXT, 'id');
+check('A1: tanpa draft di percakapan ini → jujur minta basis', noDraftMsg.includes('belum ada draft') && !STALL_RE.test(noDraftMsg));
+
+/* ---- A1: tangkap kepemilikan dari tampilan + tanam dari pesan ---- */
+resetConversationDraftRegistryForTest();
+const fpBefore = { direct: 'none', universal: 'none' };
+const captured = t36 ? captureDisplayedDraft(formatDirectRabMessage(t36), fpBefore, 'proj-1') : null;
+check('A1: tampilan draft T36 tertangkap sebagai draft slot', captured?.kind === 'direct');
+const capturedAgain = t36
+  ? captureDisplayedDraft(formatDirectRabMessage(t36), currentSlotFingerprints('proj-1'), 'proj-1')
+  : null;
+check('A1: slot tidak berubah → tidak ada tangkapan baru', capturedAgain === null);
+if (t36) {
+  const seeded = seedConversationDraftFromMessages(
+    'conv-seed',
+    [{ role: 'assistant', content: formatDirectRabMessage(t36) }],
+    'proj-1',
+  );
+  check('A1: tanam dari pesan terpulihkan cocok label draft', seeded === true && getConversationDraft('conv-seed', 'proj-1')?.kind === 'direct');
+}
+const seededNo = seedConversationDraftFromMessages('conv-seed-2', [{ role: 'assistant', content: 'Halo, ada yang bisa saya bantu?' }], 'proj-1');
+check('A1: pesan tanpa draft → tidak ditanam', seededNo === false && getConversationDraft('conv-seed-2', 'proj-1') === null);
+
+/* ---- A2: rencana AI memetakan revisi majemuk live ---- */
+check('A2: revisi majemuk live butuh rencana AI', universalRevisionNeedsPlan(LIVE_REVISION_TEXT) === true);
+check('A2: revisi ukuran tunggal tetap deterministik', universalRevisionNeedsPlan('luas kolam renang menjadi 40 m2') === false);
+check('A2: mutu beton tunggal butuh rencana AI', universalRevisionNeedsPlan('beton ganti K-200') === true);
+check('A2: hapus item tunggal tetap deterministik', universalRevisionNeedsPlan('hapus item keramik kolam') === false);
+
+const liveVillaTotalBefore = liveVillaDraft ? computeTotals(liveVillaDraft).estimatedTotal : 0;
+const t36TotalBefore = t36?.generation.totalRabCost ?? 0;
+const t36SloofBefore = t36?.calc.items.find((it) => /sloof/i.test(it.name));
+const ceramicItem = liveVillaItems.find(
+  (it) => /keramik/i.test(it.description) && it.__partScope === 'Gedung & Bangunan',
+);
+const wallItem = liveVillaItems.find((it) => /pasangan dinding/i.test(it.description));
+check('A2: item dinding + keramik gedung ditemukan di data', wallItem != null && ceramicItem != null);
+
+const LIVE_PLAN_TEXT = [
+  'Baik, saya sesuaikan draft villa ini sesuai permintaan Anda.',
+  '',
+  '```json',
+  JSON.stringify({
+    changes: [
+      { item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40, reason: 'kolam renang jadi 40m2' },
+      { item: 'beton', action: 'setGrade', newGrade: 'K-200', reason: 'beton ganti K-200' },
+      {
+        item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm',
+        action: 'setSpec',
+        newSpec: 'batako',
+        newName: 'Pasangan Dinding Batako t=10 cm',
+        reason: 'dinding pakai batako',
+      },
+      {
+        item: ceramicItem?.description ?? 'Lantai Keramik',
+        action: 'setSpec',
+        newSpec: 'keramik 60x60 murah',
+        newName: 'Lantai Keramik 60x60 cm Ekonomis',
+        newUnitPrice: 120000,
+        priceAssumption: true,
+        reason: 'keramik 60x60 yang murah',
+      },
+      { item: 'Item Yang Tidak Ada Di Draft', action: 'setQty', newQty: 5, reason: 'uji kegagalan sebagian' },
+    ],
+    notes: ['Gypsum untuk partisi belum dipetakan — tidak ada item partisi gypsum di data draft'],
+  }),
+  '```',
+].join('\n');
+
+const livePlan = parseDraftRevisionPlan(LIVE_PLAN_TEXT);
+check('A2: rencana live ter-parse (scaleScope/setGrade/newName)', livePlan != null && livePlan.changes.length === 5);
+check('A2: prompt universal bebas stall', liveVillaDraft != null && !isRevisionStallText(buildUniversalDraftRevisionPrompt(liveVillaDraft, LIVE_REVISION_TEXT, 'id')));
+
+const appliedU = liveVillaDraft && livePlan ? applyUniversalDraftRevisionPlan(liveVillaDraft, livePlan) : null;
+check('A2: ≥4 perubahan teraplikasi (bukan penolakan total)', (appliedU?.applied.length ?? 0) >= 4);
+check(
+  'A2: kegagalan sebagian dilaporkan per perubahan',
+  (appliedU?.unapplied ?? []).some((u) => u.change.item === 'Item Yang Tidak Ada Di Draft'),
+);
+const candItems = appliedU ? effectiveItems(appliedU.candidate) : [];
+const candGalian = candItems.find((it) => /galian kolam/i.test(it.description));
+check('A2: galian kolam mengecil dari 593,75 m³', candGalian != null && candGalian.volume < 593.75);
+const candWp = candItems.find((it) => /waterproofing/i.test(it.description) && it.__partScope === 'Fasilitas Olahraga');
+check('A2: waterproofing kolam mengecil dari 425 m²', candWp != null && candWp.volume < 425);
+const candStructural = candItems.filter((it) => isStructuralConcreteItem(it.description));
+check(
+  'A2: semua struktural menjadi K-200/f\'c17 @1.296.885',
+  candStructural.length > 0 && candStructural.every((it) => (/K-200/.test(it.description) || /f'c 17/.test(it.description)) && it.unitPrice === 1296885),
+);
+const candWall = candItems.find((it) => it.description === 'Pasangan Dinding Batako t=10 cm');
+check('A2: dinding diganti batako (nama pengganti utuh)', candWall != null);
+check(
+  'A2: harga batako resmi teresolusi ATAU null berlabel (bukan harga lama diam-diam)',
+  candWall != null &&
+    (candWall.unitPrice === null || (candWall.priceSourceKind === 'OFFICIAL_AHSP' && (candWall.unitPrice ?? 0) > 0)),
+);
+const candCeramic = candItems.find((it) => it.description === 'Lantai Keramik 60x60 cm Ekonomis');
+check(
+  'A2: keramik murah berlabel asumsi AI',
+  candCeramic?.unitPrice === 120000 && candCeramic?.priceSourceKind === 'EZRAB_ASSUMPTION',
+);
+const candTotals = appliedU ? computeTotals(appliedU.candidate) : null;
+check('A2: total kandidat turun konsisten', candTotals != null && candTotals.estimatedTotal < liveVillaTotalBefore);
+// Konsistensi engine: total = Σ volume×harga atas item yang harganya
+// sah masuk total (isPriceValidForTotal — gerbang yang sama dengan
+// totalsFromItems).
+const candSum = candItems
+  .filter((it) => isPriceValidForTotal(it))
+  .reduce((s, it) => s + it.volume * (it.unitPrice as number), 0);
+check('A2: total kandidat = Σ volume×harga item berharga sah', candTotals != null && Math.abs(candTotals.estimatedTotal - candSum) < 1);
+check(
+  'A2: draft aktif villa TIDAK disentuh penerapan (galian tetap 593,75, versi tetap)',
+  liveVillaDraft != null && effectiveItems(liveVillaDraft).find((it) => /galian kolam/i.test(it.description))?.volume === 593.75,
+);
+check(
+  'A1: draft T36 percakapan lain TIDAK tersentuh revisi villa',
+  t36 != null &&
+    t36.generation.totalRabCost === t36TotalBefore &&
+    t36.calc.items.find((it) => /sloof/i.test(it.name))?.volume === t36SloofBefore?.volume &&
+    t36.calc.items.find((it) => /sloof/i.test(it.name))?.name === t36SloofBefore?.name,
+);
+const previewU =
+  liveVillaDraft && appliedU ? buildPlanRevisionPreview(liveVillaDraft, appliedU.candidate, LIVE_REVISION_TEXT, 'proj-1') : null;
+check(
+  'A2: pratinjau Gate 3 membawa total sebelum→sesudah yang benar',
+  previewU != null && previewU.before.estimatedTotal === liveVillaTotalBefore && previewU.after.estimatedTotal === candTotals?.estimatedTotal,
+);
+const fallbackU = liveVillaDraft
+  ? universalDraftRevisionFallbackMessage(liveVillaDraft, LIVE_REVISION_TEXT, 'id', appliedU?.unapplied ?? [])
+  : '';
+check('A2: fallback universal menyebut draft percakapan ini + tanpa stall', fallbackU.includes(liveVillaDraft?.title ?? '∅') && !STALL_RE.test(fallbackU));
+
+/* ---- A2: penskalaan kolam deterministik kini nyata (dulu no-op) ---- */
+const liveVillaRes2 = buildUniversalDraft(LIVE_VILLA_TEXT, undefined, { projectId: 'proj-1' });
+if (liveVillaRes2.kind === 'draft') {
+  const d2 = liveVillaRes2.draft;
+  const before2 = computeTotals(d2).estimatedTotal;
+  const rev2 = reviseUniversalDraft(d2, 'luas kolam renang menjadi 40 m2', 'proj-1');
+  const galian2 = effectiveItems(d2).find((it) => /galian kolam/i.test(it.description));
+  check('A2: revisi ukuran kolam deterministik diterima', rev2?.ok === true);
+  check('A2: volume kolam benar-benar berubah (bukan no-op)', galian2 != null && galian2.volume < 593.75);
+  check('A2: total deterministik turun', computeTotals(d2).estimatedTotal < before2);
+}
+
+/* ---- A3: grade pada jalur direct/spec ---- */
+const t36Grade = buildDirectRab('buatkan rab rumah type 36 beton K-250');
+const t36GradeSloof = t36Grade?.calc.items.find((it) => /sloof/i.test(it.name));
+check('A3: direct K-250 — sloof menjadi K-250', t36GradeSloof != null && /K-250/.test(t36GradeSloof.name));
+check(
+  'A3: direct K-250 — total berubah dari emas (mutu lebih tinggi)',
+  t36Grade != null && t36Grade.generation.totalRabCost > 126271601,
+);
+check(
+  'A3: direct K-250 — catatan mutu terbuka di warnings',
+  (t36Grade?.warnings ?? []).some((w) => w.includes('Mutu beton K-250')),
+);
+const t36PlainAgain = buildDirectRab('buatkan rab rumah type 36');
+check('A3: tanpa token mutu, emas T36 tetap Rp126.271.601', t36PlainAgain?.generation.totalRabCost === 126271601);
+
+/* ---- A2: setGrade pada rencana direct ---- */
+if (t36) {
+  const gradePlan = parseDraftRevisionPlan(
+    '```json\n' +
+      JSON.stringify({
+        changes: [{ item: 'beton', action: 'setGrade', newGrade: 'K-200', reason: 'beton ganti K-200' }],
+        notes: [],
+      }) +
+      '\n```',
+  );
+  const gradeApplied = gradePlan ? applyDraftRevisionPlan(t36, gradePlan) : null;
+  const revItems = gradeApplied?.revised.fullAiCompletion?.items ?? [];
+  const revStructural = revItems.filter((it) => isStructuralConcreteItem(it.name));
+  check('A2: rencana direct setGrade teraplikasi', (gradeApplied?.applied.length ?? 0) === 1);
+  check(
+    'A2: direct struktural menjadi K-200 (nama mutu berganti)',
+    revStructural.length > 0 && revStructural.every((it) => /K-200/.test(it.name)),
+  );
+  // Item T36 komposit bertulang (benchmark 4.000.000) hanya
+  // disesuaikan selisih mutu resmi: 4.000.000 + (1.296.885 −
+  // 1.325.155) = 3.971.730 — nilai besi+bekisting tidak dihapus.
+  const revSloof = revStructural.find((it) => /sloof/i.test(it.name));
+  check('A2: harga komposit disesuaikan selisih mutu (3.971.730)', revSloof?.unitPrice === 3971730);
+}
 
 console.log(`\nTOTAL: ${pass} PASS, ${fail} FAIL`);
 process.exit(fail > 0 ? 1 : 0);

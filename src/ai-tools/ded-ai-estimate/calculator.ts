@@ -21,6 +21,89 @@ const ABSOLUTE_QUANTITY_CAP: Record<string, number> = {
   COUNT: 10_000_000,
 };
 
+/**
+ * Penjaga kewajaran skala bangunan untuk kuantitas LUAS klaim model
+ * (perbaikan finalisasi diam 2026-12-02 — bukti live: volume lantai
+ * 15.000,00 m² untuk rumah; batas absolut AREA 10 juta m² di atas
+ * tidak menangkap selip skala sebesar itu, dan profil skala
+ * reasonableness.ts bersifat anotasi saja).
+ *
+ * Dua lapis, hanya untuk kuantitas KLAIM MODEL (semua sumber selain
+ * USER_INPUT — angka ketikan/koreksi pengguna adalah keputusan
+ * pengguna atas bangunannya sendiri dan tidak ditahan penjaga ini;
+ * batas absolut fisik di atas tetap berlaku untuk semua):
+ * 1. Backstop satu item: luas > 10.000 m² (1 hektare) dalam SATU
+ *    item pekerjaan bangunan hampir pasti selip satuan cm/mm yang
+ *    terbaca sebagai m (selip luas cm↔m = ×10.000, mm↔m = ×10⁶).
+ * 2. Rasio terhadap skala batch: luas > 50× median luas item AREA
+ *    lain pada hasil yang sama (dan > 1.000 m² agar batch kecil
+ *    tidak terpicu) — gedung besar yang sah menskalakan SEMUA
+ *    item luasnya bersama, jadi rasio ini tidak menghukumnya;
+ *    yang tertahan adalah pencilan skala tunggal khas selip satuan.
+ *
+ * Item yang tertahan menjadi REJECTED dengan alasan terbuka di
+ * quantityNote (subtotal null, tidak masuk total/RAB) — pengguna
+ * dapat mengoreksi kuantitasnya manual (menjadi USER_INPUT) bila
+ * luas sebesar itu memang benar.
+ */
+const AREA_AI_CLAIM_CEILING_M2 = 10_000;
+const AREA_OUTLIER_RATIO = 50;
+const AREA_OUTLIER_MIN_M2 = 1_000;
+const AREA_OUTLIER_MIN_PEERS = 3;
+
+const fmtQtyId = (n: number): string =>
+  n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+
+/**
+ * Nilai kewajaran skala satu kuantitas AREA klaim model terhadap
+ * konteks batch-nya. `peerMedian` = median kuantitas item AREA lain
+ * (null bila item AREA lain < AREA_OUTLIER_MIN_PEERS).
+ */
+export function areaScaleVerdict(
+  item: Pick<DedAiItem, 'quantity' | 'units' | 'quantitySource' | 'name'>,
+  peerMedian: number | null,
+): QuantityVerdict {
+  const q = item.quantity;
+  if (q === null || q === undefined || !Number.isFinite(q) || q <= 0) return { ok: true };
+  if (shapeForUnit(item.units) !== 'AREA') return { ok: true };
+  // Angka pengguna sendiri tidak ditahan penjaga klaim-model.
+  if (item.quantitySource === 'USER_INPUT') return { ok: true };
+  if (peerMedian !== null && peerMedian > 0 && q > AREA_OUTLIER_MIN_M2 && q > peerMedian * AREA_OUTLIER_RATIO) {
+    const ratio = Math.round(q / peerMedian);
+    return {
+      ok: false,
+      reason:
+        `Kuantitas luas ${fmtQtyId(q)} m² adalah ±${ratio}× skala luas item lain pada hasil ini ` +
+        `(median ${fmtQtyId(peerMedian)} m²) — tidak wajar untuk satu item pekerjaan bangunan dan ` +
+        `kemungkinan selip satuan (cm/mm terbaca sebagai m). Item ditahan dan tidak masuk total/RAB; ` +
+        `koreksi kuantitasnya manual bila luas sebesar ini memang benar.`,
+    };
+  }
+  if (q > AREA_AI_CLAIM_CEILING_M2) {
+    return {
+      ok: false,
+      reason:
+        `Kuantitas luas ${fmtQtyId(q)} m² melebihi batas kewajaran satu item pekerjaan bangunan ` +
+        `(${fmtQtyId(AREA_AI_CLAIM_CEILING_M2)} m²) — kemungkinan selip satuan (cm/mm terbaca sebagai m). ` +
+        `Item ditahan dan tidak masuk total/RAB; koreksi kuantitasnya manual bila luas sebesar ini memang benar.`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Median kuantitas AREA item lain (konteks batch untuk areaScaleVerdict). */
+function areaPeerMedian(items: DedAiItem[], excludeId: string): number | null {
+  const peers = items
+    .filter((it) => it.id !== excludeId)
+    .filter((it) => shapeForUnit(it.units) === 'AREA')
+    .map((it) => it.quantity)
+    .filter((q): q is number => q !== null && Number.isFinite(q) && q > 0)
+    .sort((a, b) => a - b);
+  if (peers.length < AREA_OUTLIER_MIN_PEERS) return null;
+  const mid = Math.floor(peers.length / 2);
+  return peers.length % 2 === 1 ? peers[mid] : (peers[mid - 1] + peers[mid]) / 2;
+}
+
 export type QuantityVerdict =
   // WD-3.7-08: `note` = catatan review ADVISORY pada verdict lolos —
   // tidak pernah memblokir (ok tetap true); dibaca finalizeItems untuk
@@ -244,14 +327,29 @@ export class DedAiCalculator {
     return items.map((it) => {
       const q = it.quantity;
       const p = it.unitPrice;
-      const verdict = validateQuantity(it);
+      const baseVerdict = validateQuantity(it);
+      // Penjaga skala luas klaim model (2026-12-02): dinilai sesudah
+      // validasi bentuk/batas absolut lolos — konteksnya batch ini
+      // sendiri (median luas item AREA lain), bukan ambang universal
+      // semata. USER_INPUT tidak ditahan (lihat areaScaleVerdict).
+      const verdict: QuantityVerdict = baseVerdict.ok
+        ? areaScaleVerdict(it, areaPeerMedian(items, it.id))
+        : baseVerdict;
       // FASE DED-FIX: kuantitas ditolak -> subtotal null, stage REJECTED, tidak disamarkan jadi Rp0.
       if (!verdict.ok) {
+        // Alasan penolakan WAJIB terlihat: catatan lama tidak boleh
+        // menelan alasan penjaga (sebelumnya `quantityNote || reason`
+        // membuang alasan bila catatan sudah ada — item tertahan
+        // tanpa penjelasan yang dapat ditindaklanjuti).
+        const reasonNote =
+          it.quantityNote && it.quantityNote.includes(verdict.reason)
+            ? it.quantityNote
+            : [it.quantityNote, verdict.reason].filter(Boolean).join(' ');
         return {
           ...it,
           subtotal: null,
           stage: 'REJECTED' as const,
-          quantityNote: it.quantityNote || verdict.reason,
+          quantityNote: reasonNote,
         };
       }
       // WD-3.7-08: tempel catatan advisory validateQuantity ke quantityNote

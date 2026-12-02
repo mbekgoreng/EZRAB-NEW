@@ -101,6 +101,7 @@ import { onExternalStorageChange } from '../../engine/storage/hardenedStorage';
  * ia berjalan di dalam buildRevisionPreview pada klon draft. */
 import {
   activateRevision,
+  buildPlanRevisionPreview,
   buildRevisionPreview,
   compareStoredVersions,
   formatRevisionPreviewMessage,
@@ -184,7 +185,22 @@ import {
   revisionReplyPassesGate,
   extractRevisionProse,
   isUsableRevisionProse,
+  /* Cacat A (2026-12-02): revisi draft universal via rencana AI +
+   * penargetan per percakapan (conversationDraft.ts). */
+  buildUniversalDraftRevisionPrompt,
+  applyUniversalDraftRevisionPlan,
+  universalDraftRevisionFallbackMessage,
+  universalRevisionNeedsPlan,
 } from './chatDraftRevision';
+import {
+  captureDisplayedDraft,
+  clearConversationDraft,
+  currentSlotFingerprints,
+  getConversationDraft,
+  recordConversationDraft,
+  seedConversationDraftFromMessages,
+  type SlotFingerprints,
+} from './conversationDraft';
 /* Repeat deterministik "ulang" (2026-12-02) — detektor murni chatRepeat.ts. */
 import { classifyRepeatRequest, shouldRouteRepeatWithChangeToRevision } from './chatRepeat';
 import { extractRabIntentSpec } from './rabIntentSpec';
@@ -641,6 +657,18 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     language: ChatLanguage;
     rawText: string;
   } | null>(null);
+  /* Cacat A2 (2026-12-02) — payload sekali-pakai revisi draft
+   * UNIVERSAL via rencana AI (cermin pendingDraftRevisionRef):
+   * draft universal percakapan ini + fallback jujur + bahasa + teks
+   * mentah. Dikonsumsi pengiriman forcedAi yang sama; sukses →
+   * kandidat Gate 3 (pratinjau, BUKAN aktivasi langsung). */
+  const pendingUniversalRevisionRef = useRef<{
+    draft: UniversalDraft;
+    fallbackMessage: string;
+    language: ChatLanguage;
+    rawText: string;
+    conversationId: string | null;
+  } | null>(null);
   /** Teks user terakhir yang BENAR-BENAR dikirim ke pipeline AI
    *  (diisi tepat sebelum service.send — bukan pada jawaban lokal
    *  registry). Target tombol "Coba Lagi" pada pesan error AI. */
@@ -1077,6 +1105,11 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // dibuat) dipulihkan dari state in-memory — tanpa ini tombol itu
       // hilang tepat sesudah draft dibuat. Muat biasa tidak tersentuh.
       setMessages(migrated ? mergeRestoredChatActions(restored, messages) : restored);
+      // Cacat A1: tanam kepemilikan draft dari pesan terpulihkan
+      // (hanya bila pesan draft terakhir percakapan ini cocok dengan
+      // draft slot — lihat conversationDraft.ts).
+      seedConversationDraftFromMessages(conv.id, restored, storeProjectId);
+      slotFingerprintsRef.current = currentSlotFingerprints(storeProjectId);
     } catch {
       /* storage failure is non-fatal — chat still works in-memory */
     }
@@ -1319,6 +1352,16 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
    * tombol pratinjau lama menjawab jujur bahwa pratinjau sudah tidak
    * aktif. Konfirmasi harus berasal dari sesi yang melihat pratinjau. */
   const pendingRevisionRef = useRef<RevisionPreview | null>(null);
+  /* Cacat A1 (2026-12-02) — percakapan pemilik pratinjau Gate 3 yang
+   * menunggu: konfirmasi teks ("ya"/"batal") dan penolakan revisi
+   * baru hanya berlaku di percakapan pemilik pratinjau; percakapan
+   * lain tidak boleh mengaktifkan/membatalkan pratinjau ini. */
+  const pendingRevisionConversationRef = useRef<string | null>(null);
+  /* Cacat A1 — sidik jari slot draft global terakhir yang teramati
+   * corong tampil pesan; perubahan sidik + isi pesan yang cocok
+   * = draft baru ditampilkan di percakapan penerima → dicatat
+   * sebagai milik percakapan itu (conversationDraft.ts). */
+  const slotFingerprintsRef = useRef<SlotFingerprints>({ direct: 'none', universal: 'none' });
   /* G1 (K-04, Audit Fase 0 Skill Engine) — approval transfer yang
    * MENUNGGU konfirmasi eksplisit, TERIKAT pada draft yang ditinjau
    * di pratinjau (draftId + versi + sidik isi + TTL 10 menit; pola
@@ -1797,7 +1840,15 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     const res = activateRevision(effProject.id, pending);
     if (res.ok) {
       pendingRevisionRef.current = null;
+      pendingRevisionConversationRef.current = null;
       draftUpdatedAtRef.current = res.updatedAt;
+      // Cacat A1: draft hasil aktivasi milik percakapan ini —
+      // revisi berikutnya menargetkannya di sini.
+      const activatedDraft = getLastUniversalDraft(effProject.id);
+      if (activatedDraft && convIdRef.current) {
+        recordConversationDraft(convIdRef.current, { kind: 'universal', draft: activatedDraft }, effProject.id);
+        slotFingerprintsRef.current = currentSlotFingerprints(effProject.id);
+      }
       if (!res.alreadyActivated) {
         // D5 (2026-11-26, perintah owner): revisi yang (masih) OVER
         // tidak boleh menawarkan Push — transfer terkunci sampai
@@ -1822,6 +1873,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     }
     if (res.stale) {
       pendingRevisionRef.current = null;
+      pendingRevisionConversationRef.current = null;
       return { message: `⚠️ ${res.message}` };
     }
     return { message: `⚠️ ${res.message}` };
@@ -1881,6 +1933,26 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     followUpSuggestions?: string[];
     isError?: boolean;
   }
+  /* Cacat A1 (2026-12-02) — catat kepemilikan draft dari corong
+   * tampil pesan asisten: bila slot draft global berubah sejak
+   * pesan asisten terakhir DAN isi pesan ini adalah tampilan draft
+   * slot itu, draft dicatat milik percakapan penerima pesan.
+   * Revisi sesudahnya menargetkan catatan ini — bukan slot global
+   * yang bisa berisi draft percakapan lain. Sidik selalu disegarkan
+   * agar perubahan berikutnya terdeteksi. */
+  const captureConversationDraft = (
+    content: string,
+    conversationId: string | null | undefined,
+    projectId?: string | null,
+  ): void => {
+    const pid = projectId ?? storeProjectIdRef.current;
+    if (conversationId) {
+      const captured = captureDisplayedDraft(content, slotFingerprintsRef.current, pid);
+      if (captured) recordConversationDraft(conversationId, captured, pid);
+    }
+    slotFingerprintsRef.current = currentSlotFingerprints(pid);
+  };
+
   const postLocalAssistantPaced = async (content: string, opts?: PostLocalAssistantOptions): Promise<boolean> => {
     const kind = opts?.kind ?? 'local';
     // Scope ditangkap SAAT dipanggil (S3-C F1): hasil yang tiba sesudah
@@ -1948,6 +2020,9 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     // fallback di dalam helpernya.
     if (replyDisplayed) beginStreamingReveal({ role: 'assistant', content, ts: Date.now(), actions: opts?.actions, questionnaire: opts?.questionnaire, quickActionResponse: opts?.quickActionResponse, followUpSuggestions: opts?.followUpSuggestions, isError: opts?.isError });
     persistMessageScoped('assistant', content, scope);
+    // Cacat A1: pesan ini mungkin tampilan draft baru (mis. tombol
+    // "Susun draft RAB") — catat kepemilikannya untuk percakapan ini.
+    captureConversationDraft(content, conversationId, projectId);
     finishLocalExec();
     return true;
   };
@@ -2019,6 +2094,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     const pending = pendingRevisionRef.current;
     if (!pending) return;
     pendingRevisionRef.current = null;
+    pendingRevisionConversationRef.current = null;
     void postLocalAssistantPaced(
       `Revisi dibatalkan — versi aktif tetap versi ${pending.baseVersion}, tidak berubah. Pratinjau dibuang.`,
       { kind: 'local' },
@@ -2715,6 +2791,9 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           ts: m.createdAt ? Date.parse(m.createdAt) || Date.now() : Date.now(),
         }));
       setMessages(restored);
+      // Cacat A1: tanam kepemilikan draft percakapan yang dimuat.
+      seedConversationDraftFromMessages(id, restored, storeProjectId);
+      slotFingerprintsRef.current = currentSlotFingerprints(storeProjectId);
       autoresize();
     } catch {
       /* non-fatal — percakapan aktif tidak berubah */
@@ -2751,6 +2830,9 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           ts: m.createdAt ? Date.parse(m.createdAt) || Date.now() : Date.now(),
         }));
       setMessages(restored);
+      // Cacat A1: tanam ulang kepemilikan draft sesudah muat ulang.
+      seedConversationDraftFromMessages(conv.id, restored, storeProjectId);
+      slotFingerprintsRef.current = currentSlotFingerprints(storeProjectId);
     } catch {
       /* non-fatal — tampilan saat ini dipertahankan */
     }
@@ -2764,6 +2846,8 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     try {
       const wasActive = convIdRef.current === id;
       unifiedConversationStore.deleteConversation(id, storeProjectId);
+      // Cacat A1: kepemilikan draft percakapan yang dihapus ikut dibuang.
+      clearConversationDraft(id);
       // Lepas record eksekusi percakapan yang dihapus (menolak bila ada
       // eksekusi yang masih berjalan — recordnya dipertahankan).
       releaseConversation(id);
@@ -3185,6 +3269,9 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // (error/kosong/reduced-motion) ada di dalam helpernya.
       if (replyDisplayed) beginStreamingReveal({ role: 'assistant', content, ts: Date.now(), actions, questionnaire, planId });
       persistMessageScoped('assistant', content, sendScope);
+      // Cacat A1: catat draft yang ditampilkan pesan ini sebagai
+      // milik percakapan pengirim (target revisi berikutnya).
+      captureConversationDraft(content, sendScope?.conversationId ?? convIdRef.current, sendScope?.projectId);
       // FASE 3 — kartu kuesioner ditampilkan → langkah pengumpulan spek
       // rencana berjalan (menunggu jawaban pengguna, bukan sukses).
       // S3-C (W15): hanya bila kartu benar-benar TAMPIL — bila balasan
@@ -3366,25 +3453,48 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * jalur kebutuhan di bawah. Finalisasi/afirmasi tunggal tidak
      * pernah tertangkap detektor (tanpa inti pengulangan). */
     const repeatClass = !forcedAi ? classifyRepeatRequest(msg) : null;
+    /* Cacat A1 (2026-12-02) — target revisi adalah draft milik
+     * PERCAKAPAN INI (terakhir dibuat/ditampilkan di sini), bukan
+     * slot draft-aktif global yang bisa berisi draft percakapan
+     * lain (bukti live: revisi villa menargetkan "Rumah Type 36"
+     * dari percakapan sebelumnya). Tanpa draft di percakapan ini
+     * revisi jujur meminta basis — tidak pernah memakai draft
+     * percakapan lain diam-diam. */
+    const convDraft = !forcedAi
+      ? getConversationDraft(convIdRef.current, effProject?.id ?? null)
+      : null;
     if (repeatClass === 'pure') {
       try {
         const res = repeatLastRab(msg, effProject?.id ?? null);
         const acts = res.actions && res.actions.length > 0 ? res.actions : undefined;
         if (!scheduleComposedReply(res)) await postAssistant(res.message, acts);
+        // Draft hasil pengulangan ditampilkan di percakapan ini —
+        // catat sebagai milik percakapan ini untuk revisi berikutnya.
+        const repeated = getLastDirectRab();
+        if (repeated && convIdRef.current) {
+          recordConversationDraft(convIdRef.current, { kind: 'direct', draft: repeated }, effProject?.id ?? null);
+          slotFingerprintsRef.current = currentSlotFingerprints(effProject?.id ?? null);
+        }
         setAwaitingNeeds(res.awaitRabNeeds === true);
       } finally {
         setBusy(false);
       }
       return;
     }
-    if (repeatClass === 'with-change' && getLastDirectRab() && shouldRouteRepeatWithChangeToRevision(msg)) {
+    if (
+      repeatClass === 'with-change' &&
+      convDraft?.kind === 'direct' &&
+      shouldRouteRepeatWithChangeToRevision(msg)
+    ) {
       try {
-        scheduleDraftRevision(getLastDirectRab() as DirectRabResult, msg, detectChatLanguage(msg));
+        scheduleDraftRevision(convDraft.draft, msg, detectChatLanguage(msg));
       } finally {
         setBusy(false);
       }
       return;
     }
+    // Pengulangan-dengan-perubahan atas draft universal percakapan
+    // ini diteruskan ke blok revisi universal di bawah.
     /* ---- Revisi draft RAB chat yang dikerjakan AI (2026-11-29) ----
      * Pesan yang mengubah draft RAB aktif ("kolam renang jadi 40m2",
      * "ganti item yang super murah") BUKAN jawaban kebutuhan dan BUKAN
@@ -3399,7 +3509,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * Finalisasi ("oke"/"itu aja") TIDAK PERNAH masuk sini
      * (looksLike/shouldRoute mengecualikannya) sehingga blok finalisasi
      * di bawah tetap menang. */
-    if (!forcedAi && looksLikeDraftRevisionRequest(msg) && !getLastDirectRab()) {
+    if (!forcedAi && looksLikeDraftRevisionRequest(msg) && !convDraft) {
       if (!awaitingNeeds && !hasActiveRabNeeds(effProject?.id ?? null)) {
         try {
           await postAssistant(draftRevisionNoDraftMessage(msg, detectChatLanguage(msg)));
@@ -3411,9 +3521,13 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // Sesi kebutuhan aktif + belum ada draft: biarkan blok
       // awaitingNeeds / refinement di bawah yang memiliki pesan ini.
     }
-    if (!forcedAi && shouldRouteToDraftRevision(msg, { hasActiveDraft: getLastDirectRab() != null }) && getLastDirectRab()) {
+    if (
+      !forcedAi &&
+      convDraft?.kind === 'direct' &&
+      shouldRouteToDraftRevision(msg, { hasActiveDraft: true })
+    ) {
       try {
-        scheduleDraftRevision(getLastDirectRab() as DirectRabResult, msg, detectChatLanguage(msg));
+        scheduleDraftRevision(convDraft.draft, msg, detectChatLanguage(msg));
       } finally {
         setBusy(false);
       }
@@ -3606,7 +3720,14 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * penolakan singkat ("tidak", "batal") = buang pratinjau. Pesan lain
      * saat pratinjau menunggu DITANGANI cabang revisi di bawah (ditolak
      * jujur — putuskan dulu pratinjau yang menunggu). */
-    if (!forcedAi && pendingRevisionRef.current) {
+    /* Cacat A1: pratinjau hanya bisa diputuskan dari percakapan
+     * pemiliknya — afirmasi di percakapan lain bukan konfirmasi
+     * pratinjau ini. */
+    const pendingOwnedHere =
+      pendingRevisionRef.current != null &&
+      (pendingRevisionConversationRef.current == null ||
+        pendingRevisionConversationRef.current === convIdRef.current);
+    if (!forcedAi && pendingRevisionRef.current && pendingOwnedHere) {
       const pending = pendingRevisionRef.current;
       if (isAffirmativeConfirmation(msg)) {
         const res = runRevisionActivation(pending);
@@ -3616,6 +3737,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       }
       if (isNegativeConfirmation(msg)) {
         pendingRevisionRef.current = null;
+        pendingRevisionConversationRef.current = null;
         await postAssistant(
           `Revisi dibatalkan — versi aktif tetap versi ${pending.baseVersion}, tidak berubah. Pratinjau dibuang.`,
         );
@@ -3632,9 +3754,14 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * tidak dikenali jatuh ke routing normal di bawah (tidak ditelan).
      * Revisi baru saat satu pratinjau menunggu DITOLAK jujur (putuskan
      * dulu) — pratinjau tidak pernah ditimpa diam-diam. */
-    if (!forcedAi && getLastUniversalDraft(effProject?.id) && looksLikeUniversalRevision(msg)) {
-      const draftRev = getLastUniversalDraft(effProject?.id)!;
-      if (pendingRevisionRef.current) {
+    if (
+      !forcedAi &&
+      convDraft?.kind === 'universal' &&
+      (looksLikeUniversalRevision(msg) || looksLikeDraftRevisionRequest(msg))
+    ) {
+      // Cacat A1: target = draft universal PERCAKAPAN INI.
+      const draftRev = convDraft.draft;
+      if (pendingRevisionRef.current && pendingOwnedHere) {
         const p = pendingRevisionRef.current;
         await postAssistant(
           `Masih ada pratinjau revisi yang menunggu konfirmasi (versi ${p.baseVersion} → ${p.targetVersion}: ${p.changes.join('; ')}). ` +
@@ -3647,15 +3774,38 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         setBusy(false);
         return;
       }
+      /* Cacat A2 (2026-12-02): revisi majemuk / mutu beton tidak
+       * dikenal mesin deterministik (atau klausa lain akan ditelan
+       * cabang ukuran tunggalnya) — rencana AI menyusun perubahan
+       * dari data draft, engine menerapkannya menjadi kandidat
+       * Gate 3. Revisi tunggal yang dikenal mesin tetap jalur
+       * deterministik (pratinjau lokal tanpa kredit). */
+      if (universalRevisionNeedsPlan(msg)) {
+        try {
+          scheduleUniversalDraftRevision(draftRev, msg, detectChatLanguage(msg));
+        } finally {
+          setBusy(false);
+        }
+        return;
+      }
       const outcome = buildRevisionPreview(draftRev, msg, effProject?.id ?? null);
       if (outcome.kind === 'unrecognized') {
-        // Bukan revisi yang dikenali — jatuh ke routing normal di bawah.
+        // Mesin deterministik tidak mengenali revisi ini — rencana
+        // AI mencobanya dari data draft (bukan jatuh ke LLM umum
+        // tanpa data draft, bukan penolakan total).
+        try {
+          scheduleUniversalDraftRevision(draftRev, msg, detectChatLanguage(msg));
+        } finally {
+          setBusy(false);
+        }
+        return;
       } else if (outcome.kind === 'clarification' || outcome.kind === 'rejected') {
         await postAssistant(outcome.message);
         setBusy(false);
         return;
       } else {
         pendingRevisionRef.current = outcome.preview;
+        pendingRevisionConversationRef.current = convIdRef.current;
         await postAssistant(formatRevisionPreviewMessage(outcome.preview), [
           { label: `Aktifkan revisi (versi ${outcome.preview.targetVersion})`, action: { kind: 'revision-confirm' } },
           { label: 'Batalkan revisi', action: { kind: 'revision-cancel' } },
@@ -4176,7 +4326,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // eksplisit dicatat jujur sebagai "Permintaan dibatalkan."
       // (noteCancelledIfNeeded no-op bila status bukan cancelled),
       // eksekusi yang disalip tetap diam seperti sebelumnya.
-      if (!llmExec.isCurrent()) { pendingComposedFullAiRef.current = null; pendingDraftRevisionRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
+      if (!llmExec.isCurrent()) { pendingComposedFullAiRef.current = null; pendingDraftRevisionRef.current = null; pendingUniversalRevisionRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
       // S3-C (F1): scope kirim dari record eksekusi (conversationId +
       // projectId ASAL — sudah ada di record, tanpa plumbing baru),
       // di-resolve lewat pemetaan migrasi B5-3 (DEFECT-1). Semua tulis
@@ -4352,10 +4502,71 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
             revisionFallback = true;
           } else {
             setLastDirectRab(applied.revised);
+            // Cacat A1: draft hasil revisi milik percakapan pengirim.
+            recordConversationDraft(
+              sendScope?.conversationId ?? convIdRef.current ?? '',
+              { kind: 'direct', draft: applied.revised },
+              sendScope?.projectId,
+            );
             const prose = extractRevisionProse(replyText);
             const intro = isUsableRevisionProse(prose) ? `${prose}\n\n` : '';
             res.reply =
               `${intro}${formatDraftRevisionMessage(applied.revised, applied.applied, applied.unapplied, revisionPending.language)}`;
+          }
+        }
+      }
+      // Cacat A2 (2026-12-02): konsumsi payload revisi universal
+      // sekali-pakai. Rencana AI diterapkan engine ke klon draft
+      // percakapan ini → kandidat Gate 3 (pratinjau; aktivasi tetap
+      // eksplisit). Sebagian terpetakan tetap pratinjau dengan
+      // catatan per perubahan yang gagal; 0 terpetakan → fallback
+      // jujur per perubahan (bukan penolakan generik).
+      const universalRevisionPending = forcedAi ? pendingUniversalRevisionRef.current : null;
+      pendingUniversalRevisionRef.current = null;
+      let universalRevisionHandled = false;
+      if (universalRevisionPending) {
+        const replyText = res.reply ?? '';
+        const plan = parseDraftRevisionPlan(replyText);
+        if (!res.success || heldReplyNotice || !revisionReplyPassesGate(replyText, plan, res.truncated)) {
+          res.reply = universalRevisionPending.fallbackMessage;
+          heldReplyNotice = null;
+          revisionFallback = true;
+          universalRevisionHandled = true;
+        } else {
+          const appliedU = applyUniversalDraftRevisionPlan(universalRevisionPending.draft, plan!);
+          if (appliedU.applied.length === 0) {
+            res.reply = universalDraftRevisionFallbackMessage(
+              universalRevisionPending.draft,
+              universalRevisionPending.rawText,
+              universalRevisionPending.language,
+              appliedU.unapplied,
+            );
+            heldReplyNotice = null;
+            revisionFallback = true;
+            universalRevisionHandled = true;
+          } else {
+            const preview = buildPlanRevisionPreview(
+              universalRevisionPending.draft,
+              appliedU.candidate,
+              universalRevisionPending.rawText,
+              sendScope?.projectId ?? null,
+            );
+            pendingRevisionRef.current = preview;
+            pendingRevisionConversationRef.current =
+              universalRevisionPending.conversationId ?? sendScope?.conversationId ?? convIdRef.current;
+            const prose = extractRevisionProse(replyText);
+            const intro = isUsableRevisionProse(prose) ? `${prose}\n\n` : '';
+            const unappliedLines =
+              appliedU.unapplied.length > 0
+                ? `\n\n${universalRevisionPending.language === 'en' ? 'What I could not change:' : 'Yang belum bisa saya ubah:'}\n${appliedU.unapplied.map((u) => `• ${u.change.item}: ${u.reason}`).join('\n')}`
+                : '';
+            res.reply = `${intro}${formatRevisionPreviewMessage(preview)}${unappliedLines}`;
+            revisionActions = [
+              { label: `Aktifkan revisi (versi ${preview.targetVersion})`, action: { kind: 'revision-confirm' } },
+              { label: 'Batalkan revisi', action: { kind: 'revision-cancel' } },
+              { label: 'Riwayat versi', action: { kind: 'revision-history' } },
+            ];
+            universalRevisionHandled = true;
           }
         }
       }
@@ -4370,7 +4581,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       const assistantEntry: ChatEntry = {
         role: 'assistant',
         content: res.reply,
-        isError: !res.success && !composedFallback && !revisionFallback,
+        isError: !res.success && !composedFallback && !revisionFallback && !universalRevisionHandled,
         fromAi: true,
         model: (res as any).model,
         ts: Date.now(),
@@ -4403,6 +4614,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       persistScopeOverrideRef.current = sendScope;
       const persistedReplyId = persistMessage('assistant', res.reply);
       persistScopeOverrideRef.current = null;
+      // Cacat A1: balasan tersusun/LLM yang menampilkan draft baru
+      // (termasuk hasil revisi) mencatat kepemilikan draft itu ke
+      // percakapan pengirim.
+      captureConversationDraft(res.reply ?? '', sendScope?.conversationId ?? convIdRef.current, sendScope?.projectId);
       // F-6B: lacak id store error AI ini agar retry dapat menggantikan
       // record tersimpannya; sukses membersihkan pelacak (tidak ada
       // error yang menunggu diganti). S3-C (S3): hanya bila balasan
@@ -4420,8 +4635,8 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         persistMessageScoped('assistant', extra.previewText, sendScope);
       }
       notificationBus.publish({
-        type: composedFallback || revisionFallback ? 'success' : heldReplyNotice ? 'error' : res.success ? 'success' : 'error',
-        title: composedFallback || revisionFallback
+        type: composedFallback || revisionFallback || universalRevisionHandled ? 'success' : heldReplyNotice ? 'error' : res.success ? 'success' : 'error',
+        title: composedFallback || revisionFallback || universalRevisionHandled
           ? t('ai.chat.notif_done')
           : heldReplyNotice
             ? 'Jawaban AI ditahan — tidak lolos pemeriksaan kualitas'
@@ -4437,7 +4652,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (res.success && newPlans.length > 0) {
         emitExecutionStage(llmExec.record.requestId, 'awaiting-review');
       }
-      endExec(res.success || composedFallback || revisionFallback ? 'completed' : 'failed', res.success || composedFallback || revisionFallback ? undefined : (res.reply ?? 'AI gagal menjawab'));
+      endExec(res.success || composedFallback || revisionFallback || universalRevisionHandled ? 'completed' : 'failed', res.success || composedFallback || revisionFallback || universalRevisionHandled ? undefined : (res.reply ?? 'AI gagal menjawab'));
     } catch (err: any) {
       // Pembatalan EKSPLISIT pengguna (tombol Berhenti): catat penandanya,
       // bukan diam seperti abort-unmount lama. Error provider tetap
@@ -4449,11 +4664,12 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         // (Sama untuk payload revisi draft.)
         pendingComposedFullAiRef.current = null;
         pendingDraftRevisionRef.current = null;
+        pendingUniversalRevisionRef.current = null;
         noteCancelledIfNeeded();
         endExec();
         return;
       }
-      if (!(await gateWait())) { pendingComposedFullAiRef.current = null; pendingDraftRevisionRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
+      if (!(await gateWait())) { pendingComposedFullAiRef.current = null; pendingDraftRevisionRef.current = null; pendingUniversalRevisionRef.current = null; noteCancelledIfNeeded(); endExec(); return; }
       // CHAT-08: wajah kegagalan yang sama seperti cabang !success —
       // pesan error dipertahankan + panduan (tanpa emoji). Jawaban
       // tersusun: provider gagal total → fallback deterministik +
@@ -4463,11 +4679,15 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       pendingComposedFullAiRef.current = null;
       const revisionPendingErr = forcedAi ? pendingDraftRevisionRef.current : null;
       pendingDraftRevisionRef.current = null;
+      const universalRevisionPendingErr = forcedAi ? pendingUniversalRevisionRef.current : null;
+      pendingUniversalRevisionRef.current = null;
       const errMsg = composedPendingErr
         ? composedPendingErr.fallbackMessage
         : revisionPendingErr
           ? revisionPendingErr.fallbackMessage
-          : formatAiFailureMessage(err?.message ?? '', (err as any)?.code ?? (err as any)?.errorCode ?? null);
+          : universalRevisionPendingErr
+            ? universalRevisionPendingErr.fallbackMessage
+            : formatAiFailureMessage(err?.message ?? '', (err as any)?.code ?? (err as any)?.errorCode ?? null);
       const errActs = composedPendingErr && composedPendingErr.actions.length > 0
         ? composedPendingErr.actions
         : revisionPendingErr && revisionPendingErr.actions.length > 0
@@ -4580,6 +4800,34 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       if (busyRef.current) {
         pendingDraftRevisionRef.current = null;
         void postLocalAssistantPaced(fallbackMessage, { actions, kind: 'rab' });
+        return;
+      }
+      void submitRef.current(prompt, { echo: false });
+    }, 0);
+    return true;
+  };
+
+  /* Cacat A2 (2026-12-02) — revisi draft UNIVERSAL via rencana AI:
+   * prompt grounding (paket + item draft percakapan ini) dikirim ke
+   * pipeline Chat AI; payload sekali-pakai dikonsumsi pengiriman
+   * forcedAi yang sama menjadi kandidat Gate 3 (pratinjau +
+   * aktivasi eksplisit — semantik Gate 3 tidak berubah). Gagal /
+   * rencana tak terpetakan → fallback jujur per perubahan. */
+  const scheduleUniversalDraftRevision = (draft: UniversalDraft, rawText: string, language: ChatLanguage): boolean => {
+    const prompt = buildUniversalDraftRevisionPrompt(draft, rawText, language);
+    const fallbackMessage = universalDraftRevisionFallbackMessage(draft, rawText, language, []);
+    pendingUniversalRevisionRef.current = {
+      draft,
+      fallbackMessage,
+      language,
+      rawText,
+      conversationId: convIdRef.current,
+    };
+    forceAiRef.current = true;
+    setTimeout(() => {
+      if (busyRef.current) {
+        pendingUniversalRevisionRef.current = null;
+        void postLocalAssistantPaced(fallbackMessage, { kind: 'local' });
         return;
       }
       void submitRef.current(prompt, { echo: false });
@@ -6087,6 +6335,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         void postLocalAssistantPaced('Tidak ada pratinjau revisi yang menunggu — tidak ada yang dibatalkan. Versi aktif tidak berubah.', { kind: 'local' });
       } else {
         pendingRevisionRef.current = null;
+        pendingRevisionConversationRef.current = null;
         void postLocalAssistantPaced(
           `Revisi dibatalkan — versi aktif tetap versi ${pending.baseVersion}, tidak berubah. Pratinjau dibuang.`,
           { kind: 'local' },

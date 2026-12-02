@@ -98,6 +98,11 @@ import type { ChainValidation, ItemSpecTrace, WbsCompletenessReport } from './sp
 import { resolveWbsMapping } from './wbsArtifact';
 import type { WbsArtifact, WbsMappingStatus } from './wbsArtifact';
 import { assessBudgetFeasibility, formatBudgetFeasibilityLine } from './budgetFeasibility';
+import {
+  parseConcreteGradeTarget,
+  applyConcreteGradeToParts,
+  concreteGradeOutcomeNotes,
+} from './concreteGrade';
 import { detectTechnicalConflicts, formatConflictLines } from './technicalConflicts';
 import { parseBuildingsFromText, buildingSummaryLines, upsertBuilding } from './multiBuilding';
 import type { BuildingModel } from './multiBuilding';
@@ -846,6 +851,18 @@ const DEPTH_KEYWORDS: ReadonlySet<string> = new Set(['sumur bor', 'bore pile', '
  * fungsi ini — specForBuilding (multiBuildingRab) yang otoritatif
  * untuk spek per gedung; scopeSpecs hanya berlaku di tingkat proyek.
  */
+/**
+ * Tulis luas satu cakupan ke scopeSpecs dengan MENGGANTI record +
+ * entri (bukan mutasi in-place — part.spec gedung berbagi referensi
+ * scopeSpecs dengan spek proyek; pola setScopeSpecValue di
+ * reviseUniversalDraft). Diekspor untuk penerapan rencana revisi AI
+ * (scaleScope di chatDraftRevision).
+ */
+export function setDraftScopeArea(spec: UniversalSpec, scopeId: string, areaM2: number): void {
+  const cur = spec.scopeSpecs?.[scopeId] ?? {};
+  spec.scopeSpecs = { ...(spec.scopeSpecs ?? {}), [scopeId]: { ...cur, areaM2 } };
+}
+
 export function specForScope(spec: UniversalSpec, scopeId: string): UniversalSpec {
   const scoped = spec.scopeSpecs?.[scopeId];
   if (!scoped) return spec;
@@ -1127,11 +1144,18 @@ export function mapSpecToParams(
   spec: UniversalSpec,
   template: RabTemplate,
   booleanOverrides?: Record<string, boolean>,
-  selectOverrides?: Record<string, string>
+  selectOverrides?: Record<string, string>,
+  scopeId?: string
 ): { params: Record<string, unknown>; usedFromUser: string[]; defaulted: string[] } {
   const params: Record<string, unknown> = {};
   const usedFromUser: string[] = [];
   const defaulted: string[] = [];
+  // Cacat A2 (2026-12-02): lacak jenis ukuran yang BENAR-BENAR terisi
+  // dari spek pengguna — derivasi panjang×lebar dari luas (di bawah)
+  // hanya boleh berjalan bila luas belum terkonsumsi parameter luas
+  // mana pun dan panjang/lebar belum diisi pengguna.
+  const filledKinds = new Set<ParamKind>();
+  const numberParamsByKind = new Map<ParamKind, Array<{ key: string; label: string; min?: number; max?: number; defaultValue?: unknown; unit?: string }>>();
   for (const p of template.parameters || []) {
     // BOOLEAN (Fase 2 Bagian B): override terstruktur dulu, lalu
     // default template. Dulu param BOOLEAN tidak pernah di-set dari
@@ -1181,6 +1205,8 @@ export function mapSpecToParams(
     }
     if (p.type !== 'NUMBER') continue;
     const kind = classifyParam(p.key, p.label);
+    if (!numberParamsByKind.has(kind)) numberParamsByKind.set(kind, []);
+    numberParamsByKind.get(kind)!.push(p);
     // Batch 3 (§6.3) — cacat mapper pra-ada (dicatat B1 §9.7):
     // parameter LUAS PER-UNIT (unit_area/room_area/villa_area — luas
     // per unit/kamar, BUKAN luas total) TIDAK PERNAH diisi dari luas
@@ -1206,6 +1232,7 @@ export function mapSpecToParams(
     const v = raw == null ? null : specValueForParam(spec, p);
     if (v != null) {
       params[p.key] = v;
+      filledKinds.add(kind);
       usedFromUser.push(
         kind === 'thickness' && raw !== v
           ? `${p.label} = ${v}${p.unit ? ` ${p.unit}` : ''} (dari ${raw} cm yang Anda sebut)`
@@ -1214,6 +1241,63 @@ export function mapSpecToParams(
     } else if (p.defaultValue !== undefined) {
       params[p.key] = p.defaultValue;
       defaulted.push(`${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''})`);
+    }
+  }
+  // Cacat A2 (2026-12-02) — derivasi panjang×lebar dari luas paket:
+  // template paket berdimensi (mis. kolam pool_length×pool_width)
+  // tidak punya parameter luas, sehingga revisi "luas kolam menjadi
+  // 40 m²" sebelumnya hanya mengubah scopeSpecs tanpa mengubah satu
+  // pun volume (revisi diam-diam no-op). Bila spek memberi luas,
+  // luas itu belum terkonsumsi parameter luas mana pun, dan template
+  // punya tepat satu parameter panjang + satu lebar yang keduanya
+  // belum diisi pengguna, turunkan keduanya dari luas dengan
+  // mempertahankan proporsi default template — rumus kuantitas
+  // template lalu menskalakan seluruh item paket secara konsisten.
+  // Dimensi eksplisit pengguna selalu menang (derivasi tidak berjalan
+  // bila panjang/lebar terisi dari spek).
+  const areaVal = spec.areaM2;
+  // Derivasi HANYA dari luas yang teratribusi ke cakupan ini
+  // (scopeSpecs[scopeId].areaM2): luas global proyek (mis. luas
+  // bangunan 500 m²) tidak boleh menskalakan paket cakupan lain
+  // (kolam) yang luasnya tidak disebut — paket itu memakai default
+  // template berlabel asumsi seperti sebelumnya.
+  const scopedArea = scopeId != null ? spec.scopeSpecs?.[scopeId]?.areaM2 : null;
+  if (
+    areaVal != null && areaVal > 0 &&
+    scopedArea != null && Math.abs(scopedArea - areaVal) < 1e-9 &&
+    !filledKinds.has('area') && !filledKinds.has('length') && !filledKinds.has('width')
+  ) {
+    const lenPs = numberParamsByKind.get('length') ?? [];
+    const widPs = numberParamsByKind.get('width') ?? [];
+    if (lenPs.length === 1 && widPs.length === 1) {
+      const lenP = lenPs[0];
+      const widP = widPs[0];
+      const l0 = typeof lenP.defaultValue === 'number' ? lenP.defaultValue : null;
+      const w0 = typeof widP.defaultValue === 'number' ? widP.defaultValue : null;
+      if (l0 != null && w0 != null && l0 > 0 && w0 > 0) {
+        const clampDim = (v: number, p: { min?: number; max?: number }): number => {
+          let x = v;
+          if (typeof p.min === 'number') x = Math.max(x, p.min);
+          if (typeof p.max === 'number') x = Math.min(x, p.max);
+          return Math.round(x * 100) / 100;
+        };
+        const scale = Math.sqrt(areaVal / (l0 * w0));
+        const derivedL = clampDim(l0 * scale, lenP);
+        const derivedW = clampDim(w0 * scale, widP);
+        params[lenP.key] = derivedL;
+        params[widP.key] = derivedW;
+        // Catatan default kedua parameter diganti catatan derivasi.
+        for (let i = defaulted.length - 1; i >= 0; i--) {
+          if (defaulted[i].startsWith(`${lenP.label} memakai default`) || defaulted[i].startsWith(`${widP.label} memakai default`)) {
+            defaulted.splice(i, 1);
+          }
+        }
+        const fmtD = (v: number) => v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+        usedFromUser.push(
+          `${lenP.label} = ${fmtD(derivedL)}${lenP.unit ? ` ${lenP.unit}` : ''} (diturunkan dari luas ${fmtD(areaVal)} m² yang Anda sebut, proporsi template ${fmtD(l0)}×${fmtD(w0)} dipertahankan)`,
+          `${widP.label} = ${fmtD(derivedW)}${widP.unit ? ` ${widP.unit}` : ''} (diturunkan dari luas ${fmtD(areaVal)} m² yang Anda sebut, proporsi template ${fmtD(l0)}×${fmtD(w0)} dipertahankan)`,
+        );
+      }
     }
   }
   return { params, usedFromUser, defaulted };
@@ -3287,7 +3371,7 @@ function buildDraftPart(
     }
   }
 
-  const mapped = mapSpecToParams(spec, template, boolOverrides, selectOverrides);
+  const mapped = mapSpecToParams(spec, template, boolOverrides, selectOverrides, scope.id);
   const generation = svc.generateRabFromTemplate(template, mapped.params, undefined, 'PROFESSIONAL', []);
   if (!generation.items || generation.items.length === 0) {
     return {
@@ -3454,9 +3538,42 @@ export function buildUniversalDraft(rawText: string, forcedTemplateId?: string, 
   const derivedRoofSpec = hasSpecs
     ? deriveRoofSpecFromText(rawText, familyIdFromSpecs(rawSpecs), rawSpecs)
     : null;
-  const structuredSpecs = derivedRoofSpec
+  let structuredSpecs = derivedRoofSpec
     ? [...rawSpecs, derivedRoofSpec].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     : rawSpecs;
+  // Cacat A3 (2026-12-02) — derivasi mutu beton struktur dari teks
+  // bebas (pola derivasi atap di atas): "beton K-250" yang disebut
+  // pengguna sebelumnya hanya masuk technicalSpecs intake dan hilang
+  // diam-diam (deriveStructuredSpecs hanya membaca kuesioner/jawaban;
+  // kuesioner menganggap dirinya terpuaskan oleh teks itu). Sebutan
+  // mutu eksplisit kini menjadi spek CONFIRMED 'percakapan' dan
+  // diterapkan ke item beton struktural sesudah part dibangun (lihat
+  // penerapan di bawah sebelum validasi rantai). Berlaku juga tanpa
+  // spek lain (hasSpecs false) — mutu eksplisit tidak boleh hilang di
+  // jalur mana pun. Spek mutu yang SUDAH ada (kuesioner/jawaban/DED)
+  // selalu menang; pelewatan eksplisit (nilai null/UNRESOLVED)
+  // dihormati dan tidak diisi ulang dari teks.
+  const gradeSpecExisting = structuredSpecs.find((s) => s.key === 'structure-concrete-grade');
+  const gradeTarget = gradeSpecExisting
+    ? (gradeSpecExisting.value != null && String(gradeSpecExisting.value).trim() !== ''
+      ? parseConcreteGradeTarget(String(gradeSpecExisting.value))
+      : null)
+    : parseConcreteGradeTarget(rawText);
+  if (gradeTarget && !gradeSpecExisting) {
+    structuredSpecs = [
+      ...structuredSpecs,
+      {
+        key: 'structure-concrete-grade',
+        kind: 'material' as const,
+        label: 'Mutu beton struktur',
+        value: gradeTarget.requestedLabel,
+        status: 'CONFIRMED' as const,
+        source: 'percakapan' as const,
+        updatedAt: new Date().toISOString(),
+      },
+    ].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  }
+  const hasSpecsFinal = structuredSpecs.length > 0;
   const specFamilyId = hasSpecs ? familyIdFromSpecs(structuredSpecs) : null;
   const suppressed: Set<string> = hasSpecs
     ? suppressedScopes(structuredSpecs, specFamilyId)
@@ -3905,6 +4022,19 @@ export function buildUniversalDraft(rawText: string, forcedTemplateId?: string, 
     );
   }
 
+  // Cacat A3 (2026-12-02) — terapkan mutu beton eksplisit ke item
+  // beton struktural SEBELUM draft dibentuk + validasi rantai, agar
+  // total, validasi, dan pesan membaca item bermutu yang sama.
+  // Penerapan parsial (mutu di atas seri kanonis / harga tak
+  // teresolusi / harga manual) dinyatakan terbuka di asumsi +
+  // peringatan — tidak pernah diam-diam sebagian.
+  if (gradeTarget) {
+    const gradeOutcome = applyConcreteGradeToParts(parts, gradeTarget);
+    const gradeNotes = concreteGradeOutcomeNotes(gradeTarget, gradeOutcome);
+    for (const n of gradeNotes.assumptionNotes) assumptions.push(n);
+    for (const n of gradeNotes.warningNotes) warnings.push(n);
+  }
+
   if (spec.budgetCap != null) {
     assumptions.push(`Batas anggaran dari pesan Anda: ${formatRupiah(spec.budgetCap)} — dipakai sebagai pembanding, bukan untuk memangkas lingkup diam-diam.`);
   }
@@ -3959,7 +4089,7 @@ export function buildUniversalDraft(rawText: string, forcedTemplateId?: string, 
     version: 1,
     createdAt: new Date().toISOString(),
     lastTransfer: null,
-    ...(hasSpecs ? { structuredSpecs } : {}),
+    ...(hasSpecsFinal ? { structuredSpecs } : {}),
     ...(hasSpecs ? { ambiguousPicks } : {}),
     ...(parsedBuildings.length > 0 ? { buildings: parsedBuildings } : {}),
     // GATE 4 (5D): rekonsiliasi DED/QTO dari pemanggil (bila ada DED
@@ -3969,8 +4099,9 @@ export function buildUniversalDraft(rawText: string, forcedTemplateId?: string, 
     // — validator cakupan membebaskan part ini dari aturan L1.
     ...(forcedTemplateId ? { forcedTemplateId } : {}),
   };
-  // Validasi rantai (hanya bila spek terstruktur ada).
-  if (hasSpecs) {
+  // Validasi rantai (hanya bila spek terstruktur ada — termasuk spek
+  // mutu hasil derivasi teks, agar cakupannya terverifikasi terbuka).
+  if (hasSpecsFinal) {
     draft.chainValidation = validateDraftChain(draft, structuredSpecs);
   }
   // P6 (menutup P3D-O1) — artefak WBS + laporan kelengkapan DIPASANG
@@ -4572,7 +4703,150 @@ export function snapshotVersion(draft: UniversalDraft, summary: string): void {
   });
 }
 
-function regeneratePart(draft: UniversalDraft, part: DraftPart, newParams: Record<string, unknown>): void {
+/**
+ * Regenerasi satu part dari parameter baru (mesin yang sama dengan
+ * revisi ukuran deterministik). Diekspor untuk penerapan rencana
+ * revisi AI (chatDraftRevision — scaleScope): penskalaan paket
+ * dikerjakan mesin template, bukan dihitung ulang oleh AI.
+ */
+export interface ScopeRegenOutcome {
+  templateChanged: boolean;
+  notes: string[];
+  /** Luas paket tercapai dari parameter hasil pemetaan (null bila tak terukur). */
+  achievedAreaM2: number | null;
+}
+
+/** Luas tercapai satu pemetaan parameter (panjang×lebar atau parameter luas). */
+function achievedAreaFromParams(
+  template: RabTemplate,
+  params: Record<string, unknown>,
+): number | null {
+  let len: number | null = null;
+  let wid: number | null = null;
+  let area: number | null = null;
+  for (const p of template.parameters || []) {
+    if (p.type !== 'NUMBER') continue;
+    const v = params[p.key];
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    const kind = classifyParam(p.key, p.label);
+    if (kind === 'length' && len == null) len = v;
+    else if (kind === 'width' && wid == null) wid = v;
+    else if (kind === 'area' && area == null && !isPerUnitAreaParam(p.key, p.label)) area = v;
+  }
+  if (len != null && wid != null) return len * wid;
+  return area;
+}
+
+/**
+ * Regenerasi part dari spek cakupannya dengan pemilihan ulang
+ * template bila template aktif tidak dapat mencapai luas target
+ * (Cacat A2): template kolam publik minimum 16×8 m tidak dapat
+ * menjadi kolam 40 m² — memaksanya menghasilkan luas 128 m² sambil
+ * mengaku 40. Bila template se-cakupan lain mencapai luas target,
+ * template diganti terbuka (harga manual + penghapusan item template
+ * lama tidak diteruskan, dicatat); bila tidak ada, regenerasi
+ * ter-clamp dipertahankan dengan catatan luas tercapai yang jujur.
+ * Dipakai revisi ukuran deterministik + scaleScope rencana AI.
+ */
+export function regeneratePartForScopeSpec(
+  draft: UniversalDraft,
+  part: DraftPart,
+  scopedSpec: UniversalSpec,
+  boolOverrides?: Record<string, boolean>,
+  selectOverrides?: Record<string, string>,
+): ScopeRegenOutcome {
+  const notes: string[] = [];
+  const targetArea = scopedSpec.areaM2;
+  let mapped = mapSpecToParams(scopedSpec, part.template, boolOverrides, selectOverrides, part.scope.id);
+  let achieved = achievedAreaFromParams(part.template, mapped.params);
+  let templateChanged = false;
+  // Pemilihan ulang HANYA untuk revisi berbasis LUAS cakupan
+  // (atribusi scopeSpecs ada + tidak ada dimensi eksplisit):
+  // revisi lebar/panjang eksplisit (mis. jalan 6→8 m) adalah
+  // perintah dimensi langsung — template aktif dipertahankan dan
+  // luas tercapai memang hasil kali dimensi itu, bukan target luas.
+  const areaDriven =
+    scopedSpec.scopeSpecs?.[part.scope.id]?.areaM2 != null &&
+    scopedSpec.lengthM == null &&
+    scopedSpec.widthM == null;
+  const deviates =
+    areaDriven &&
+    targetArea != null && targetArea > 0 && achieved != null &&
+    Math.abs(achieved - targetArea) / targetArea > 0.15;
+  if (deviates) {
+    // Kandidat pengganti: template se-cakupan dulu; bila tidak ada
+    // yang mencapai luas target, template berkategori lain yang
+    // namanya cocok kata kunci cakupan ikut dipertimbangkan (mis.
+    // kolam resort berkategori lanskap untuk cakupan olahraga —
+    // template kolam publik minimum 16×8 m tidak dapat menjadi
+    // kolam pribadi 40 m²). Syarat mutlaknya luas tercapai; skor
+    // template hanya urutan pertimbangan.
+    const picked = pickTemplateForScope(scopedSpec, part.scope);
+    // Identitas paket: kata kunci cakupan pada NAMA template aktif
+    // (mis. "kolam renang") — kandidat pengganti WAJIB membawa
+    // identitas yang sama pada namanya; template lapangan yang
+    // kebetulan mencapai luas target bukan pengganti paket kolam.
+    // (Teks deskripsi tidak dipakai: deskripsi template kolam publik
+    // menyebut "olahraga" sehingga semua template olahraga lolos.)
+    const identityKeywords = part.scope.keywords.filter((kw) =>
+      part.template.name.toLowerCase().includes(kw.toLowerCase()),
+    );
+    const carriesIdentity = (t: RabTemplate): boolean =>
+      identityKeywords.length === 0 ||
+      identityKeywords.some((kw) => t.name.toLowerCase().includes(kw.toLowerCase()));
+    const candidateTemplates: RabTemplate[] = [];
+    if (picked.pick && carriesIdentity(picked.pick.template)) candidateTemplates.push(picked.pick.template);
+    const keywordCandidates = officialTemplates()
+      .filter(
+        (t) =>
+          t.id !== part.template.id &&
+          !candidateTemplates.some((c) => c.id === t.id) &&
+          carriesIdentity(t) &&
+          part.scope.keywords.some((kw) => templateText(t).includes(kw.toLowerCase())),
+      )
+      .map((t, i) => ({ t, score: scoreTemplate(scopedSpec, part.scope, t).score, i }))
+      .sort((a, b) => b.score - a.score || a.i - b.i)
+      .map((x) => x.t);
+    candidateTemplates.push(...keywordCandidates);
+    for (const candidate of candidateTemplates) {
+      if (candidate.id === part.template.id) continue;
+      const candidateMapped = mapSpecToParams(scopedSpec, candidate, boolOverrides, selectOverrides, part.scope.id);
+      const candidateAchieved = achievedAreaFromParams(candidate, candidateMapped.params);
+      const candidateOk =
+        candidateAchieved != null &&
+        Math.abs(candidateAchieved - targetArea) / targetArea <= 0.15;
+      if (candidateOk) {
+        const hadManual = Object.keys(part.manualPrices).length;
+        const hadRemoved = part.removedKeys.length;
+        const oldName = part.template.name;
+        part.template = candidate;
+        part.removedKeys = [];
+        part.manualPrices = {};
+        mapped = candidateMapped;
+        achieved = candidateAchieved;
+        templateChanged = true;
+        notes.push(
+          `Template paket "${part.scope.label}" diganti dari "${oldName}" menjadi "${candidate.name}" agar luas ${fmtNum(targetArea)} m² tercapai (template lama tidak dapat mencapai luas itu)`,
+        );
+        if (hadManual > 0 || hadRemoved > 0) {
+          notes.push(
+            `Harga manual (${hadManual} item) dan penghapusan item (${hadRemoved} item) pada template lama TIDAK diteruskan ke template baru (item berbeda) — tetapkan ulang bila masih diperlukan.`,
+          );
+        }
+        break;
+      }
+    }
+    if (!templateChanged && achieved != null) {
+      notes.push(
+        `Luas paket "${part.scope.label}" tercapai ±${fmtNum(Math.round(achieved * 100) / 100)} m² dari target ${fmtNum(targetArea)} m² — batas dimensi template "${part.template.name}" tidak memungkinkan luas target persis`,
+      );
+    }
+  }
+  regeneratePart(draft, part, mapped.params);
+  return { templateChanged, notes, achievedAreaM2: achieved };
+}
+
+export function regeneratePart(draft: UniversalDraft, part: DraftPart, newParams: Record<string, unknown>): void {
   const svc = RabTemplateService.getInstance();
   const generation = svc.generateRabFromTemplate(part.template, newParams, undefined, 'PROFESSIONAL', []);
   part.evaluatedParams = generation.evaluatedParameters;
@@ -4691,7 +4965,7 @@ export function reviseUniversalDraft(draft: UniversalDraft, rawText: string, pro
       if (buildingRev.widthM != null) { spec.buildingLengthM = buildingRev.widthM; spec.lengthM = buildingRev.widthM; }
       if (buildingRev.buildingAreaM2 != null) { spec.areaM2 = buildingRev.buildingAreaM2; spec.footprintM2 = buildingRev.buildingAreaM2; }
       for (const part of draft.parts) {
-        const mapped = mapSpecToParams(spec, part.template, boolOverrides, selectOverrides);
+        const mapped = mapSpecToParams(spec, part.template, boolOverrides, selectOverrides, part.scope.id);
         regeneratePart(draft, part, mapped.params);
       }
       if (buildingRev.functionWord) {
@@ -4943,8 +5217,18 @@ export function reviseUniversalDraft(draft: UniversalDraft, rawText: string, pro
       // dituju; part lain memakai ukurannya sendiri. Tanpa atribusi
       // scopeSpecs, specForScope mengembalikan spek proyek apa adanya
       // (perilaku lama identik).
-      const mapped = mapSpecToParams(part.spec ?? specForScope(spec, part.scope.id), part.template, boolOverrides, selectOverrides);
-      regeneratePart(draft, part, mapped.params);
+      // Cacat A2 (2026-12-02): regenerasi lewat helper cakupan —
+      // luas paket yang tidak tercapai template aktif memilih ulang
+      // template se-cakupan atau dicatat terbuka (bukan no-op diam).
+      // Part gedung (part.spec) tetap regenerasi biasa dari spek
+      // gedungnya sendiri.
+      if (part.spec) {
+        const mapped = mapSpecToParams(part.spec, part.template, boolOverrides, selectOverrides, part.scope.id);
+        regeneratePart(draft, part, mapped.params);
+      } else {
+        const regen = regeneratePartForScopeSpec(draft, part, specForScope(spec, part.scope.id), boolOverrides, selectOverrides);
+        for (const n of regen.notes) changes.push(n);
+      }
       // Overlay manual/hapus dipertahankan lewat kunci deskripsi+satuan.
     }
     draft.changes = changes;
@@ -4975,7 +5259,7 @@ export function reviseUniversalDraft(draft: UniversalDraft, rawText: string, pro
       const part = draft.parts.find((p) => p.scope.categories.includes(next.category))!;
       // GATE 2: part gedung memakai speknya sendiri (part.spec) — ganti
       // template tidak pernah menghitung ulang dari spek proyek.
-      const mapped = mapSpecToParams(part.spec ?? spec, next, boolOverrides, selectOverrides);
+      const mapped = mapSpecToParams(part.spec ?? spec, next, boolOverrides, selectOverrides, part.scope.id);
       // Provenance revisi yang jujur: harga manual & penghapusan item
       // terikat pada item template LAMA (kunci deskripsi+satuan). Template
       // baru punya item berbeda, jadi keduanya TIDAK diteruskan secara
@@ -5104,7 +5388,7 @@ export function reviseUniversalDraft(draft: UniversalDraft, rawText: string, pro
       );
       for (const donor of donors) {
         // GATE 2: donor untuk part gedung memakai spek gedung itu.
-        const mapped = mapSpecToParams(part.spec ?? spec, donor, boolOverrides, selectOverrides);
+        const mapped = mapSpecToParams(part.spec ?? spec, donor, boolOverrides, selectOverrides, part.scope.id);
         const gen = svc.generateRabFromTemplate(donor, mapped.params, undefined, 'PROFESSIONAL', []);
         const hit = gen.items.find((i) => i.description.toLowerCase().includes(keyword));
         // Revisi berulang tidak boleh menggandakan: bila item dengan
@@ -5138,7 +5422,7 @@ export function reviseUniversalDraft(draft: UniversalDraft, rawText: string, pro
   if (/\b(hitung ulang|recalculate|re-kalkulasi)\b/.test(t)) {
     for (const part of draft.parts) {
       // GATE 2: part gedung dihitung ulang dari speknya sendiri.
-      const mapped = mapSpecToParams(part.spec ?? spec, part.template, boolOverrides, selectOverrides);
+      const mapped = mapSpecToParams(part.spec ?? spec, part.template, boolOverrides, selectOverrides, part.scope.id);
       regeneratePart(draft, part, mapped.params);
     }
     draft.changes = ['Total dihitung ulang dari parameter saat ini'];

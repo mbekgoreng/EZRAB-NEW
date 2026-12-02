@@ -459,6 +459,26 @@ function detectUnderspecified(
 /* buildRevisionPreview — pratinjau di atas klon (tanpa efek samping)  */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Pratinjau Gate 3 untuk kandidat yang sudah dibangun jalur lain
+ * (rencana revisi AI — chatDraftRevision.applyUniversalDraftRevisionPlan,
+ * Cacat A2 2026-12-02). Kandidat adalah klon milik pemanggil dengan
+ * changes + versi sudah tercatat (snapshotVersion); fungsi ini hanya
+ * membungkusnya menjadi RevisionPreview yang sama dengan jalur
+ * deterministik (diff, total sebelum/sesudah, kunci aktivasi) —
+ * aktivasi tetap eksplisit lewat activateRevisionPreview.
+ */
+export function buildPlanRevisionPreview(
+  active: UniversalDraft,
+  candidate: UniversalDraft,
+  rawText: string,
+  projectId?: string | null,
+): RevisionPreview {
+  const pid = projectId ?? null;
+  const baseUpdatedAt = pid ? (peekPersistedDraft(pid)?.updatedAt ?? null) : null;
+  return makePreview(active, candidate, rawText, pid, candidate.changes, baseUpdatedAt);
+}
+
 export function buildRevisionPreview(
   active: UniversalDraft,
   rawText: string,

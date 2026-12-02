@@ -606,6 +606,9 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
   const { t } = useI18n();
   const [finalizing, setFinalizing] = useState(false);
   const [finalMsg, setFinalMsg] = useState('');
+  // Penanda visual pesan finalisasi: hijau hanya untuk sukses —
+  // penolakan beralasan tidak boleh tampil seolah berhasil.
+  const [finalOk, setFinalOk] = useState(false);
   const [items, setItems] = useState<FullAiItem[]>(output.items);
   // Gerbang review (mockup v2.3 §2): centang per item tinjau — state
   // lokal view ini saja. openRequest membuka kartu yang ditunjuk
@@ -766,6 +769,22 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
     excludedFromTotal: items.filter((it) => it.subtotal == null).length,
   };
 
+  // Umpan balik finalisasi tidak boleh diam (paritas perbaikan
+  // finalisasi diam jalur standar 2026-12-02): penolakan pra-handler
+  // tampil sebagai pesan + toast + geser ke panel gerbang/pesan.
+  const scrollFinalizeFeedbackIntoView = (elementId: string) => {
+    window.setTimeout(() => {
+      document.getElementById(elementId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+  const explainFinalizeLocked = () => {
+    const text = t('ai.ded.fullai.final_locked_a') + (gateItems.length - gateCheckedCount) + t('ai.ded.fullai.final_locked_b');
+    setFinalOk(false);
+    setFinalMsg(text);
+    showToast(text, false);
+    scrollFinalizeFeedbackIntoView('fullai-review-gate');
+  };
+
   const handleFinalize = async () => {
     // D-05: pertahanan lapis pertama — finalisasi yang sama tidak boleh
     // jalan dua kali. `confirmed` (state) menutup klik ulang sesudah
@@ -775,35 +794,54 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
     // Lapis kedua ada di store: handleFullAiFinalize mengirim
     // finalizationKey G4 deterministik dan bulkAddRabItems menolak
     // kunci yang sama sebagai no-op duplikat (0 item ditambah).
-    if (confirmed || finalizeInFlight.current) return;
-    // Pertahanan lapis kedua: tombol sudah disabled saat gerbang belum
-    // lengkap, tapi handler WAJIB memeriksa lagi sebelum memanggil
-    // onFinalize (disable saja tidak cukup). Validator fail-closed di
-    // handler (dedFinalizeValidation) tetap menjadi gerbang akhir.
+    // Penjaga tetap menolak klik kedua, tetapi kini dengan umpan
+    // balik terlihat — bukan return diam.
+    if (confirmed) {
+      setFinalMsg(t('ai.ded.result.finalize_already'));
+      showToast(t('ai.ded.result.finalize_already'), false);
+      return;
+    }
+    if (finalizeInFlight.current) {
+      showToast(t('ai.ded.result.finalize_inflight'), false);
+      return;
+    }
+    // Pertahanan lapis kedua: handler WAJIB memeriksa gerbang lagi
+    // sebelum memanggil onFinalize (tombol tetap bisa diklik saat
+    // terkunci agar penolakan ini terlihat). Validator fail-closed
+    // di handler (dedFinalizeValidation) tetap gerbang akhir.
     if (!gateComplete) {
-      setFinalMsg(t('ai.ded.fullai.final_locked_a') + (gateItems.length - gateCheckedCount) + t('ai.ded.fullai.final_locked_b'));
+      explainFinalizeLocked();
       return;
     }
     if (!gateAllowsFinalize) {
       setFinalMsg(t('ai.ded.fullai.final_none'));
+      showToast(t('ai.ded.fullai.final_none'), false);
+      scrollFinalizeFeedbackIntoView('fullai-final-msg');
       return;
     }
     finalizeInFlight.current = true;
     setFinalizing(true);
     setFinalMsg('');
-    const savable = items.filter(
-      (it) => it.status === 'READY' && it.subtotal != null && it.subtotal > 0
-    );
     try {
-      const res = await onFinalize(savable);
+      // Seluruh item diteruskan (bukan subset savable lokal):
+      // validator handler yang menyaring savable + menghitung
+      // rincian tertahan atas batch penuh — subset lokal membuat
+      // pengungkapan parsial meremehkan item tertahan.
+      const res = await onFinalize(items);
       setFinalMsg(res.message);
+      setFinalOk(res.ok);
+      scrollFinalizeFeedbackIntoView('fullai-final-msg');
       // Mockup DED RAB AI: finalisasi sukses → tombol konfirmasi menjadi
       // chip "Sudah Masuk ke RAB" (terkunci) + toast sukses. `res.ok`
-      // satu-satunya penanda sukses — gagal tetap menampilkan pesan di
-      // bawah total seperti sebelumnya.
+      // satu-satunya penanda sukses — gagal menampilkan pesan handler
+      // (beralasan) sebagai toast juga, bukan hanya teks di bawah total.
+      if (!res.ok) {
+        showToast(res.message, false);
+      }
       if (res.ok) {
         setConfirmed(true);
-        showToast(`Berhasil — ${savable.length} item draf sudah masuk ke RAB proyek.`, false);
+        // Toast = pesan handler (jumlah tergabung + parsial jujur).
+        showToast(res.message, false);
         // D-05: sesudah finalisasi sukses, bawa user ke spreadsheet RAB
         // — tujuan yang sama dengan tombol "Buka RAB" jalur standar
         // (handleOpenSpreadsheet → tab 'rab-estimasi'). Jeda 2 detik
@@ -961,7 +999,7 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
               di bawah ikut terhitung. Di mode Full AI, padanan AHSP
               tidak bisa dipilih (keputusan 5) — gerbang hanya meminta
               pengakuan harga Estimasi AI. ---- */}
-          <div className={`dedai-gate ${gateComplete ? 'complete' : 'locked'}`}>
+          <div id="fullai-review-gate" className={`dedai-gate ${gateComplete ? 'complete' : 'locked'}`}>
             <div className="dedai-gate-head">
               {gateComplete
                 ? <CheckCircle2 size={18} className="dedai-gate-ico" />
@@ -1094,9 +1132,18 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
                   terbuka MEMBUKA DIALOG konfirmasi (total live) — bukan
                   langsung finalisasi. Sesudah sukses menjadi chip
                   "Sudah Masuk ke RAB" yang terkunci. */}
+              {/* Tombol tidak disabled oleh gerbang (paritas jalur
+                  standar 2026-12-02): klik saat terkunci menjelaskan
+                  alasannya + menggeser ke panel gerbang, bukan diam.
+                  Disabled hanya saat berjalan/sudah terkonfirmasi. */}
               <button
-                onClick={() => { if (!confirmed && gateComplete && !finalizing) setConfirmOpen(true); }}
-                disabled={finalizing || !gateComplete || confirmed}
+                onClick={() => {
+                  if (confirmed || finalizing) return;
+                  if (!gateComplete) { explainFinalizeLocked(); return; }
+                  setConfirmOpen(true);
+                }}
+                disabled={finalizing || confirmed}
+                aria-disabled={!gateComplete}
                 title={confirmed ? undefined : !gateComplete ? t('ai.ded.result.finalize_locked_a') + (gateItems.length - gateCheckedCount) + t('ai.ded.result.finalize_locked_b') : undefined}
                 className="dedai-ftotal-btn"
                 style={{
@@ -1130,7 +1177,7 @@ export const FullAiResultView: React.FC<Props> = ({ output, onFinalize, onSaveDr
           </div>
 
           {finalMsg && (
-            <div style={{ padding: 12, background: 'var(--ez-hue-green-bg)', borderRadius: 8, marginBottom: 16, fontSize: 13 }}>
+            <div id="fullai-final-msg" role="status" style={{ padding: 12, background: finalOk ? 'var(--ez-hue-green-bg)' : 'var(--ez-hue-amber-bg, #FFFBEB)', borderRadius: 8, marginBottom: 16, fontSize: 13, whiteSpace: 'pre-line' }}>
               {finalMsg}
             </div>
           )}

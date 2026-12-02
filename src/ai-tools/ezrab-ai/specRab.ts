@@ -43,7 +43,8 @@ import {
 } from './directRab';
 import type { DirectRabResult } from './directRab';
 import type { RabIntentSpec } from './rabIntentSpec';
-import { applyRelevanceGateToDirectCalc } from './directRabGate';
+import { applyConcreteGradeToDirectCalc, applyRelevanceGateToDirectCalc } from './directRabGate';
+import { fmtConcreteFc, parseConcreteGradeTarget } from './concreteGradeParse';
 
 /* ------------------------------------------------------------------ */
 /* Parser spesifikasi bebas                                            */
@@ -384,8 +385,32 @@ function buildFromFreeSpec(
   const gated = applyRelevanceGateToDirectCalc(calc, rawText);
   calc = gated.calc;
 
+  // Cacat A3 (2026-12-02): mutu beton eksplisit diterapkan ke item
+  // beton struktural (sama seperti buildDirectRab). Sumber teks:
+  // rawText jalur teks; jalur kebutuhan meneruskan teks kebutuhan
+  // lewat intentSpec.rawText bila ada.
+  const gradeText = rawText || intentSpec?.rawText || '';
+  const gradeTarget = parseConcreteGradeTarget(gradeText);
+  const gradeOutcome = gradeTarget ? applyConcreteGradeToDirectCalc(calc, gradeTarget) : null;
+  if (gradeOutcome) calc = gradeOutcome.calc;
+
   /* ---- Daftar asumsi transparan (aturan owner) ---- */
   const assumptions: string[] = [];
+  if (gradeTarget && gradeOutcome) {
+    if (gradeOutcome.renamed.length > 0 || gradeOutcome.alreadyAtGrade.length > 0) {
+      assumptions.push(
+        `Mutu beton ${gradeTarget.pair.kLabel} dari permintaan Anda diterapkan ke ${gradeOutcome.renamed.length + gradeOutcome.alreadyAtGrade.length} item beton struktural (harga seri AHSP resmi)${gradeTarget.downgraded ? ` — mutu diminta di atas seri AHSP tertinggi, memakai f'c ${fmtConcreteFc(gradeTarget.pair.fc)} MPa` : ''}.`,
+      );
+    }
+    if (gradeOutcome.unlabelledConcrete.length > 0) {
+      assumptions.push(
+        `Item beton tanpa label mutu tidak diubah mutunya: ${gradeOutcome.unlabelledConcrete.join('; ')}.`,
+      );
+    }
+    for (const u of gradeOutcome.unapplied) {
+      assumptions.push(`Mutu beton ${gradeTarget.pair.kLabel} belum diterapkan: ${u}.`);
+    }
+  }
   assumptions.push(
     `Basis hitung: template parametrik "${template.name}" — template terdaftar yang cakupannya paling dekat dengan luas total ${fmtArea(spec.totalArea)} m²; luas, dimensi, dan jumlah lantai yang dihitung mengikuti angka dari permintaan Anda.`
   );
@@ -522,6 +547,7 @@ function buildFromFreeSpec(
   if (landForProvenance) provenance.push({ label: 'Luas lahan', value: `${fmtArea(landForProvenance)} m² (dicatat)`, source: 'user' });
   if (intentSpec && intentSpec.roofSystem.length > 0) provenance.push({ label: 'Atap', value: intentSpec.roofSystem.join(', '), source: 'user' });
   if (intentSpec && intentSpec.scope.length > 0) provenance.push({ label: 'Lingkup', value: intentSpec.scope.join(', '), source: 'user' });
+  if (gradeTarget) provenance.push({ label: 'Mutu beton', value: `${gradeTarget.pair.kLabel} (f'c ${fmtConcreteFc(gradeTarget.pair.fc)} MPa)`, source: 'user' });
   provenance.push({
     label: 'Lokasi / indeks harga',
     value: spec.location ? `${spec.location} → ${region}` : `${region} (default)`,

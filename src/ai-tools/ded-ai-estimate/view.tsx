@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { dedAiEstimateService, DedAiOutputEnvelope } from './service';
 import { DedAiCalculator } from './calculator';
-import { validateDedFinalizeBatch, validateFullAiFinalizeBatch, formatFinalizeFailures } from './dedFinalizeValidation';
+import { validateDedFinalizeBatch, validateFullAiFinalizeBatch, formatFinalizeFailures, decideDedFinalizeMerge, type DedFinalizeMergeDecision } from './dedFinalizeValidation';
 import { buildFinalizationKey, countAssumptionItems, resolveAssumptionCount } from './finalizationKey';
 import { mergeAnalysisTraces, FileTraceInput } from './analysisTrace';
 import { buildDivisionCoverage } from './divisions';
@@ -1015,6 +1015,18 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     });
   };
 
+  // Rincian item tertahan untuk pesan finalisasi (perbaikan
+  // finalisasi diam 2026-12-02): setiap penolakan/penggabungan
+  // parsial WAJIB menyebut berapa item terblokir, tanpa harga, dan
+  // gagal dipetakan — bukan sekadar "ditahan".
+  const heldBreakdownText = (decision: DedFinalizeMergeDecision): string => {
+    const parts: string[] = [];
+    if (decision.heldBlockedCount > 0) parts.push(`${decision.heldBlockedCount}${t('ai.ded.view.finalize_held_blocked')}`);
+    if (decision.heldNoPriceCount > 0) parts.push(`${decision.heldNoPriceCount}${t('ai.ded.view.finalize_held_noprice')}`);
+    if (decision.heldMappingFailedCount > 0) parts.push(`${decision.heldMappingFailedCount}${t('ai.ded.view.finalize_held_mapping')}`);
+    return parts.join(', ');
+  };
+
   const handleFinalize = async (items: DedAiItem[]): Promise<{ ok: boolean; message: string }> => {
     // P1-B: gerbang kapabilitas — finalisasi DED adalah mutasi persisten
     // (menulis RAB + bisa membuat proyek). Digunakan SEBELUM validasi:
@@ -1023,29 +1035,33 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     // ditolak apa pun keadaan batch-nya. Penolakan memakai kalimat
     // owner persis (lihat mutationInventory.ts).
     const cap = authorizeChatAiMutation('DED_FINALIZE', hasCapability('edit-estimate'));
-    if (!cap.ok) return { ok: false, message: cap.message };
+    if (!cap.ok) {
+      // Penolakan tidak boleh diam: notifikasi global + pesan hasil.
+      notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message: cap.message });
+      return { ok: false, message: cap.message };
+    }
     // FASE DED-FIX TASK 3: hanya item yang lolos validasi kuantitas (stage CALCULATED,
     // subtotal terhitung) yang boleh masuk RAB. Item REJECTED/UNRESOLVED tidak lolos
     // jalur finalisasi apa pun — tidak disamarkan menjadi angka.
-    // W4 (§9+§11): validasi-SEBELUM-sisip — SELURUH batch divalidasi dulu;
-    // bila satu item gagal dipetakan, TIDAK ADA yang disisip dan TIDAK ADA
-    // proyek yang dibuat (tanpa RAB korup sebagian, tanpa proyek kosong
-    // tertinggal). Hasil analisis + draft tetap utuh untuk diperbaiki.
+    // Validasi-SEBELUM-sisip (W4 §9+§11, kontrak diperbarui 2026-12-02):
+    // SELURUH batch divalidasi dulu; item valid berharga yang terpetakan
+    // DIGABUNG, item terblokir/tanpa harga/gagal petakan ditahan dan
+    // dilaporkan jujur (parsial tidak menyamar sukses penuh). Penggabungan
+    // hanya ditolak bila tidak ada satu pun baris valid — penolakan itu
+    // berakhir dengan pesan beralasan + notifikasi, bukan diam.
     // §4.5 TIDAK mengubah jalur ini: pembuatan proyek DED (creationMethod
     // 'ai-ded') terjadi SESUDAH klik Finalisasi — klik itu SENDIRI adalah
     // konfirmasi eksplisitnya, bukan pembuatan implisit.
     const validation = validateDedFinalizeBatch(items, result?.policy ?? 'FULL_AI');
     const savable = validation.savable;
-    const blocked = validation.blockedCount;
     const needsReview = validation.needsReviewCount;
-    if (savable.length === 0) {
-      return { ok: false, message: t('ai.ded.finalize_none') };
-    }
-    if (!validation.ok) {
-      return {
-        ok: false,
-        message: t('ai.ded.view.finalize_cancel_a') + validation.failures.length + t('ai.ded.view.finalize_cancel_b') + savable.length + t('ai.ded.view.finalize_cancel_c') + formatFinalizeFailures(validation.failures) + t('ai.ded.view.finalize_cancel_d'),
-      };
+    const decision = decideDedFinalizeMerge(validation);
+    if (decision.action === 'REFUSE') {
+      const message = decision.refuseReason === 'NO_SAVABLE'
+        ? t('ai.ded.finalize_none') + t('ai.ded.view.finalize_none_detail_a') + heldBreakdownText(decision) + '.' + t('ai.ded.view.finalize_none_fix')
+        : t('ai.ded.view.finalize_cancel_a') + validation.failures.length + t('ai.ded.view.finalize_cancel_b') + savable.length + t('ai.ded.view.finalize_cancel_c') + formatFinalizeFailures(validation.failures) + t('ai.ded.view.finalize_cancel_d');
+      notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message });
+      return { ok: false, message };
     }
     try {
       let projectId = session.targetProjectId;
@@ -1105,23 +1121,36 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
         message: `${added.length}${t('ai.ded.view.finalize_ded_a')}${projectName}${t('ai.ded.view.finalize_ded_b')}`,
       });
       if (outcome?.duplicate) {
-        return {
-          ok: true,
-          message: t('ai.ded.view.finalize_dup_a') + projectName + t('ai.ded.view.finalize_dup_b'),
-        };
+        const dupMessage = t('ai.ded.view.finalize_dup_a') + projectName + t('ai.ded.view.finalize_dup_b');
+        notificationBus.publish({
+          type: 'info',
+          title: t('ai.ded.notif_saved_title'),
+          message: dupMessage,
+          link: 'rab-estimasi',
+        });
+        return { ok: true, message: dupMessage };
       }
+      // Penggabungan parsial diungkap sebagai parsial — rincian
+      // tertahan + alasan kegagalan pemetaan ikut di pesan sukses
+      // dan notifikasi, tidak pernah menyamar sukses penuh.
+      const partialNote = decision.partial
+        ? t('ai.ded.view.finalize_partial_a') + heldBreakdownText(decision) + '.' +
+          (validation.failures.length > 0 ? '\n' + formatFinalizeFailures(validation.failures) : '')
+        : '';
       notificationBus.publish({
         type: 'success',
         title: t('ai.ded.notif_saved_title'),
-        message: `${added.length} ${t('ai.ded.notif_saved_a')} "${projectName}".`,
+        message: `${added.length} ${t('ai.ded.notif_saved_a')} "${projectName}".${partialNote}`,
         link: 'rab-estimasi',
       });
       // G2 (Opsi A): total tunggal tetap memuat kuantitas ASSUMPTION —
       // keberadaan & jumlahnya WAJIB diungkap di ringkasan finalisasi.
       const assumptionSaved = countAssumptionItems(savable);
-      return { ok: true, message: `${added.length} ${t('ai.ded.finalize_ok_a')} "${projectName}".${blocked > 0 ? ` ${blocked} ${t('ai.ded.finalize_blocked_a')}` : ''}${needsReview > 0 ? ` ${needsReview} ${t('ai.ded.finalize_review_a')} "${t('ai.ded.result.badge_review')}" ${t('ai.ded.finalize_review_b')}` : ''}${assumptionSaved > 0 ? t('ai.ded.view.finalize_assump_a') + assumptionSaved + t('ai.ded.view.finalize_assump_b') : ''} ${t('ai.ded.finalize_open')}` };
+      return { ok: true, message: `${added.length} ${t('ai.ded.finalize_ok_a')} "${projectName}".${partialNote}${needsReview > 0 ? ` ${needsReview} ${t('ai.ded.finalize_review_a')} "${t('ai.ded.result.badge_review')}" ${t('ai.ded.finalize_review_b')}` : ''}${assumptionSaved > 0 ? t('ai.ded.view.finalize_assump_a') + assumptionSaved + t('ai.ded.view.finalize_assump_b') : ''} ${t('ai.ded.finalize_open')}` };
     } catch (e: any) {
-      return { ok: false, message: e?.message || t('ai.ded.err_save') };
+      const message = e?.message || t('ai.ded.err_save');
+      notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message });
+      return { ok: false, message };
     }
   };
 
@@ -1141,21 +1170,22 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     // sebelum validasi). §4.5 tidak mengubah jalur ini (klik
     // Finalisasi SENDIRI adalah konfirmasi eksplisitnya).
     const cap = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', hasCapability('edit-estimate'));
-    if (!cap.ok) return { ok: false, message: cap.message };
-    // W4 (§9+§11): validasi-SEBELUM-sisip — sama seperti jalur standar:
-    // seluruh batch divalidasi dulu; satu kegagalan membatalkan semua
-    // (tanpa RAB korup sebagian, tanpa proyek kosong tertinggal).
+    if (!cap.ok) {
+      notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message: cap.message });
+      return { ok: false, message: cap.message };
+    }
+    // Validasi-SEBELUM-sisip — sama seperti jalur standar (kontrak
+    // 2026-12-02): item valid digabung, sisanya ditahan + dilaporkan;
+    // penolakan hanya bila tidak ada baris valid, selalu beralasan.
     const validation = validateFullAiFinalizeBatch(items, fullAiOutput?.policy ?? 'FULL_AI');
     const savable = validation.savable;
-    const blocked = validation.blockedCount;
-    if (savable.length === 0) {
-      return { ok: false, message: t('ai.ded.view.finalize_none') };
-    }
-    if (!validation.ok) {
-      return {
-        ok: false,
-        message: t('ai.ded.view.finalize_cancel_a') + validation.failures.length + t('ai.ded.view.finalize_cancel_b') + savable.length + t('ai.ded.view.finalize_cancel_c') + formatFinalizeFailures(validation.failures) + t('ai.ded.view.finalize_cancel_d'),
-      };
+    const decision = decideDedFinalizeMerge(validation);
+    if (decision.action === 'REFUSE') {
+      const message = decision.refuseReason === 'NO_SAVABLE'
+        ? t('ai.ded.view.finalize_none') + t('ai.ded.view.finalize_none_detail_a') + heldBreakdownText(decision) + '.' + t('ai.ded.view.finalize_none_fix')
+        : t('ai.ded.view.finalize_cancel_a') + validation.failures.length + t('ai.ded.view.finalize_cancel_b') + savable.length + t('ai.ded.view.finalize_cancel_c') + formatFinalizeFailures(validation.failures) + t('ai.ded.view.finalize_cancel_d');
+      notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message });
+      return { ok: false, message };
     }
     try {
       let projectId = session.targetProjectId;
@@ -1205,25 +1235,35 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
         message: `${added.length}${t('ai.ded.view.finalize_fullai_a')}${projectName}${t('ai.ded.view.finalize_fullai_b')}`,
       });
       if (outcome?.duplicate) {
-        return {
-          ok: true,
-          message: t('ai.ded.view.finalize_dup_a') + projectName + t('ai.ded.view.finalize_dup_b'),
-        };
+        const dupMessage = t('ai.ded.view.finalize_dup_a') + projectName + t('ai.ded.view.finalize_dup_b');
+        notificationBus.publish({
+          type: 'info',
+          title: t('ai.ded.view.notif_full_saved'),
+          message: dupMessage,
+          link: 'rab-estimasi',
+        });
+        return { ok: true, message: dupMessage };
       }
+      const partialNote = decision.partial
+        ? t('ai.ded.view.finalize_partial_a') + heldBreakdownText(decision) + '.' +
+          (validation.failures.length > 0 ? '\n' + formatFinalizeFailures(validation.failures) : '')
+        : '';
       notificationBus.publish({
         type: 'success',
         title: t('ai.ded.view.notif_full_saved'),
-        message: `${added.length}${t('ai.ded.view.notif_full_saved_a')}${projectName}${t('ai.ded.view.notif_full_saved_b')}`,
+        message: `${added.length}${t('ai.ded.view.notif_full_saved_a')}${projectName}${t('ai.ded.view.notif_full_saved_b')}${partialNote}`,
         link: 'rab-estimasi',
       });
       return {
         ok: true,
         message: `${added.length}${t('ai.ded.view.save_ok_a')}${projectName}${t('ai.ded.view.save_ok_b')}` +
-          (blocked > 0 ? ` ${blocked}${t('ai.ded.view.save_blocked_a')}` : '') +
+          partialNote +
           t('ai.ded.view.save_open'),
       };
     } catch (e: any) {
-      return { ok: false, message: e?.message || t('ai.ded.view.save_fail') };
+      const message = e?.message || t('ai.ded.view.save_fail');
+      notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message });
+      return { ok: false, message };
     }
   };
 

@@ -37,6 +37,7 @@ import {
   validateDedFinalizeBatch,
   validateFullAiFinalizeBatch,
   formatFinalizeFailures,
+  decideDedFinalizeMerge,
   type DedFinalizeValidation,
 } from '../ai-tools/ded-ai-estimate/dedFinalizeValidation';
 import { DedAiCalculator } from '../ai-tools/ded-ai-estimate/calculator';
@@ -324,12 +325,18 @@ check('2.6 hasil kosong: scope gagal (error); kelengkapan menghitung unresolved 
 // --------------------------------------- 3. validasi-sebelum-sisip
 console.log('== 3. Validasi-sebelum-sisip finalisasi (§9 + §11) ==');
 
-/** Simulasi kontrak handler: sisip HANYA bila validasi ok (all-or-nothing). */
+/**
+ * Simulasi kontrak handler (diperbarui 2026-12-02): sisip baris
+ * valid bila keputusan MERGE; REFUSE tidak menyisip apa pun. Item
+ * tertahan/gagal petakan tidak pernah ikut — parsial diungkap
+ * handler, bukan dibatalkan seluruhnya.
+ */
 function simulateFinalize<T extends { mapped: unknown[] }>(
   validation: DedFinalizeValidation<any>,
   store: unknown[],
 ): { inserted: number } {
-  if (!validation.ok) return { inserted: 0 };
+  const decision = decideDedFinalizeMerge(validation);
+  if (decision.action === 'REFUSE') return { inserted: 0 };
   store.push(...(validation.mapped as unknown[]));
   return { inserted: validation.mapped.length };
 }
@@ -351,7 +358,7 @@ check('3.1 standar valid: ok, semua terpetakan, blocked dihitung, needsReview di
   eq(v.mapped[1].priceSourceLabel, 'Input User', 'USER_INPUT berlabel Input User');
 });
 
-check('3.2 standar: SATU item UNRESOLVED-berharga membatalkan SELURUH batch (tanpa sisip sebagian)', () => {
+check('3.2 standar: SATU item UNRESOLVED-berharga ditahan + dilaporkan; item sah tetap disisip (parsial jujur)', () => {
   const store: unknown[] = [
     { description: 'Baris RAB lama 1', volume: 1, unit: 'ls', unitPrice: 1000 },
     { description: 'Baris RAB lama 2', volume: 2, unit: 'ls', unitPrice: 2000 },
@@ -364,22 +371,29 @@ check('3.2 standar: SATU item UNRESOLVED-berharga membatalkan SELURUH batch (tan
     mkDed({ id: 'b', name: 'Pekerjaan Tak Terpetakan', stage: 'CALCULATED', subtotal: 100000, quantity: 2, units: 'm2', unitPrice: 50000, priceSource: 'UNRESOLVED' }),
   ];
   const v = validateDedFinalizeBatch(items, 'FULL_AI');
-  eq(v.ok, false, 'batch ditolak');
+  eq(v.ok, false, 'ok ketat false (batch tidak sempurna)');
   eq(v.failures.length, 1, '1 kegagalan');
   eq(v.failures[0].itemName, 'Pekerjaan Tak Terpetakan', 'kegagalan menyebut itemnya');
   assert.ok(v.failures[0].reason.includes('UNRESOLVED'), 'alasan menyebut UNRESOLVED');
   const res = simulateFinalize(v, store);
-  eq(res.inserted, 0, 'TIDAK ADA yang disisip');
-  eq(JSON.stringify(store), before, 'RAB aktif tidak berubah (2 baris lama utuh)');
+  eq(res.inserted, 1, 'item sah tetap disisip (item beracun tidak membatalkan item valid)');
+  eq(store.length, 3, 'RAB aktif: 2 baris lama utuh + 1 baris valid baru');
+  eq(JSON.stringify(store.slice(0, 2)), before, 'baris lama tidak berubah');
+  assert.ok(
+    !(store as Array<{ description?: string }>).some((r) => r.description === 'Pekerjaan Tak Terpetakan'),
+    'item beracun tidak masuk RAB (tidak disamarkan Rp0)',
+  );
 });
 
-check('3.3 standar: baris hasil pemetaan cacat (volume/harga ≤ 0) ikut membatalkan batch', () => {
+check('3.3 standar: baris hasil pemetaan cacat (volume/harga ≤ 0) ditahan; tanpa baris valid → REFUSE', () => {
   const items = [
     mkDed({ id: 'a', name: 'Volume Negatif', stage: 'CALCULATED', subtotal: 100000, quantity: -5, unitPrice: 50000 }),
   ];
   const v = validateDedFinalizeBatch(items, 'FULL_AI');
-  eq(v.ok, false, 'batch ditolak');
+  eq(v.ok, false, 'ok ketat false');
   assert.ok(v.failures[0].reason.includes('volume'), 'alasan menyebut volume tidak valid');
+  eq(decideDedFinalizeMerge(v).action, 'REFUSE', 'tidak ada baris valid → penolakan beralasan');
+  eq(decideDedFinalizeMerge(v).refuseReason, 'ALL_MAPPING_FAILED', 'alasan: semua gagal petakan');
 });
 
 check('3.3b standar: harga satuan ≤ 0 disebut di alasan penolakan (cermin 3.3)', () => {
@@ -422,6 +436,8 @@ check('3.5 tanpa savable: ok=false (handler memakai pesan finalize_none / tanpa-
   );
   eq(vDed.ok, false, 'standar tanpa savable ditolak');
   eq(vDed.savable.length, 0, '0 savable');
+  eq(decideDedFinalizeMerge(vDed).refuseReason, 'NO_SAVABLE', 'penolakan beralasan NO_SAVABLE + rincian tertahan');
+  eq(decideDedFinalizeMerge(vDed).heldBlockedCount, 1, 'rincian: 1 terblokir');
   const vFull = validateFullAiFinalizeBatch(
     [mkFullAi({ id: 'a', status: 'UNRESOLVED', subtotal: null, subtotalVerified: false, exclusionReason: 'MISSING_QUANTITY' })],
     'FULL_AI',
@@ -450,7 +466,11 @@ check('3.7 [PIN SUMBER] handler memvalidasi SEBELUM createProject/bulkAdd; pola 
   const cStd = segStd.indexOf('createProject({');
   const bStd = segStd.indexOf('bulkAddRabItems(mappedInputs, projectId');
   assert.ok(vStd >= 0 && cStd > vStd && bStd > cStd, 'standar: validasi SEBELUM createProject SEBELUM bulkAdd');
-  assert.ok(segStd.includes('if (!validation.ok)'), 'standar: gate !ok mengembalikan error');
+  // Kontrak 2026-12-02: gerbang handler adalah keputusan REFUSE
+  // (tidak ada baris valid) — penolakan kembali SEBELUM proyek
+  // dibuat; parsial digabung dengan pengungkapan, bukan dibatalkan.
+  assert.ok(segStd.includes("if (decision.action === 'REFUSE')"), 'standar: gate REFUSE mengembalikan error beralasan');
+  assert.ok(segStd.indexOf("decision.action === 'REFUSE'") < cStd, 'standar: REFUSE kembali sebelum createProject');
   assert.ok(segStd.includes('const mappedInputs = validation.mapped;'), 'standar: bulkAdd memakai hasil validasi');
   assert.ok(!segStd.includes('flatMap'), 'standar: pola flatMap-buang diam-diam hilang');
   assert.ok(!segStd.includes('mapDedAiItemToRabInput('), 'standar: mapper tidak lagi dipanggil langsung di handler');
@@ -459,7 +479,8 @@ check('3.7 [PIN SUMBER] handler memvalidasi SEBELUM createProject/bulkAdd; pola 
   const cFull = segFull.indexOf('createProject({');
   const bFull = segFull.indexOf('bulkAddRabItems(mappedInputs, projectId');
   assert.ok(vFull >= 0 && cFull > vFull && bFull > cFull, 'Full AI: validasi SEBELUM createProject SEBELUM bulkAdd');
-  assert.ok(segFull.includes('if (!validation.ok)'), 'Full AI: gate !ok mengembalikan error');
+  assert.ok(segFull.includes("if (decision.action === 'REFUSE')"), 'Full AI: gate REFUSE mengembalikan error beralasan');
+  assert.ok(segFull.indexOf("decision.action === 'REFUSE'") < cFull, 'Full AI: REFUSE kembali sebelum createProject');
   assert.ok(segFull.includes('const mappedInputs = validation.mapped;'), 'Full AI: bulkAdd memakai hasil validasi');
   assert.ok(!segFull.includes('flatMap'), 'Full AI: pola flatMap-buang diam-diam hilang');
   assert.ok(!segFull.includes('mapFullAiItemToRabInput('), 'Full AI: mapper tidak lagi dipanggil langsung di handler');
@@ -603,7 +624,7 @@ check('4.4 kaki kanonis (jalur Full AI): engine directCost == sum inline Full AI
   eq(s.grandTotal, DIRECT_W4, 'proyek baru (O&P 0/0, pajak mati) → grand == direct');
 });
 
-check('4.5 [W4-SP-1 KARAKTERISASI] item UNRESOLVED-berharga: DED menghitungnya, mapper membuangnya (selisih terukur Rp100.000) — gate baru menolak batch-nya', () => {
+check('4.5 [W4-SP-1 KARAKTERISASI] item UNRESOLVED-berharga: DED menghitungnya, mapper membuangnya (selisih terukur Rp100.000) — gate menahan itemnya + melaporkannya, item valid tetap digabung', () => {
   const poisoned = [
     ...dedFixture(),
     mkDed({ id: 'g', name: 'Pekerjaan G', units: 'm2', quantity: 2, quantitySource: 'DED_EXPLICIT', unitPrice: 50000, priceSource: 'UNRESOLVED' }),
@@ -624,10 +645,21 @@ check('4.5 [W4-SP-1 KARAKTERISASI] item UNRESOLVED-berharga: DED menghitungnya, 
   const records = mapped.map((m, i) => createRabItemRecord(m as never, 'PRJ-W4', { index: i }));
   const s = UnifiedProjectEngine.recalculateCostSummary(records as never, {} as never);
   eq(out.grandTotal - s.directCost, 100000, 'SELISIH TERUKUR Rp100.000: total DED vs directCost pasca-transfer — temuan terbuka W4-SP-1 (hanya tercapai via data non-service: adapter tidak pernah mengeluarkan UNRESOLVED+berharga)');
-  // Perilaku BARU (§11): gate menolak batch ini — drop diam-diam tidak lagi mencapai store.
+  // Perilaku gate (§11, kontrak diperbarui 2026-12-02): drop
+  // diam-diam tidak mencapai store — item G ditahan + dilaporkan
+  // (ok ketat tetap false), tetapi item valid lain tetap digabung
+  // sebagai penggabungan parsial yang diungkap, bukan dibatalkan
+  // seluruhnya (bukti live: all-or-nothing membuat 1 item valid
+  // ikut hilang tanpa jejak yang terlihat pengguna).
   const v = validateDedFinalizeBatch(out.items, 'FULL_AI');
-  eq(v.ok, false, 'gate baru menolak batch yang mengandung item G');
+  eq(v.ok, false, 'ok ketat tetap false untuk batch mengandung item G');
   eq(v.failures.length, 1, '1 kegagalan (item G)');
+  const decision = decideDedFinalizeMerge(v);
+  eq(decision.action, 'MERGE', 'item valid tetap digabung (parsial)');
+  eq(decision.partial, true, 'penggabungan ditandai parsial');
+  eq(decision.heldMappingFailedCount, 1, 'item G dilaporkan tertahan gagal petakan');
+  eq(decision.mergeCount, v.mapped.length, 'baris tergabung = mapped valid saja');
+  assert.ok(v.mapped.every((r) => r.unitPrice > 0), 'item G tidak masuk sebagai Rp0');
 });
 
 check('4.6 [KARAKTERISASI] proyek terkonfigurasi O&P 10/5 + PPN 11%: grand engine vs total DED (selisih terukur Rp640.046)', () => {

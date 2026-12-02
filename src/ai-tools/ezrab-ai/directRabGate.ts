@@ -41,6 +41,16 @@ import { classifyItemRelevance } from './relevanceGate';
 import { detectScopes } from './universalRab';
 import type { DirectRabResult } from './directRab';
 import type { TemplateGenerationResult } from '../../data/buildingTemplates/schema/types';
+/* Cacat A3 (2026-12-02) — mutu beton eksplisit dari spek pengguna
+ * diterapkan ke calc parametrik saat pembuatan draft. */
+import {
+  isStructuralConcreteItem,
+  isUnlabelledConcreteItem,
+  renameConcreteGrade,
+  resolveConcreteGradePrice,
+  resolveGradeAdjustedPrice,
+  type ConcreteGradeTarget,
+} from './concreteGrade';
 
 type DirectCalc = DirectRabResult['calc'];
 
@@ -56,6 +66,104 @@ export interface DirectGateOutcome {
 
 function itemKey(name: string, wbsCode?: string): string {
   return `${name}|${wbsCode ?? ''}`;
+}
+
+/**
+ * Hitung ulang turunan total generation dari workItems — RUMUS
+ * ENGINE YANG SAMA (parametricVolumeEngine.ts §4 + aturan
+ * totalStatus §3G). Dipakai gerbang relevansi (item gugur) dan
+ * penerapan mutu beton saat pembuatan (Cacat A3): keduanya mengubah
+ * himpunan/harga workItems sesudah calculate(), jadi total WAJIB
+ * diturunkan ulang dari rumus ini, bukan aritmetika baru.
+ */
+export function recomputeDirectGenerationTotals(
+  g: TemplateGenerationResult,
+  keptWorkItems: TemplateGenerationResult['workItems'],
+): {
+  categorySubtotals: Record<string, number>;
+  totalDirectCost: number;
+  verifiedDirectCost: number;
+  fabricatedDirectCost: number;
+  ambiguousItemCount: number;
+  overheadAmount: number;
+  profitAmount: number;
+  taxAmount: number;
+  totalRabCost: number;
+  costPerM2: number;
+  confidenceScore: number;
+  totalStatus: 'VERIFIED' | 'INDICATIVE' | 'INCOMPLETE';
+  verifiedOverheadAmount: number;
+  verifiedProfitAmount: number;
+  verifiedTaxAmount: number;
+  verifiedTotalRabCost: number;
+} {
+// --- Hitung ulang turunan total — RUMUS ENGINE YANG SAMA ---
+// (parametricVolumeEngine.ts §4 + aturan totalStatus §3G).
+const categorySubtotals: Record<string, number> = {};
+for (const k of Object.keys(g.categorySubtotals)) categorySubtotals[k] = 0;
+let totalDirectCost = 0;
+let verifiedDirectCost = 0;
+let fabricatedDirectCost = 0;
+let ambiguousItemCount = 0;
+let confidenceSum = 0;
+for (const w of keptWorkItems) {
+  categorySubtotals[w.category] = (categorySubtotals[w.category] ?? 0) + w.totalPrice;
+  totalDirectCost += w.totalPrice;
+  if (w.priceStatus === 'OFFICIAL') verifiedDirectCost += w.totalPrice;
+  else if (w.priceStatus === 'BENCHMARK') fabricatedDirectCost += w.totalPrice;
+  if (w.isPriceAmbiguous) ambiguousItemCount += 1;
+  confidenceSum += w.confidence;
+}
+const overheadAmount = Math.round((totalDirectCost * g.overheadPercentage) / 100);
+const profitAmount = Math.round((totalDirectCost * g.profitPercentage) / 100);
+const subtotalWithOverheadProfit = totalDirectCost + overheadAmount + profitAmount;
+const taxAmount = Math.round((subtotalWithOverheadProfit * g.taxPercentage) / 100);
+const totalRabCost = subtotalWithOverheadProfit + taxAmount;
+const areaParam =
+  g.parametersUsed.buildingArea ??
+  g.parametersUsed.pavementLength ??
+  g.parametersUsed.drainageLength ??
+  1;
+const costPerM2 = Math.round(totalRabCost / Number(areaParam));
+const confidenceScore =
+  keptWorkItems.length > 0
+    ? Math.round((confidenceSum / keptWorkItems.length) * 100) / 100
+    : 1.0;
+const keptWorkItemIds = new Set(keptWorkItems.map((w) => w.workItemId));
+const unpricedItems = (g.unpricedItems ?? []).filter((u) => keptWorkItemIds.has(u.workItemId));
+const hasBlockedOrError = keptWorkItems.some(
+  (w) => w.status === 'blocked' || (w.errors && w.errors.length > 0),
+);
+const hasUnresolvedTotal =
+  hasBlockedOrError || ambiguousItemCount > 0 || unpricedItems.length > 0;
+const totalStatus: 'VERIFIED' | 'INDICATIVE' | 'INCOMPLETE' = hasUnresolvedTotal
+  ? 'INCOMPLETE'
+  : fabricatedDirectCost > 0
+    ? 'INDICATIVE'
+    : 'VERIFIED';
+const vOverhead = Math.round((verifiedDirectCost * g.overheadPercentage) / 100);
+const vProfit = Math.round((verifiedDirectCost * g.profitPercentage) / 100);
+const vSubtotal = verifiedDirectCost + vOverhead + vProfit;
+const vTax = Math.round((vSubtotal * g.taxPercentage) / 100);
+
+  return {
+    categorySubtotals,
+    totalDirectCost,
+    verifiedDirectCost,
+    fabricatedDirectCost,
+    ambiguousItemCount,
+    overheadAmount,
+    profitAmount,
+    taxAmount,
+    totalRabCost,
+    costPerM2,
+    confidenceScore,
+    totalStatus,
+    verifiedOverheadAmount: vOverhead,
+    verifiedProfitAmount: vProfit,
+    verifiedTaxAmount: vTax,
+    verifiedTotalRabCost: vSubtotal + vTax,
+  };
 }
 
 /**
@@ -113,52 +221,25 @@ export function applyRelevanceGateToDirectCalc(
   const keptWorkItemIds = new Set(keptWorkItems.map((w) => w.workItemId));
 
   // --- Hitung ulang turunan total — RUMUS ENGINE YANG SAMA ---
-  // (parametricVolumeEngine.ts §4 + aturan totalStatus §3G).
-  const categorySubtotals: Record<string, number> = {};
-  for (const k of Object.keys(g.categorySubtotals)) categorySubtotals[k] = 0;
-  let totalDirectCost = 0;
-  let verifiedDirectCost = 0;
-  let fabricatedDirectCost = 0;
-  let ambiguousItemCount = 0;
-  let confidenceSum = 0;
-  for (const w of keptWorkItems) {
-    categorySubtotals[w.category] = (categorySubtotals[w.category] ?? 0) + w.totalPrice;
-    totalDirectCost += w.totalPrice;
-    if (w.priceStatus === 'OFFICIAL') verifiedDirectCost += w.totalPrice;
-    else if (w.priceStatus === 'BENCHMARK') fabricatedDirectCost += w.totalPrice;
-    if (w.isPriceAmbiguous) ambiguousItemCount += 1;
-    confidenceSum += w.confidence;
-  }
-  const overheadAmount = Math.round((totalDirectCost * g.overheadPercentage) / 100);
-  const profitAmount = Math.round((totalDirectCost * g.profitPercentage) / 100);
-  const subtotalWithOverheadProfit = totalDirectCost + overheadAmount + profitAmount;
-  const taxAmount = Math.round((subtotalWithOverheadProfit * g.taxPercentage) / 100);
-  const totalRabCost = subtotalWithOverheadProfit + taxAmount;
-  const areaParam =
-    g.parametersUsed.buildingArea ??
-    g.parametersUsed.pavementLength ??
-    g.parametersUsed.drainageLength ??
-    1;
-  const costPerM2 = Math.round(totalRabCost / Number(areaParam));
-  const confidenceScore =
-    keptWorkItems.length > 0
-      ? Math.round((confidenceSum / keptWorkItems.length) * 100) / 100
-      : 1.0;
+  const {
+    categorySubtotals,
+    totalDirectCost,
+    verifiedDirectCost,
+    fabricatedDirectCost,
+    ambiguousItemCount,
+    overheadAmount,
+    profitAmount,
+    taxAmount,
+    totalRabCost,
+    costPerM2,
+    confidenceScore,
+    totalStatus,
+    verifiedOverheadAmount: vOverhead,
+    verifiedProfitAmount: vProfit,
+    verifiedTaxAmount: vTax,
+    verifiedTotalRabCost,
+  } = recomputeDirectGenerationTotals(g, keptWorkItems);
   const unpricedItems = (g.unpricedItems ?? []).filter((u) => keptWorkItemIds.has(u.workItemId));
-  const hasBlockedOrError = keptWorkItems.some(
-    (w) => w.status === 'blocked' || (w.errors && w.errors.length > 0),
-  );
-  const hasUnresolvedTotal =
-    hasBlockedOrError || ambiguousItemCount > 0 || unpricedItems.length > 0;
-  const totalStatus: 'VERIFIED' | 'INDICATIVE' | 'INCOMPLETE' = hasUnresolvedTotal
-    ? 'INCOMPLETE'
-    : fabricatedDirectCost > 0
-      ? 'INDICATIVE'
-      : 'VERIFIED';
-  const vOverhead = Math.round((verifiedDirectCost * g.overheadPercentage) / 100);
-  const vProfit = Math.round((verifiedDirectCost * g.profitPercentage) / 100);
-  const vSubtotal = verifiedDirectCost + vOverhead + vProfit;
-  const vTax = Math.round((vSubtotal * g.taxPercentage) / 100);
 
   // Peringatan/kesalahan engine yang menyebut item yang dihapus ikut
   // dibersihkan agar tidak merujuk item yang sudah tidak ada.
@@ -181,7 +262,7 @@ export function applyRelevanceGateToDirectCalc(
           verifiedOverheadAmount: vOverhead,
           verifiedProfitAmount: vProfit,
           verifiedTaxAmount: vTax,
-          verifiedTotalRabCost: vSubtotal + vTax,
+          verifiedTotalRabCost,
         }
       : {
           verifiedOverheadAmount: undefined as number | undefined,
@@ -227,5 +308,162 @@ export function applyRelevanceGateToDirectCalc(
     removed: removedIdx.size,
     removedNames,
     notes,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Mutu beton eksplisit pada calc parametrik (Cacat A3)               */
+/* ------------------------------------------------------------------ */
+
+export interface DirectGradeOutcome {
+  calc: DirectCalc;
+  renamed: Array<{ before: string; after: string }>;
+  alreadyAtGrade: string[];
+  unlabelledConcrete: string[];
+  unapplied: string[];
+}
+
+/**
+ * Terapkan mutu beton target ke item beton struktural calc
+ * parametrik (jalur buildDirectRab/buildSpecRab): nama diganti ke
+ * mutu target + harga seri AHSP resmi, total diturunkan ulang
+ * dengan rumus engine yang sama. Calc asal tidak dimutasi.
+ * Resolver tidak FULL → calc dikembalikan apa adanya + unapplied
+ * (mutu tidak pernah diganti tanpa harga resmi).
+ */
+export function applyConcreteGradeToDirectCalc(
+  calc: DirectCalc,
+  target: ConcreteGradeTarget,
+): DirectGradeOutcome {
+  const priced = resolveConcreteGradePrice(target);
+  if (!priced) {
+    return {
+      calc,
+      renamed: [],
+      alreadyAtGrade: [],
+      unlabelledConcrete: [],
+      unapplied: [
+        `harga AHSP resmi untuk mutu ${target.pair.kLabel} tidak teresolusi penuh — mutu beton template dipertahankan`,
+      ],
+    };
+  }
+  const g = calc.generationResult;
+  const aligned = g.workItems.length === calc.items.length;
+  const items = calc.items.map((it) => ({ ...it }));
+  const workItems = g.workItems.map((w) => ({ ...w }));
+  const renamed: Array<{ before: string; after: string }> = [];
+  const alreadyAtGrade: string[] = [];
+  const unlabelledConcrete: string[] = [];
+  const renamedWorkItemIds = new Set<string>();
+
+  items.forEach((it, i) => {
+    if (isUnlabelledConcreteItem(it.name)) {
+      unlabelledConcrete.push(it.name);
+      return;
+    }
+    if (!isStructuralConcreteItem(it.name)) return;
+    const wi = aligned
+      ? workItems[i]
+      : workItems.find((w) => w.name === it.name && w.wbsCode === it.wbsCode);
+    const before = it.name;
+    const after = renameConcreteGrade(it.name, target) ?? before;
+    // Harga: seri resmi utuh bila harga asal adalah harga seri mutu
+    // asal; item komposit bertulang (benchmark A.4.1.1.x) hanya
+    // disesuaikan selisih mutu resmi — nilai besi+bekisting tidak
+    // dihapus diam-diam (resolveGradeAdjustedPrice).
+    const adjusted = resolveGradeAdjustedPrice(it.unitPrice, it.name, target);
+    if (!adjusted) return;
+    it.name = after;
+    it.unitPrice = adjusted.unitPrice;
+    it.totalPrice = Math.round(it.volume * adjusted.unitPrice);
+    if (adjusted.official) {
+      it.ahspCode = adjusted.ahspCode;
+      it.priceStatus = 'OFFICIAL';
+    }
+    if (wi) {
+      wi.name = after;
+      wi.unitPrice = adjusted.unitPrice;
+      wi.totalPrice = Math.round(wi.quantity * adjusted.unitPrice);
+      if (adjusted.official) {
+        wi.ahspCode = adjusted.ahspCode;
+        wi.priceStatus = 'OFFICIAL';
+        wi.isPriceFabricated = false;
+        wi.isPriceAmbiguous = false;
+        renamedWorkItemIds.add(wi.workItemId);
+      }
+    }
+    if (after === before) alreadyAtGrade.push(after);
+    else renamed.push({ before, after });
+  });
+
+  if (renamed.length === 0 && alreadyAtGrade.length === 0) {
+    return { calc, renamed, alreadyAtGrade, unlabelledConcrete, unapplied: [] };
+  }
+
+  const totals = recomputeDirectGenerationTotals(g, workItems);
+  // Item yang baru berharga resmi keluar dari daftar belum-berharga;
+  // peringatan engine yang menyebut nama lama item berganti mutu
+  // dibersihkan (pola gerbang relevansi).
+  const unpricedItems = (g.unpricedItems ?? []).filter(
+    (u) => !renamedWorkItemIds.has(u.workItemId),
+  );
+  const oldNames = renamed.map((r) => r.before);
+  const warnings = g.warnings.filter((w) => !oldNames.some((n) => w.includes(n)));
+  const generationResult: TemplateGenerationResult = {
+    ...g,
+    workItems,
+    categorySubtotals: totals.categorySubtotals as TemplateGenerationResult['categorySubtotals'],
+    totalDirectCost: totals.totalDirectCost,
+    verifiedDirectCost: totals.verifiedDirectCost,
+    fabricatedDirectCost: totals.fabricatedDirectCost,
+    ambiguousItemCount: totals.ambiguousItemCount,
+    totalStatus: totals.totalStatus,
+    ...(totals.totalStatus === 'VERIFIED'
+      ? {
+          verifiedOverheadAmount: totals.verifiedOverheadAmount,
+          verifiedProfitAmount: totals.verifiedProfitAmount,
+          verifiedTaxAmount: totals.verifiedTaxAmount,
+          verifiedTotalRabCost: totals.verifiedTotalRabCost,
+        }
+      : {
+          verifiedOverheadAmount: undefined as number | undefined,
+          verifiedProfitAmount: undefined as number | undefined,
+          verifiedTaxAmount: undefined as number | undefined,
+          verifiedTotalRabCost: undefined as number | undefined,
+        }),
+    overheadAmount: totals.overheadAmount,
+    profitAmount: totals.profitAmount,
+    taxAmount: totals.taxAmount,
+    totalRabCost: totals.totalRabCost,
+    costPerM2: totals.costPerM2,
+    confidenceScore: totals.confidenceScore,
+    warnings,
+    isReadyForSpreadsheet: g.errors.length === 0 && unpricedItems.length === 0,
+    unpricedItems,
+    unpricedItemCount: unpricedItems.length,
+  };
+  const groupMap = new Map<string, DirectCalc['items']>();
+  for (const it of items) {
+    const key = it.category ?? 'LAINNYA';
+    if (!groupMap.has(key)) groupMap.set(key, []);
+    groupMap.get(key)!.push(it);
+  }
+  const categoryGroups = [...groupMap.entries()].map(([categoryName, groupItems]) => ({
+    categoryName,
+    items: groupItems,
+  }));
+  return {
+    calc: {
+      ...calc,
+      items,
+      categoryGroups,
+      totalDirectCost: totals.totalDirectCost,
+      totalRabCost: totals.totalRabCost,
+      generationResult,
+    },
+    renamed,
+    alreadyAtGrade,
+    unlabelledConcrete,
+    unapplied: [],
   };
 }

@@ -381,9 +381,30 @@ const SCALE_PROFILES: ScaleProfile[] = [
     pattern: /plafon|plafond|keramik|pengecatan|waterproofing/i,
     unit: 'm2',
     lower: 0.1,
-    upper: null,
+    // Amplop atas ditambahkan 2026-12-02 (bukti live: lantai
+    // 15.000 m² untuk rumah lolos tanpa tanda): satu item
+    // penyelesaian luas di atas 10.000 m² (1 hektare) melampaui
+    // skala satu item pekerjaan bangunan lazim dan berpola selip
+    // satuan. Anotasi ini sejajar penjaga pemblokir di
+    // calculator.ts (areaScaleVerdict) — evaluator ini tetap
+    // anotasi murni, kalkulator yang menahan itemnya dari total.
+    upper: 10000,
     basis:
-      'Total penyelesaian luas yang bermakna berskala ruangan (±0,5–1 m² ke atas); total di bawah 0,1 m² adalah fragmen derivasi, bukan total pekerjaan satu ruangan pun.',
+      'Total penyelesaian luas yang bermakna berskala ruangan (±0,5–1 m² ke atas); total di bawah 0,1 m² adalah fragmen derivasi, bukan total pekerjaan satu ruangan pun. ' +
+      'Total di atas 10.000 m² dalam SATU item melampaui skala penyelesaian luas satu pekerjaan bangunan lazim dan berpola selip satuan (cm/mm terbaca sebagai m).',
+    belowSeverity: 'MEDIUM',
+    aboveSeverity: 'MEDIUM',
+  },
+  {
+    id: 'FLOOR_AREA_M2',
+    category: 'Pekerjaan lantai (lantai/granit/ubin)',
+    pattern: /lantai|granit|ubin|vinyl|parket/i,
+    unit: 'm2',
+    lower: 0.1,
+    upper: 10000,
+    basis:
+      'Luas lantai satu item pekerjaan mengikuti luas lantai bangunan; total di bawah 0,1 m² adalah fragmen derivasi, dan total di atas 10.000 m² (1 hektare) ' +
+      'dalam SATU item melampaui skala luas lantai satu pekerjaan bangunan lazim — berpola selip satuan (cm/mm terbaca sebagai m) dan wajib ditinjau.',
     belowSeverity: 'MEDIUM',
     aboveSeverity: 'MEDIUM',
   },

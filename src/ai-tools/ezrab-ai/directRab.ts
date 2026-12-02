@@ -36,7 +36,8 @@ import {
   resolveProvinceFromLocation,
   resolveRegionIndex,
 } from '../../data/indonesiaRegions';
-import { applyRelevanceGateToDirectCalc } from './directRabGate';
+import { applyConcreteGradeToDirectCalc, applyRelevanceGateToDirectCalc } from './directRabGate';
+import { fmtConcreteFc, parseConcreteGradeTarget } from './concreteGradeParse';
 import type { FullAiCompletionSummary } from './fullAiRabCompletion';
 
 export interface DirectRabResult {
@@ -383,7 +384,31 @@ export function buildDirectRab(rawText: string, needsOverride?: RabNeeds, budget
   const gated = applyRelevanceGateToDirectCalc(calc, text);
   calc = gated.calc;
 
+  // Cacat A3 (2026-12-02): mutu beton eksplisit dalam permintaan
+  // ("beton K-250") diterapkan ke item beton struktural + dihargai
+  // ulang dari seri AHSP resmi — sebelumnya teks mutu dibuang diam-
+  // diam dan grade template tampil seolah spek pengguna. Tanpa token
+  // mutu eksplisit tidak ada perubahan (emas T36 tidak bergerak).
+  const gradeTarget = parseConcreteGradeTarget(text);
+  const gradeOutcome = gradeTarget ? applyConcreteGradeToDirectCalc(calc, gradeTarget) : null;
+  if (gradeOutcome) calc = gradeOutcome.calc;
+
   const warnings: string[] = [];
+  if (gradeTarget && gradeOutcome) {
+    if (gradeOutcome.renamed.length > 0 || gradeOutcome.alreadyAtGrade.length > 0) {
+      warnings.push(
+        `Mutu beton ${gradeTarget.pair.kLabel} dari permintaan Anda diterapkan ke ${gradeOutcome.renamed.length + gradeOutcome.alreadyAtGrade.length} item beton struktural (harga seri AHSP resmi)${gradeTarget.downgraded ? ` — mutu diminta di atas seri AHSP tertinggi, memakai f'c ${fmtConcreteFc(gradeTarget.pair.fc)} MPa` : ''}.`,
+      );
+    }
+    if (gradeOutcome.unlabelledConcrete.length > 0) {
+      warnings.push(
+        `Item beton tanpa label mutu tidak diubah mutunya: ${gradeOutcome.unlabelledConcrete.join('; ')}.`,
+      );
+    }
+    for (const u of gradeOutcome.unapplied) {
+      warnings.push(`Mutu beton ${gradeTarget.pair.kLabel} belum diterapkan: ${u}.`);
+    }
+  }
   if (floors > 1) {
     warnings.push(
       `Dihitung sebagai luas total ${totalArea} m² (${found.item.area} m² per lantai × ${floors} lantai) mengikuti konvensi template EZRAB; ` +
@@ -429,6 +454,7 @@ export function buildDirectRab(rawText: string, needsOverride?: RabNeeds, budget
   if (needs.bathrooms) provenance.push({ label: 'Kamar mandi', value: `${needs.bathrooms}`, source: 'user' });
   else if (typeof template.parameters?.bathroomCount?.defaultValue === 'number') provenance.push({ label: 'Kamar mandi', value: `${template.parameters.bathroomCount.defaultValue}`, source: 'template' });
   if (needs.landLength && needs.landWidth) provenance.push({ label: 'Dimensi bangunan', value: `${needs.landLength} × ${needs.landWidth} m`, source: 'user' });
+  if (gradeTarget) provenance.push({ label: 'Mutu beton', value: `${gradeTarget.pair.kLabel} (f'c ${fmtConcreteFc(gradeTarget.pair.fc)} MPa)`, source: 'user' });
   provenance.push({
     label: 'Lokasi / indeks harga',
     value: needs.location ? `${needs.location} → ${region}` : `${region} (default)`,

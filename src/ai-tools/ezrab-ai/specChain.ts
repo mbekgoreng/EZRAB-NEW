@@ -31,6 +31,13 @@
 import type { StructuredSpec, SpecStatus } from './structuredSpec';
 import { SPEC_KEY_META, latestSpecsByKey, isSpecUnresolved } from './structuredSpec';
 import { classifyItemRelevance } from './relevanceGate';
+/* Cacat A3 (2026-12-02) — parser mutu beton murni (modul daun tanpa
+ * impor berat) untuk cakupan spek mutu di validateDraftChain. */
+import {
+  parseConcreteGradeTarget,
+  concreteGradeTokens,
+  isStructuralConcreteItem,
+} from './concreteGradeParse';
 /* W2/W10 §10 (G12) — tabel cakupan template keluarga → scope (data,
  * bukan hardcode). Impor dari modul daun universalTaxonomy: tanpa siklus. */
 import { coveredScopesForFamily } from './universalTaxonomy';
@@ -1875,6 +1882,44 @@ export function validateDraftChain(
       }
       if (usedBy.length > 0) {
         specCoverage.push({ key: spec.key, label, status: 'USED', usedBy });
+        continue;
+      }
+    }
+    // (5b) Cacat A3 (2026-12-02) — mutu beton struktur: cakupan
+    // dibuktikan item beton struktural berlabel mutu yang sama dengan
+    // pasangan kanonis spek (penerapan mutu di concreteGrade). Item
+    // struktural bermutu lain dicatat terbuka sebagai belum sesuai —
+    // bukan USED diam-diam.
+    if (spec.key === 'structure-concrete-grade') {
+      const target = parseConcreteGradeTarget(specText(spec));
+      if (target) {
+        const mismatched: string[] = [];
+        for (const part of draft.parts) {
+          for (const it of part.generation.items) {
+            if (part.removedKeys.includes(itemKeyLocal(it))) continue;
+            if (!isStructuralConcreteItem(it.description)) continue;
+            const tok = concreteGradeTokens(it.description);
+            const matches =
+              tok.k === target.pair.kLabel ||
+              (tok.fc != null && Math.abs(tok.fc - target.pair.fc) < 1e-9);
+            if (matches) {
+              usedBy.push(`item "${it.description}" (${part.template.id}) memakai mutu ${target.requestedLabel} sesuai permintaan`);
+            } else {
+              mismatched.push(it.description);
+            }
+          }
+        }
+        if (usedBy.length > 0) {
+          for (const m of mismatched) {
+            usedBy.push(`item "${m}" belum bermutu ${target.requestedLabel} — periksa catatan penerapan mutu pada draft`);
+          }
+          specCoverage.push({ key: spec.key, label, status: 'USED', usedBy });
+          continue;
+        }
+        specCoverage.push({
+          key: spec.key, label, status: 'UNUSED', usedBy: [],
+          reason: `tidak ada item beton struktural bermutu ${target.requestedLabel} di draft ini — mutu belum teraplikasi`,
+        });
         continue;
       }
     }

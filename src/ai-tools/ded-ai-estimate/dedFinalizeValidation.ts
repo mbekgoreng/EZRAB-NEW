@@ -4,30 +4,40 @@
  *
  * Modul MURNI: memvalidasi SATU batch finalisasi secara utuh SEBELUM
  * ada tulis apa pun (sebelum proyek dibuat, sebelum `bulkAddRabItems`).
- * Kontrak all-or-nothing: bila SATU item savable gagal dipetakan ke
- * baris RAB, SELURUH batch ditolak (`ok: false`) dan handler WAJIB
- * tidak menyisip apa pun — tanpa RAB aktif korup sebagian, tanpa proyek
- * kosong tertinggal.
  *
- * Latar: handler lama memakai `flatMap` yang MEMBUANG diam-diam item
- * yang mapper-nya mengembalikan null, lalu menyisip sisanya dengan
- * pesan sukses — finalisasi "berhasil" yang kehilangan item tanpa
- * jejak. Mapper mengembalikan null untuk item tanpa harga/kuantitas
- * dan (jalur standar) untuk sumber harga yang tak terpetakan
- * (UNRESOLVED / tak dikenal). Data hasil service NYATA tidak pernah
- * mencapai cabang null itu untuk item savable (adapter kanonis hanya
- * mengembalikan UNRESOLVED bersama unitPrice null —
- * `canonicalDedPricing.ts`, `resolveDedPriceWithCanonical`; edit harga
- * di layar hasil menetapkan sumber USER_INPUT) — jadi gate ini adalah
- * pertahanan kedua untuk data draft lama / edit tepi / perubahan
- * mapper di masa depan, bukan pemblokir alur normal.
+ * Kontrak penggabungan (diperbarui perbaikan finalisasi diam
+ * 2026-12-02 — bukti live Preview apd46dhl2: 1 item valid berharga +
+ * 43 terblokir + 3 tanpa harga, klik Finalisasi tidak menghasilkan
+ * penggabungan/pesan apa pun yang terlihat pengguna):
+ * - Item VALID BERHARGA yang berhasil dipetakan (`mapped`) DIGABUNG
+ *   ke spreadsheet proyek aktif — mayoritas item terblokir tidak
+ *   boleh menahan item valid ikut masuk.
+ * - Item terblokir / tanpa harga / gagal dipetakan TIDAK pernah
+ *   masuk sebagai Rp0; mereka DITAHAN dan WAJIB dilaporkan jujur
+ *   (rincian `held*` + alasan per item `failures`) — penggabungan
+ *   parsial tidak pernah menyamar sebagai sukses penuh.
+ * - Penggabungan hanya DITOLAK bila tidak ada satu pun baris yang
+ *   bisa digabung (`canMerge: false`) — dan penolakan itu wajib
+ *   berakhir dengan pesan jujur yang menyebut alasannya, bukan diam.
+ * - `ok` mempertahankan makna ketat W4 (semua item savable
+ *   terpetakan) sebagai sinyal integritas batch; ia tidak lagi
+ *   menjadi gerbang all-or-nothing yang membatalkan item valid
+ *   karena satu kegagalan pemetaan. Keputusan gabung/tolak yang
+ *   dipakai handler adalah `decideDedFinalizeMerge` di bawah.
+ *
+ * Latar W4: handler lama memakai `flatMap` yang MEMBUANG diam-diam
+ * item yang mapper-nya mengembalikan null, lalu menyisip sisanya
+ * dengan pesan sukses — finalisasi "berhasil" yang kehilangan item
+ * tanpa jejak. Perbaikan 2026-12-02 mempertahankan larangan buang
+ * diam-diam itu lewat pelaporan tertahan yang eksplisit, tanpa
+ * mengorbankan item validnya.
  *
  * Handler (`view.tsx` `handleFinalize` / `handleFullAiFinalize`)
- * memanggil validator ini DULU, lalu hanya bila `ok` ia membuat
- * proyek (bila perlu) + memanggil `bulkAddRabItems` dengan
- * `validation.mapped`. Kegagalan validasi mengembalikan pesan error
- * tanpa setState apa pun: hasil analisis + draft menengah yang valid
- * dipertahankan, proyek aktif sebelumnya tidak berubah.
+ * memanggil validator ini DULU, lalu `decideDedFinalizeMerge`:
+ * MERGE → buat proyek (bila perlu) + `bulkAddRabItems` dengan
+ * `validation.mapped` + pesan parsial/penuh yang jujur; REFUSE →
+ * pesan penolakan beralasan tanpa setState apa pun (hasil analisis +
+ * draft dipertahankan, proyek aktif tidak berubah).
  *
  * BUKAN perutean ke alur draft→review→approval Chat AI (C6 — di luar
  * cakupan aman, dicatat PARTIAL + backlog di LAPORAN-W4).
@@ -64,12 +74,36 @@ export interface DedFinalizeValidation<TItem> {
   savable: TItem[];
   /** Jumlah item yang ditahan saringan (tidak savable). */
   blockedCount: number;
+  /**
+   * Rincian item tertahan (perbaikan finalisasi diam 2026-12-02):
+   * pesan finalisasi WAJIB menyebut rincian ini — "46 item ditahan"
+   * tanpa rincian tidak cukup jujur untuk ditindaklanjuti pengguna.
+   * heldBlockedCount + heldNoPriceCount = blockedCount (item tidak
+   * savable); kegagalan pemetaan item savable dihitung terpisah di
+   * heldMappingFailedCount (= failures.length).
+   */
+  /** Tertahan karena kuantitas tidak valid/belum terhitung/status belum siap. */
+  heldBlockedCount: number;
+  /** Tertahan karena harga tidak tersedia/tidak valid (tidak pernah Rp0). */
+  heldNoPriceCount: number;
+  /** Item savable yang gagal dipetakan ke baris RAB (= failures.length). */
+  heldMappingFailedCount: number;
   /** Item savable yang kuantitasnya asumsi/inferensi (hanya jalur standar; Full AI: 0). */
   needsReviewCount: number;
-  /** Baris RAB hasil pemetaan item savable — dipakai handler HANYA bila `ok`. */
+  /** Baris RAB hasil pemetaan item savable — digabung handler bila `canMerge`. */
   mapped: DedFinalizeRabInput[];
   /** Item savable yang gagal dipetakan (alasan spesifik per item). */
   failures: DedFinalizeFailure[];
+  /**
+   * true ⟺ ada ≥1 baris RAB valid yang bisa digabung (`mapped`
+   * tidak kosong). Inilah gerbang penggabungan handler sejak
+   * 2026-12-02: item valid digabung walau item lain tertahan
+   * (parsial dilaporkan parsial); false ⟹ handler WAJIB menolak
+   * dengan pesan beralasan dan tidak menyisip apa pun.
+   */
+  canMerge: boolean;
+  /** true ⟺ penggabungan akan parsial (ada item tertahan/gagal petakan). */
+  partial: boolean;
   /**
    * ADVISORY (Phase B, DED RAB Validation Gate): item savable dengan
    * kegagalan gate BLOCKING, beserta alasannya. ANOTASI MURNI — tidak
@@ -80,10 +114,73 @@ export interface DedFinalizeValidation<TItem> {
   gateBlockingItemCount: number;
   gateBlockingItems: DedGateBlockingItem[];
   /**
-   * true ⟺ ada ≥1 item savable DAN semua item savable terpetakan ke
-   * baris RAB yang valid. false ⟹ handler WAJIB tidak menyisip apa pun.
+   * Makna ketat W4 (dipertahankan): true ⟺ ada ≥1 item savable DAN
+   * semua item savable terpetakan ke baris RAB yang valid. Sejak
+   * 2026-12-02 `ok` adalah sinyal integritas batch, BUKAN gerbang
+   * all-or-nothing — gerbang penggabungan adalah `canMerge` lewat
+   * `decideDedFinalizeMerge` (item valid tetap digabung, sisanya
+   * dilaporkan tertahan).
    */
   ok: boolean;
+}
+
+/** Keputusan penggabungan satu batch finalisasi (murni, teruji). */
+export interface DedFinalizeMergeDecision {
+  /** MERGE: gabung `mapped`; REFUSE: tolak dengan pesan beralasan. */
+  action: 'MERGE' | 'REFUSE';
+  /** Jumlah baris yang akan digabung (0 bila REFUSE). */
+  mergeCount: number;
+  /** Penggabungan parsial (ada item tertahan) — wajib diungkap. */
+  partial: boolean;
+  /** Rincian tertahan untuk pesan jujur handler. */
+  heldBlockedCount: number;
+  heldNoPriceCount: number;
+  heldMappingFailedCount: number;
+  /** Total item tertahan (blocked + tanpa harga + gagal petakan). */
+  heldTotalCount: number;
+  /**
+   * Alasan penolakan bila REFUSE: NO_SAVABLE = tidak ada item valid
+   * berharga sama sekali; ALL_MAPPING_FAILED = ada item savable
+   * tetapi semuanya gagal dipetakan (alasan per item di `failures`).
+   */
+  refuseReason?: 'NO_SAVABLE' | 'ALL_MAPPING_FAILED';
+}
+
+/**
+ * Keputusan gabung/tolak finalisasi — SATU-SATUNYA tempat keputusan
+ * ini hidup (kedua handler view.tsx memanggilnya). Kontraknya:
+ * setiap batch berakhir MERGE (≥1 baris valid digabung, parsial
+ * diungkap) ATAU REFUSE beralasan — tidak ada jalur diam dan tidak
+ * ada item valid yang ikut tertahan oleh item lain yang rusak.
+ */
+export function decideDedFinalizeMerge<TItem>(
+  validation: DedFinalizeValidation<TItem>,
+): DedFinalizeMergeDecision {
+  const heldTotalCount =
+    validation.heldBlockedCount +
+    validation.heldNoPriceCount +
+    validation.heldMappingFailedCount;
+  if (validation.mapped.length > 0) {
+    return {
+      action: 'MERGE',
+      mergeCount: validation.mapped.length,
+      partial: heldTotalCount > 0,
+      heldBlockedCount: validation.heldBlockedCount,
+      heldNoPriceCount: validation.heldNoPriceCount,
+      heldMappingFailedCount: validation.heldMappingFailedCount,
+      heldTotalCount,
+    };
+  }
+  return {
+    action: 'REFUSE',
+    mergeCount: 0,
+    partial: false,
+    heldBlockedCount: validation.heldBlockedCount,
+    heldNoPriceCount: validation.heldNoPriceCount,
+    heldMappingFailedCount: validation.heldMappingFailedCount,
+    heldTotalCount,
+    refuseReason: validation.savable.length === 0 ? 'NO_SAVABLE' : 'ALL_MAPPING_FAILED',
+  };
 }
 
 /** Cek pertahanan kedua atas baris RAB hasil pemetaan (volume/harga sah). */
@@ -95,6 +192,43 @@ function mappedRowDefect(row: DedFinalizeRabInput): string | null {
     return `harga satuan hasil pemetaan tidak valid (${row.unitPrice})`;
   }
   return null;
+}
+
+/**
+ * Klasifikasi item TIDAK savable jalur standar untuk rincian pesan
+ * tertahan. Urutan = penyebab pertama yang menghalangi:
+ * kuantitas hilang/tidak valid/ditolak kalkulator (REJECTED) →
+ * terblokir; harga hilang/tidak valid → tanpa harga; selain itu
+ * (stage belum CALCULATED/subtotal belum terhitung) → terblokir.
+ */
+function classifyHeldDedItem(it: DedAiItem): 'blocked' | 'noPrice' {
+  if (
+    it.quantity == null ||
+    !Number.isFinite(it.quantity) ||
+    it.quantity <= 0 ||
+    it.stage === 'REJECTED'
+  ) {
+    return 'blocked';
+  }
+  if (it.unitPrice == null || !Number.isFinite(it.unitPrice) || it.unitPrice <= 0) {
+    return 'noPrice';
+  }
+  // Kuantitas + harga ada tetapi subtotal tidak terhitung (stage
+  // PARSE: harga di luar kewajaran isSaneEstimate) — harga tidak
+  // dapat dipakai, jadi alasannya "tanpa harga yang valid".
+  if (it.subtotal == null) return 'noPrice';
+  return 'blocked';
+}
+
+/** Klasifikasi item TIDAK savable jalur Full AI (cermin standar). */
+function classifyHeldFullAiItem(it: FullAiItem): 'blocked' | 'noPrice' {
+  const q = it.quantity.value;
+  if (q == null || !Number.isFinite(q) || q <= 0) return 'blocked';
+  const p = it.price.unitPrice;
+  if (p == null || !Number.isFinite(p) || p <= 0) return 'noPrice';
+  // Kuantitas + harga ada tetapi status belum READY (perlu
+  // konfirmasi / belum teresolusi) atau subtotal belum terhitung.
+  return 'blocked';
 }
 
 /** Daftar kegagalan untuk pesan error (maks 5 + "dan N item lainnya"). */
@@ -168,12 +302,25 @@ export function validateDedFinalizeBatch(
     }
     mapped.push(row);
   }
+  const savableIds = new Set(savable.map((it) => it.id));
+  let heldBlockedCount = 0;
+  let heldNoPriceCount = 0;
+  for (const it of items) {
+    if (savableIds.has(it.id)) continue;
+    if (classifyHeldDedItem(it) === 'blocked') heldBlockedCount += 1;
+    else heldNoPriceCount += 1;
+  }
   return {
     savable,
     blockedCount: items.length - savable.length,
+    heldBlockedCount,
+    heldNoPriceCount,
+    heldMappingFailedCount: failures.length,
     needsReviewCount,
     mapped,
     failures,
+    canMerge: mapped.length > 0,
+    partial: mapped.length > 0 && (heldBlockedCount + heldNoPriceCount + failures.length > 0),
     gateBlockingItemCount: gateBlockingItems.length,
     gateBlockingItems,
     ok: savable.length > 0 && failures.length === 0,
@@ -233,12 +380,25 @@ export function validateFullAiFinalizeBatch(
     }
     mapped.push(row);
   }
+  const savableIds = new Set(savable.map((it) => it.id));
+  let heldBlockedCount = 0;
+  let heldNoPriceCount = 0;
+  for (const it of items) {
+    if (savableIds.has(it.id)) continue;
+    if (classifyHeldFullAiItem(it) === 'blocked') heldBlockedCount += 1;
+    else heldNoPriceCount += 1;
+  }
   return {
     savable,
     blockedCount: items.length - savable.length,
+    heldBlockedCount,
+    heldNoPriceCount,
+    heldMappingFailedCount: failures.length,
     needsReviewCount: 0,
     mapped,
     failures,
+    canMerge: mapped.length > 0,
+    partial: mapped.length > 0 && (heldBlockedCount + heldNoPriceCount + failures.length > 0),
     gateBlockingItemCount: gateBlockingItems.length,
     gateBlockingItems,
     ok: savable.length > 0 && failures.length === 0,

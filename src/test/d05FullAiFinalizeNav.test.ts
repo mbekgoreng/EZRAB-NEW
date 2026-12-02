@@ -141,9 +141,16 @@ check('1.6 tombol "Buka RAB" manual tampil sesudah finalisasi (paritas standar)'
 console.log('== 2. Guard double-insert (view + store) ==');
 
 check('2.1 handleFinalize menolak pemanggilan kedua via confirmed + ref in-flight', () => {
+  // Perbaikan finalisasi diam 2026-12-02: penolakan klik kedua
+  // tetap berlaku, tetapi dengan umpan balik terlihat (toast) —
+  // pin return-diam lama diganti pin perilaku baru.
   assert.ok(
-    finalizeSeg.includes('if (confirmed || finalizeInFlight.current) return;'),
-    'guard di baris pertama handleFinalize'
+    finalizeSeg.includes('if (confirmed)') && finalizeSeg.includes("t('ai.ded.result.finalize_already')"),
+    'klik sesudah terkonfirmasi diberi tahu sudah tersimpan'
+  );
+  assert.ok(
+    finalizeSeg.includes('if (finalizeInFlight.current)') && finalizeSeg.includes("t('ai.ded.result.finalize_inflight')"),
+    'klik saat in-flight ditolak dengan toast (bukan diam)'
   );
   assert.ok(
     finalizeSeg.includes('finalizeInFlight.current = true;'),
@@ -159,13 +166,25 @@ check('2.1 handleFinalize menolak pemanggilan kedua via confirmed + ref in-fligh
 });
 
 check('2.2 tombol konfirmasi terkunci sesudah sukses + dialog tak bisa dibuka ulang', () => {
+  // Perbaikan finalisasi diam 2026-12-02: tombol tidak lagi
+  // disabled oleh gerbang (disabled menelan klik tanpa umpan
+  // balik); klik saat terkunci menjelaskan + menggeser ke gerbang.
+  // Disabled tetap saat berjalan/terkonfirmasi.
   assert.ok(
-    fullAiView.includes('disabled={finalizing || !gateComplete || confirmed}'),
-    'tombol konfirmasi disabled saat confirmed'
+    fullAiView.includes('disabled={finalizing || confirmed}'),
+    'tombol konfirmasi disabled saat berjalan/confirmed'
   );
   assert.ok(
-    fullAiView.includes("onClick={() => { if (!confirmed && gateComplete && !finalizing) setConfirmOpen(true); }}"),
-    'pembuka dialog menolak saat confirmed'
+    fullAiView.includes('aria-disabled={!gateComplete}'),
+    'keadaan terkunci gerbang dinyatakan aksesibel'
+  );
+  assert.ok(
+    fullAiView.includes('if (!gateComplete) { explainFinalizeLocked(); return; }'),
+    'klik saat gerbang belum lengkap menjelaskan alasannya (bukan diam)'
+  );
+  assert.ok(
+    fullAiView.includes('setConfirmOpen(true);'),
+    'dialog hanya dibuka sesudah gerbang lengkap'
   );
   assert.ok(
     fullAiView.includes("confirmed ? 'Sudah Masuk ke RAB'"),
