@@ -6,7 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { dedAiEstimateService, DedAiOutputEnvelope } from './service';
 import { DedAiCalculator } from './calculator';
-import { validateDedFinalizeBatch, validateFullAiFinalizeBatch, formatFinalizeFailures, decideDedFinalizeMerge, type DedFinalizeMergeDecision } from './dedFinalizeValidation';
+import { validateDedFinalizeBatch, validateFullAiFinalizeBatch, formatFinalizeFailures, decideDedFinalizeMerge, resolveFinalizeSpreadsheetTarget, type DedFinalizeMergeDecision } from './dedFinalizeValidation';
 import { buildFinalizationKey, countAssumptionItems, resolveAssumptionCount } from './finalizationKey';
 import { mergeAnalysisTraces, FileTraceInput } from './analysisTrace';
 import { buildDivisionCoverage } from './divisions';
@@ -202,6 +202,11 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   // Diisi runAnalysis sesudah resolveDedAiMode, sebelum satu pun
   // markUpTo dipanggil; tidak pernah dibaca di luar lari.
   const runModeRef = useRef<DedRabAiMode>('EZRAB_AI');
+  // Sisa 4a (2026-12-03): proyek tujuan finalisasi terakhir di mount
+  // ini. Ref (bukan state sesi) agar timer navigasi result view —
+  // yang menutup prop dari render saat finalisasi dimulai — tetap
+  // membaca target terbaru. Sesi/run store adalah fallback remount.
+  const finalizeTargetProjectIdRef = useRef<string | null>(null);
 
   // Mirror snapshot store → state lokal. Satu-satunya penulis state
   // lokal dari store; dipanggil saat mount (hidrasi susulan) dan pada
@@ -1032,7 +1037,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     return parts.join(', ');
   };
 
-  const handleFinalize = async (items: DedAiItem[]): Promise<{ ok: boolean; message: string }> => {
+  const handleFinalize = async (items: DedAiItem[]): Promise<{ ok: boolean; message: string; projectId?: string; projectName?: string }> => {
     // P1-B (koreksi scoping 2026-12-02): finalisasi DED adalah
     // mutasi persisten (menulis RAB + bisa membuat proyek), tetapi
     // asal-nya adalah aksi sengaja user di menu DED ini — klik
@@ -1107,6 +1112,9 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       const added = bulkAddRabItems(mappedInputs, projectId, { finalizationKey });
       const outcome = typeof getLastBulkAddOutcome === 'function' ? getLastBulkAddOutcome() : null;
       setCurrentProjectId(projectId);
+      // Sisa 4a (2026-12-03): catat target finalisasi untuk navigasi
+      // spreadsheet (ref tahan closure timer result view).
+      finalizeTargetProjectIdRef.current = projectId;
       // Audit Area C 2026-12-02: proyek yang baru dibuat finalisasi ini
       // WAJIB ditulis balik ke sesi + run store. Tanpa itu, finalisasi
       // kedua sesudah remount membuat proyek BARU lagi (finalizationKey
@@ -1140,7 +1148,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
           message: dupMessage,
           link: 'rab-estimasi',
         });
-        return { ok: true, message: dupMessage };
+        return { ok: true, message: dupMessage, projectId, projectName };
       }
       // Penggabungan parsial diungkap sebagai parsial — rincian
       // tertahan + alasan kegagalan pemetaan ikut di pesan sukses
@@ -1158,7 +1166,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       // G2 (Opsi A): total tunggal tetap memuat kuantitas ASSUMPTION —
       // keberadaan & jumlahnya WAJIB diungkap di ringkasan finalisasi.
       const assumptionSaved = countAssumptionItems(savable);
-      return { ok: true, message: `${added.length} ${t('ai.ded.finalize_ok_a')} "${projectName}".${partialNote}${needsReview > 0 ? ` ${needsReview} ${t('ai.ded.finalize_review_a')} "${t('ai.ded.result.badge_review')}" ${t('ai.ded.finalize_review_b')}` : ''}${assumptionSaved > 0 ? t('ai.ded.view.finalize_assump_a') + assumptionSaved + t('ai.ded.view.finalize_assump_b') : ''} ${t('ai.ded.finalize_open')}` };
+      return { ok: true, message: `${added.length} ${t('ai.ded.finalize_ok_a')} "${projectName}".${partialNote}${needsReview > 0 ? ` ${needsReview} ${t('ai.ded.finalize_review_a')} "${t('ai.ded.result.badge_review')}" ${t('ai.ded.finalize_review_b')}` : ''}${assumptionSaved > 0 ? t('ai.ded.view.finalize_assump_a') + assumptionSaved + t('ai.ded.view.finalize_assump_b') : ''} ${t('ai.ded.finalize_open')}`, projectId, projectName };
     } catch (e: any) {
       const message = e?.message || t('ai.ded.err_save');
       notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message });
@@ -1166,7 +1174,19 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     }
   };
 
-  const handleOpenSpreadsheet = () => {
+  const handleOpenSpreadsheet = (projectId?: string) => {
+    // Sisa 4a (2026-12-03, cacat live Push #20): spreadsheet membuka
+    // proyek TUJUAN finalisasi, bukan proyek aktif ambient.
+    // Resolusi: id eksplisit dari result view → target finalisasi
+    // terakhir (ref) → target sesi (tahan remount). Proyek tujuan
+    // dijadikan aktif SEBELUM berpindah menu; tanpa target apa pun
+    // (belum pernah finalisasi) perilaku lama persis.
+    const targetProjectId = resolveFinalizeSpreadsheetTarget({
+      explicitProjectId: projectId ?? null,
+      finalizeTargetProjectId: finalizeTargetProjectIdRef.current,
+      sessionTargetProjectId: session.targetProjectId,
+    });
+    if (targetProjectId) setCurrentProjectId(targetProjectId);
     if (onNavigateToTab) onNavigateToTab('rab-estimasi');
   };
 
@@ -1176,7 +1196,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   // (Cleanup lama `cancelRef.current = true` adalah penyebab reset
   // yang dilaporkan owner 2026-11-21 04:19 — DIHAPUS.)
 
-  const handleFullAiFinalize = async (items: FullAiItem[]): Promise<{ ok: boolean; message: string }> => {
+  const handleFullAiFinalize = async (items: FullAiItem[]): Promise<{ ok: boolean; message: string; projectId?: string; projectName?: string }> => {
     // P1-B (koreksi scoping 2026-12-02): sama seperti handleFinalize
     // standar — origin 'ui' (klik Finalisasi menu DED = konfirmasi
     // 'finalize-click' itu sendiri) tidak dicegat gerbang Chat AI
@@ -1227,6 +1247,9 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       const added = bulkAddRabItems(mappedInputs, projectId, { finalizationKey });
       const outcome = typeof getLastBulkAddOutcome === 'function' ? getLastBulkAddOutcome() : null;
       setCurrentProjectId(projectId);
+      // Sisa 4a (2026-12-03): catat target finalisasi untuk navigasi
+      // spreadsheet (alasan sama seperti jalur standar di atas).
+      finalizeTargetProjectIdRef.current = projectId;
       // Audit Area C 2026-12-02: tulis balik targetProjectId (alasan
       // sama seperti jalur standar di atas — cegah proyek kedua).
       setSession((prev) => ({ ...prev, targetProjectId: projectId }));
@@ -1256,7 +1279,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
           message: dupMessage,
           link: 'rab-estimasi',
         });
-        return { ok: true, message: dupMessage };
+        return { ok: true, message: dupMessage, projectId, projectName };
       }
       const partialNote = decision.partial
         ? t('ai.ded.view.finalize_partial_a') + heldBreakdownText(decision) + '.' +
@@ -1273,6 +1296,8 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
         message: `${added.length}${t('ai.ded.view.save_ok_a')}${projectName}${t('ai.ded.view.save_ok_b')}` +
           partialNote +
           t('ai.ded.view.save_open'),
+        projectId,
+        projectName,
       };
     } catch (e: any) {
       const message = e?.message || t('ai.ded.view.save_fail');

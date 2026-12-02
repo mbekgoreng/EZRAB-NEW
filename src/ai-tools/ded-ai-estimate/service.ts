@@ -446,6 +446,9 @@ export type DedPassExecution =
 /** Sprint 3.1: batas percobaan ulang per pass untuk outcome MALFORMED. */
 export const DED_PASS_MAX_MALFORMED_RETRIES = 1;
 
+/** Sisa 4b (2026-12-03): batas percobaan ulang per pass untuk kegagalan provider transient. */
+export const DED_PASS_MAX_PROVIDER_RETRIES = 1;
+
 /**
  * Sprint 3.1 — Eksekusi satu pass dengan retry TERBATAS untuk keluaran
  * MALFORMED (investigasi landscape Sprint 3: satu run gugur
@@ -455,8 +458,14 @@ export const DED_PASS_MAX_MALFORMED_RETRIES = 1;
  * Aturan main (disengaja sempit):
  * - Hanya outcome MALFORMED_RESPONSE yang dicoba ulang, MAKSIMUM
  *   DED_PASS_MAX_MALFORMED_RETRIES (1) kali, dengan prompt yang sama.
- * - Kegagalan provider/gateway TIDAK dicoba ulang di sini: bisa berupa
- *   auth/kuota/batas biaya, dan semantik lastAiError harus utuh.
+ * - Sisa 4b (2026-12-03, cacat live Push #19+#20: run DED pertama
+ *   gagal, retry manual selalu sukses): kegagalan provider TRANSIENT
+ *   (aiError.retryable === true — MODEL_TIMEOUT, gangguan 5xx/429,
+ *   EMPTY_RESPONSE dari providerClient) kini dicoba ulang MAKSIMUM
+ *   DED_PASS_MAX_PROVIDER_RETRIES (1) kali. Kegagalan permanen
+ *   (retryable === false — auth/kuota/kebijakan/payload) TIDAK
+ *   dicoba ulang: semantik lastAiError utuh. Retry dinyatakan
+ *   terbuka lewat retryCount di jejak pass + peringatan jejak.
  * - Item hanya diambil dari outcome FINAL — percobaan sebelumnya tidak
  *   menyumbang item, jadi retry tidak dapat menggandakan item (dan
  *   finalisasi sendiri dilindungi kunci idempotensi G4).
@@ -466,12 +475,26 @@ export const DED_PASS_MAX_MALFORMED_RETRIES = 1;
  *   hasilnya: tidak pernah diubah menjadi sukses/EMPTY palsu.
  */
 export async function executeDedPassAttempt(
-  callAi: () => Promise<AiToolsResult>
+  callAi: () => Promise<AiToolsResult>,
+  onProviderRetry?: () => void
 ): Promise<DedPassExecution> {
   let retries = 0;
+  let providerRetries = 0;
+  let malformedRetries = 0;
   for (;;) {
     const aiResult = await callAi();
     if (!aiResult.success) {
+      // Sisa 4b: satu percobaan ulang untuk kegagalan provider
+      // transient saja (retryable dari providerClient). Percobaan
+      // ulang memakai prompt yang sama; hasilnya menentukan outcome.
+      // onProviderRetry menyatakan percobaan ulang itu terbuka ke
+      // pengguna saat run berjalan (status progres), bukan senyap.
+      if (aiResult.retryable === true && providerRetries < DED_PASS_MAX_PROVIDER_RETRIES) {
+        providerRetries++;
+        retries++;
+        onProviderRetry?.();
+        continue;
+      }
       // Hasil error gateway tidak membawa identitas provider/model —
       // null jujur (bukan identitas percobaan sebelumnya).
       return { kind: 'PROVIDER_ERROR', aiError: aiResult, retries, provider: null, model: null, requestId: null, usage: null };
@@ -505,7 +528,10 @@ export async function executeDedPassAttempt(
       parseFailed = recovered.parseFailed;
     }
     const outcome = classifyPassOutcome(parsedAi, parseFailed);
-    if (outcome.status === 'MALFORMED_RESPONSE' && retries < DED_PASS_MAX_MALFORMED_RETRIES) {
+    // Penghitung terpisah: retry provider tidak memakan jatah retry
+    // MALFORMED (dan sebaliknya) — retries total tetap dilaporkan.
+    if (outcome.status === 'MALFORMED_RESPONSE' && malformedRetries < DED_PASS_MAX_MALFORMED_RETRIES) {
+      malformedRetries++;
       retries++;
       continue;
     }
@@ -600,6 +626,86 @@ export function decideNoItemsError(
     stage: 'parse-ai',
     message: 'Model tidak menemukan pekerjaan apa pun di DED.',
     retryable: true,
+  };
+}
+
+/**
+ * Sisa 4b (2026-12-03, cacat live Push #19+#20) — klasifikasi gerbang
+ * "tidak ada item terhitung" di akhir run. Gerbang lama menyamaratakan
+ * SEMUA keadaan `itemsFullyResolved === 0` menjadi NO_CALCULABLE_ITEMS
+ * ("kuantitas/harga kosong") — termasuk run yang pass-nya gagal
+ * diproses provider (FAILED) atau keluarannya rusak (MALFORMED):
+ * item dari pass yang berhasil ikut belum terhitung, lalu pengguna
+ * disalahkan gambarnya padahal penyebabnya kegagalan pemrosesan.
+ * Run pertama gagal + retry manual sukses adalah sidik jari keadaan
+ * itu. Klasifikasi kini membedakan per penyebab:
+ * - ada pass FAILED (provider) → error provider itu sendiri, pesan
+ *   menyebut kegagalan provider (bukan isi gambar);
+ * - ada pass MALFORMED → kegagalan pemrosesan model;
+ * - hanya pass SKIPPED_BUDGET yang hilang → PAYLOAD_TOO_LARGE;
+ * - semua pass menjawab sah tetapi tidak satu pun item terhitung →
+ *   NO_CALCULABLE_ITEMS yang sebenarnya, dengan rincian alasannya
+ *   (berapa berkuantitas / berharga + contoh provenance item).
+ * Mengembalikan null bila gerbang lolos (ada item terhitung, atau
+ * tidak ada item sama sekali — keadaan itu diputuskan jalur
+ * rawItems kosong / decideNoItemsError, bukan di sini).
+ */
+export function decideCalculableGate(input: {
+  totalItems: number;
+  itemsFullyResolved: number;
+  itemsWithQuantity: number;
+  itemsWithPrice: number;
+  passStatuses: ReadonlyArray<string>;
+  lastAiError: { errorCode: string; stage: string; message: string; retryable: boolean } | null;
+  itemReasonSamples: ReadonlyArray<string>;
+}): { errorCode: string; stage: string; message: string; retryable: boolean; details: string[] } | null {
+  if (input.totalItems === 0 || input.itemsFullyResolved > 0) return null;
+  const failedCount = input.passStatuses.filter((s) => s === 'FAILED').length;
+  const malformedCount = input.passStatuses.filter((s) => s === 'MALFORMED_RESPONSE').length;
+  const skippedCount = input.passStatuses.filter((s) => s === 'SKIPPED_BUDGET').length;
+  const samples = [...input.itemReasonSamples];
+  if (failedCount > 0) {
+    return {
+      errorCode: input.lastAiError?.errorCode ?? 'MODEL_ERROR',
+      stage: input.lastAiError?.stage ?? 'analyze',
+      message:
+        `${failedCount} pass analisis gagal diproses oleh provider AI` +
+        `${input.lastAiError ? ` (${input.lastAiError.message})` : ''} dan item dari pass yang berhasil belum ada yang dapat dihitung. ` +
+        'Kegagalan ini bukan bukti gambar tidak memuat pekerjaan. Silakan coba lagi.',
+      retryable: input.lastAiError?.retryable ?? true,
+      details: samples,
+    };
+  }
+  if (malformedCount > 0) {
+    return {
+      errorCode: 'MALFORMED_RESPONSE',
+      stage: 'parse-ai',
+      message:
+        `Model mengembalikan format keluaran yang tidak sesuai pada ${malformedCount} pass dan item yang terkumpul belum ada yang dapat dihitung. ` +
+        'Ini kegagalan pemrosesan model, bukan berarti DED tidak memuat pekerjaan. Silakan coba lagi.',
+      retryable: true,
+      details: samples,
+    };
+  }
+  if (skippedCount > 0) {
+    return {
+      errorCode: 'PAYLOAD_TOO_LARGE',
+      stage: 'analyze',
+      message:
+        `${skippedCount} pass dilewati karena halamannya melebihi anggaran request yang aman (lihat analysisTrace: pass SKIPPED_BUDGET) dan item yang terkumpul belum ada yang dapat dihitung. ` +
+        'Halaman tersebut tidak dianalisis — persingkat cakupan halaman lalu coba lagi.',
+      retryable: false,
+      details: samples,
+    };
+  }
+  return {
+    errorCode: 'NO_CALCULABLE_ITEMS',
+    stage: 'simplify',
+    message:
+      `Gambar tidak menghasilkan item yang dapat dihitung: ${input.totalItems} item ditemukan, tetapi tidak satu pun memiliki kuantitas dan harga yang sah ` +
+      `(${input.itemsWithQuantity} item berkuantitas, ${input.itemsWithPrice} item berharga). Periksa DED atau lengkapi dimensi pada prompt.`,
+    retryable: true,
+    details: ['Periksa DED atau lengkapi dimensi pada prompt.'].concat(samples),
   };
 }
 
@@ -1313,15 +1419,23 @@ export class DedAiEstimateService {
 
       // Sprint 3.1: eksekusi + interpretasi + retry MALFORMED terbatas
       // dirangkum executeDedPassAttempt (item hanya dari outcome final).
-      const execution = await executeDedPassAttempt(() =>
-        aiToolsProviderClient.execute({
-          productId,
-          prompt: built.prompt,
-          systemPrompt: built.system,
-          jsonMode: true,
-          maxTokens,
-          timeoutMs: 300000, // 5 menit kedua mode (owner 2026-11-20 "coba 5 menit aja"; dulu FAST 120 dtk / DETAIL 180 dtk).
-        })
+      // Sisa 4b: retry provider transient dinyatakan terbuka di
+      // status progres saat terjadi.
+      const execution = await executeDedPassAttempt(
+        () =>
+          aiToolsProviderClient.execute({
+            productId,
+            prompt: built.prompt,
+            systemPrompt: built.system,
+            jsonMode: true,
+            maxTokens,
+            timeoutMs: 300000, // 5 menit kedua mode (owner 2026-11-20 "coba 5 menit aja"; dulu FAST 120 dtk / DETAIL 180 dtk).
+          }),
+        () =>
+          notify('ANALYZE', mode === 'FAST' ? 'Menganalisis DED' : 'Analisis mendalam',
+            50 + Math.round((completedPassExecutions / totalPassExecutions) * 25),
+            'Pass gagal diproses provider AI — mencoba ulang sekali…',
+            { pagesRead: parsed.pages.length, totalPages: documentTotalPages }),
       );
       passTrace.retryCount = execution.retries;
       // SPRINT 4: identitas aktual percobaan final (null bila provider error).
@@ -1532,7 +1646,7 @@ export class DedAiEstimateService {
     for (const pt of passTraces) {
       if (pt.status === 'FAILED') {
         traceWarnings.push(
-          `Pass "${pt.clusterLabel}" (hal. ${pt.pages.join(', ')}) gagal diproses${pt.errorCode ? ` (${pt.errorCode})` : ''} — item dari kelompok ini mungkin tidak lengkap.`
+          `Pass "${pt.clusterLabel}" (hal. ${pt.pages.join(', ')}) gagal diproses${pt.errorCode ? ` (${pt.errorCode})` : ''}${pt.retryCount ? ` — sudah dicoba ulang ${pt.retryCount}× dan tetap gagal` : ''} — item dari kelompok ini mungkin tidak lengkap.`
         );
       } else if (pt.status === 'MALFORMED_RESPONSE') {
         traceWarnings.push(
@@ -1610,16 +1724,23 @@ export class DedAiEstimateService {
       );
     }
 
-    if (output.coverage.itemsFullyResolved === 0 && output.coverage.totalItems > 0) {
+    // Sisa 4b (2026-12-03): gerbang "tidak ada item terhitung"
+    // diklasifikasikan per penyebab (decideCalculableGate) —
+    // kegagalan provider/format pass tidak lagi menyamar sebagai
+    // "kuantitas/harga kosong" NO_CALCULABLE_ITEMS.
+    const calculableGate = decideCalculableGate({
+      totalItems: output.coverage.totalItems,
+      itemsFullyResolved: output.coverage.itemsFullyResolved,
+      itemsWithQuantity: output.coverage.itemsWithQuantity,
+      itemsWithPrice: output.coverage.itemsWithPrice,
+      passStatuses: passTraces.map((t) => t.status),
+      lastAiError,
+      itemReasonSamples: output.items.slice(0, 3).map((i) => `${i.name}: ${i.provenance.join(' ')}`),
+    });
+    if (calculableGate) {
       return {
         success: false,
-        errorCode: 'NO_CALCULABLE_ITEMS',
-        stage: 'simplify',
-        message: 'Tidak ada pekerjaan yang bisa dihitung karena kuantitas/harga kosong atau tidak wajar.',
-        retryable: true,
-        details: ['Periksa DED atau lengkapi dimensi pada prompt.'].concat(
-          output.items.slice(0, 3).map((i) => `${i.name}: ${i.provenance.join(' ')}`)
-        ),
+        ...calculableGate,
       };
     }
 

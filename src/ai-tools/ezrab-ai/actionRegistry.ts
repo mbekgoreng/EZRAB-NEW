@@ -317,7 +317,12 @@ export interface ChatActionButton {
    * (navRegistry.ts) — diperlukan karena filter proyek dan aksi tutorial
    * tidak bisa diungkapkan hanya dengan string menu. */
   action:
-    | { kind: 'navigate'; menu: string }
+    /* Sisa 3/4 (2026-12-03): projectId opsional — navigasi yang lahir
+     * dari aksi berproyek-tujuan (aktivasi revisi, finalisasi)
+     * membawa id proyek tujuannya eksplisit; handler view menjadikan
+     * proyek itu aktif sesaat sebelum navigasi. Tanpa projectId,
+     * perilaku lama persis (proyek aktif ambient). */
+    | { kind: 'navigate'; menu: string; projectId?: string }
     | { kind: 'nav-entry'; entryId: string }
     | { kind: 'intent'; intent: string; param?: string }
     | { kind: 'push-rab' }
@@ -353,7 +358,9 @@ export interface ChatActionButton {
      * yang menunggu, dan tampilkan riwayat versi. */
     | { kind: 'revision-confirm' }
     | { kind: 'revision-cancel' }
-    | { kind: 'revision-history' }
+    /* Sisa 3 (2026-12-03): projectId opsional — riwayat versi proyek
+     * tujuan aktivasi/pratinjau, bukan selalu proyek aktif ambient. */
+    | { kind: 'revision-history'; projectId?: string }
     /* GATE 4 (5D) — integrasi DED/QTO: konfirmasi / tolak SATU usulan
      * koreksi QTO (correctionId = `qto:<itemId>`), dan konfirmasi /
      * tolak SATU pratinjau revisi spek DED (previewId dari

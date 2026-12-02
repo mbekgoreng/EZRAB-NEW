@@ -1604,6 +1604,45 @@ export function applyDraftRevisionPlan(
         reason: 'rencana perubahan tidak memuat penggantian keramik lantai ini',
       });
     }
+    // Tukar material lantai eksplisit (SISA 2 live20) — cerminan
+    // akuntansi universal.
+    const swapAcc = parseFloorSwapClause(rawText.toLowerCase());
+    if (swapAcc && !plan.notes.some((n) => n.includes(swapAcc.phrase))) {
+      const represented = applied.some((a) => {
+        const txt = `${a.change.newName ?? ''} ${a.change.newSpec ?? ''}`.toLowerCase();
+        return (
+          txt.includes(swapAcc.toSearch) &&
+          (swapAcc.sizeToken == null || txt.includes(swapAcc.sizeToken))
+        );
+      });
+      if (!represented) {
+        let reason = 'rencana perubahan tidak memuat penukaran material lantai ini';
+        if (swapAcc.sizeToken) {
+          const floorItem = items.find((x) => /lantai/i.test(x.name));
+          const variant = resolveSizedVariant(
+            buildFloorSwapName(floorItem?.name ?? 'Lantai', swapAcc, swapAcc.sizeToken),
+            floorItem?.unit ?? 'm2',
+            swapAcc.sizeToken,
+            swapAcc.toSearch,
+          );
+          if (!variant.exists) {
+            reason =
+              `varian ${swapAcc.toMat} ${swapAcc.sizeToken} tidak ditemukan di katalog AHSP` +
+              (variant.availableSizes.length > 0
+                ? ` (ukuran ${swapAcc.toMat} yang tersedia: ${variant.availableSizes.join(', ')})`
+                : '');
+          }
+        }
+        unapplied.push({
+          change: {
+            item: swapAcc.phrase,
+            action: 'setSpec',
+            newSpec: `${swapAcc.toMat}${swapAcc.sizeToken ? ` ${swapAcc.sizeToken}` : ''}`,
+          },
+          reason,
+        });
+      }
+    }
   }
 
   // Hitung ulang per item totalPrice = volume × unitPrice — HANYA untuk
@@ -2082,17 +2121,60 @@ function findScalePart(
   };
 }
 
+/** Token ukuran NxN ternormalisasi ("80x80") dari teks, atau null. */
+function sizeTokenOf(text: string): string | null {
+  const m = (text ?? '').toLowerCase().match(/(\d+)\s*[x×]\s*(\d+)/);
+  return m ? `${m[1]}x${m[2]}` : null;
+}
+
+/**
+ * Varian berukuran di katalog AHSP (SISA 2 live20): varian ada
+ * hanya bila item katalog bersatuan cocok, ber-token ukuran yang
+ * SAMA, dan teresolusi FULL. Mengembalikan juga ukuran material
+ * yang tersedia agar penolakan menyebut alternatif katalog apa
+ * adanya (granit katalog: 30x30/40x40/60x60 — 80x80 tidak ada).
+ */
+function resolveSizedVariant(
+  newName: string,
+  unit: string,
+  sizeToken: string,
+  materialToken: string,
+): { exists: boolean; availableSizes: string[] } {
+  const hits = officialAhspRepository.searchOfficialAhsp(newName, { limit: 8, unit });
+  const unitNorm = (u: string) => u.toLowerCase().replace('²', '2').replace('³', '3').trim();
+  const available = new Set<string>();
+  let exists = false;
+  for (const hit of hits) {
+    if (unitNorm(hit.item.unit ?? '') !== unitNorm(unit)) continue;
+    const hitName = (hit.item.name ?? '').toLowerCase();
+    if (!hitName.includes(materialToken)) continue;
+    const hitSize = sizeTokenOf(hitName);
+    if (hitSize) available.add(hitSize);
+    if (hitSize !== sizeToken) continue;
+    const composition = priceResolver2026.resolveAhspUnitPrice(hit.item);
+    if (composition.pricingStatus === 'FULL' && composition.hspPrice != null && composition.hspPrice > 0) {
+      exists = true;
+    }
+  }
+  return { exists, availableSizes: [...available].sort() };
+}
+
 /** Harga AHSP resmi untuk nama item pengganti (ganti material):
  *  cari katalog → resolver FULL + satuan cocok. null bila tidak
- *  teresolusi (harga tidak dikarang). */
+ *  teresolusi (harga tidak dikarang). SISA 2 live20: nama
+ *  ber-token ukuran hanya boleh dihargai item katalog berukuran
+ *  sama — granit 80x80 tidak boleh diam-diam memakai harga
+ *  granit 60x60. */
 function resolveReplacementAhspPrice(
   description: string,
   unit: string,
 ): { hspPrice: number; ahspCode: string; materialPrice: number; laborPrice: number; equipmentPrice: number } | null {
-  const hits = officialAhspRepository.searchOfficialAhsp(description, { limit: 5, unit });
+  const wantedSize = sizeTokenOf(description);
+  const hits = officialAhspRepository.searchOfficialAhsp(description, { limit: 8, unit });
   const unitNorm = (u: string) => u.toLowerCase().replace('²', '2').replace('³', '3').trim();
   for (const hit of hits) {
     if (unitNorm(hit.item.unit ?? '') !== unitNorm(unit)) continue;
+    if (wantedSize && sizeTokenOf(hit.item.name ?? '') !== wantedSize) continue;
     const composition = priceResolver2026.resolveAhspUnitPrice(hit.item);
     if (composition.pricingStatus !== 'FULL' || composition.hspPrice == null || composition.hspPrice <= 0) {
       continue;
@@ -2817,6 +2899,47 @@ export function applyUniversalDraftRevisionPlan(
         reason: 'rencana perubahan tidak memuat penggantian keramik lantai ini',
       });
     }
+    // Tukar material lantai eksplisit (SISA 2 live20) tanpa
+    // perubahan terterapkan: disebut tidak diterapkan beralasan —
+    // varian berukuran yang tidak ada di katalog AHSP adalah
+    // alasan katalog, bukan kegagalan total.
+    const swapAcc = parseFloorSwapClause(rawText.toLowerCase());
+    if (swapAcc && !plan.notes.some((n) => n.includes(swapAcc.phrase))) {
+      const represented = applied.some((a) => {
+        const txt = `${a.change.newName ?? ''} ${a.change.newSpec ?? ''}`.toLowerCase();
+        return (
+          txt.includes(swapAcc.toSearch) &&
+          (swapAcc.sizeToken == null || txt.includes(swapAcc.sizeToken))
+        );
+      });
+      if (!represented) {
+        let reason = 'rencana perubahan tidak memuat penukaran material lantai ini';
+        if (swapAcc.sizeToken) {
+          const floorItem = flatCandidate().find((f) => /lantai/i.test(f.it.description));
+          const variant = resolveSizedVariant(
+            buildFloorSwapName(floorItem?.it.description ?? 'Lantai', swapAcc, swapAcc.sizeToken),
+            floorItem?.it.unit ?? 'm2',
+            swapAcc.sizeToken,
+            swapAcc.toSearch,
+          );
+          if (!variant.exists) {
+            reason =
+              `varian ${swapAcc.toMat} ${swapAcc.sizeToken} tidak ditemukan di katalog AHSP` +
+              (variant.availableSizes.length > 0
+                ? ` (ukuran ${swapAcc.toMat} yang tersedia: ${variant.availableSizes.join(', ')})`
+                : '');
+          }
+        }
+        unapplied.push({
+          change: {
+            item: swapAcc.phrase,
+            action: 'setSpec',
+            newSpec: `${swapAcc.toMat}${swapAcc.sizeToken ? ` ${swapAcc.sizeToken}` : ''}`,
+          },
+          reason,
+        });
+      }
+    }
   }
 
   // 5) Pelaporan per perubahan di pratinjau: yang tidak diterapkan
@@ -2834,13 +2957,17 @@ export function applyUniversalDraftRevisionPlan(
         flatCandidate().some((f) => wallItemMaterial(f.it.description)?.label === m.label),
       );
     if (noteMatRepresented) continue;
-    const line = /tidak dipetakan|tidak terpetakan|belum dipetakan|dibuang|tidak tunggal|tidak ada item/i.test(note)
+    const line = /tidak dipetakan|tidak terpetakan|belum dipetakan|dibuang|tidak tunggal|tidak ada item|tidak ditemukan/i.test(note)
       ? `Tidak diterapkan: ${note}`
       : `Catatan rencana: ${note}`;
     if (!changesSummary.includes(line)) changesSummary.push(line);
   }
 
-  if (applied.length > 0) {
+  if (changesSummary.length > 0) {
+    // SISA 2 live20: ringkasan berisi baris "Tidak diterapkan"
+    // saja (varian tidak ada di katalog) tetap menjadi perubahan
+    // kandidat yang tercatat — pratinjau Gate 3 menampilkannya
+    // apa adanya alih-alih kegagalan total.
     candidate.changes = changesSummary;
     snapshotVersion(candidate, changesSummary.join('; '));
   }
@@ -2851,7 +2978,7 @@ export function applyUniversalDraftRevisionPlan(
 /* Kegagalan panggilan rencana — pesan jujur BERBEDA (live18)          */
 /* ------------------------------------------------------------------ */
 
-export type RevisionCallFailureCause = 'provider' | 'truncated' | 'held' | 'unreadable';
+export type RevisionCallFailureCause = 'provider' | 'timeout' | 'truncated' | 'held' | 'unreadable';
 
 /**
  * Jujur bila PANGGILAN rencana gagal (provider error / balasan
@@ -2876,7 +3003,9 @@ export function revisionCallFailureMessage(
     const head =
       cause === 'provider'
         ? `The AI call to build the revision plan failed, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`
-        : cause === 'truncated'
+        : cause === 'timeout'
+          ? `The AI service did not respond in time (timeout) while building the revision plan, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`
+          : cause === 'truncated'
           ? `The AI reply for the revision plan was cut off before the plan was complete, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`
           : cause === 'held'
             ? `The AI reply for the revision plan was held by the quality check, so the revision "${short}" has not been applied and the draft "${draftLabel}" is unchanged.`
@@ -2890,7 +3019,9 @@ export function revisionCallFailureMessage(
   const head =
     cause === 'provider'
       ? `Panggilan AI untuk menyusun rencana revisi gagal, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`
-      : cause === 'truncated'
+      : cause === 'timeout'
+        ? `Layanan AI tidak merespons tepat waktu (timeout) saat menyusun rencana revisi, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`
+        : cause === 'truncated'
         ? `Balasan AI untuk rencana revisi terpotong sebelum rencananya lengkap, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`
         : cause === 'held'
           ? `Balasan AI untuk rencana revisi ditahan pemeriksaan kualitas, jadi revisi "${short}" belum diterapkan dan draft "${draftLabel}" tidak berubah.`
@@ -2950,6 +3081,80 @@ function floorCeramicClause(t: string): string | null {
     t.match(/\b(?:keramik|ceramic)\s*(?:lantai\s*)?(\d+)\s*[x×]\s*(\d+)/) ??
     t.match(/\b(\d+)\s*[x×]\s*(\d+)\s*(?:cm\s*)?(?:keramik|ceramic)\b/);
   return m ? `${m[1]}x${m[2]}` : null;
+}
+
+/** Material lantai yang dapat ditukar eksplisit (SISA 2 live20). */
+const FLOOR_SWAP_MATERIALS: Array<{ token: string; label: string; search: string }> = [
+  { token: 'keramik', label: 'Keramik', search: 'keramik' },
+  { token: 'granit', label: 'Granit', search: 'granit' },
+  { token: 'homogenous tile', label: 'Homogenous Tile', search: 'homogenous' },
+  { token: 'homogeneous tile', label: 'Homogenous Tile', search: 'homogenous' },
+  { token: 'marmer', label: 'Marmer', search: 'marmer' },
+  { token: 'vinyl', label: 'Vinyl', search: 'vinyl' },
+  { token: 'parket', label: 'Parket', search: 'parket' },
+];
+
+interface FloorSwapClause {
+  fromMat: string;
+  toMat: string;
+  toLabel: string;
+  toSearch: string;
+  sizeToken: string | null;
+  phrase: string;
+}
+
+/**
+ * Klausa tukar material lantai eksplisit (SISA 2 live20):
+ * "keramik jadi granit 80x80", "ganti keramik dengan granit
+ * 80x80", "keramik lantai menjadi granit 60x60". Dua material
+ * bernama + kata penghubung tukar = tak ambigu; ukuran sesudah
+ * material tujuan (bila ada) adalah ukuran varian yang diminta.
+ */
+function parseFloorSwapClause(t: string): FloorSwapClause | null {
+  const matAlt = FLOOR_SWAP_MATERIALS.map((m) => m.token.replace(/\s+/g, '\\s+')).join('|');
+  const sizePart = String.raw`(?:\s*(?:ukuran\s*)?(\d+)\s*[x×]\s*(\d+)(?:\s*cm)?)?`;
+  const patterns = [
+    new RegExp(
+      String.raw`\b(${matAlt})\b[^.!?]{0,30}?\b(?:jadi|menjadi)\s+(${matAlt})\b${sizePart}`,
+    ),
+    new RegExp(
+      String.raw`\b(?:ganti|replace|ubah)\b[^.!?]{0,40}?\b(${matAlt})\b[^.!?]{0,30}?\b(?:dengan|ke|menjadi|jadi|to|with)\s+(${matAlt})\b${sizePart}`,
+    ),
+  ];
+  for (const re of patterns) {
+    const m = t.match(re);
+    if (!m) continue;
+    const fromMat = m[1].replace(/\s+/g, ' ');
+    const toMat = m[2].replace(/\s+/g, ' ');
+    if (fromMat === toMat && !m[3]) continue;
+    const toDef = FLOOR_SWAP_MATERIALS.find((x) => x.token === toMat);
+    if (!toDef) continue;
+    return {
+      fromMat,
+      toMat,
+      toLabel: toDef.label,
+      toSearch: toDef.search,
+      sizeToken: m[3] && m[4] ? `${m[3]}x${m[4]}` : null,
+      phrase: m[0].trim().replace(/\s+/g, ' '),
+    };
+  }
+  return null;
+}
+
+/** Nama item lantai pengganti: pola nama asal dipertahankan,
+ *  material + ukuran diganti (mis. "Lantai Granit Tile 60x60 cm
+ *  Polished" → "Lantai Granit 80x80 cm Polished"). */
+function buildFloorSwapName(origName: string, clause: FloorSwapClause, sizeToken: string | null): string {
+  const sizeText = sizeToken ? ` ${sizeToken} cm` : '';
+  const matSizeRe = new RegExp(
+    String.raw`(keramik|granit(?:\s+tile)?|homogenous\s+tile|homogeneous\s+tile|marmer|vinyl|parket)(\s+\d+\s*[x×]\s*\d+\s*cm)?`,
+    'i',
+  );
+  if (matSizeRe.test(origName)) {
+    return origName.replace(matSizeRe, `${clause.toLabel}${sizeText}`);
+  }
+  if (/^lantai\b/i.test(origName)) return `Lantai ${clause.toLabel}${sizeText}`;
+  return `${clause.toLabel}${sizeText}`;
 }
 
 function netAreaClauses(t: string): Array<{ area: number; phrase: string }> {
@@ -3075,7 +3280,11 @@ function extractExplicitClauses(
   }
 
   // 4) Keramik lantai berukuran eksplisit ("keramik 60x60 yang murah").
-  const sizeToken = floorCeramicClause(t);
+  // Klausa tukar dua material (klausa 6) menang atas klausa ini:
+  // "keramik 60x60 jadi granit 80x80" adalah tukar, bukan
+  // penggantian keramik 60x60.
+  const swapClauseEarly = parseFloorSwapClause(t);
+  const sizeToken = swapClauseEarly ? null : floorCeramicClause(t);
   if (sizeToken) {
     const [a, b] = sizeToken.split('x');
     const scored = catalog
@@ -3112,6 +3321,78 @@ function extractExplicitClauses(
     }
   }
 
+  // 6) Tukar material lantai berukuran eksplisit (SISA 2 live20:
+  // "keramik jadi granit 80x80" sebelumnya tidak tertangkap
+  // klausa 4 — ukuran tidak menempel pada kata keramik — maupun
+  // klausa 5 — tanpa kata "ganti" — sehingga kegagalan panggilan
+  // AI menjadi kegagalan total). Tujuan = item finishing lantai
+  // tunggal (dinding/kolam/kamar mandi/plint dipenalti). Varian
+  // berukuran diperiksa ke katalog AHSP: tidak ada → catatan
+  // tidak-diterapkan beralasan, bukan substitusi diam-diam.
+  const swapClause = swapClauseEarly;
+  if (swapClause) {
+    const scored = catalog
+      .map((c) => {
+        const n = c.name.toLowerCase();
+        let s = 0;
+        if (c.unit.toLowerCase().replace('²', '2') === 'm2') s += 1;
+        if (/lantai/.test(n)) s += 3;
+        if (/(keramik|granit|tile|homogenous|homogeneous|marmer|vinyl|parket)/.test(n)) s += 2;
+        if (n.includes(swapClause.fromMat)) s += 2;
+        if (/dinding/.test(n)) s -= 4;
+        if (/kolam/.test(n)) s -= 4;
+        if (/kamar mandi/.test(n)) s -= 3;
+        if (/plint/.test(n)) s -= 4;
+        return { c, s };
+      })
+      .filter((x) => x.s > 0)
+      .sort((x, y) => y.s - x.s);
+    if (scored.length > 0 && scored[0].s >= 4 && (!scored[1] || scored[0].s > scored[1].s)) {
+      const target = scored[0].c;
+      if (!usedItems.has(target.itemId)) {
+        const size = swapClause.sizeToken ?? sizeTokenOf(target.name);
+        const newName = buildFloorSwapName(target.name, swapClause, size);
+        if (size) {
+          const variant = resolveSizedVariant(newName, target.unit, size, swapClause.toSearch);
+          if (!variant.exists) {
+            notes.push(
+              `${swapClause.phrase} — varian ${swapClause.toMat} ${size} tidak ditemukan di katalog AHSP` +
+                (variant.availableSizes.length > 0
+                  ? ` (ukuran ${swapClause.toMat} yang tersedia: ${variant.availableSizes.join(', ')})`
+                  : ''),
+            );
+          } else {
+            changes.push({
+              itemId: target.itemId,
+              item: target.name,
+              scope: target.scopeLabel,
+              action: 'setSpec',
+              newSpec: `${swapClause.toMat} ${size}`,
+              newName,
+              reason: NET_REASON,
+            });
+            usedItems.add(target.itemId);
+          }
+        } else {
+          changes.push({
+            itemId: target.itemId,
+            item: target.name,
+            scope: target.scopeLabel,
+            action: 'setSpec',
+            newSpec: swapClause.toMat,
+            newName,
+            reason: NET_REASON,
+          });
+          usedItems.add(target.itemId);
+        }
+      }
+    } else {
+      notes.push(
+        `${swapClause.phrase} — item lantai tujuan tidak tunggal di draft ini — tidak dipetakan jaring pengaman.`,
+      );
+    }
+  }
+
   // 5) Ganti material bernama eksplisit dua sisi ("ganti granit dengan keramik").
   const matAlt = NET_SWAP_MATERIALS.map((m) => m.replace(/\s+/g, '\\s+')).join('|');
   const swapRe = new RegExp(
@@ -3145,7 +3426,13 @@ function extractExplicitClauses(
     }
   }
 
-  if (changes.length === 0) return null;
+  // SISA 2 live20: klausa eksplisit yang dikenali tetapi tidak
+  // dapat diterapkan (varian tidak ada di katalog, tujuan tidak
+  // tunggal) tetap dikembalikan sebagai rencana ber-catatan agar
+  // orkestrasi menampilkan pratinjau "Tidak diterapkan" beralasan
+  // — bukan kegagalan total. Tanpa perubahan DAN tanpa catatan
+  // (revisi penilaian) tetap null: jaring tidak mengarang.
+  if (changes.length === 0 && notes.length === 0) return null;
   return { changes, notes };
 }
 
@@ -3208,6 +3495,21 @@ export function extractExplicitDirectRevisionPlan(
   });
 }
 
+/**
+ * Rencana klausa eksplisit (jaring pengaman) untuk draft mana pun —
+ * pintu tunggal orkestrasi: applyUniversalRevisionFromReply /
+ * applyDirectRevisionFromReply memanggil jaring ini SEBELUM
+ * menyerah dengan pesan kegagalan panggilan.
+ */
+export function buildExplicitClausePlan(
+  draft: UniversalDraft | DirectRabResult,
+  rawText: string,
+): DraftRevisionPlan | null {
+  return 'parts' in draft
+    ? extractExplicitUniversalRevisionPlan(draft, rawText)
+    : extractExplicitDirectRevisionPlan(draft, rawText);
+}
+
 /* ------------------------------------------------------------------ */
 /* Orkestrasi balasan → penerapan (parse → AI → jaring → pesan)        */
 /* ------------------------------------------------------------------ */
@@ -3215,9 +3517,27 @@ export function extractExplicitDirectRevisionPlan(
 export interface RevisionFromReplyOpts {
   /** Panggilan provider gagal (res.success false). */
   callFailed?: boolean;
+  /** Panggilan melewati batas waktu (timeout). Bila tidak
+   *  diteruskan pemanggil, timeout dikenali dari teks kegagalan
+   *  service pada replyText. */
+  timeout?: boolean;
   truncated?: boolean;
   /** Balasan ditahan gate kualitas. */
   held?: boolean;
+}
+
+/** Penyebab kegagalan panggilan dari opsi + teks balasan. */
+function revisionFailureCause(
+  replyText: string,
+  opts: RevisionFromReplyOpts,
+): RevisionCallFailureCause | null {
+  if (opts.timeout || (opts.callFailed && /timed out|timeout|tidak merespons tepat waktu/i.test(replyText ?? ''))) {
+    return 'timeout';
+  }
+  if (opts.callFailed) return 'provider';
+  if (opts.truncated) return 'truncated';
+  if (opts.held) return 'held';
+  return null;
 }
 
 export interface DirectRevisionFromReply {
@@ -3268,16 +3588,18 @@ export function applyDirectRevisionFromReply(
     if (result.applied.length > 0) {
       return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
     }
+    // SISA 2 live20: klausa eksplisit dikenali jaring tetapi
+    // tidak dapat diterapkan (varian tidak ada di katalog) →
+    // hasil jaring ditampilkan sebagai jawaban "Tidak
+    // diterapkan" beralasan, bukan pesan kegagalan panggilan.
+    if (netPlan.notes.length > 0 || result.unapplied.length > 0) {
+      return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
+    }
     aiUnapplied = [...aiUnapplied, ...result.unapplied];
   }
-  if (opts.callFailed) {
-    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'provider', detailed.dropped) };
-  }
-  if (opts.truncated) {
-    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'truncated', detailed.dropped) };
-  }
-  if (opts.held) {
-    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'held', detailed.dropped) };
+  const cause = revisionFailureCause(replyText, opts);
+  if (cause) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, cause, detailed.dropped) };
   }
   if (!detailed.plan) {
     return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.displayLabel, rawText, language, 'unreadable', detailed.dropped) };
@@ -3315,16 +3637,18 @@ export function applyUniversalRevisionFromReply(
     if (result.applied.length > 0) {
       return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
     }
+    // SISA 2 live20: klausa eksplisit dikenali jaring tetapi
+    // tidak dapat diterapkan (varian tidak ada di katalog) →
+    // pratinjau Gate 3 menampilkan "Tidak diterapkan" beralasan,
+    // bukan kegagalan total panggilan.
+    if (netPlan.notes.length > 0 || result.unapplied.length > 0) {
+      return { kind: 'applied', result, source: 'explicit-net', dropped: detailed.dropped };
+    }
     aiUnapplied = [...aiUnapplied, ...result.unapplied];
   }
-  if (opts.callFailed) {
-    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'provider', detailed.dropped) };
-  }
-  if (opts.truncated) {
-    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'truncated', detailed.dropped) };
-  }
-  if (opts.held) {
-    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'held', detailed.dropped) };
+  const cause = revisionFailureCause(replyText, opts);
+  if (cause) {
+    return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, cause, detailed.dropped) };
   }
   if (!detailed.plan) {
     return { kind: 'failed', dropped: detailed.dropped, message: revisionCallFailureMessage(draft.title, rawText, language, 'unreadable', detailed.dropped) };

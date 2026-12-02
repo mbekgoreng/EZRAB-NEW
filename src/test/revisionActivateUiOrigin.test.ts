@@ -271,12 +271,17 @@ async function main(): Promise<void> {
   await check('S1-SRC-01 runRevisionActivation memutuskan dari keadaan ref (identitas + kepemilikan)', () => {
     const idx = view.indexOf('const runRevisionActivation');
     assert(idx >= 0, 'runRevisionActivation tidak ditemukan');
-    const seg = view.slice(idx, idx + 2600);
+    const seg = view.slice(idx, idx + 5200);
     assert(seg.includes('pendingRevisionRef.current === pending'), 'identitas pratinjau menunggu harus diperiksa');
     assert(seg.includes('pendingRevisionConversationRef.current'), 'kepemilikan percakapan harus diperiksa');
     assert(seg.includes('authorizeRevisionActivation({'), 'wajib lewat authorizeRevisionActivation');
     assert(seg.includes("writesEnabled: hasCapability('edit-estimate')"), 'bit capability diteruskan');
-    assert(seg.includes('activateRevision(effProject.id, pending)'), 'aktivasi nyata sesudah gerbang');
+    // Sisa 3: aktivasi nyata berjalan lewat resolusi proyek SESUDAH
+    // gerbang — urutan cap.ok → activateRevisionResolvingProject.
+    assert(seg.includes('activateRevisionResolvingProject('), 'aktivasi nyata sesudah gerbang lewat resolusi proyek');
+    const capIdx = seg.indexOf('if (!cap.ok)');
+    const resolveIdx = seg.indexOf('activateRevisionResolvingProject(');
+    assert(capIdx >= 0 && resolveIdx > capIdx, 'resolusi proyek hanya sesudah gerbang cap lolos');
   });
   await check('S1-SRC-02 ketiga pemanggil bermuara ke runRevisionActivation (tombol + afirmasi + panel)', () => {
     const calls = view.match(/runRevisionActivation\(pending\)/g) ?? [];
@@ -299,6 +304,182 @@ async function main(): Promise<void> {
     assert(invSrc.includes("'REVISION_ACTIVATE_CONFIRMED'"), 'kunci terkonfirmasi terdaftar');
     assert(invSrc.includes("entry.confirmation === 'two-step'"), 'aturan ui mencakup two-step');
     assert(invSrc.includes('export function authorizeRevisionActivation'), 'helper keadaan diekspor');
+  });
+
+  /* ================= Sisa 3: aktivasi tanpa proyek aktif ================= */
+  console.log('== Sisa 3: resolusi proyek aktivasi (Push #20) ==');
+  const act = await import('../ai-tools/ezrab-ai/revisionActivation');
+  const tmp = await import('../ai-tools/ezrab-ai/tempProject');
+  const { activateRevisionResolvingProject } = act;
+
+  await check('S3-FLOW-01 draft tak terikat + tanpa proyek aktif → proyek tercipta bernama draft, aktivasi sukses, total = pratinjau', () => {
+    const res0 = rab.buildUniversalDraft(MULTI_TEXT);
+    assert(res0.kind === 'draft', `build kind=${res0.kind}`);
+    const draft = (res0 as { kind: 'draft'; draft: Draft }).draft;
+    rab.setLastUniversalDraft(draft, null);
+    const preview = previewOf(draft, null as unknown as string, 'gedung B jadi 3 lantai');
+    assert(preview.projectId === null, 'pratinjau tak terikat projectId null');
+    let createCalls = 0;
+    let createdName = '';
+    const outcome = activateRevisionResolvingProject(
+      {
+        activeProject: null,
+        projects: [],
+        conversationProjectId: null,
+        slotProjectId: null,
+        baseDraft: draft,
+        createProjectForDraft: (name) => {
+          createCalls += 1;
+          createdName = name;
+          return { id: 'PRJ-S3-BARU', name };
+        },
+      },
+      preview,
+    );
+    assert(outcome.ok, `aktivasi tak terikat gagal: ${JSON.stringify(outcome).slice(0, 400)}`);
+    assert(createCalls === 1, `createProject dipanggil ${createCalls}×, harap 1`);
+    assert(createdName === tmp.tempProjectNameForDraft(draft.title), `nama proyek "${createdName}" harus dari judul draft`);
+    if (outcome.ok) {
+      assert(outcome.created === true, 'created harus true');
+      assert(outcome.projectNote.includes(createdName) && outcome.projectNote.includes('dibuat untuk draft ini'), 'pesan menyebut proyek baru');
+      assert(outcome.activation.version === 2, `version=${outcome.activation.version}`);
+    }
+    const active = rab.getLastUniversalDraft('PRJ-S3-BARU')!;
+    assert(active.version === 2, 'draft aktif proyek baru versi 2');
+    const totals = rab.computeSectionTotals(active);
+    const sum = totals.reduce((s, x) => s + x.totals.estimatedTotal, 0);
+    assert(Math.abs(sum - preview.after.estimatedTotal) < 0.01, `total aktivasi ${sum} != total pratinjau ${preview.after.estimatedTotal}`);
+    assert(dp.peekPersistedDraft('PRJ-S3-BARU')!.baseVersion === 2, 'record proyek baru baseVersion 2');
+  });
+
+  await check('S3-FLOW-02 proyek aktif pemilik draft → perilaku lama persis, tanpa proyek baru', () => {
+    const { pid, draft } = buildSaved();
+    const preview = previewOf(draft, pid, 'gedung B jadi 3 lantai');
+    let createCalls = 0;
+    const outcome = activateRevisionResolvingProject(
+      {
+        activeProject: { id: pid, name: 'Proyek Aktif S3' },
+        projects: [{ id: pid, name: 'Proyek Aktif S3' }],
+        conversationProjectId: pid,
+        slotProjectId: pid,
+        baseDraft: draft,
+        createProjectForDraft: () => {
+          createCalls += 1;
+          return { id: 'PRJ-S3-TIDAK-BOLEH', name: 'Tidak Boleh' };
+        },
+      },
+      preview,
+    );
+    assert(outcome.ok, `aktivasi proyek aktif gagal: ${JSON.stringify(outcome).slice(0, 300)}`);
+    assert(createCalls === 0, 'proyek aktif: tidak boleh membuat proyek baru');
+    if (outcome.ok) {
+      assert(outcome.created === false && outcome.project.id === pid, 'target = proyek aktif pemilik');
+      assert(outcome.projectNote.includes('Proyek Aktif S3'), 'pesan menyebut proyek yang dipakai');
+    }
+    assert(rab.getLastUniversalDraft(pid)!.version === 2, 'versi 2 di proyek aktif');
+    assert(dp.peekPersistedDraft('PRJ-S3-TIDAK-BOLEH') === null, 'tidak ada record proyek kejutan');
+  });
+
+  await check('S3-FLOW-03 draft terikat proyek A, proyek aktif B → aktivasi di A, record B tidak ditimpa', () => {
+    const { pid: pidA, draft } = buildSaved();
+    const preview = previewOf(draft, pidA, 'gedung B jadi 3 lantai');
+    const pidB = 'PRJ-S3-B';
+    let createCalls = 0;
+    const outcome = activateRevisionResolvingProject(
+      {
+        activeProject: { id: pidB, name: 'Proyek B' },
+        projects: [
+          { id: pidA, name: 'Proyek A' },
+          { id: pidB, name: 'Proyek B' },
+        ],
+        conversationProjectId: pidA,
+        slotProjectId: pidA,
+        baseDraft: draft,
+        createProjectForDraft: () => {
+          createCalls += 1;
+          return { id: 'PRJ-S3-BARU-2', name: 'Baru 2' };
+        },
+      },
+      preview,
+    );
+    assert(outcome.ok, `aktivasi pemilik gagal: ${JSON.stringify(outcome).slice(0, 300)}`);
+    assert(createCalls === 0, 'pemilik jelas: tidak membuat proyek baru');
+    if (outcome.ok) {
+      assert(outcome.project.id === pidA, 'aktivasi di proyek pemilik A');
+      assert(outcome.projectNote.includes('Proyek A'), 'pesan menyebut proyek A');
+    }
+    assert(rab.getLastUniversalDraft(pidA)!.version === 2, 'A versi 2');
+    assert(dp.peekPersistedDraft(pidB) === null, 'record B tidak ditimpa/dibuat');
+  });
+
+  await check('S3-FLOW-04 pembuatan proyek gagal → pesan jujur berlangkah berikutnya, draft utuh', () => {
+    const res0 = rab.buildUniversalDraft(MULTI_TEXT);
+    const draft = (res0 as { kind: 'draft'; draft: Draft }).draft;
+    rab.setLastUniversalDraft(draft, null);
+    const preview = previewOf(draft, null as unknown as string, 'gedung B jadi 3 lantai');
+    const outcome = activateRevisionResolvingProject(
+      {
+        activeProject: null,
+        projects: [],
+        conversationProjectId: null,
+        slotProjectId: null,
+        baseDraft: draft,
+        createProjectForDraft: () => null,
+      },
+      preview,
+    );
+    assert(!outcome.ok, 'create gagal harus ok=false');
+    if (!outcome.ok) {
+      assert(outcome.message.includes('gagal dibuat'), 'pesan menyebut kegagalan pembuatan');
+      assert(outcome.message.includes('menu Proyek'), 'pesan menyebut langkah berikutnya');
+    }
+    assert(rab.getLastUniversalDraft()!.version === 1, 'draft tetap versi 1');
+  });
+
+  await check('S3-FLOW-05 tanpa draft dasar cocok → tolak jujur, tidak membuat proyek', () => {
+    const { draft } = buildSaved();
+    const preview = previewOf(draft, null as unknown as string, 'gedung B jadi 3 lantai');
+    let createCalls = 0;
+    const outcome = activateRevisionResolvingProject(
+      {
+        activeProject: null,
+        projects: [],
+        conversationProjectId: null,
+        slotProjectId: null,
+        baseDraft: null,
+        createProjectForDraft: () => {
+          createCalls += 1;
+          return { id: 'PRJ-S3-X', name: 'X' };
+        },
+      },
+      preview,
+    );
+    assert(!outcome.ok && createCalls === 0, 'tanpa draft dasar: tolak tanpa membuat proyek');
+    if (!outcome.ok) assert(outcome.message.includes('Susun ulang draft'), 'pesan berlangkah berikutnya');
+  });
+
+  await check('S3-SRC-01 jalan buntu lama hilang; navigasi + riwayat membawa projectId tujuan', () => {
+    assert(!view.includes('Tidak ada proyek aktif — revisi tidak dapat diaktifkan.'), 'pesan jalan buntu Push #20 harus hilang');
+    assert(view.includes('activateRevisionResolvingProject('), 'view memakai resolusi proyek');
+    assert(view.includes("action: { kind: 'navigate', menu: 'rab-estimasi', projectId: targetProject.id }"), 'navigasi aktivasi membawa projectId tujuan');
+    assert(view.includes("action: { kind: 'revision-history', projectId: targetProject.id }"), 'riwayat aktivasi membawa projectId tujuan');
+    assert(view.includes('if (btn.action.projectId) setCurrentProjectId(btn.action.projectId);'), 'handler navigasi menjadikan proyek tujuan aktif');
+    const regSrc = srcOf('../ai-tools/ezrab-ai/actionRegistry.ts');
+    assert(regSrc.includes("{ kind: 'navigate'; menu: string; projectId?: string }"), 'tipe navigate membawa projectId opsional');
+    assert(regSrc.includes("{ kind: 'revision-history'; projectId?: string }"), 'tipe revision-history membawa projectId opsional');
+  });
+
+  await check('S3-SRC-02 guard ronde 3 utuh: tanpa pratinjau menunggu tetap ditolak sebelum resolusi proyek', () => {
+    // Keadaan nyata tanpa pratinjau menunggu + Tamu → gerbang menolak
+    // (S1-HLP-02) dan view mengembalikan cap.message sebelum
+    // activateRevisionResolvingProject disentuh (urutan dipin
+    // S1-SRC-01) — tidak ada proyek yang dibuat untuk aktivasi
+    // tanpa pratinjau.
+    const gate = authorizeRevisionActivation({ previewAwaitingConfirmationHere: false, writesEnabled: false });
+    assert(gate.ok === false && !gate.ok && gate.message === CHAT_AI_ADMIN_ONLY_MESSAGE, 'tanpa pratinjau: kalimat owner');
+    const idx = view.indexOf('const runRevisionActivation');
+    const seg = view.slice(idx, idx + 5200);
+    assert(seg.indexOf('return { message: cap.message }') < seg.indexOf('activateRevisionResolvingProject('), 'penolakan gerbang mendahului resolusi proyek');
   });
 
   console.log(`\nrevisionActivateUiOrigin: ${passed} passed, ${failed} failed`);

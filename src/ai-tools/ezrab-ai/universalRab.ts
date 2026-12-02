@@ -753,6 +753,31 @@ export function extractScopeSpecs(rawText: string, scopes: ScopeGroup[]): Record
     // "pekerjaan tanah 100 m2" juga terbaca sebagai lahan di sana.
     const beforeArea = lower.slice(Math.max(0, h.pos - 32), h.pos);
     if (/(luas\s+)?(lahan|tanah)(nya)?\s*(seluas\s*)?$/.test(beforeArea)) continue;
+    // SISA 1 live20 — ikatan kuat luas bangunan vs luas kolam.
+    // Atribusi kedekatan murni mencuri luas bangunan ke kolam pada
+    // teks komposit intake ("…dengan kolam renang, beton K-250
+    // (luas bangunan 500 m2)"): angka 500 kedua terdekat ke kata
+    // kunci "kolam renang" sehingga scopeSpecs.olahraga=500 dan
+    // seluruh paket kolam dihitung dari luas villa. Frasa yang
+    // BERAKHIR tepat sebelum angka mengikat angka itu: frasa
+    // bangunan ("luas bangunan", "villa", "gedung", "rumah",
+    // "tapak") → gedung; frasa kolam ("kolam renang", "luas
+    // kolam", "kolam renang seluas") → olahraga. Tanpa ikatan
+    // kuat, atribusi kedekatan lama tetap berlaku.
+    const beforeBind = lower.slice(Math.max(0, h.pos - 48), h.pos).trimEnd();
+    const buildingBound =
+      /(?:luas\s+)?(?:bangunan|gedung|rumah|villa|tapak)\s*(?:seluas|sebesar)?\s*[:=,]?\s*$/.test(beforeBind) ||
+      /luas\s+(?:bangunan|gedung|rumah|lantai|tapak)\s*[:=,]?\s*$/.test(beforeBind);
+    const poolBound =
+      /(?:luas\s+)?kolam(?:\s+renang|\s+ikan)?\s*(?:seluas|sebesar)?\s*[:=,]?\s*$/.test(beforeBind);
+    if (buildingBound && !poolBound) {
+      if (scopeById.has('gedung')) setRev('gedung', 'areaM2', h.valueM2, h.pos);
+      continue;
+    }
+    if (poolBound && !buildingBound) {
+      if (scopeById.has('olahraga')) setRev('olahraga', 'areaM2', h.valueM2, h.pos);
+      continue;
+    }
     const occ = attribute(h.pos, false);
     if (occ) setRev(occ.scopeId, 'areaM2', h.valueM2, h.pos);
   }
@@ -1291,10 +1316,54 @@ export function mapSpecToParams(
         } else if (p.defaultValue !== undefined) {
           params[p.key] = p.defaultValue;
           defaulted.push(
-            `${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''}) — luas ${crossScopes[0].label} tidak disebut terpisah dari luas utama`,
+            crossScopes[0].id === 'olahraga'
+              ? `${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''}) — luas kolam tidak disebutkan terpisah dari luas bangunan`
+              : `${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''}) — luas ${crossScopes[0].label} tidak disebutkan terpisah dari luas utama`,
           );
         }
         continue;
+      }
+      // SISA 1 live20 — parameter luas beridentitas cakupan INI
+      // (pool_area pada template kolam sendiri): hanya luas
+      // teratribusi cakupan ini yang boleh mengisinya. Luas global
+      // yang sudah teratribusi cakupan LAIN (luas bangunan 500 m²
+      // teratribusi gedung) bukan luas kolam — tanpa atribusi
+      // cakupan ini, parameter memakai default template berlabel
+      // jujur, bukan luas bangunan yang menyamar "(dari pesan
+      // Anda)". Tanpa atribusi di cakupan mana pun, pengisian
+      // global lama dipertahankan (permintaan satu cakupan).
+      if (ownScopeMatched && scopeId != null) {
+        const scopedOwn = spec.scopeSpecs?.[scopeId]?.areaM2 ?? null;
+        if (scopedOwn != null) {
+          params[p.key] = scopedOwn;
+          filledKinds.add(kind);
+          if (firstAreaParamLabel != null) {
+            defaulted.push(
+              `${p.label} = ${scopedOwn}${p.unit ? ` ${p.unit}` : ''} mengikuti ${firstAreaParamLabel} — luas ini tidak disebut terpisah`,
+            );
+          } else {
+            firstAreaParamLabel = p.label;
+            usedFromUser.push(`${p.label} = ${scopedOwn}${p.unit ? ` ${p.unit}` : ''}`);
+          }
+          continue;
+        }
+        const globalOwnedElsewhere =
+          spec.areaM2 != null &&
+          Object.entries(spec.scopeSpecs ?? {}).some(
+            ([id, s]) =>
+              id !== scopeId &&
+              s.areaM2 != null &&
+              Math.abs(s.areaM2 - (spec.areaM2 as number)) < 1e-9,
+          );
+        if (globalOwnedElsewhere && p.defaultValue !== undefined) {
+          params[p.key] = p.defaultValue;
+          defaulted.push(
+            scopeId === 'olahraga'
+              ? `${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''}) — luas kolam tidak disebutkan terpisah dari luas bangunan`
+              : `${p.label} memakai default template (${p.defaultValue}${p.unit ? ` ${p.unit}` : ''}) — luas cakupan ini tidak disebutkan terpisah dari luas utama`,
+          );
+          continue;
+        }
       }
     }
     const raw = specValueFor(spec, kind);

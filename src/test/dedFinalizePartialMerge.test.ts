@@ -32,7 +32,12 @@ import {
   validateDedFinalizeBatch,
   validateFullAiFinalizeBatch,
   decideDedFinalizeMerge,
+  resolveFinalizeSpreadsheetTarget,
 } from '../ai-tools/ded-ai-estimate/dedFinalizeValidation';
+import {
+  executeDedPassAttempt,
+  decideCalculableGate,
+} from '../ai-tools/ded-ai-estimate/service';
 import { DedAiCalculator, areaScaleVerdict } from '../ai-tools/ded-ai-estimate/calculator';
 import {
   authorizeChatAiMutation,
@@ -240,10 +245,11 @@ check('c.3 standar: sukses menavigasi ke spreadsheet (paritas D-05), gagal tidak
   const seg = stdView.slice(hIdx, hIdx + 4500);
   const okIdx = seg.indexOf('if (res.ok) {');
   assert.ok(okIdx >= 0, 'cabang res.ok ditemukan');
-  const okSeg = seg.slice(okIdx, okIdx + 900);
-  assert.ok(okSeg.includes('window.setTimeout(() => { onOpenSpreadsheet(); }, 2000)'),
+  const okSeg = seg.slice(okIdx, okIdx + 1100);
+  // Sisa 4a: navigasi terjadwal membawa proyek tujuan finalisasi.
+  assert.ok(okSeg.includes('window.setTimeout(() => { onOpenSpreadsheet(targetProjectId); }, 2000)'),
     'navigasi terjadwal 2 detik sesudah sukses');
-  assert.ok(!seg.slice(0, okIdx).includes('onOpenSpreadsheet();'),
+  assert.ok(!seg.slice(0, okIdx).includes('onOpenSpreadsheet('),
     'tidak ada navigasi sebelum cabang sukses');
 });
 
@@ -406,16 +412,206 @@ check('f.4 handler menu DED meneruskan origin ui; permukaan chat tidak memakai k
 check('f.5 sesudah gerbang origin ui tidak ada gerbang kapabilitas kedua di jalur handler', () => {
   const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
   const hIdx = dedView.indexOf('const handleFinalize = async');
-  const seg = dedView.slice(hIdx, hIdx + 6000);
+  const seg = dedView.slice(hIdx, dedView.indexOf('const handleOpenSpreadsheet', hIdx));
   assert.ok(seg.includes('validateDedFinalizeBatch(items'), 'validasi berjalan sesudah gerbang');
   assert.ok(seg.includes('bulkAddRabItems(mappedInputs, projectId, { finalizationKey })'), 'merge store tercapai');
   assert.ok(seg.includes('appendMutationAuditRecord({'), 'audit mutation-log tetap ditulis');
   assert.equal((seg.match(/authorizeChatAiMutation/g) ?? []).length, 1, 'tepat satu konsultasi otorisasi di handler standar');
   const fIdx = dedView.indexOf('const handleFullAiFinalize = async');
-  const fSeg = dedView.slice(fIdx, fIdx + 6000);
+  const fSeg = dedView.slice(fIdx, dedView.indexOf('// ---- Kerangka halaman', fIdx));
   assert.equal((fSeg.match(/authorizeChatAiMutation/g) ?? []).length, 1, 'tepat satu konsultasi otorisasi di handler Full AI');
   assert.ok(fSeg.includes('bulkAddRabItems(mappedInputs, projectId, { finalizationKey })'), 'merge Full AI tercapai');
 });
 
-console.log(`\ndedFinalizePartialMerge: ${passed} passed, ${failed} failed`);
-if (failed > 0) process.exit(1);
+/* ================= Sisa 4a: navigasi ke proyek tujuan finalisasi ================= */
+
+check('S4-NAV-01 id eksplisit finalisasi menang atas target sesi basi (Gambar_Kerja vs Villa)', () => {
+  assert.equal(
+    resolveFinalizeSpreadsheetTarget({ explicitProjectId: 'PRJ-GAMBAR-KERJA', finalizeTargetProjectId: null, sessionTargetProjectId: 'PRJ-VILLA' }),
+    'PRJ-GAMBAR-KERJA',
+  );
+  assert.equal(
+    resolveFinalizeSpreadsheetTarget({ explicitProjectId: '', finalizeTargetProjectId: 'PRJ-GAMBAR-KERJA', sessionTargetProjectId: 'PRJ-VILLA' }),
+    'PRJ-GAMBAR-KERJA',
+    'string kosong bukan target',
+  );
+});
+
+check('S4-NAV-02 fallback ref (timer) lalu sesi (remount); tanpa finalisasi → null (perilaku lama)', () => {
+  assert.equal(
+    resolveFinalizeSpreadsheetTarget({ explicitProjectId: null, finalizeTargetProjectId: 'PRJ-GAMBAR-KERJA', sessionTargetProjectId: 'PRJ-VILLA' }),
+    'PRJ-GAMBAR-KERJA',
+  );
+  assert.equal(
+    resolveFinalizeSpreadsheetTarget({ sessionTargetProjectId: 'PRJ-GAMBAR-KERJA' }),
+    'PRJ-GAMBAR-KERJA',
+  );
+  assert.equal(resolveFinalizeSpreadsheetTarget({}), null);
+  assert.equal(resolveFinalizeSpreadsheetTarget({ explicitProjectId: null, finalizeTargetProjectId: null, sessionTargetProjectId: null }), null);
+});
+
+check('S4-NAV-03 wiring: result view meneruskan projectId, induk menjadikan target aktif sebelum navigasi', () => {
+  const resultView = srcOf('../ai-tools/ded-ai-estimate/DedAiResultView.tsx');
+  assert.ok(resultView.includes('onOpenSpreadsheet(targetProjectId)'), 'timer navigasi membawa projectId tujuan');
+  assert.ok(resultView.includes('setFinalizedProjectId(res.projectId)'), 'tujuan finalisasi dicatat dari hasil onFinalize');
+  assert.ok(resultView.includes('onOpenSpreadsheet(finalizedProjectId ?? undefined)'), 'tombol manual membawa projectId tujuan');
+  assert.ok(resultView.includes('projectId?: string; projectName?: string'), 'kontrak onFinalize membawa proyek tujuan');
+  const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
+  assert.ok(dedView.includes('resolveFinalizeSpreadsheetTarget({'), 'handler induk menyelesaikan target eksplisit');
+  const navIdx = dedView.indexOf('const handleOpenSpreadsheet');
+  const navSeg = dedView.slice(navIdx, navIdx + 1200);
+  assert.ok(navSeg.includes('setCurrentProjectId(targetProjectId)'), 'proyek tujuan dijadikan aktif');
+  assert.ok(
+    navSeg.indexOf('setCurrentProjectId(targetProjectId)') < navSeg.indexOf("onNavigateToTab('rab-estimasi')"),
+    'set aktif SEBELUM berpindah menu',
+  );
+  assert.equal((dedView.match(/finalizeTargetProjectIdRef\.current = projectId/g) ?? []).length, 2, 'kedua handler finalisasi mencatat target');
+  assert.ok(dedView.includes('return { ok: true, message: dupMessage, projectId, projectName }'), 'jalur duplikat mengembalikan proyek tujuan');
+});
+
+/* ================= Sisa 4b: retry provider transient + klasifikasi gerbang ================= */
+
+async function checkAsync(name: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`  PASS ${name}`);
+  } catch (e: any) {
+    failed += 1;
+    console.log(`  FAIL ${name}: ${e?.message ?? e}`);
+  }
+}
+
+const providerFail = (retryable: boolean) =>
+  ({ success: false, errorCode: 'MODEL_TIMEOUT', stage: 'analyze:http', message: 'Permintaan ke AI melewati batas waktu.', retryable }) as any;
+const providerOk = () =>
+  ({ success: true, content: '', structured: { workItems: [{ name: 'Pekerjaan A' }] }, requestId: 'req-1', provider: 'p', model: 'm', usage: null }) as any;
+
+async function runSisa4b(): Promise<void> {
+  await checkAsync('S4-PASS-01 provider transient gagal sekali → retry otomatis terklasifikasi benar, item dari percobaan final', async () => {
+    let calls = 0;
+    let retryNotified = 0;
+    const exec = await executeDedPassAttempt(
+      async () => {
+        calls += 1;
+        return calls === 1 ? providerFail(true) : providerOk();
+      },
+      () => { retryNotified += 1; },
+    );
+    assert.equal(calls, 2, 'satu percobaan ulang');
+    assert.equal(retryNotified, 1, 'retry dinyatakan terbuka ke pengguna');
+    assert.equal(exec.kind, 'OUTCOME');
+    if (exec.kind === 'OUTCOME') {
+      assert.equal(exec.retries, 1, 'retryCount tercatat');
+      assert.equal(exec.outcome.status, 'OK');
+      assert.equal(exec.outcome.items.length, 1, 'item hanya dari percobaan final');
+    }
+  });
+
+  await checkAsync('S4-PASS-02 kegagalan provider permanen (retryable=false) → tanpa retry, semantik utuh', async () => {
+    let calls = 0;
+    const exec = await executeDedPassAttempt(async () => {
+      calls += 1;
+      return providerFail(false);
+    });
+    assert.equal(calls, 1, 'permanen tidak dicoba ulang');
+    assert.equal(exec.kind, 'PROVIDER_ERROR');
+    if (exec.kind === 'PROVIDER_ERROR') {
+      assert.equal(exec.retries, 0);
+      assert.equal(exec.aiError.errorCode, 'MODEL_TIMEOUT');
+    }
+  });
+
+  await checkAsync('S4-PASS-03 transient gagal dua kali → PROVIDER_ERROR sesudah tepat satu retry', async () => {
+    let calls = 0;
+    const exec = await executeDedPassAttempt(async () => {
+      calls += 1;
+      return providerFail(true);
+    });
+    assert.equal(calls, 2, 'maksimum satu retry provider');
+    assert.equal(exec.kind, 'PROVIDER_ERROR');
+    if (exec.kind === 'PROVIDER_ERROR') assert.equal(exec.retries, 1);
+  });
+
+  await checkAsync('S4-PASS-04 retry MALFORMED lama utuh di samping retry provider', async () => {
+    let calls = 0;
+    const exec = await executeDedPassAttempt(async () => {
+      calls += 1;
+      return calls === 1
+        ? ({ success: true, content: 'bukan json', structured: null, requestId: 'r', provider: 'p', model: 'm', usage: null } as any)
+        : providerOk();
+    });
+    assert.equal(calls, 2, 'MALFORMED tetap dicoba ulang sekali');
+    assert.equal(exec.kind, 'OUTCOME');
+    if (exec.kind === 'OUTCOME') assert.equal(exec.outcome.status, 'OK');
+  });
+
+  const gateBase = {
+    totalItems: 5,
+    itemsFullyResolved: 0,
+    itemsWithQuantity: 2,
+    itemsWithPrice: 1,
+    itemReasonSamples: ['Pekerjaan A: kuantitas UNRESOLVED'],
+  };
+
+  await checkAsync('S4-GATE-01 pass FAILED + item belum terhitung → klasifikasi provider, BUKAN NO_CALCULABLE_ITEMS', async () => {
+    const gate = decideCalculableGate({
+      ...gateBase,
+      passStatuses: ['OK', 'FAILED'],
+      lastAiError: { errorCode: 'MODEL_TIMEOUT', stage: 'analyze:http', message: 'Permintaan ke AI melewati batas waktu.', retryable: true },
+    });
+    assert.ok(gate, 'gerbang harus menolak');
+    assert.equal(gate!.errorCode, 'MODEL_TIMEOUT', 'kode provider diteruskan');
+    assert.ok(gate!.message.includes('gagal diproses oleh provider AI'), 'pesan menyebut kegagalan provider');
+    assert.ok(gate!.message.includes('bukan bukti gambar tidak memuat pekerjaan'), 'pesan tidak menyalahkan gambar');
+    assert.ok(!gate!.message.includes('tidak menghasilkan item yang dapat dihitung'), 'bukan pesan nol-item asli');
+    assert.equal(gate!.retryable, true);
+  });
+
+  await checkAsync('S4-GATE-02 semua pass sah + nol terhitung asli → NO_CALCULABLE_ITEMS dengan rincian alasan', async () => {
+    const gate = decideCalculableGate({ ...gateBase, passStatuses: ['OK', 'EMPTY_RESPONSE'], lastAiError: null });
+    assert.ok(gate);
+    assert.equal(gate!.errorCode, 'NO_CALCULABLE_ITEMS');
+    assert.ok(gate!.message.includes('tidak menghasilkan item yang dapat dihitung'), 'pesan nol-item asli');
+    assert.ok(gate!.message.includes('2 item berkuantitas, 1 item berharga'), 'rincian alasan ikut');
+    assert.ok(gate!.details.some((d) => d.includes('Pekerjaan A')), 'contoh provenance item ikut');
+  });
+
+  await checkAsync('S4-GATE-03 pass MALFORMED + nol terhitung → MALFORMED_RESPONSE (pesan berbeda dari provider & nol asli)', async () => {
+    const gate = decideCalculableGate({ ...gateBase, passStatuses: ['OK', 'MALFORMED_RESPONSE'], lastAiError: null });
+    assert.ok(gate);
+    assert.equal(gate!.errorCode, 'MALFORMED_RESPONSE');
+    assert.ok(gate!.message.includes('kegagalan pemrosesan model'), 'pesan pemrosesan model');
+    assert.ok(!gate!.message.includes('gagal diproses oleh provider AI'), 'bukan pesan provider');
+  });
+
+  await checkAsync('S4-GATE-04 hanya SKIPPED_BUDGET yang hilang → PAYLOAD_TOO_LARGE tidak retryable', async () => {
+    const gate = decideCalculableGate({ ...gateBase, passStatuses: ['OK', 'SKIPPED_BUDGET'], lastAiError: null });
+    assert.ok(gate);
+    assert.equal(gate!.errorCode, 'PAYLOAD_TOO_LARGE');
+    assert.equal(gate!.retryable, false);
+  });
+
+  await checkAsync('S4-GATE-05 ada item terhitung / tanpa item → gerbang lolos (null)', async () => {
+    assert.equal(
+      decideCalculableGate({ ...gateBase, itemsFullyResolved: 1, passStatuses: ['FAILED'], lastAiError: null }),
+      null,
+      'satu item terhitung = run parsial sah, bukan gagal total',
+    );
+    assert.equal(decideCalculableGate({ ...gateBase, totalItems: 0, passStatuses: ['FAILED'], lastAiError: null }), null);
+  });
+
+  await checkAsync('S4-SRC-01 service memakai klasifikasi baru; jejak FAILED menyebut percobaan ulang', async () => {
+    const svc = srcOf('../ai-tools/ded-ai-estimate/service.ts');
+    assert.ok(svc.includes('decideCalculableGate({'), 'gerbang akhir memakai decideCalculableGate');
+    assert.ok(!svc.includes("message: 'Tidak ada pekerjaan yang bisa dihitung karena kuantitas/harga kosong atau tidak wajar.'"), 'pesan samarata lama hilang');
+    assert.ok(svc.includes('DED_PASS_MAX_PROVIDER_RETRIES = 1'), 'batas retry provider terdefinisi');
+    assert.ok(svc.includes('sudah dicoba ulang ${pt.retryCount}× dan tetap gagal'), 'peringatan jejak FAILED menyebut retry');
+    assert.ok(svc.includes('Pass gagal diproses provider AI — mencoba ulang sekali…'), 'retry dinyatakan terbuka saat run berjalan');
+  });
+}
+
+runSisa4b().then(() => {
+  console.log(`\ndedFinalizePartialMerge: ${passed} passed, ${failed} failed`);
+  if (failed > 0) process.exit(1);
+});

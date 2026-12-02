@@ -87,7 +87,7 @@ import { resolveAhspTopicFromHistory } from './chatSearch';
 import { detectHandoffNeed, HANDOFF_CHOICE_CHAT, HANDOFF_CHOICE_STAY } from './magicHandoff';
 import { structuredAiError, logAiDiagnostic, type AiErrorCode } from './aiErrorCodes';
 import { buildFinalizationKey } from '../ded-ai-estimate/finalizationKey';
-import { getLastUniversalDraft, setLastUniversalDraft, looksLikeUniversalRevision, buildPushPreview, formatPushPreviewMessage, buildPushPayload, dedupePushPayload, validateTransfer, draftReadiness, effectiveItems, isPriceValidForTotal, overBudgetDecision, computeTotals } from './universalRab';
+import { getLastUniversalDraft, getLastUniversalDraftProjectId, setLastUniversalDraft, looksLikeUniversalRevision, buildPushPreview, formatPushPreviewMessage, buildPushPayload, dedupePushPayload, validateTransfer, draftReadiness, effectiveItems, isPriceValidForTotal, overBudgetDecision, computeTotals } from './universalRab';
 import type { UniversalDraft } from './universalRab';
 import { setDraftProjectEnsurer, tempProjectNameForDraft, tempProjectDescriptionForDraft, TEMP_PROJECT_CREATION_METHOD, type DraftProjectEnsurer, type DraftProjectRequest, type EnsuredDraftProject } from './tempProject';
 import { authorizeChatAiMutation, authorizeRevisionActivation } from './mutationInventory';
@@ -100,7 +100,6 @@ import { onExternalStorageChange } from '../../engine/storage/hardenedStorage';
  * (reviseUniversalDraft) TIDAK lagi dipanggil langsung dari view —
  * ia berjalan di dalam buildRevisionPreview pada klon draft. */
 import {
-  activateRevision,
   buildPlanRevisionPreview,
   buildRevisionPreview,
   compareStoredVersions,
@@ -111,6 +110,11 @@ import {
   type RevisionPreview,
 } from './draftRevision';
 import { formatRupiah } from './budgetFeasibility';
+/* Sisa 3 (2026-12-03, cacat live Push #20) — aktivasi revisi tanpa
+ * proyek aktif tidak lagi jalan buntu: sesudah gerbang konfirmasi
+ * lolos, resolusi proyek (pemilik draft → proyek aktif kosong →
+ * proyek baru bernama draft) + aktivasi berjalan di modul ini. */
+import { activateRevisionResolvingProject } from './revisionActivation';
 /* FASE 7 — gerbang kualitas respons: verifikasi jawaban LLM sebelum
  * ditampilkan (modul murni, tanpa fetch/provider). */
 import { checkResponseQuality, buildQualityGateEvidence, formatQualityGateNotice } from './responseQualityGate';
@@ -719,6 +723,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     createEstimateVersion, estimateVersions,
     // Workstream B1 (2026-11-19, P6): override harga per-proyek.
     updateProjectPriceOverride,
+    // Sisa 3/4 (2026-12-03): navigasi "Buka Spreadsheet RAB" membawa
+    // id proyek tujuan eksplisit — proyek itu dijadikan aktif sesaat
+    // sebelum navigasi, bukan mengandalkan proyek aktif ambient.
+    setCurrentProjectId,
   } = useProject();
   // Suffix duplikat i18n (kelompok 1, pola DraftProjectsView).
   const { t } = useI18n();
@@ -1858,49 +1866,79 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     if (!cap.ok) {
       return { message: cap.message };
     }
-    if (!effProject) {
-      return { message: 'Tidak ada proyek aktif — revisi tidak dapat diaktifkan.' };
-    }
-    const res = activateRevision(effProject.id, pending);
-    if (res.ok) {
+    // Sisa 3 (2026-12-03, cacat live Push #20): tanpa proyek aktif
+    // aktivasi dulu jalan buntu ("Tidak ada proyek aktif — revisi
+    // tidak dapat diaktifkan."). Kini — HANYA sesudah gerbang
+    // konfirmasi di atas lolos — proyek tujuan diselesaikan:
+    // proyek pemilik draft yang jelas dipakai apa adanya; draft tak
+    // terikat mendapat proyek baru bernama draft (pola finalisasi
+    // DED "Gambar_Kerja"), dinyatakan terbuka di pesan. Pembuatan
+    // proyek adalah bagian dari konfirmasi yang sama, bukan mutasi
+    // otonom; tanpa pratinjau menunggu gerbang di atas menolak
+    // sebelum baris ini disentuh. activateRevision tetap penulis
+    // versi satu-satunya (validasi stale/idempotent/BLOCKED utuh).
+    const convEntry = getConversationDraft(convIdRef.current);
+    const outcome = activateRevisionResolvingProject(
+      {
+        activeProject: effProject ? { id: effProject.id, name: effProject.name } : null,
+        projects: contextProjects,
+        conversationProjectId: convEntry?.projectId ?? null,
+        slotProjectId: getLastUniversalDraftProjectId(),
+        baseDraft:
+          convEntry?.kind === 'universal'
+            ? convEntry.draft
+            : getLastUniversalDraft(pending.projectId ?? undefined),
+        createProjectForDraft: (name, draftTitle) => createProjectForUnboundTransfer(name, draftTitle),
+      },
+      pending,
+    );
+    if (outcome.ok) {
+      const res = outcome.activation;
+      const targetProject = outcome.project;
       pendingRevisionRef.current = null;
       pendingRevisionConversationRef.current = null;
       draftUpdatedAtRef.current = res.updatedAt;
       // Cacat A1: draft hasil aktivasi milik percakapan ini —
-      // revisi berikutnya menargetkannya di sini.
-      const activatedDraft = getLastUniversalDraft(effProject.id);
+      // revisi berikutnya menargetkannya di sini (di proyek tujuan
+      // aktivasi, yang bisa berbeda dari proyek aktif saat klik).
+      const activatedDraft = getLastUniversalDraft(targetProject.id);
       if (activatedDraft && convIdRef.current) {
-        recordConversationDraft(convIdRef.current, { kind: 'universal', draft: activatedDraft }, effProject.id);
-        slotFingerprintsRef.current = currentSlotFingerprints(effProject.id);
+        recordConversationDraft(convIdRef.current, { kind: 'universal', draft: activatedDraft }, targetProject.id);
+        slotFingerprintsRef.current = currentSlotFingerprints(targetProject.id);
       }
       if (!res.alreadyActivated) {
         // D5 (2026-11-26, perintah owner): revisi yang (masih) OVER
         // tidak boleh menawarkan Push — transfer terkunci sampai
         // pertanyaan budget dijawab (atau revisi membuat total UNDER).
-        const liveAfter = getLastUniversalDraft(effProject?.id);
+        const liveAfter = getLastUniversalDraft(targetProject.id);
         const overPending =
           liveAfter != null && liveAfter.budgetDecisionPending === true && overBudgetDecision(liveAfter) != null;
+        // Push menargetkan proyek aktif saat klik: tawarkan hanya
+        // bila proyek tujuan adalah proyek aktif, atau baru dibuat
+        // aktivasi ini (createProject menjadikannya aktif).
+        const pushTargetsActive = outcome.created || targetProject.id === effProject?.id;
         return {
           message:
-            `✅ ${res.message}\n\n` +
+            `✅ ${res.message}\n` +
+            `${outcome.projectNote}\n\n` +
             `Perubahan: ${pending.changes.join('; ')}.\n` +
             `Total estimasi: ${formatRupiah(pending.before.estimatedTotal)} → ${formatRupiah(pending.after.estimatedTotal)}.\n` +
             `Bandingkan versi lama dengan yang baru lewat perintah "bandingkan versi ${pending.baseVersion} dan ${pending.targetVersion}".`,
           actions: [
-            ...(overPending ? [] : [{ label: 'Push ke Spreadsheet', action: { kind: 'push-universal' as const } }]),
-            { label: 'Riwayat versi', action: { kind: 'revision-history' } },
-            { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi' } },
+            ...(overPending || !pushTargetsActive ? [] : [{ label: 'Push ke Spreadsheet', action: { kind: 'push-universal' as const } }]),
+            { label: 'Riwayat versi', action: { kind: 'revision-history', projectId: targetProject.id } },
+            { label: 'Buka Spreadsheet RAB', action: { kind: 'navigate', menu: 'rab-estimasi', projectId: targetProject.id } },
           ],
         };
       }
-      return { message: `ℹ️ ${res.message}` };
+      return { message: `ℹ️ ${res.message}\n${outcome.projectNote}` };
     }
-    if (res.stale) {
+    if (outcome.activation?.stale) {
       pendingRevisionRef.current = null;
       pendingRevisionConversationRef.current = null;
-      return { message: `⚠️ ${res.message}` };
+      return { message: `⚠️ ${outcome.message}` };
     }
-    return { message: `⚠️ ${res.message}` };
+    return { message: `⚠️ ${outcome.message}` };
   };
 
   /* Pesan asisten lokal (di luar submit — untuk tombol aksi revisi).
@@ -3852,7 +3890,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         await postAssistant(formatRevisionPreviewMessage(outcome.preview), [
           { label: `Aktifkan revisi (versi ${outcome.preview.targetVersion})`, action: { kind: 'revision-confirm' } },
           { label: 'Batalkan revisi', action: { kind: 'revision-cancel' } },
-          { label: 'Riwayat versi', action: { kind: 'revision-history' } },
+          { label: 'Riwayat versi', action: { kind: 'revision-history', projectId: outcome.preview.projectId ?? undefined } },
         ]);
         setBusy(false);
         return;
@@ -4609,7 +4647,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           revisionActions = [
             { label: `Aktifkan revisi (versi ${preview.targetVersion})`, action: { kind: 'revision-confirm' } },
             { label: 'Batalkan revisi', action: { kind: 'revision-cancel' } },
-            { label: 'Riwayat versi', action: { kind: 'revision-history' } },
+            { label: 'Riwayat versi', action: { kind: 'revision-history', projectId: preview.projectId ?? undefined } },
           ];
           universalRevisionHandled = true;
         }
@@ -4779,7 +4817,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           revisionErrActs = [
             { label: `Aktifkan revisi (versi ${previewErr.targetVersion})`, action: { kind: 'revision-confirm' } },
             { label: 'Batalkan revisi', action: { kind: 'revision-cancel' } },
-            { label: 'Riwayat versi', action: { kind: 'revision-history' } },
+            { label: 'Riwayat versi', action: { kind: 'revision-history', projectId: previewErr.projectId ?? undefined } },
           ];
         } else {
           revisionErrMsg = outcomeUErr.message ?? universalRevisionPendingErr.fallbackMessage;
@@ -6456,10 +6494,14 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         );
       }
     } else if (btn.action.kind === 'revision-history') {
+      // Sisa 3 (2026-12-03): riwayat proyek tujuan tombol (aktivasi /
+      // pratinjau) menang atas proyek aktif ambient; tanpa keduanya,
+      // pesan menyebut jalan keluarnya (aktivasi membuat proyek).
+      const historyProjectId = btn.action.projectId ?? effProject?.id ?? null;
       void postLocalAssistantPaced(
-        effProject
-          ? formatVersionHistoryMessage(effProject.id)
-          : 'Tidak ada proyek aktif — riwayat versi tidak dapat ditampilkan.',
+        historyProjectId
+          ? formatVersionHistoryMessage(historyProjectId)
+          : 'Draft ini belum terikat proyek — riwayat versi tersedia sesudah revisi diaktifkan (aktivasi membuat proyek untuk draft ini).',
         { kind: 'local' },
       );
     } else if (btn.action.kind === 'qto-correction-confirm' || btn.action.kind === 'qto-correction-reject') {
@@ -6644,6 +6686,11 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // Navigasi meninggalkan alur chat — status menunggu subtipe gugur.
       setAwaitingSubtype(false);
       setAwaitingClarify(null);
+      // Sisa 3/4 (2026-12-03): navigasi berproyek-tujuan menjadikan
+      // proyek itu aktif SEBELUM berpindah menu — spreadsheet
+      // membuka proyek tujuan aksi, bukan proyek aktif ambient
+      // (cacat live: finalisasi/aktivasi mendarat di proyek lain).
+      if (btn.action.projectId) setCurrentProjectId(btn.action.projectId);
       navigateChat(btn.action.menu);
     } else if (btn.action.kind === 'nav-entry') {
       // Chip Command Router: satu entry registry (termasuk filter proyek

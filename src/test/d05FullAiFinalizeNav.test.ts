@@ -90,10 +90,13 @@ check('1.2 view.tsx menyalurkan handleOpenSpreadsheet ke FullAiResultView', () =
 check('1.3 handleOpenSpreadsheet menuju tab yang sama dengan jalur standar', () => {
   const oIdx = view.indexOf('const handleOpenSpreadsheet');
   assert.ok(oIdx >= 0, 'handleOpenSpreadsheet ditemukan');
-  const seg = view.slice(oIdx, oIdx + 200);
+  // Sisa 4a (2026-12-03): handler menyelesaikan proyek tujuan
+  // finalisasi sebelum berpindah tab yang sama.
+  const seg = view.slice(oIdx, oIdx + 1200);
   assert.ok(seg.includes("onNavigateToTab('rab-estimasi')"), "tujuan = tab 'rab-estimasi'");
+  assert.ok(seg.includes('resolveFinalizeSpreadsheetTarget({'), 'target proyek tujuan diselesaikan eksplisit');
   // Jalur standar memakai handler yang sama (bukan tujuan berbeda).
-  const stdIdx = stdView.indexOf('onOpenSpreadsheet}');
+  const stdIdx = stdView.indexOf('onOpenSpreadsheet');
   assert.ok(stdIdx >= 0, 'DedAiResultView memakai onOpenSpreadsheet');
   assert.ok(
     view.includes('onOpenSpreadsheet={handleOpenSpreadsheet}'),
@@ -243,15 +246,16 @@ check('2.4 [BEHAVIOURAL] finalize dua kali → insert sekali (simulasi alur bulk
 // ------------------------------------------- 3. jalur standar tak berubah
 console.log('== 3. Jalur standar tidak berubah perilaku ==');
 
-check('3.1 DedAiResultView tidak disentuh: tombol Buka RAB tetap di footer aksi', () => {
-  assert.ok(stdView.includes('onClick={onOpenSpreadsheet}'), 'tombol Buka RAB standar tetap memanggil onOpenSpreadsheet');
+check('3.1 DedAiResultView: tombol Buka RAB tetap di footer aksi (kini membawa proyek tujuan)', () => {
+  // Sisa 4a (2026-12-03): tombol meneruskan proyek tujuan finalisasi.
+  assert.ok(stdView.includes('onClick={() => onOpenSpreadsheet(finalizedProjectId ?? undefined)}'), 'tombol Buka RAB standar memanggil onOpenSpreadsheet dengan proyek tujuan');
   assert.ok(stdView.includes("t('ai.ded.result.act_open_rab')"), 'label standar tetap');
 });
 
-check('3.2 view.tsx: handler standar handleOpenSpreadsheet tidak berubah', () => {
-  const oIdx = view.indexOf('const handleOpenSpreadsheet = () => {');
+check('3.2 view.tsx: handler handleOpenSpreadsheet tetap menuju tab rab-estimasi', () => {
+  const oIdx = view.indexOf('const handleOpenSpreadsheet = (projectId?: string) => {');
   assert.ok(oIdx >= 0, 'handler ditemukan');
-  const seg = view.slice(oIdx, oIdx + 120);
+  const seg = view.slice(oIdx, oIdx + 1200);
   assert.ok(seg.includes("if (onNavigateToTab) onNavigateToTab('rab-estimasi');"),
     'isi handler tetap: navigasi tab rab-estimasi');
 });

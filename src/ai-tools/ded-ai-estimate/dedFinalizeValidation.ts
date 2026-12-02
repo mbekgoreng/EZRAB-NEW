@@ -231,6 +231,38 @@ function classifyHeldFullAiItem(it: FullAiItem): 'blocked' | 'noPrice' {
   return 'blocked';
 }
 
+/**
+ * Sisa 4a (2026-12-03, cacat live Push #20): proyek tujuan navigasi
+ * "Buka Spreadsheet RAB" sesudah finalisasi. Bukti live: finalisasi
+ * menyimpan ke proyek "Gambar_Kerja", tetapi tombol membuka
+ * spreadsheet proyek Villa yang sedang aktif — navigasi lama hanya
+ * berpindah menu dan mengandalkan proyek aktif ambient saat klik.
+ * Resolusi murni ini menetapkan urutan kebenaran: id eksplisit dari
+ * hasil finalisasi (yang diterima result view) → target finalisasi
+ * terakhir handler induk (ref, tahan closure timer) → target sesi
+ * (tertulis balik saat finalisasi, tahan remount) → null (belum ada
+ * finalisasi: navigasi menu biasa, perilaku lama). Proyek aktif
+ * ambient TIDAK PERNAH menjadi sumber bila finalisasi sudah
+ * menetapkan tujuannya.
+ */
+export interface FinalizeSpreadsheetTargetInput {
+  /** Id proyek dari hasil onFinalize (result view meneruskannya). */
+  explicitProjectId?: string | null;
+  /** Id proyek finalisasi terakhir handler induk (ref). */
+  finalizeTargetProjectId?: string | null;
+  /** session.targetProjectId (ditulis balik finalisasi ke sesi/run store). */
+  sessionTargetProjectId?: string | null;
+}
+
+export function resolveFinalizeSpreadsheetTarget(
+  input: FinalizeSpreadsheetTargetInput,
+): string | null {
+  for (const id of [input.explicitProjectId, input.finalizeTargetProjectId, input.sessionTargetProjectId]) {
+    if (typeof id === 'string' && id !== '') return id;
+  }
+  return null;
+}
+
 /** Daftar kegagalan untuk pesan error (maks 5 + "dan N item lainnya"). */
 export function formatFinalizeFailures(failures: DedFinalizeFailure[], max = 5): string {
   const shown = failures.slice(0, max).map((f) => `• "${f.itemName}": ${f.reason}`);

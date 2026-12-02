@@ -66,8 +66,9 @@ ok(
   'standar: tombol tidak disabled oleh gerbang — klik terkunci menjelaskan alasannya',
 );
 ok(
-  std.includes('window.setTimeout(() => { onOpenSpreadsheet(); }, 2000)'),
-  'standar: sukses finalisasi menavigasi ke spreadsheet (paritas D-05)',
+  // Sisa 4a (2026-12-03): navigasi membawa proyek tujuan finalisasi.
+  std.includes('window.setTimeout(() => { onOpenSpreadsheet(targetProjectId); }, 2000)'),
+  'standar: sukses finalisasi menavigasi ke spreadsheet proyek tujuan (paritas D-05)',
 );
 
 const full = src('ai-tools/ded-full-ai/FullAiResultView.tsx');

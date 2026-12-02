@@ -125,8 +125,13 @@ interface Props {
   output: DedAiOutput;
   onBackToInput: () => void;
   onSaveDraft: (items: DedAiItem[]) => void;
-  onFinalize: (items: DedAiItem[]) => Promise<{ ok: boolean; message: string }>;
-  onOpenSpreadsheet: () => void;
+  /**
+   * Sisa 4a (2026-12-03): hasil finalisasi membawa id + nama proyek
+   * TUJUAN (proyek yang menerima item) agar navigasi spreadsheet
+   * membuka proyek itu — bukan proyek aktif ambient saat klik.
+   */
+  onFinalize: (items: DedAiItem[]) => Promise<{ ok: boolean; message: string; projectId?: string; projectName?: string }>;
+  onOpenSpreadsheet: (projectId?: string) => void;
   /**
    * GATE 4 (5D) — kirim hasil DED ini ke Chat AI (permukaan UI yang
    * ditunda Overhaul Fase 5 ke Fase 9; 5D MEMBUTUHKANNYA karena tanpa
@@ -193,6 +198,12 @@ export const DedAiResultView: React.FC<Props> = ({
   useEffect(() => () => {
     if (finalizeNavTimerRef.current != null) window.clearTimeout(finalizeNavTimerRef.current);
   }, []);
+  // Sisa 4a (2026-12-03): proyek tujuan finalisasi yang berhasil di
+  // layar ini — tombol "Buka Spreadsheet RAB" + timer navigasi
+  // membawanya eksplisit. Tanpa finalisasi di layar ini, undefined
+  // diteruskan dan handler induk menyelesaikan dari target
+  // finalisasi/sesi (resolveFinalizeSpreadsheetTarget).
+  const [finalizedProjectId, setFinalizedProjectId] = useState<string | null>(null);
   // kind 'info' = keadaan netral yang wajib terlihat (sedang
   // berjalan / sudah difinalisasi) — bukan sukses, bukan error.
   const [finalMsg, setFinalMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
@@ -722,12 +733,18 @@ export const DedAiResultView: React.FC<Props> = ({
       setFinalMsg({ kind: res.ok ? 'ok' : 'error', text: res.message });
       scrollFinalizeFeedbackIntoView('dedai-final-msg');
       if (res.ok) {
+        // Sisa 4a (2026-12-03): catat proyek tujuan finalisasi ini —
+        // navigasi otomatis + tombol manual membawanya eksplisit,
+        // bukan proyek aktif ambient (cacat live Push #20:
+        // finalisasi ke "Gambar_Kerja", tombol membuka Villa).
+        if (res.projectId) setFinalizedProjectId(res.projectId);
         // Paritas D-05: finalisasi sukses (termasuk penggabungan
-        // parsial) membawa pengguna ke spreadsheet RAB proyek aktif
-        // sesudah jeda 2 detik agar pesan + notifikasi sempat
-        // terbaca. Penolakan tidak pernah menavigasi.
+        // parsial) membawa pengguna ke spreadsheet RAB proyek TUJUAN
+        // finalisasi sesudah jeda 2 detik agar pesan + notifikasi
+        // sempat terbaca. Penolakan tidak pernah menavigasi.
         if (finalizeNavTimerRef.current != null) window.clearTimeout(finalizeNavTimerRef.current);
-        finalizeNavTimerRef.current = window.setTimeout(() => { onOpenSpreadsheet(); }, 2000);
+        const targetProjectId = res.projectId;
+        finalizeNavTimerRef.current = window.setTimeout(() => { onOpenSpreadsheet(targetProjectId); }, 2000);
       }
     } catch (e: any) {
       const text = e?.message || t('ai.ded.result.err_finalize');
@@ -1860,7 +1877,7 @@ export const DedAiResultView: React.FC<Props> = ({
               >
                 {!gateComplete && !finalized ? <Lock size={16} /> : <FolderCheck size={16} />} {finalized ? t('ai.ded.result.act_finalized') : finalizing ? t('ai.ded.result.act_finalizing') : t('ai.ded.result.act_finalize')}
               </button>
-              <button className="dedai-btn ghost" onClick={onOpenSpreadsheet}>
+              <button className="dedai-btn ghost" onClick={() => onOpenSpreadsheet(finalizedProjectId ?? undefined)}>
                 <Table2 size={16} /> {t('ai.ded.result.act_open_rab')}
               </button>
             </div>

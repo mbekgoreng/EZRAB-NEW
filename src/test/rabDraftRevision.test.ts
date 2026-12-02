@@ -28,6 +28,7 @@ import {
   applyUniversalRevisionFromReply,
   extractExplicitDirectRevisionPlan,
   extractExplicitUniversalRevisionPlan,
+  buildExplicitClausePlan,
   revisionCallFailureMessage,
   explicitNetDisclosure,
   type DraftRevisionPlan,
@@ -1097,6 +1098,134 @@ console.log('== (n) Sisa 4: basis luas paket konsisten pembuatan ↔ penskalaan 
     const scaledDefault = applyUniversalDraftRevisionPlan(liveVillaDraft, scaleDefault, { rawText: 'kolam renang jadi 40m2' });
     check('S4: skala dari basis default ×0,13 (40/312,5)', scaledDefault.changesSummary.some((s) => s.includes('312,5 m² → 40 m² (×0,13)')));
   }
+}
+
+console.log('== (o) SISA 1 live20: atribusi luas kolam — luas bangunan bukan luas kolam ==');
+{
+  // Teks komposit intake (generateFromUniversalContext menempelkan
+  // fakta "(luas bangunan 500 m2)" sesudah teks pengguna) adalah
+  // jalur live yang mencuri 500 ke kolam sebelum perbaikan.
+  const composedRes = buildUniversalDraft(
+    'Buatkan RAB villa 500 m2 dengan kolam renang, beton K-250 (luas bangunan 500 m2)',
+    undefined,
+    { projectId: 'proj-1' },
+  );
+  const composed = composedRes.kind === 'draft' ? composedRes.draft : null;
+  check('S1-live20: draft teks komposit terbentuk', composed != null);
+  if (composed) {
+    const a = composed.assumptions ?? [];
+    check('S1-live20: tidak ada klaim kolam 500 m² dari pesan', !a.some((x) => x.includes('Luas Kolam Renang = 500')));
+    check('S1-live20: tidak ada basis kolam 499,91', !a.some((x) => x.includes('499,91')));
+    check('S1-live20: tidak ada panjang kolam turunan 31,62', !a.some((x) => x.includes('31,62')));
+    check(
+      'S1-live20: pool_area gedung = default 24 berlabel luas kolam tidak disebutkan',
+      a.some((x) => x.includes('Luas Kolam Renang memakai default template (24 m²)') && x.includes('luas kolam tidak disebutkan')),
+    );
+    check('S1-live20: basis kolam = default ±312,5 berlabel asumsi', a.some((x) => x.includes('±312,5 m²')));
+    check('S1-live20: basis gedung tetap 500 m²', a.some((x) => x.includes('[Gedung & Bangunan] Basis luas paket: 500 m²')));
+    check('S1-live20: scopeSpecs olahraga tanpa luas 500', composed.spec.scopeSpecs?.['olahraga']?.areaM2 == null);
+    check('S1-live20: scopeSpecs gedung = 500', composed.spec.scopeSpecs?.['gedung']?.areaM2 === 500);
+    // Revisi kolam→40 memakai basis default yang sama (×0,13).
+    const scalePlan: DraftRevisionPlan = {
+      changes: [{ itemId: 'pkg:olahraga', item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40 }],
+      notes: [],
+    };
+    const scaled = applyUniversalDraftRevisionPlan(composed, scalePlan, { rawText: 'kolam renang jadi 40m2' });
+    check('S1-live20: skala kolam 312,5 → 40 (×0,13)', scaled.changesSummary.some((s) => s.includes('312,5 m² → 40 m² (×0,13)')));
+    const scaledTotals = computeTotals(scaled.candidate);
+    const beforeTotals = computeTotals(composed);
+    check('S1-live20: total villa berubah konsisten sesudah skala', scaledTotals.estimatedTotal < beforeTotals.estimatedTotal);
+  }
+  const explicit85Res = buildUniversalDraft(
+    'Buatkan RAB villa 500 m2, kolam renang 85 m2 (luas bangunan 500 m2)',
+    undefined,
+    { projectId: 'proj-1' },
+  );
+  const explicit85 = explicit85Res.kind === 'draft' ? explicit85Res.draft : null;
+  check('S1-live20: draft kolam eksplisit 85 terbentuk', explicit85 != null);
+  if (explicit85) {
+    const a = explicit85.assumptions ?? [];
+    check('S1-live20: basis kolam 85 teratribusi pengguna', a.some((x) => x.includes('Basis luas paket: 85 m²')));
+    check('S1-live20: pool_area gedung = 85 dari pesan', a.some((x) => x.includes('Luas Kolam Renang = 85 m² (dari pesan Anda)')));
+    check('S1-live20: scopeSpecs olahraga = 85', explicit85.spec.scopeSpecs?.['olahraga']?.areaM2 === 85);
+  }
+}
+
+console.log('== (p) SISA 2 live20: keramik jadi granit 80x80 — jaring klausa + varian katalog ==');
+if (liveVillaDraft) {
+  const net80 = buildExplicitClausePlan(liveVillaDraft, 'keramik jadi granit 80x80');
+  check('S2-live20: jaring mengenali klausa granit 80x80', net80 != null);
+  check(
+    'S2-live20: varian 80x80 tidak ada → catatan tidak ditemukan di katalog',
+    (net80?.notes ?? []).some((n) => n.includes('keramik jadi granit 80x80') && n.includes('tidak ditemukan di katalog')),
+  );
+  // Panggilan rencana disimulasikan gagal (timeout) → pratinjau
+  // jaring tampil, bukan pesan kegagalan total.
+  const timeoutOutcome = applyUniversalRevisionFromReply(
+    liveVillaDraft,
+    'Request timed out',
+    'keramik jadi granit 80x80',
+    'id',
+    { callFailed: true },
+  );
+  check('S2-live20: panggilan gagal → pratinjau jaring (bukan gagal total)', timeoutOutcome.kind === 'applied' && timeoutOutcome.source === 'explicit-net');
+  check(
+    'S2-live20: pratinjau menyebut Tidak diterapkan + varian tidak ditemukan',
+    (timeoutOutcome.result?.changesSummary ?? []).some(
+      (s) => s.startsWith('Tidak diterapkan: keramik jadi granit 80x80') && s.includes('tidak ditemukan di katalog'),
+    ),
+  );
+  if (timeoutOutcome.result) {
+    const pv = buildPlanRevisionPreview(liveVillaDraft, timeoutOutcome.result.candidate, 'keramik jadi granit 80x80', 'proj-1');
+    check(
+      'S2-live20: pratinjau Gate 3 membawa baris tidak-diterapkan, total tetap',
+      pv.changes.some((c) => c.startsWith('Tidak diterapkan: keramik jadi granit 80x80')) &&
+        pv.before.estimatedTotal === pv.after.estimatedTotal,
+    );
+  }
+  // Varian yang ADA di katalog (granit 60x60) → jaring menerapkan
+  // dengan harga katalog resmi.
+  const net60Outcome = applyUniversalRevisionFromReply(liveVillaDraft, '', 'keramik jadi granit 60x60', 'id', { callFailed: true });
+  check('S2-live20: granit 60x60 (varian katalog) diterapkan jaring', net60Outcome.kind === 'applied' && (net60Outcome.result?.applied.length ?? 0) === 1);
+  check(
+    'S2-live20: granit 60x60 berharga katalog resmi 3.9.5.3',
+    (net60Outcome.result?.changesSummary ?? []).some((s) => s.includes('katalog AHSP resmi 3.9.5.3')),
+  );
+  // Klausa lain tetap jalan sementara granit 80x80 tidak diterapkan.
+  const mixedOutcome = applyUniversalRevisionFromReply(
+    liveVillaDraft,
+    '',
+    'keramik jadi granit 80x80, kolam renang jadi 40m2',
+    'id',
+    { callFailed: true },
+  );
+  check('S2-live20: majemuk — skala kolam jalan', (mixedOutcome.result?.applied.length ?? 0) >= 1);
+  check(
+    'S2-live20: majemuk — granit 80x80 disebut tidak diterapkan',
+    (mixedOutcome.result?.changesSummary ?? []).some((s) => s.startsWith('Tidak diterapkan: keramik jadi granit 80x80')),
+  );
+  // Rencana AI yang mengabaikan klausa granit → akuntansi klausa
+  // menyebutnya tidak diterapkan beralasan katalog.
+  const aiIgnorePlan: DraftRevisionPlan = {
+    changes: [{ itemId: 'pkg:olahraga', item: 'Fasilitas Olahraga', action: 'scaleScope', newAreaM2: 40 }],
+    notes: [],
+  };
+  const aiIgnoreApplied = applyUniversalDraftRevisionPlan(liveVillaDraft, aiIgnorePlan, {
+    rawText: 'keramik jadi granit 80x80, kolam renang jadi 40m2',
+  });
+  check(
+    'S2-live20: akuntansi klausa — granit 80x80 tidak diterapkan beralasan katalog',
+    aiIgnoreApplied.unapplied.some(
+      (u) => u.change.item === 'keramik jadi granit 80x80' && u.reason.includes('tidak ditemukan di katalog'),
+    ),
+  );
+  // Pesan kegagalan per kind terpin (lima kalimat berbeda).
+  const kinds = ['provider', 'timeout', 'truncated', 'held', 'unreadable'] as const;
+  const heads = kinds.map((k) => revisionCallFailureMessage(liveVillaDraft.title, 'keramik jadi granit 80x80', 'id', k).split('\n')[0]);
+  check('S2-live20: lima pesan kegagalan berbeda per kind', new Set(heads).size === 5);
+  check('S2-live20: pesan timeout menyebut timeout', heads[1].includes('timeout'));
+  const timeoutMsgOutcome = applyUniversalRevisionFromReply(liveVillaDraft, 'gateway timed out', 'ganti item termahal dengan yang lebih murah', 'id', { callFailed: true });
+  check('S2-live20: teks timeout service → kind timeout', (timeoutMsgOutcome.message ?? '').includes('tidak merespons tepat waktu (timeout)'));
 }
 
 console.log(`\nTOTAL: ${pass} PASS, ${fail} FAIL`);
