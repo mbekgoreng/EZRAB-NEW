@@ -67,6 +67,7 @@ import {
   authorizeRevisionActivation,
   CHAT_AI_ADMIN_ONLY_MESSAGE,
 } from '../ai-tools/ezrab-ai/mutationInventory';
+import { resolveChatWritesEnabled, resolveEffectiveDemoRole } from '../roles/serverRoleTryout';
 import {
   listMutationAuditRecords,
   __resetMutationAuditLogForTests,
@@ -783,6 +784,62 @@ async function main(): Promise<void> {
     check('INV-18 authorizeRevisionActivation tanpa pratinjau menunggu + Tamu → DITOLAK kalimat owner', u18.ok === false && !u18.ok && u18.message === CHAT_AI_ADMIN_ONLY_MESSAGE);
     const u19 = authorizeRevisionActivation({ previewAwaitingConfirmationHere: false, writesEnabled: true });
     check('INV-19 authorizeRevisionActivation tanpa pratinjau menunggu + capability → DIIZINKAN (Admin lama utuh)', u19.ok === true);
+
+    // Peran efektif satu sumber (cacat live 2026-12-03: pemilih peran
+    // menampilkan Super Admin dari default try-out, gerbang membaca
+    // sesi PIN demo kosong → owner ditolak "harus Admin").
+    // Keputusan owner 2026-12-03 (Mode Tes, "untuk test buat jadi
+    // super admin dulu aja") — RE-PIN DISENGAJA INV-22/23/24:
+    // Tamu demo/test (tanpa pilihan eksplisit, TANPA sesi PIN,
+    // TANPA sesi auth nyata) kini terselesaikan SUPER_ADMIN.
+    // Pilihan eksplisit tetap menang; sesi PIN demo tetap mengikuti
+    // kapabilitas PIN; sesi auth nyata tidak berubah; perlindungan
+    // non-Super-Admin (push Admin-only, aktivasi pratinjau
+    // terkonfirmasi) dipin ulang di INV-31..34.
+    const saWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: 'SUPER_ADMIN', hasPinDemoSession: false, hasRealAuthSession: false });
+    check('INV-20 Super Admin terpilih eksplisit (tanpa sesi PIN) → izin tulis chat', saWrites === true);
+    const saCreate = authorizeChatAiMutation('CREATE_PROJECT', saWrites);
+    check('INV-21 CREATE_PROJECT oleh Super Admin efektif → DIIZINKAN', saCreate.ok === true);
+    const tamuWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: null, hasPinDemoSession: false, hasRealAuthSession: false });
+    check('INV-22 Tamu demo/test (tanpa pilihan, tanpa sesi PIN, tanpa sesi nyata) → Super Admin Mode Tes: izin tulis chat', tamuWrites === true);
+    const tamuCreate = authorizeChatAiMutation('CREATE_PROJECT', tamuWrites);
+    check('INV-23 CREATE_PROJECT oleh Tamu Mode Tes (Super Admin efektif) → DIIZINKAN', tamuCreate.ok === true);
+    const tamuPush = authorizeChatAiMutation('PUSH_UNIVERSAL', tamuWrites);
+    check('INV-24 PUSH_UNIVERSAL oleh Tamu Mode Tes (Super Admin efektif) → DIIZINKAN (non-Super-Admin tetap ditolak: INV-33)', tamuPush.ok === true);
+    const tamuActivation = authorizeRevisionActivation({ previewAwaitingConfirmationHere: true, writesEnabled: tamuWrites });
+    check('INV-25 aktivasi pratinjau terkonfirmasi oleh Tamu → TETAP DIIZINKAN', tamuActivation.ok === true);
+    const clientWrites = resolveChatWritesEnabled({ demoWritesEnabled: true, explicitTryoutRole: 'CLIENT', hasPinDemoSession: true, hasRealAuthSession: false });
+    check('INV-26 Klien terpilih eksplisit mempersempit izin walau sesi PIN punya edit-estimate', clientWrites === false);
+    const demoWrites = resolveChatWritesEnabled({ demoWritesEnabled: true, explicitTryoutRole: null, hasPinDemoSession: true, hasRealAuthSession: false });
+    check('INV-27 sesi PIN QS (edit-estimate) tanpa pilihan try-out → izin tulis mengikuti PIN (perilaku lama utuh)', demoWrites === true);
+    const editorWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: 'EDITOR', hasPinDemoSession: false, hasRealAuthSession: false });
+    check('INV-28 Editor terpilih eksplisit → izin tulis chat (matriks try-out)', editorWrites === true);
+    const direksiWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: 'DIREKSI', hasPinDemoSession: false, hasRealAuthSession: false });
+    check('INV-29 Direksi terpilih eksplisit → tanpa izin tulis chat (matriks try-out)', direksiWrites === false);
+    // Mode Tes 2026-12-03 — pin baru: label pemilih peran dan
+    // gerbang membaca resolusi yang sama; sesi PIN tanpa
+    // edit-estimate BUKAN Tamu; sesi auth nyata tidak tersentuh.
+    const tamuRole = resolveEffectiveDemoRole({ demoWritesEnabled: false, explicitTryoutRole: null, hasPinDemoSession: false, hasRealAuthSession: false });
+    check('INV-30 peran efektif Tamu demo/test = SUPER_ADMIN (sumber label pemilih peran = sumber gerbang)', tamuRole === 'SUPER_ADMIN');
+    const kontraktorWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: null, hasPinDemoSession: true, hasRealAuthSession: false });
+    const kontraktorCreate = authorizeChatAiMutation('CREATE_PROJECT', kontraktorWrites);
+    check('INV-31 sesi PIN Kontraktor (ada sesi PIN, tanpa edit-estimate) → tanpa izin tulis, CREATE_PROJECT DITOLAK kalimat owner (PIN bukan Tamu)', kontraktorWrites === false && kontraktorCreate.ok === false && !kontraktorCreate.ok && kontraktorCreate.message === CHAT_AI_ADMIN_ONLY_MESSAGE);
+    const realWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: null, hasPinDemoSession: false, hasRealAuthSession: true });
+    const realRole = resolveEffectiveDemoRole({ demoWritesEnabled: false, explicitTryoutRole: null, hasPinDemoSession: false, hasRealAuthSession: true });
+    const realCreate = authorizeChatAiMutation('CREATE_PROJECT', realWrites);
+    check('INV-32 sesi auth nyata tanpa pilihan → tanpa peran demo tersirat, tanpa izin tulis (jalur auth nyata utuh)', realWrites === false && realRole === null && realCreate.ok === false);
+    const direksiPush = authorizeChatAiMutation('PUSH_UNIVERSAL', resolveChatWritesEnabled({ demoWritesEnabled: true, explicitTryoutRole: 'DIREKSI', hasPinDemoSession: true, hasRealAuthSession: false }));
+    check('INV-33 PUSH_UNIVERSAL resolusi non-Super-Admin (Direksi eksplisit + PIN edit) → TETAP DITOLAK (push tetap Admin)', direksiPush.ok === false);
+    const direksiConfirmed = authorizeRevisionActivation({ previewAwaitingConfirmationHere: true, writesEnabled: direksiWrites });
+    const direksiUnconfirmed = authorizeRevisionActivation({ previewAwaitingConfirmationHere: false, writesEnabled: direksiWrites });
+    check('INV-34 aktivasi pratinjau terkonfirmasi non-Super-Admin → DIIZINKAN; tanpa pratinjau menunggu → DITOLAK (perlindungan Tamu utuh)', direksiConfirmed.ok === true && direksiUnconfirmed.ok === false);
+    const legacyNoWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: null });
+    const legacyWrites = resolveChatWritesEnabled({ demoWritesEnabled: true, explicitTryoutRole: null });
+    check('INV-35 pemanggil lama tanpa hasPinDemoSession → fail-closed mengikuti bit PIN apa adanya (tanpa peran tersirat)', legacyNoWrites === false && legacyWrites === true);
+    const qsRole = resolveEffectiveDemoRole({ demoWritesEnabled: true, explicitTryoutRole: null, hasPinDemoSession: true, hasRealAuthSession: false });
+    check('INV-36 sesi PIN QS → peran try-out efektif null (PIN tidak dipetakan, K-16) tetapi izin tulis dari kapabilitas PIN', qsRole === null && demoWrites === true);
+    const saRealWrites = resolveChatWritesEnabled({ demoWritesEnabled: false, explicitTryoutRole: 'SUPER_ADMIN', hasPinDemoSession: false, hasRealAuthSession: true });
+    check('INV-37 pilihan eksplisit SUPER_ADMIN tetap menang walau ada sesi auth nyata (simulator peran utuh)', saRealWrites === true);
   }
 
   /* ================================================================

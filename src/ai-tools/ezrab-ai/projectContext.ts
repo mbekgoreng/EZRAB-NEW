@@ -68,9 +68,13 @@ function toNumber(v: unknown): number {
 }
 
 import { recalculateCostSummary } from '../../engine/unifiedProjectEngine';
+import {
+  resolveProjectCostConfig,
+  type ProjectCostConfigInput,
+} from '../../engine/projectCostConfig';
 
 export function buildProjectSnapshot(
-  project: { id: string; name: string; costSummary?: Record<string, unknown> } | null | undefined,
+  project: ({ id: string; name: string } & ProjectCostConfigInput) | null | undefined,
   rabItems: Array<Record<string, unknown>> | null | undefined,
 ): ProjectSnapshot | null {
   if (!project?.id) return null;
@@ -119,22 +123,16 @@ export function buildProjectSnapshot(
       priceStatus: s.priceStatus,
       amount: s.totalPrice,
     }));
-    const cs = (project?.costSummary ?? {}) as Record<string, unknown>;
-    const pj = (project ?? {}) as Record<string, unknown>;
-    const summary = recalculateCostSummary(engineItems as never, {
-      /* Overhead: field proyek dulu; bila tak ada, mesin memakai fallback
-       * 0 (keputusan owner 2026-11-08). Selaras dengan kartu total &
-       * Rekapitulasi. */
-      overheadPercent: typeof pj.overheadPercent === 'number' ? pj.overheadPercent : undefined,
-      profitPercent: typeof cs.profitPercent === 'number' ? cs.profitPercent : undefined,
-      taxPercent: typeof cs.taxPercent === 'number' ? cs.taxPercent : undefined,
-      contingencyPercent: typeof cs.contingencyPercent === 'number' ? cs.contingencyPercent : undefined,
-      /* Kebijakan pajak opt-in: snapshot AI memakai flag proyek yang sama
-       * dengan Rekap/kartu; tanpa flag, pajak default MATI. */
-      ppnEnabled: pj.ppnEnabled === true,
-      pphEnabled: pj.pphEnabled === true,
-      pphPercent: typeof pj.pphPercent === 'number' ? pj.pphPercent : (typeof cs.pphPercent === 'number' ? cs.pphPercent : 0),
-    } as never);
+    // B4: SATU resolver konfigurasi kanonis yang sama dengan dashboard/
+    // Rekap/surat — aturan field proyek → costSummary → default mesin.
+    // Jalur lama membaca profit/pajak hanya dari costSummary dan flag PPN
+    // dari objek proyek yang field-nya sudah terpotong pemanggil, sehingga
+    // chat menampilkan Rp937.243.013 (biaya langsung + profit saja, PPN
+    // hilang) untuk proyek demo yang grand totalnya Rp1.089.879.733.
+    const summary = recalculateCostSummary(
+      engineItems as never,
+      resolveProjectCostConfig(project) as never,
+    );
     costBreakdown = {
       directCost: summary.directCost,
       overheadPercent: summary.overheadPercent,

@@ -28,6 +28,10 @@ export const EstimatorBulkActionBar: React.FC<EstimatorBulkActionBarProps> = ({
         bottom: '24px',
         left: '50%',
         transform: 'translateX(-50%)',
+        // Lane C (C6): tepi kanan bar tidak pernah masuk zona launcher
+        // asisten melayang (kanan bawah ±120px) — tombol aksi massal
+        // tidak tertutup maskot di lebar sempit.
+        maxWidth: 'calc(100vw - 240px)',
         background: '#0F172A',
         borderRadius: 'var(--ez-radius-control)',
         padding: '10px 18px',

@@ -61,6 +61,12 @@ export interface DocFunnelProps {
   /** Generate draf lewat mesin DocCreator (orchestrator CREATE_DOCUMENT). */
   onGenerate: (req: FunnelGenerateRequest) => Promise<FunnelGenerateResult>;
   /**
+   * Buat draf dari template/contoh TANPA AI (jalur template funnel, B1):
+   * contoh template digabung dengan data proyek aktif + tanggal pilihan.
+   * Opsional — tanpa prop ini tombol template tidak dirender.
+   */
+  onGenerateFromTemplate?: (req: FunnelGenerateRequest) => Promise<FunnelGenerateResult>;
+  /**
    * Sempurnakan custom prompt dengan AI (DocCreator → ENHANCE_TEXT).
    * Opsional: bila tidak diberikan (atau paket terkunci), tombol AI memakai
    * bingkai deterministik enhanceFunnelPrompt sebagai fallback.
@@ -81,6 +87,12 @@ export interface DocFunnelProps {
   /** Gerbang paket (simulasi) — sama dengan gerbang mode AI form lama. */
   docAiAllowed: boolean;
   docAiLockedMsg: string;
+  /**
+   * Pemberitahuan mode demo (A1): AI Document aktif karena saldo
+   * simulasi, bukan hak paket. Ditampilkan di langkah Periksa agar
+   * pengguna demo tahu generate berjalan dengan kredit simulasi.
+   */
+  docAiDemoNotice?: string | null;
   /**
    * Label data yang belum tersedia pada draf hasil generate (missingFields
    * orchestrator) — ditampilkan di langkah Selesai agar pengguna tahu
@@ -117,6 +129,7 @@ const CATEGORY_DESCS: Record<FunnelCategoryId, string> = {
 
 export const DocFunnel: React.FC<DocFunnelProps> = ({
   onGenerate,
+  onGenerateFromTemplate,
   onEnhancePrompt,
   onExport,
   onOpenInEditor,
@@ -126,6 +139,7 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
   kopHeaderHtml,
   docAiAllowed,
   docAiLockedMsg,
+  docAiDemoNotice,
   missingLabels,
   truncated,
 }) => {
@@ -191,6 +205,14 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
       return;
     }
     setEnhanceNote(null);
+    // A3-DocAI: paket terkunci — klik tombol AI wajib menampilkan pesan
+    // kunci, bukan jatuh diam-diam ke bingkai deterministik.
+    if (!docAiAllowed) {
+      setEnhanceNote(`${docAiLockedMsg} Prompt dibingkai otomatis sebagai gantinya.`);
+      const enhancedLocked = enhanceFunnelPrompt(prompt, choice.label);
+      if (enhancedLocked) setPrompt(enhancedLocked);
+      return;
+    }
     if (onEnhancePrompt && docAiAllowed) {
       setEnhanceBusy(true);
       try {
@@ -232,6 +254,30 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
     setError(null);
     try {
       const res = await onGenerate({ choice, prompt: prompt.trim(), date });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setDoneDraft(res.draft);
+      setDoneHtml(res.html);
+      setStep(5);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Jalur template (tanpa AI, B1): tidak butuh prompt & tidak terkunci
+      paket AI — draf disusun dari contoh template + data proyek aktif. */
+  const handleGenerateFromTemplate = async () => {
+    if (!choice || busy || !onGenerateFromTemplate) return;
+    if (!date) {
+      setError('Pilih tanggal dokumen terlebih dahulu.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await onGenerateFromTemplate({ choice, prompt: prompt.trim(), date });
       if (!res.ok) {
         setError(res.error);
         return;
@@ -315,25 +361,45 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
           {backBtn(1, 'Kembali ke kategori')}
           <h3 className="docai-funnel-h">{categoryLabel}</h3>
           {category === 'penawaran-tender' ? (
-            <div className="docai-funnel-infocard">
-              <Briefcase size={22} />
-              <div>
-                <strong>Paket 19 dokumen tender</strong>
-                <p>
-                  Dokumen tender resmi — surat penawaran, kontrak, dan administrasi tender —
-                  disusun dari data proyek &amp; RAB di Dokumen Proyek.
-                </p>
+            <>
+              {/* B1: Surat Penawaran bisa dibuat langsung dari funnel. */}
+              <div className="docai-funnel-choices" role="list">
+                {choices.map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    role="listitem"
+                    className="docai-funnel-choice"
+                    onClick={() => pickChoice(c)}
+                  >
+                    <span>
+                      <span className="docai-funnel-choicelabel">{c.label}</span>
+                      {c.desc && <span className="docai-funnel-choicedesc">{c.desc}</span>}
+                    </span>
+                    <ArrowRight size={16} className="docai-funnel-cardarrow" />
+                  </button>
+                ))}
               </div>
-              {onNavigateToMenu && (
-                <button
-                  type="button"
-                  className="docai-btn-primary"
-                  onClick={() => onNavigateToMenu('dokumen-tender')}
-                >
-                  Buka Dokumen Proyek <ArrowRight size={14} />
-                </button>
-              )}
-            </div>
+              <div className="docai-funnel-infocard" style={{ marginTop: 12 }}>
+                <Briefcase size={22} />
+                <div>
+                  <strong>Paket 19 dokumen tender</strong>
+                  <p>
+                    Paket lengkap dokumen tender resmi — kontrak dan administrasi tender —
+                    disusun dari data proyek &amp; RAB di Dokumen Proyek.
+                  </p>
+                </div>
+                {onNavigateToMenu && (
+                  <button
+                    type="button"
+                    className="docai-btn-ghost"
+                    onClick={() => onNavigateToMenu('dokumen-tender')}
+                  >
+                    Buka Dokumen Proyek <ArrowRight size={14} />
+                  </button>
+                )}
+              </div>
+            </>
           ) : (
             <div className="docai-funnel-choices" role="list">
               {choices.map((c) => (
@@ -436,6 +502,17 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
             >
               Lanjut ke Periksa <ArrowRight size={15} />
             </button>
+            {onGenerateFromTemplate && (
+              <button
+                type="button"
+                className="docai-btn-ghost"
+                disabled={!date}
+                onClick={() => setStep(4)}
+                title="Buat dari template tanpa AI — prompt tidak wajib diisi"
+              >
+                Buat dari Template (tanpa AI)
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -462,19 +539,25 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
             </div>
             <div className="docai-funnel-reviewrow">
               <span className="docai-funnel-reviewkey">Custom prompt</span>
-              <span className="docai-funnel-reviewval">{prompt}</span>
+              <span className="docai-funnel-reviewval">{prompt.trim() ? prompt : '— (jalur template, tanpa prompt)'}</span>
               <button type="button" className="docai-linkbtn" onClick={() => setStep(3)}>
                 Ubah
               </button>
             </div>
           </div>
           <p className="docai-hint" style={{ textAlign: 'left' }}>
-            Struktur, bahasa formal, dan pasal standar disusun AI dari template. Data yang belum
-            Anda berikan ditandai <strong>[ISI: ...]</strong> pada draf — tidak dikarang.
+            Jalur AI — Struktur, bahasa formal, dan pasal standar disusun AI dari template. Jalur
+            template: draf disusun dari contoh template yang digabung data proyek aktif Anda.
+            Data yang belum Anda berikan ditandai <strong>[ISI: ...]</strong> pada draf — tidak dikarang.
           </p>
           {!docAiAllowed && (
             <div role="alert" className="docai-funnel-lock">
               <Lock size={14} /> {docAiLockedMsg}
+            </div>
+          )}
+          {docAiAllowed && docAiDemoNotice && (
+            <div role="note" className="docai-demostrip" style={{ marginTop: 10 }}>
+              {docAiDemoNotice}
             </div>
           )}
           {error && (
@@ -483,11 +566,13 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
             </div>
           )}
           <div className="docai-funnel-actions">
+            {/* A3-DocAI: tombol TIDAK dinonaktifkan saat paket terkunci —
+                klik menampilkan pesan kunci (handleGenerate), bukan no-op diam. */}
             <button
               type="button"
               className="docai-btn-primary docai-runbtn"
               onClick={() => void handleGenerate()}
-              disabled={busy || !docAiAllowed}
+              disabled={busy}
             >
               {busy ? (
                 <>
@@ -495,10 +580,21 @@ export const DocFunnel: React.FC<DocFunnelProps> = ({
                 </>
               ) : (
                 <>
-                  <Sparkles size={15} /> Buat Dokumen
+                  <Sparkles size={15} /> Buat Dokumen (AI)
                 </>
               )}
             </button>
+            {onGenerateFromTemplate && (
+              <button
+                type="button"
+                className="docai-btn-ghost"
+                onClick={() => void handleGenerateFromTemplate()}
+                disabled={busy}
+                title="Susun draf dari contoh template + data proyek aktif, tanpa AI"
+              >
+                <FileText size={15} /> Buat dari Template (tanpa AI)
+              </button>
+            )}
           </div>
         </div>
       )}

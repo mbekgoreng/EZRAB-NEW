@@ -1,5 +1,10 @@
 import type { DocumentDefinition, DocumentField, ProjectMasterData } from './types';
 import type { DocumentSourceContext } from './documentData';
+import { recalculateCostSummary } from '../engine/unifiedProjectEngine';
+import {
+  canonicalItemAmount,
+  resolveProjectCostConfig,
+} from '../engine/projectCostConfig';
 
 export interface TemplateVariableMeta {
   path: string;
@@ -48,15 +53,21 @@ export const VARIABLE_REGISTRY: Record<string, TemplateVariableMeta> = {
   'letter.attachment': { path: 'letter.attachment', label: 'Lampiran', sourceType: 'OPTIONAL', description: 'Keterangan lampiran berkas' },
   'letter.subject': { path: 'letter.subject', label: 'Perihal Surat', sourceType: 'OPTIONAL', description: 'Subjek atau perihal surat' },
   'letter.date': { path: 'letter.date', label: 'Tanggal Surat', sourceType: 'AUTO', description: 'Tanggal pembuatan dokumen' },
+
+  'offer.validity': { path: 'offer.validity', label: 'Masa Berlaku Penawaran', sourceType: 'USER', description: 'Masa berlaku penawaran dari isian pengguna (hari kalender + terbilang) — tidak pernah dikunci angka bawaan' },
+  'offer.validityDays': { path: 'offer.validityDays', label: 'Masa Berlaku Penawaran (hari)', sourceType: 'USER', description: 'Jumlah hari kalender masa berlaku penawaran yang diisi pengguna' },
+  'rab.directCost': { path: 'rab.directCost', label: 'Biaya Langsung RAB (Rp)', sourceType: 'AUTO', description: 'Biaya langsung kanonis (Σ item berharga) sebelum overhead/profit/pajak' },
+  'rab.totalLabel': { path: 'rab.totalLabel', label: 'Basis Total Nilai RAB', sourceType: 'AUTO', description: 'Label basis grand total: komponen overhead/profit/pajak yang benar-benar diterapkan konfigurasi proyek' },
 };
 
 /**
  * Robust Indonesian Currency "Terbilang" Converter
  * Converts numeric amounts into formal Indonesian words, e.g. 1.250.000.000 -> "Satu Miliar Dua Ratus Lima Puluh Juta Rupiah"
  */
-export function numberToWordsRupiah(amount: number | string): string {
+/** Terbilang bilangan bulat bahasa Indonesia (tanpa satuan). */
+export function numberToWordsId(amount: number | string): string {
   const num = typeof amount === 'string' ? parseFloat(amount.replace(/[^0-9.-]/g, '')) : amount;
-  if (isNaN(num) || num === 0) return 'Nol Rupiah';
+  if (isNaN(num) || num === 0) return 'Nol';
 
   const units = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan', 'Sepuluh', 'Sebelas'];
 
@@ -76,8 +87,24 @@ export function numberToWordsRupiah(amount: number | string): string {
   }
 
   const rounded = Math.round(Math.abs(num));
-  const words = convert(rounded).replace(/\s+/g, ' ').trim();
-  return `${words} Rupiah`;
+  return convert(rounded).replace(/\s+/g, ' ').trim();
+}
+
+export function numberToWordsRupiah(amount: number | string): string {
+  return `${numberToWordsId(amount)} Rupiah`;
+}
+
+/**
+ * Masa berlaku penawaran dari isian pengguna (B3c): "30 (tiga puluh) hari
+ * kalender". Mengembalikan '' bila pengguna belum mengisi — pemanggil
+ * (resolver) menghapus kalimat masa berlaku secara bersih, BUKAN mengunci
+ * angka bawaan seperti 60/30 hari.
+ */
+export function formatOfferValidity(raw: unknown): string {
+  const days = typeof raw === 'number' ? raw : parseFloat(String(raw ?? '').replace(/[^0-9.-]/g, ''));
+  if (!Number.isFinite(days) || days <= 0) return '';
+  const whole = Math.round(days);
+  return `${whole} (${numberToWordsId(whole).toLowerCase()}) hari kalender`;
 }
 
 /**
@@ -98,6 +125,7 @@ export interface TemplateContext {
   signatory: Record<string, any>;
   recipient: Record<string, any>;
   letter: Record<string, any>;
+  offer: Record<string, any>;
 }
 
 /**
@@ -111,20 +139,53 @@ export function buildTemplateContext(
   const rabItems = sourceContext.rabItems || [];
   const scheduleTasks = sourceContext.scheduleTasks || [];
 
-  // 1. Calculate RAB Grand Total
+  // 1. Total RAB dari SATU sumber kebenaran (B4): mesin kanonis yang sama
+  // dengan dashboard/Rekap/chat — recalculateCostSummary atas jumlah item
+  // kanonis + konfigurasi proyek dari resolver kanonis. Rumus lama di sini
+  // menjumlah totalPrice mentah (= biaya langsung) lalu melabelinya
+  // "total nilai penawaran", sehingga surat menampilkan Rp892.612.393
+  // sementara dashboard menampilkan grand total Rp1.089.879.733 untuk
+  // proyek demo yang sama.
+  const costConfig = resolveProjectCostConfig(sourceContext.costConfig ?? null);
   let totalRab = 0;
+  let directCost = 0;
+  let rabTotalLabel = 'Grand Total (= Biaya Langsung; overhead, profit, dan pajak 0% sesuai konfigurasi proyek)';
   if (rabItems.length > 0) {
-    totalRab = rabItems.reduce((sum, item: any) => {
-      const val = Number(item.totalPrice ?? item.amount ?? (Number(item.volume || 0) * Number(item.unitPrice || 0)));
-      return sum + (isNaN(val) ? 0 : val);
-    }, 0);
+    const engineItems = rabItems.map((item: any) => ({
+      amount: canonicalItemAmount({
+        amount: item.amount ?? item.totalPrice ?? null,
+        volume: item.volume,
+        unitPrice: item.unitPrice,
+        priceStatus: item.priceStatus,
+      }),
+      priceStatus: item.priceStatus,
+      taxIncludedPpn: item.taxIncludedPpn,
+      taxIncludedPph: item.taxIncludedPph,
+      priceCostBasis: item.priceCostBasis,
+    }));
+    const summary = recalculateCostSummary(engineItems as never, costConfig as never);
+    totalRab = summary.grandTotal;
+    directCost = summary.directCost;
+    const parts: string[] = [];
+    if (summary.overheadPercent > 0) parts.push(`overhead ${summary.overheadPercent}%`);
+    if (summary.profitPercent > 0) parts.push(`profit ${summary.profitPercent}%`);
+    if ((summary.contingencyPercent ?? 0) > 0) parts.push(`kontingensi ${summary.contingencyPercent}%`);
+    if ((summary.directorMarkupPercent ?? 0) > 0) parts.push(`markup direksi ${summary.directorMarkupPercent}%`);
+    if (costConfig.ppnEnabled && summary.taxPercent > 0) parts.push(`PPN ${summary.taxPercent}%`);
+    if (costConfig.pphEnabled && (summary.pphPercent ?? 0) > 0) parts.push(`PPh ${summary.pphPercent}%`);
+    rabTotalLabel = parts.length > 0
+      ? `Grand Total (Biaya Langsung + ${parts.join(' + ')})`
+      : 'Grand Total (= Biaya Langsung; overhead, profit, dan pajak 0% sesuai konfigurasi proyek)';
   } else if (master.contractValue) {
     const raw = typeof master.contractValue === 'number' ? master.contractValue : parseFloat(String(master.contractValue).replace(/[^0-9.-]/g, ''));
     totalRab = isNaN(raw) ? 0 : raw;
+    directCost = totalRab;
+    rabTotalLabel = 'Nilai kontrak proyek (belum ada item RAB untuk dihitung ulang)';
   }
 
   const rabInWords = numberToWordsRupiah(totalRab);
   const formattedRab = formatRupiah(totalRab);
+  const formattedDirect = formatRupiah(directCost);
 
   // 2. Schedule metadata
   const taskCount = scheduleTasks.length;
@@ -136,27 +197,48 @@ export function buildTemplateContext(
 
   const todayStr = new Date().toLocaleDateString('id-ID', { year: 'numeric', month: 'long', day: 'numeric' });
 
+  // Durasi (B3b): nilai kosong TIDAK diganti '—' (menghasilkan "selama —");
+  // bila master kosong tetapi jadwal proyek ada, durasi diturunkan dari
+  // jadwal; bila keduanya kosong, resolver menghapus kalimatnya bersih.
+  const duration =
+    master.duration ||
+    (durationWeeks > 0 ? `${durationWeeks} minggu (${durationWeeks * 7} hari kalender)` : '');
+
+  // Identitas perusahaan (B3e): isian pengguna (kop perusahaan terpilih /
+  // field company.*) menang atas master — sebelumnya nama perusahaan yang
+  // dimasukkan pengguna di kop diabaikan badan surat.
+  const userStr = (...keys: string[]): string => {
+    for (const k of keys) {
+      const v = userValues[k];
+      if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+    }
+    return '';
+  };
+
   return {
     project: {
-      name: master.projectName || '—',
-      number: master.projectNumber || '—',
-      location: master.location || (master as any).address || '—',
-      owner: master.owner || '—',
-      contractor: master.contractor || master.companyName || '—',
+      name: master.projectName || '',
+      number: master.projectNumber || '',
+      location: master.location || (master as any).address || '',
+      owner: master.owner || '',
+      contractor: master.contractor || userStr('company.name', 'companyName') || master.companyName || '',
       value: formattedRab,
-      duration: master.duration || '—',
-      startDate: master.startDate || '—',
-      endDate: master.endDate || '—',
-      tenderNumber: master.tenderNumber || master.projectNumber || '—',
+      duration,
+      startDate: master.startDate || '',
+      endDate: master.endDate || '',
+      tenderNumber: master.tenderNumber || master.projectNumber || '',
     },
     rab: {
       grandTotal: formattedRab,
       grandTotalNumeric: totalRab,
       grandTotalInWords: rabInWords,
+      directCost: formattedDirect,
+      directCostNumeric: directCost,
+      totalLabel: rabTotalLabel,
       itemCount: rabItems.length,
     },
     boq: {
-      total: formattedRab,
+      total: formattedDirect,
       // Batch 4.1: the narrative total label must disclose partial status.
       // The summed total only includes priced items; when any item lacks a
       // usable price the label says so, otherwise it stays exactly as before.
@@ -174,10 +256,14 @@ export function buildTemplateContext(
       durationWeeks,
     },
     company: {
-      name: master.companyName || master.contractor || '—',
-      address: master.companyAddress || '—',
-      phone: master.companyPhone || '—',
-      email: master.companyEmail || '—',
+      name: userStr('company.name', 'companyName') || master.companyName || master.contractor || '',
+      address: userStr('company.address', 'companyAddress') || master.companyAddress || '',
+      phone: userStr('company.phone', 'companyPhone') || master.companyPhone || '',
+      email: userStr('company.email', 'companyEmail') || master.companyEmail || '',
+    },
+    offer: {
+      validityDays: userStr('offer.validityDays'),
+      validity: formatOfferValidity(userValues['offer.validityDays']),
     },
     signatory: {
       name: userValues['signatory.name'] || userValues['signatory'] || userValues['director'] || master.director || '',
@@ -202,6 +288,67 @@ export interface TemplateResolutionResult {
   text: string;
   missingVariables: string[];
   resolvedValues: Record<string, string>;
+}
+
+/** Penanda internal variabel tak terisi (tidak pernah tampil ke pengguna). */
+const MISSING_MARKER = '\u0001MISSING\u0001';
+
+/**
+ * Hapus placeholder tak terisi secara bersih (B3a/B3b): baris yang isinya
+ * hanya placeholder (mis. baris "{{recipient.position}}") dibuang; kalimat
+ * yang memuat placeholder di tengah kalimat (mis. "Waktu pelaksanaan
+ * pekerjaan selama {{project.duration}} terhitung sejak …") dibuang utuh;
+ * kalimat lain pada baris yang sama tetap tampil. Placeholder mentah
+ * "[recipient.position]" / "{{…}}" TIDAK PERNAH mencapai keluaran.
+ */
+export function omitUnresolvedPlaceholders(text: string): string {
+  const marked = text
+    .replace(/\{\{[a-zA-Z0-9_.]+\}\}/g, MISSING_MARKER)
+    .replace(/\[[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+\]/g, MISSING_MARKER);
+  if (!marked.includes(MISSING_MARKER)) return text;
+  const outLines: string[] = [];
+  for (const line of marked.split('\n')) {
+    if (!line.includes(MISSING_MARKER)) {
+      outLines.push(line);
+      continue;
+    }
+    // Baris yang tersisa hanya label/tanda baca sesudah placeholder dibuang
+    // (mis. "Nomor: {{letter.number}}") → buang seluruh baris.
+    const withoutMarkers = line.split(MISSING_MARKER).join('');
+    if (/^[\s:.\-–—/()]*$/.test(withoutMarkers) || /^[A-Za-zÀ-ÿ ]{1,40}:$/.test(withoutMarkers.trim())) {
+      continue;
+    }
+    // Kalimat per kalimat: buang hanya kalimat yang memuat placeholder.
+    const sentences = line.split(/(?<=[.!?])\s+/);
+    const kept = sentences.filter((s) => !s.includes(MISSING_MARKER));
+    if (kept.length === 0) continue;
+    outLines.push(kept.join(' '));
+  }
+  return outLines.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/**
+ * Preset "Draft Pembuka Formal" (B5): mengisi HANYA field pembuka yang
+ * masih kosong. Mengembalikan daftar field yang benar-benar berubah —
+ * pemanggil menampilkan toast sukses hanya bila daftar itu tidak kosong.
+ * Nilai nomor/nama penerima adalah CONTOH dan dilabeli sebagai contoh.
+ */
+export function applyFormalOpeningPreset(
+  values: Record<string, any>
+): { values: Record<string, any>; changed: Array<{ key: string; label: string; example: boolean }> } {
+  const next = { ...values };
+  const changed: Array<{ key: string; label: string; example: boolean }> = [];
+  const fill = (key: string, value: string, label: string, example: boolean) => {
+    const cur = next[key];
+    if (cur === undefined || cur === null || String(cur).trim() === '') {
+      next[key] = value;
+      changed.push({ key, label, example });
+    }
+  };
+  fill('letter.number', '012/SPH/AKM/IV/2026', 'Nomor Surat', true);
+  fill('recipient.name', 'Pokja Pemilihan / PPK Konstruksi', 'Nama Penerima', true);
+  fill('signatory.position', 'Direktur Utama', 'Jabatan Penandatangan', false);
+  return { values: next, changed };
 }
 
 /**
@@ -252,8 +399,9 @@ export function resolveTemplateVariables(
       key = legacyAliasMap[key];
     }
 
-    // Direct lookup in userValues first
-    if (userValues[key] !== undefined && userValues[key] !== null && String(userValues[key]).trim() !== '') {
+    // Direct lookup in userValues first ('—' adalah penanda kosong warisan,
+    // bukan nilai — perlakukan sebagai belum terisi, B3b)
+    if (userValues[key] !== undefined && userValues[key] !== null && String(userValues[key]).trim() !== '' && String(userValues[key]).trim() !== '—') {
       const val = String(userValues[key]);
       resolvedValues[key] = val;
       return val;
@@ -271,19 +419,20 @@ export function resolveTemplateVariables(
       }
     }
 
-    if (cur !== undefined && cur !== null && String(cur).trim() !== '') {
+    if (cur !== undefined && cur !== null && String(cur).trim() !== '' && String(cur).trim() !== '—') {
       const val = String(cur);
       resolvedValues[key] = val;
       return val;
     }
 
-    // Variable not resolved
+    // Variable not resolved (B3a): jangan pernah mencetak "[kunci]" mentah —
+    // tandai untuk dihapus bersih (baris/kalimatnya) sesudah substitusi.
     missingVariables.push(key);
-    return `[${key}]`;
+    return MISSING_MARKER;
   });
 
   return {
-    text: resolvedText,
+    text: omitUnresolvedPlaceholders(resolvedText),
     missingVariables: Array.from(new Set(missingVariables)),
     resolvedValues,
   };

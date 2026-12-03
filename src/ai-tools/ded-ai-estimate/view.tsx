@@ -57,6 +57,8 @@ import { attachDedToProject } from '../ezrab-ai/dedQtoIntegration';
 import { notificationBus } from '../../notifications/notificationBus';
 import { useProject } from '../../context/ProjectContext';
 import { useRole } from '../../auth/RoleContext';
+import { useAuth } from '../../auth/AuthContext';
+import { readExplicitTryoutRole, resolveChatWritesEnabled } from '../../roles/serverRoleTryout';
 import { authorizeChatAiMutation } from '../ezrab-ai/mutationInventory';
 import { appendMutationAuditRecord } from '../ezrab-ai/mutationAuditLog';
 import { useI18n } from '../../i18n/I18nContext';
@@ -156,6 +158,10 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   // milik peran server saat mendarat — WC-06/P1-03 di
   // mutationInventory.ts).
   const { activeRole, hasCapability } = useRole();
+  // Sesi auth nyata (Supabase) — masukan resolusi peran efektif
+  // yang sama dengan Chat AI (Tamu demo/test tanpa sesi PIN &
+  // tanpa sesi nyata = Super Admin, Mode Tes owner 2026-12-03).
+  const { session: supabaseSession } = useAuth();
   // Saldo kredit simulasi (store bersama mockAdapter — angka yang sama
   // dengan yang dilihat InputView) untuk chip Kredit AI di bar atas shell.
   const { balance: creditBalance } = useCreditSimulation();
@@ -1065,7 +1071,12 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     // tetap berjalan SEBELUM validasi (kunci tak dikenal tetap
     // fail-closed; penolakan apa pun memakai kalimat owner persis
     // — lihat mutationInventory.ts).
-    const cap = authorizeChatAiMutation('DED_FINALIZE', hasCapability('edit-estimate'), 'ui');
+    const cap = authorizeChatAiMutation('DED_FINALIZE', resolveChatWritesEnabled({
+      demoWritesEnabled: hasCapability('edit-estimate'),
+      explicitTryoutRole: readExplicitTryoutRole(),
+      hasPinDemoSession: activeRole !== null,
+      hasRealAuthSession: supabaseSession !== null,
+    }), 'ui');
     if (!cap.ok) {
       // Penolakan tidak boleh diam: notifikasi global + pesan hasil.
       notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message: cap.message });
@@ -1247,7 +1258,12 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
     // §4.2, yang cakupannya mutasi melalui Chat AI. Konsultasi
     // inventaris tetap sebelum validasi. §4.5 tidak mengubah jalur
     // ini (klik Finalisasi SENDIRI adalah konfirmasi eksplisitnya).
-    const cap = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', hasCapability('edit-estimate'), 'ui');
+    const cap = authorizeChatAiMutation('DED_FINALIZE_FULL_AI', resolveChatWritesEnabled({
+      demoWritesEnabled: hasCapability('edit-estimate'),
+      explicitTryoutRole: readExplicitTryoutRole(),
+      hasPinDemoSession: activeRole !== null,
+      hasRealAuthSession: supabaseSession !== null,
+    }), 'ui');
     if (!cap.ok) {
       notificationBus.publish({ type: 'error', title: t('ai.ded.view.finalize_refuse_title'), message: cap.message });
       return { ok: false, message: cap.message };

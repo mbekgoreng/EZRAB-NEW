@@ -9,9 +9,12 @@
 // Gaya harness sama seperti billingPlans.test.ts (plain, tanpa vitest).
 // Jalankan dari root repo:
 //   npx --yes esbuild src/test/billingDemoGate.test.ts --bundle --platform=node --format=cjs --outfile=/tmp/billing-demo-gate.cjs && node /tmp/billing-demo-gate.cjs
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   aiFeatureLockedMessage,
   planAllowsAiFeature,
+  resolveAiFeatureGate,
 } from '../ai-credits/featureGate';
 import {
   mockConsume,
@@ -58,8 +61,21 @@ check('free: consume ded-ai di atas saldo gagal wajar', mockConsume('ded-ai', 50
 check('free: saldo tidak berubah oleh consume gagal', mockGetBalance().total === 84);
 
 console.log('=== Saldo awal paket berbayar ===');
+// RE-PIN DISENGAJA (Mode Tes owner 2026-12-03): paket demo
+// default starter → pro agar DED AI + AI Document terbuka saat
+// pengujian. Pin gerbang di bawah memasang paketnya eksplisit.
 mockReset();
-check('default (starter): 5.000', mockGetBalance().total === 5_000);
+check('default (pro, Mode Tes): 10.000', mockGetBalance().total === 10_000 && mockGetBalance().plan === 'pro');
+check('default pro: DED AI + AI Document TERBUKA di keadaan demo segar',
+  planAllowsAiFeature(mockGetBalance().plan, 'ded-ai') && planAllowsAiFeature(mockGetBalance().plan, 'ai-document'));
+mockSetPlan('free');
+check('sesudah mockSetPlan(free): DED AI + AI Document TERKUNCI lagi (uji gerbang tetap bisa)',
+  !planAllowsAiFeature(mockGetBalance().plan, 'ded-ai') && !planAllowsAiFeature(mockGetBalance().plan, 'ai-document'));
+const msgFreeDed = aiFeatureLockedMessage('free', 'ded-ai');
+const msgFreeDoc = aiFeatureLockedMessage('free', 'ai-document');
+check('pesan kunci free menyebut fitur + paket (DED AI / AI Document + Free)',
+  msgFreeDed.includes('DED AI') && msgFreeDed.includes('Free') && msgFreeDoc.includes('AI Document') && msgFreeDoc.includes('Free'));
+mockReset();
 mockSetPlan('pro');
 check('pro: 10.000', mockGetBalance().total === 10_000);
 mockSetPlan('business');
@@ -69,6 +85,7 @@ check('starter: 5.000', mockGetBalance().total === 5_000);
 
 console.log('=== Ganti paket membersihkan bucket top-up/bonus paket sebelumnya ===');
 mockReset();
+mockSetPlan('starter'); // eksplisit: pin ini menguji bucket, bukan default
 mockTopUp('topup-1500');
 check('starter sesudah top-up 1.500: total 6.500', mockGetBalance().total === 6_500);
 mockSetPlan('pro');
@@ -88,6 +105,7 @@ check('top-up free: ledger tidak bertambah', mockGetLedger().length === ledgerBe
 
 console.log('=== Top-up paket berbayar tetap berfungsi (simulasi) ===');
 mockReset();
+mockSetPlan('starter'); // eksplisit: pin top-up starter, bukan default
 const resStarter = mockTopUp('topup-1500');
 check("top-up starter: status 'simulated'", resStarter.status === 'simulated');
 check('top-up starter K6: +1.500 (tier Spec, tanpa bonus)', mockGetBalance().total === 6_500 && resStarter.bonusCredits === 0);
@@ -98,19 +116,26 @@ mockSetPlan('free');
 check('free: debit ded-ai DITOLAK walau saldo cukup (100 >= 50)',
   mockConsume('ded-ai', 50, 'uji debit ded free') === false);
 check('free: saldo utuh sesudah penolakan ded-ai', mockGetBalance().total === 100);
-check('free: debit ai-document DITOLAK walau saldo cukup',
+// RE-PIN ANTAR-LANE (keputusan koordinator 2026-12-03, menggantikan
+// pengecualian showcase): simulasi WAJIB menghormati paket simulasi
+// aktif — default demo 'pro' membuka Document AI untuk tes, tetapi
+// mockSetPlan('free'|'starter') benar-benar mengunci lagi di lapisan
+// debit (syarat A2: gerbang tetap bisa diuji).
+check('free: debit ai-document DITOLAK di simulasi (paket simulasi Free mengunci)',
   mockConsume('ai-document', 50, 'uji debit dokumen free') === false);
-check('free: saldo utuh sesudah penolakan ai-document', mockGetBalance().total === 100);
+check('free: saldo utuh 100 sesudah penolakan ai-document', mockGetBalance().total === 100);
 mockReset();
-check('starter: debit ai-document DITOLAK (locked di matriks kanonis)',
+mockSetPlan('starter'); // eksplisit: pin gerbang starter, bukan default
+check('starter: debit ai-document DITOLAK di simulasi (paket simulasi Starter mengunci)',
   mockConsume('ai-document', 50, 'uji debit dokumen starter') === false);
-check('starter: saldo utuh 5.000', mockGetBalance().total === 5_000);
+check('starter: saldo utuh 5.000 sesudah penolakan ai-document', mockGetBalance().total === 5_000);
 check('starter: debit ded-ai tetap BOLEH (matriks: dedAi true)',
   mockConsume('ded-ai', 50, 'uji debit ded starter') === true);
 check('starter: saldo 4.950 sesudah debit ded sah', mockGetBalance().total === 4_950);
 
 console.log('=== WS-B: idempotency debit via jobReference ===');
 mockReset();
+mockSetPlan('starter'); // eksplisit: aritmetika pin ini berbasis 5.000
 check('debit pertama jobReference job-wsb-1 berhasil',
   mockConsume('chat-ai', 25, 'uji idem', { jobReference: 'job-wsb-1' }) === true);
 check('saldo 4.975 sesudah debit pertama', mockGetBalance().total === 4_975);
@@ -126,6 +151,50 @@ check('saldo 4.950 sesudah debit job lain', mockGetBalance().total === 4_950);
 console.log('=== WS-B: jumlah kredit pecahan ditolak (integer-only) ===');
 check('debit 4.5 kredit DITOLAK', mockConsume('chat-ai', 4.5, 'uji pecahan') === false);
 check('saldo tidak berubah oleh debit pecahan', mockGetBalance().total === 4_950);
+
+console.log('=== A3: klik terkunci menjelaskan, tidak no-op diam (2026-12-03) ===');
+const gateFreeDed = resolveAiFeatureGate('free', 'ded-ai', 'server');
+check('gerbang free/ded-ai (akun nyata): terkunci + lockedMessage menyebut fitur, paket & MODE DEMO',
+  gateFreeDed.allowed === false
+  && gateFreeDed.lockedMessage !== null
+  && gateFreeDed.lockedMessage.includes('DED AI')
+  && gateFreeDed.lockedMessage.includes('Free')
+  && gateFreeDed.lockedMessage.includes('MODE DEMO'));
+const gateFreeDedSim = resolveAiFeatureGate('free', 'ded-ai', 'simulation');
+check('gerbang free/ded-ai (simulasi): DED tetap terkunci untuk Free (simulasi menghormati paket)',
+  gateFreeDedSim.allowed === false && gateFreeDedSim.demoEnabled === false && gateFreeDedSim.lockedMessage !== null);
+const gateStarterDocSim = resolveAiFeatureGate('starter', 'ai-document', 'simulation');
+check('gerbang starter/ai-document (simulasi): terkunci + lockedMessage (A2: gerbang bisa diuji)',
+  gateStarterDocSim.allowed === false && gateStarterDocSim.demoEnabled === false
+  && gateStarterDocSim.lockedMessage !== null && gateStarterDocSim.lockedMessage.includes('Professional'));
+const gateProDocSim = resolveAiFeatureGate('pro', 'ai-document', 'simulation');
+check('gerbang pro/ai-document (simulasi, default demo): diizinkan + demoEnabled untuk pemberitahuan demo',
+  gateProDocSim.allowed === true && gateProDocSim.demoEnabled === true && gateProDocSim.lockedMessage === null);
+const gateProDed = resolveAiFeatureGate('pro', 'ded-ai', 'server');
+check('gerbang pro/ded-ai: diizinkan + tanpa pesan kunci',
+  gateProDed.allowed === true && gateProDed.lockedMessage === null);
+const gateStarterDoc = resolveAiFeatureGate('starter', 'ai-document', 'server');
+check('gerbang starter/ai-document (akun nyata): terkunci + pesan menyebut Professional',
+  gateStarterDoc.allowed === false
+  && gateStarterDoc.lockedMessage !== null
+  && gateStarterDoc.lockedMessage.includes('AI Document')
+  && gateStarterDoc.lockedMessage.includes('Professional'));
+const dedInputSrc = readFileSync(join(process.cwd(), 'src/ai-tools/ded-ai-estimate/DedAiInputView.tsx'), 'utf8');
+check('DedAiInputView memakai resolveAiFeatureGate satu sumber',
+  dedInputSrc.includes("resolveAiFeatureGate(balance.plan, 'ded-ai', creditSource)"));
+check('handleStart terkunci menampilkan pemberitahuan (showLockedNotice), bukan return diam',
+  dedInputSrc.includes('if (!dedAllowed) {\n      showLockedNotice();'));
+check('tombol Mulai TIDAK disabled oleh gerbang paket (klik terkunci sampai ke handler)',
+  !dedInputSrc.includes('disabled={!canStart || !creditApproved || !dedAllowed}')
+  && dedInputSrc.includes('disabled={!dedAllowed ? false : (!canStart || !creditApproved)}'));
+check('klik terkunci menerbitkan toast + pesan inline di samping tombol',
+  dedInputSrc.includes('notificationBus.publish') && dedInputSrc.includes('lockedNotice'));
+const dedViewSrc = readFileSync(join(process.cwd(), 'src/ai-tools/ded-ai-estimate/view.tsx'), 'utf8');
+check('autorun DED terkunci menampilkan aiFeatureLockedMessage (autorunNotice)',
+  dedViewSrc.includes("setAutorunNotice(aiFeatureLockedMessage(creditBalance.plan, 'ded-ai'))"));
+const dedCmdSrc = readFileSync(join(process.cwd(), 'src/ai-tools/ezrab-ai/commands/dedDocCommands.ts'), 'utf8');
+check('perintah chat DED/Doc terkunci mengembalikan pesan kunci (bukan diam)',
+  dedCmdSrc.includes('ctx.dedAiLockedMessage') && dedCmdSrc.includes('ctx.docAiLockedMessage'));
 
 console.log(`\nHasil: ${pass} PASS, ${fail} FAIL`);
 if (fail > 0) process.exit(1);

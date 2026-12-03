@@ -72,6 +72,30 @@ export const EzrabCoAssistantLauncher: React.FC<EzrabCoAssistantLauncherProps> =
     }
   }, []);
 
+  // B6 (2026-12-03, bukti live): launcher melayang pojok kanan bawah
+  // menutupi tombol/field saat dialog terbuka. Selama ada dialog modal
+  // (aria-modal="true") yang tampil, launcher (maskot + pill) disembunyikan
+  // dan muncul lagi begitu dialog tertutup. MutationObserver cukup —
+  // dialog EZRAB dipasang/dilepas dari DOM saat buka/tutup.
+  const [dialogOpen, setDialogOpen] = useState(false);
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const check = () => {
+      const els = document.querySelectorAll('[aria-modal="true"]');
+      let visible = false;
+      els.forEach((el) => {
+        const r = (el as HTMLElement).getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) visible = true;
+      });
+      setDialogOpen(visible);
+    };
+    check();
+    if (typeof MutationObserver === 'undefined') return;
+    const mo = new MutationObserver(check);
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'style', 'class'] });
+    return () => mo.disconnect();
+  }, []);
+
   // Global Keyboard Shortcut: Cmd+J or Ctrl+J to open/close
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -233,6 +257,9 @@ export const EzrabCoAssistantLauncher: React.FC<EzrabCoAssistantLauncherProps> =
   }, []);
 
   if (isOpen) return null;
+
+  // B6: jangan menutupi kontrol dialog — sembunyi selama dialog modal terbuka.
+  if (dialogOpen) return null;
 
   // Unhide mini pill button when user has chosen to hide the mascot
   if (isMascotHidden) {

@@ -319,4 +319,112 @@ export const storeTryoutRole = (role: SkillRole): void => {
   } catch {
     // Penyimpanan gagal — peran tetap berlaku untuk sesi ini saja.
   }
+  // Beri tahu permukaan lain (Chat AI) bahwa peran efektif berubah,
+  // agar konteks operasi asisten diperbarui tanpa reload.
+  try {
+    window.dispatchEvent(new CustomEvent(TRYOUT_ROLE_CHANGED_EVENT, { detail: role }));
+  } catch {
+    // Lingkungan tanpa window (tes) — abaikan.
+  }
+};
+
+/** Event jendela saat peran try-out diganti eksplisit. */
+export const TRYOUT_ROLE_CHANGED_EVENT = 'ezrab-tryout-role-changed';
+
+/**
+ * Peran try-out yang DIPILIH EKSPLISIT pengguna (kunci tersimpan),
+ * atau null bila pengguna belum pernah memilih peran.
+ *
+ * Bedakan dari readStoredTryoutRole(): fungsi itu mengembalikan
+ * default mockup SUPER_ADMIN untuk gating MENU (perilaku lama —
+ * menu terbuka penuh). Pilihan eksplisit ini adalah salah satu
+ * masukan resolusi peran efektif di bawah
+ * (resolveEffectiveDemoRole): pilihan eksplisit selalu menang,
+ * sedangkan ketiadaannya diselesaikan dari keadaan sesi (PIN demo /
+ * auth nyata / demo-test) — bukan lagi dibaca dua sumber berbeda
+ * oleh tampilan dan gerbang (cacat live 2026-12-03).
+ */
+export const readExplicitTryoutRole = (): SkillRole | null => {
+  try {
+    const raw = localStorage.getItem(TRYOUT_ROLE_STORAGE_KEY);
+    if (raw && (SERVER_ROLE_TAXONOMY as readonly string[]).includes(raw)) {
+      return raw as SkillRole;
+    }
+  } catch {
+    // localStorage tak tersedia — belum ada pilihan eksplisit.
+  }
+  return null;
+};
+
+/** Masukan resolusi peran efektif demo/test (lihat di bawah). */
+export interface ChatWritesResolutionInput {
+  /** Bit edit-estimate sesi PIN demo (hasCapability('edit-estimate')). */
+  demoWritesEnabled: boolean;
+  /** Peran try-out pilihan eksplisit pengguna, atau null. */
+  explicitTryoutRole: SkillRole | null;
+  /**
+   * True bila sesi PIN demo BENAR-BENAR ada (RoleContext
+   * session/activeRole non-null). Wajib dibedakan dari
+   * demoWritesEnabled=false: sesi PIN Kontraktor juga false tetapi
+   * adalah sesi PIN sungguhan, sedangkan "Tamu" demo/test tidak
+   * punya sesi PIN sama sekali. Pemanggil lama yang tidak
+   * memasoknya (undefined) diperlakukan fail-closed: tidak ada
+   * peran tersirat, izin mengikuti demoWritesEnabled apa adanya.
+   */
+  hasPinDemoSession?: boolean;
+  /**
+   * True bila sesi auth NYATA (Supabase) ada. Jalur auth nyata
+   * tidak pernah mendapat peran demo/test tersirat — resolusi ini
+   * hanya untuk identitas demo/test.
+   */
+  hasRealAuthSession?: boolean;
+}
+
+/**
+ * SATU sumber peran efektif demo/test (keputusan owner
+ * 2026-12-03: "untuk test buat jadi super admin dulu aja").
+ * Gerbang mutasi Chat AI dan label pemilih peran wajib membaca
+ * resolusi yang sama ini:
+ *
+ * - Pilihan try-out eksplisit selalu menang: pengguna bertindak
+ *   sebagai peran itu (DIREKSI/CLIENT mempersempit izin walau
+ *   sesi PIN demo punya edit-estimate — simulator peran memang
+ *   untuk mencoba batas itu).
+ * - Tanpa pilihan eksplisit tetapi ADA sesi PIN demo
+ *   (QS/Estimator/Kontraktor/Konsultan/Project Team): tidak ada
+ *   peran try-out tersirat (null) — izin tulis mengikuti
+ *   kapabilitas PIN persis seperti sebelumnya (K-16: peran PIN
+ *   tidak dipetakan ke peran server).
+ * - Tanpa pilihan eksplisit, TANPA sesi PIN, dan TANPA sesi auth
+ *   nyata: ini identitas demo/test "Tamu" (mode failsafe-demo /
+ *   gerbang kode akses) — terselesaikan sebagai SUPER_ADMIN agar
+ *   pengujian tidak terblokir sebelum memilih peran.
+ * - Sesi auth nyata tanpa pilihan eksplisit: null — jalur auth
+ *   nyata tidak berubah sama sekali; perlindungan tamu nyata
+ *   (aktivasi pratinjau terkonfirmasi saja; push ke Spreadsheet
+ *   tetap Admin) tetap berlaku untuk setiap resolusi
+ *   non-Super-Admin.
+ */
+export const resolveEffectiveDemoRole = (
+  input: ChatWritesResolutionInput,
+): SkillRole | null => {
+  if (input.explicitTryoutRole !== null) return input.explicitTryoutRole;
+  if (input.hasPinDemoSession !== false) return null;
+  if (input.hasRealAuthSession) return null;
+  return 'SUPER_ADMIN';
+};
+
+/**
+ * Izin tulis Chat AI dari resolusi peran efektif yang sama:
+ * peran efektif (eksplisit atau SUPER_ADMIN demo/test) mengikuti
+ * matriks try-out (canTryout 'chat'); tanpa peran efektif izin
+ * mengikuti bit sesi PIN demo (demoWritesEnabled) apa adanya.
+ */
+export const resolveChatWritesEnabled = (
+  input: ChatWritesResolutionInput,
+): boolean => {
+  const effectiveRole = resolveEffectiveDemoRole(input);
+  return effectiveRole !== null
+    ? canTryout(effectiveRole, 'chat')
+    : input.demoWritesEnabled;
 };

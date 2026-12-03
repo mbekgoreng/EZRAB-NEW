@@ -160,6 +160,48 @@ const ATMO_MISTRAL_MODEL = 'mv/mistral-medium-3-5';
 // lewat image_url OpenAI-compatible).
 const ATMO_VISION_MODEL = ATMO_ADVANCED_MODEL;
 const ATTEMPT_TIMEOUT_MS = 55000;
+// Timeout attempt khusus rute 'ded' (DED Dalam / Mendalam) — keputusan
+// owner 2026-12-03 (voice): keluaran Mendalam per kelompok (plafon 32k
+// token) tidak muat di 55 dtk; dinaikkan ke 110 dtk KHUSUS rute ded,
+// digabung kelompok kecil ronde 7. Rute lain (chat/fast/advanced/docai/
+// vision) TETAP 55 dtk. Aritmetika: rantai ded 2 kaki dan model yang
+// timeout dilewati (F3), jadi worst case timeout murni = 2 x 110 = 220
+// dtk < budget rantai 240 dtk; attempt yang dimulai menjelang akhir
+// budget di-clamp (clampedAttemptTimeoutMs) sehingga worst case total
+// tetap <= 295 dtk < plafon fungsi Vercel 300 dtk (maxDuration
+// api/ai/** di vercel.json) dan abort klien 301 dtk. Nilai 110 dipilih
+// atas 120: 2 x 120 = 240 dtk persis budget tanpa margin untuk overhead
+// pra-rantai (auth berjalan di luar budget, di dalam jendela fungsi).
+const DED_ATTEMPT_TIMEOUT_MS = 110000;
+// Anggaran WAKTU TOTAL rantai (fix hang 2026-10-24; dinaikkan 100->240
+// dtk 2026-11-20 atas keputusan owner "coba 5 menit aja"). Didefinisikan
+// di level modul (dulu di dalam executeAI) agar clampedAttemptTimeoutMs
+// dapat diuji unit; perilaku executeAI tidak berubah — lihat komentar
+// budget di executeAI.
+const CHAIN_BUDGET_MS = 240000;
+
+/**
+ * Timeout attempt per rute: 'ded' (DED Dalam/Mendalam) 110 dtk, rute
+ * lain 55 dtk. Diekspor untuk unit testing.
+ */
+export function attemptTimeoutForMode(mode) {
+  return mode === 'ded' ? DED_ATTEMPT_TIMEOUT_MS : ATTEMPT_TIMEOUT_MS;
+}
+
+/**
+ * Clamp timeout attempt terhadap sisa budget rantai: attempt tidak boleh
+ * mendorong total rantai melewati budget + satu overshoot attempt
+ * standar (55 dtk) — invariant lama "worst case 295 < 300" dipertahankan
+ * untuk SEMUA rute. Untuk rute non-ded hasilnya selalu 55000 (sisa +
+ * 55000 >= 55000), jadi perilaku rute lain identik seperti sebelumnya.
+ * Untuk ded: attempt di awal rantai mendapat 110 dtk penuh; attempt yang
+ * dimulai di detik ke-200 mendapat 95 dtk; total tidak pernah melewati
+ * 295 dtk. Diekspor untuk unit testing.
+ */
+export function clampedAttemptTimeoutMs(mode, elapsedMs) {
+  const remaining = Math.max(CHAIN_BUDGET_MS - Math.max(elapsedMs, 0), 0);
+  return Math.min(attemptTimeoutForMode(mode), remaining + ATTEMPT_TIMEOUT_MS);
+}
 
 // ---------------------------------------------------------------------------
 // SERVER POLICY PROMPT (P0 security fix).
@@ -462,10 +504,11 @@ function buildOaiMessages(message, systemPrompt, media) {
 // - 'rate' (429), 'server' (5xx), 'network', 'empty', 'bad_response':
 //   failover seperti sebelumnya.
 // - 'timeout' (F3, 2026-11-18; granularity diadaptasi 2026-11-19): fetch
-//   dibatalkan timer 55 dtk attempt sendiri (AbortError TANPA disconnect
+//   dibatalkan timer attempt sendiri (55 dtk; rute ded 110 dtk —
+//   AbortError TANPA disconnect
 //   klien — satu-satunya sumber abort lain; disconnect tetap 'aborted').
 //   Berbeda dari 'network' (gagal CEPAT: DNS/reset/ditolak): timeout
-//   membuktikan model itu tidak merespons dalam 55 dtk, jadi MODEL yang
+//   membuktikan model itu tidak merespons dalam batas attempt rutenya, jadi MODEL yang
 //   timeout sekali DILEWATI untuk sisa rantai (lihat modelTimeouts di
 //   executeAI). F3 awalnya melewati PROVIDER (terbukti log Vercel 18 Nov:
 //   dua kaki WeizeRouter DETAIL diaborsi di 55.000/55.001 ms, total 110 dtk
@@ -476,8 +519,8 @@ function buildOaiMessages(message, systemPrompt, media) {
 //   ke level model: model berikutnya pada provider yang sama tetap
 //   dicoba (bukti 18 Nov: timeout berkorelasi dengan prompt besar /
 //   generasi lambat ±43,7 dtk, bukan outage endpoint — model lain bisa
-//   lebih cepat). Budget rantai 240 dtk tetap membatasi kerusakan worst
-//   case (±5 timeout per rantai: 5 x 55 dtk = 275 dtk).
+//   lebih cepat). Budget rantai 240 dtk + clamp timeout attempt tetap
+//   membatasi kerusakan worst case (total <= 295 dtk, semua rute).
 // ---------------------------------------------------------------------------
 const POLICY_MARKERS = /safety|content[_ -]?policy|polic|prohibit|harmful|blocked|moderation|inappropriate|disallowed/i;
 function classifyHttpFailure(status, bodyText) {
@@ -498,9 +541,9 @@ async function readFailureBody(r) {
  * ARS-08 (Gelombang 2 Blok D): kaitkan sinyal abort eksternal (disconnect
  * klien, dari handleAiRequest) ke controller timeout per-attempt. Bila
  * sinyal menyala, fetch provider yang sedang berjalan dibatalkan — tanpa
- * menunggu timeout 55 dtk. Mengembalikan fungsi pembersih (hapus listener);
+ * menunggu timeout attempt. Mengembalikan fungsi pembersih (hapus listener);
  * tanpa sinyal eksternal ini no-op dan perilaku attempt identik seperti
- * sebelumnya (timeout 55 dtk tidak berubah).
+ * sebelumnya (timeout attempt tidak berubah).
  */
 function linkExternalAbort(signal, ctl) {
   if (!signal || typeof signal.addEventListener !== 'function') return () => {};
@@ -513,7 +556,7 @@ function linkExternalAbort(signal, ctl) {
   return () => signal.removeEventListener('abort', onAbort);
 }
 
-async function callGemini(key, model, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal) {
+async function callGemini(key, model, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, attemptTimeoutMs = ATTEMPT_TIMEOUT_MS) {
   const contents = [];
   if (systemPrompt) {
     contents.push({ role: 'user', parts: [{ text: '[SYSTEM]\n' + systemPrompt }] });
@@ -529,7 +572,7 @@ async function callGemini(key, model, message, systemPrompt, temperature, maxTok
   }
   contents.push({ role: 'user', parts });
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), ATTEMPT_TIMEOUT_MS);
+  const t = setTimeout(() => ctl.abort(), attemptTimeoutMs);
   const unlinkExternalAbort = linkExternalAbort(signal, ctl);
   const cleanupAttempt = () => { clearTimeout(t); unlinkExternalAbort(); };
   const started = Date.now();
@@ -583,7 +626,7 @@ async function callGemini(key, model, message, systemPrompt, temperature, maxTok
     // ARS-08: fetch yang dibatalkan karena klien pergi diklasifikasikan
     // 'aborted' (bukan 'network') agar jejak attempt membedakan disconnect
     // dari kegagalan jaringan/timeout biasa.
-    // F3 (2026-11-18): AbortError TANPA disconnect = timer 55 dtk attempt
+    // F3 (2026-11-18): AbortError TANPA disconnect = timer attempt
     // sendiri yang menembak (satu-satunya sumber abort lain) — klasifikasi
     // 'timeout', bukan 'network' (lihat modelTimeouts di executeAI).
     const errorClass = signal && signal.aborted ? 'aborted' : (e && e.name === 'AbortError' ? 'timeout' : 'network');
@@ -591,10 +634,10 @@ async function callGemini(key, model, message, systemPrompt, temperature, maxTok
   }
 }
 
-async function callOAI(base, key, model, provider, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal) {
+async function callOAI(base, key, model, provider, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, attemptTimeoutMs = ATTEMPT_TIMEOUT_MS) {
   const messages = buildOaiMessages(message, systemPrompt, media);
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), ATTEMPT_TIMEOUT_MS);
+  const t = setTimeout(() => ctl.abort(), attemptTimeoutMs);
   const unlinkExternalAbort = linkExternalAbort(signal, ctl);
   const cleanupAttempt = () => { clearTimeout(t); unlinkExternalAbort(); };
   const started = Date.now();
@@ -675,7 +718,7 @@ async function callOAI(base, key, model, provider, message, systemPrompt, temper
     cleanupAttempt();
     // ARS-08: fetch yang dibatalkan karena klien pergi diklasifikasikan
     // 'aborted' (bukan 'network') — lihat callGemini. F3 (2026-11-18):
-    // AbortError tanpa disconnect = timer 55 dtk — klasifikasi 'timeout'.
+    // AbortError tanpa disconnect = timer attempt — klasifikasi 'timeout'.
     const errorClass = signal && signal.aborted ? 'aborted' : (e && e.name === 'AbortError' ? 'timeout' : 'network');
     return { ok: false, provider, model, ms: Date.now() - started, error: String((e && e.message) || e), errorClass };
   }
@@ -691,12 +734,14 @@ async function callOAI(base, key, model, provider, message, systemPrompt, temper
  * hasil akhir, metering, dan idempotency bekerja tanpa perubahan.
  *
  * TIMEOUT IDLE (keputusan desain Fase 1, berbeda dari callOAI): timer
- * 55 dtk di-reset pada SETIAP chunk yang diterima — stream yang terus
- * mengalir adalah stream yang hidup, bukan hang. 55 dtk TANPA chunk =
+ * attempt (55 dtk; rute ded 110 dtk) di-reset pada SETIAP chunk yang
+ * diterima — stream yang terus
+ * mengalir adalah stream yang hidup, bukan hang. Batas attempt TANPA
+ * chunk =
  * timeout (errorClass 'timeout', model dilewati seperti F3). Total waktu
  * leg tetap dibatasi abort klien (cap 300 dtk) + maxDuration fungsi
  * 300 dtk (R1 TERJAWAB: dihormati di Hobby). Jalur buffered TIDAK
- * berubah (timeout total 55 dtk seperti sebelumnya).
+ * berubah (timeout total per attempt seperti sebelumnya).
  *
  * Fallback jujur (§4.4 Fase 0): provider yang mengabaikan `stream: true`
  * dan membalas JSON biasa (atau body tanpa getReader, mis. mock) dibaca
@@ -710,13 +755,13 @@ async function callOAI(base, key, model, provider, message, systemPrompt, temper
  * terkirim ditangani pemanggil (executeAI memancarkan leg_failed +
  * content_reset sehingga klien menghapus konten provisional leg itu).
  */
-async function callOAIStream(base, key, model, provider, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) {
+async function callOAIStream(base, key, model, provider, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, attemptTimeoutMs = ATTEMPT_TIMEOUT_MS) {
   const messages = buildOaiMessages(message, systemPrompt, media);
   const ctl = new AbortController();
   let timer = null;
   const armTimer = () => {
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => ctl.abort(), ATTEMPT_TIMEOUT_MS);
+    timer = setTimeout(() => ctl.abort(), attemptTimeoutMs);
   };
   armTimer();
   const unlinkExternalAbort = linkExternalAbort(signal, ctl);
@@ -894,8 +939,8 @@ async function callOAIStream(base, key, model, provider, message, systemPrompt, 
  * tidak terjadi. Implementasi `:streamGenerateContent` sesungguhnya
  * menunggu verifikasi live di fase berikutnya.
  */
-async function callGeminiStream(key, model, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) {
-  const r = await callGemini(key, model, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal);
+async function callGeminiStream(key, model, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, attemptTimeoutMs = ATTEMPT_TIMEOUT_MS) {
+  const r = await callGemini(key, model, message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, attemptTimeoutMs);
   if (r.ok && r.content) onDelta(r.content);
   return r;
 }
@@ -1033,15 +1078,15 @@ export async function executeAI(o, onAttempt) {
   // arxpayCall yang dihapus 2026-11-22 01:21); helper callGemini/
   // callGeminiStream + konstanta base/model tetap dipertahankan di file
   // ini sebagai titik pulih, dan pola pabrik lama ada di git history.
-  const zyrouterCall = () => ({ provider: 'zyrouter', model: ADVANCED_MODEL, keyIndex: 0, run: () => callOAI(ZYROUTER_BASE, zk, ADVANCED_MODEL, 'zyrouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal), runStream: (onDelta) => callOAIStream(ZYROUTER_BASE, zk, ADVANCED_MODEL, 'zyrouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) });
-  const riverTextCall = (k, keyIndex) => ({ provider: 'river-text', model: RIVER_TEXT_MODEL, keyIndex, run: () => callOAI(RIVER_BASE, k, RIVER_TEXT_MODEL, 'river-text', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal), runStream: (onDelta) => callOAIStream(RIVER_BASE, k, RIVER_TEXT_MODEL, 'river-text', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) });
-  const riverVisionCall = (k, keyIndex) => ({ provider: 'river-vision', model: RIVER_VISION_MODEL, keyIndex, run: () => callOAI(RIVER_BASE, k, RIVER_VISION_MODEL, 'river-vision', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal), runStream: (onDelta) => callOAIStream(RIVER_BASE, k, RIVER_VISION_MODEL, 'river-vision', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) });
+  const zyrouterCall = () => ({ provider: 'zyrouter', model: ADVANCED_MODEL, keyIndex: 0, run: (tMs) => callOAI(ZYROUTER_BASE, zk, ADVANCED_MODEL, 'zyrouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, tMs), runStream: (onDelta, tMs) => callOAIStream(ZYROUTER_BASE, zk, ADVANCED_MODEL, 'zyrouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, tMs) });
+  const riverTextCall = (k, keyIndex) => ({ provider: 'river-text', model: RIVER_TEXT_MODEL, keyIndex, run: (tMs) => callOAI(RIVER_BASE, k, RIVER_TEXT_MODEL, 'river-text', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, tMs), runStream: (onDelta, tMs) => callOAIStream(RIVER_BASE, k, RIVER_TEXT_MODEL, 'river-text', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, tMs) });
+  const riverVisionCall = (k, keyIndex) => ({ provider: 'river-vision', model: RIVER_VISION_MODEL, keyIndex, run: (tMs) => callOAI(RIVER_BASE, k, RIVER_VISION_MODEL, 'river-vision', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, tMs), runStream: (onDelta, tMs) => callOAIStream(RIVER_BASE, k, RIVER_VISION_MODEL, 'river-vision', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, tMs) });
   // River V4.1-Flash-1017 — label provider 'river-flash' (BERBEDA dari
   // 'river-vision'/'river-text', mengikuti pola label-per-model River yang
   // sudah ada; cap percobaan + dead-key skip berlaku per label ini).
-  const riverFlash1017Call = (k, keyIndex) => ({ provider: 'river-flash', model: RIVER_FLASH_1017_MODEL, keyIndex, run: () => callOAI(RIVER_BASE, k, RIVER_FLASH_1017_MODEL, 'river-flash', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal), runStream: (onDelta) => callOAIStream(RIVER_BASE, k, RIVER_FLASH_1017_MODEL, 'river-flash', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) });
-  const atmoCall = (k, model, keyIndex) => ({ provider: 'atmorouter', model, keyIndex, run: () => callOAI(ATMO_BASE, k, model, 'atmorouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal), runStream: (onDelta) => callOAIStream(ATMO_BASE, k, model, 'atmorouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) });
-  const crownCall = (k, model, keyIndex) => ({ provider: 'crown', model, keyIndex, run: () => callOAI(CROWN_BASE, k, model, 'crown', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal), runStream: (onDelta) => callOAIStream(CROWN_BASE, k, model, 'crown', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta) });
+  const riverFlash1017Call = (k, keyIndex) => ({ provider: 'river-flash', model: RIVER_FLASH_1017_MODEL, keyIndex, run: (tMs) => callOAI(RIVER_BASE, k, RIVER_FLASH_1017_MODEL, 'river-flash', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, tMs), runStream: (onDelta, tMs) => callOAIStream(RIVER_BASE, k, RIVER_FLASH_1017_MODEL, 'river-flash', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, tMs) });
+  const atmoCall = (k, model, keyIndex) => ({ provider: 'atmorouter', model, keyIndex, run: (tMs) => callOAI(ATMO_BASE, k, model, 'atmorouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, tMs), runStream: (onDelta, tMs) => callOAIStream(ATMO_BASE, k, model, 'atmorouter', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, tMs) });
+  const crownCall = (k, model, keyIndex) => ({ provider: 'crown', model, keyIndex, run: (tMs) => callOAI(CROWN_BASE, k, model, 'crown', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, tMs), runStream: (onDelta, tMs) => callOAIStream(CROWN_BASE, k, model, 'crown', message, systemPrompt, temperature, maxTokens, jsonMode, media, signal, onDelta, tMs) });
   // KAKI TEKS — semuanya text-only: bila ada gambar/PDF, array kosong
   // (gate !hasImage && !hasPdf). Cabang mode di bawah mengubah rantai
   // kosong-bermedia menjadi MEDIA_NOT_SUPPORTED_FOR_MODE yang jelas
@@ -1175,13 +1220,15 @@ export async function executeAI(o, onAttempt) {
   // rantai yang menyempit (mis. ATMO_API_KEY belum terpasang) bisa membakar
   // 55 dtk x banyak attempt untuk satu pesan chat — UI terlihat menggantung.
   // Sesudah 240 dtk, attempt BARU tidak dimulai; attempt yang sedang
-  // berjalan tetap dibiarkan selesai (maks +55 dtk -> worst case 295 dtk,
-  // masih di bawah plafon fungsi Vercel 300 dtk dan abort klien 301 dtk).
+  // berjalan tetap dibiarkan selesai — timeout-nya di-clamp ke sisa
+  // budget + 55 dtk (clampedAttemptTimeoutMs), jadi worst case tetap
+  // 295 dtk untuk semua rute, termasuk ded (110 dtk) — masih di bawah
+  // plafon fungsi Vercel 300 dtk dan abort klien 301 dtk.
   // Plafon klien naik bersamaan (MAX_TIMEOUT_MS 180->300 dtk) sehingga
   // budget ini benar-benar bisa dipakai — dulu budget di atas ~125 dtk
   // tidak pernah terjangkau karena klien membatalkan di 181 dtk.
+  // CHAIN_BUDGET_MS kini konstanta modul (240000) — lihat atas.
   const chainStart = Date.now();
-  const CHAIN_BUDGET_MS = 240000;
   // Anggaran percobaan per provider: begitu sebuah provider gagal, ia hanya
   // mendapat MAKS 1 percobaan ulang; attempt berikutnya untuk provider yang
   // sama dilewati dan failover lanjut ke provider berikutnya. Ini memutus
@@ -1192,7 +1239,8 @@ export async function executeAI(o, onAttempt) {
   // Model yang sudah dicoba per provider (untuk cap model-aware di bawah).
   const providerModelsTried = new Map();
   // F3 (2026-11-18; granularity diadaptasi 2026-11-19): MODEL yang timeout
-  // sekali (55 dtk tanpa respons) dilewati untuk sisa rantai — model
+  // sekali (tanpa respons dalam batas attempt rutenya: 55 dtk, rute ded
+  // 110 dtk) dilewati untuk sisa rantai — model
   // berikutnya pada provider yang sama TETAP dicoba. F3 awalnya melewati
   // PROVIDER (terbukti log Vercel 18 Nov: DETAIL mati di 2×55 dtk
   // WeizeRouter = 110 dtk > budget 100 dtk saat itu, sebelum ArxPay sempat dicoba)
@@ -1203,11 +1251,12 @@ export async function executeAI(o, onAttempt) {
   // hanya timeout yang melewati model. Budget rantai 240 dtk (dinaikkan
   // dari 100 dtk 2026-11-20 atas keputusan owner "coba 5 menit aja"):
   // klien kini membatalkan di 301 dtk (timeoutMs 300000 + 1 dtk), dan
-  // worst case rantai = budget + 55 dtk overshoot attempt yang sedang
-  // berjalan = 295 dtk — di bawah plafon fungsi Vercel 300 dtk.
+  // worst case rantai = budget + overshoot attempt yang sedang berjalan
+  // (di-clamp ke +55 dtk oleh clampedAttemptTimeoutMs, termasuk rute
+  // ded 110 dtk) = 295 dtk — di bawah plafon fungsi Vercel 300 dtk.
   // DULU budget SENGAJA ditahan di 100 dtk karena klien DED DETAIL
   // membatalkan di 181 dtk, sehingga budget di atas ~125 dtk tidak pernah
-  // bisa dipakai. Timeout attempt 55 dtk
+  // bisa dipakai. Timeout attempt standar 55 dtk
   // juga SENGAJA tidak dipersingkat: 13 panggilan DETAIL BERHASIL via
   // wz/gpt-6-luna memakan ±43,7 dtk — memotong ke 45 dtk hanya menyisakan
   // margin 1,3 dtk dan akan mengubah sukses terbukti menjadi timeout.
@@ -1288,6 +1337,11 @@ export async function executeAI(o, onAttempt) {
     if (a.keyIndex !== undefined && authDeadKeySlots.has(a.provider + ':' + a.keyIndex)) continue;
     providerAttempts.set(a.provider, tries + 1);
     triedModels.add(a.model);
+    // Timeout attempt rute ini, di-clamp ke sisa budget + 55 dtk
+    // (clampedAttemptTimeoutMs): rute ded mendapat 110 dtk di awal
+    // rantai; attempt yang dimulai menjelang akhir budget dipersingkat
+    // agar worst case total tetap <= 295 dtk. Rute lain selalu 55000.
+    const attemptTimeoutMs = clampedAttemptTimeoutMs(mode, Date.now() - chainStart);
     let r;
     if (streamMode) {
       // Leg streaming: leg_start -> content_delta* -> content_complete
@@ -1303,7 +1357,7 @@ export async function executeAI(o, onAttempt) {
           streamedChars += delta.length;
           safeEmitStreamEvent({ type: 'content_delta', leg, delta });
         }
-      });
+      }, attemptTimeoutMs);
       if (r.ok) {
         safeEmitStreamEvent({ type: 'content_complete', leg });
       } else {
@@ -1311,7 +1365,7 @@ export async function executeAI(o, onAttempt) {
         if (streamedChars > 0) safeEmitStreamEvent({ type: 'content_reset', leg });
       }
     } else {
-      r = await a.run();
+      r = await a.run(attemptTimeoutMs);
     }
     if (!r.ok) providerFailures.set(a.provider, fails + 1);
     if (!r.ok && r.errorClass === 'timeout') modelTimeouts.add(a.provider + ':' + a.model);
@@ -2001,7 +2055,8 @@ export async function handleAiRequest(req, res, opts = {}) {
     return res.status(400).json({ success: false, errorCode: r.errorCode, error: r.error, message: r.error, requestId, durationMs });
   }
   // Fix round 6 (2026-12-03): klasifikasi kegagalan rantai yang jujur.
-  // Bila SEMUA attempt yang gagal adalah timeout percobaan 55 dtk
+  // Bila SEMUA attempt yang gagal adalah timeout percobaan (batas
+  // attempt rutenya: 55 dtk, rute ded 110 dtk)
   // (errorClass 'timeout'), sebabnya adalah model tidak merespons
   // dalam batas percobaan — BUKAN "gangguan layanan" generik. Kelas
   // ini diteruskan ke klien (failureClass) agar pesan ke pengguna

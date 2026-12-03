@@ -9,6 +9,7 @@ import {
   resolveTemplate,
   missingRequiredFields,
   buildFieldBlock,
+  applyUserDataToSampleHtml,
   CONTOH_BANNER_HTML,
 } from '../ai-tools/document-ai/docTemplates';
 import { htmlToPaperBlocks, type PaperBlock } from '../ai-tools/document-ai/paperModel';
@@ -165,6 +166,62 @@ describe('contoh dokumen per kategori (§11)', () => {
     expect(g).toContain('diterima sempurna');
     expect(g).toContain('pembayaran');
     expect(g).toContain('DILARANG');
+  });
+
+  it('B2: data pengguna terbawa ke draf dari contoh (nomor, pihak, tanggal)', () => {
+    const meta = resolveTemplate(TEMPLATE_META['berita-acara'], 'serah-terima');
+    const merged = applyUserDataToSampleHtml(meta.sampleHtml ?? '', meta, {
+      nomorDokumen: '099/BAST/PT-MAJU/XII/2026',
+      tanggalDokumen: '2026-12-03',
+      pihakPertama: 'Sari Wulandari, ST — Direktur PT Maju Bersama',
+      pihakKedua: 'Bimo Prasetyo, ST — Pengawas CV Teliti',
+    });
+    expect(merged.html).toContain('099/BAST/PT-MAJU/XII/2026');
+    expect(merged.html).toContain('Sari Wulandari');
+    expect(merged.html).toContain('Bimo Prasetyo');
+    expect(merged.html).toContain('3 Desember 2026');
+    expect(merged.html).not.toContain('001/BAST/CONTOH/X/2026');
+    expect(merged.html).not.toContain('A. Contoh, ST');
+    expect(merged.html).toContain('DRAF DARI TEMPLATE');
+    expect(merged.appliedLabels).toContain('Nomor Dokumen');
+  });
+
+  it('B2: field kosong tetap contoh berlabel; tanpa isian contoh tidak berubah', () => {
+    const meta = resolveTemplate(TEMPLATE_META['berita-acara'], 'pemeriksaan');
+    const merged = applyUserDataToSampleHtml(meta.sampleHtml ?? '', meta, {});
+    expect(merged.html).toBe(meta.sampleHtml);
+    expect(merged.html.startsWith(CONTOH_BANNER_HTML)).toBe(true);
+    expect(merged.exampleLabels).toContain('Nomor Dokumen');
+  });
+
+  it('B2: field terisi tanpa jangkar contoh masuk blok data pengguna (tidak dibuang)', () => {
+    const meta = resolveTemplate(TEMPLATE_META['berita-acara'], 'pemeriksaan');
+    const merged = applyUserDataToSampleHtml(meta.sampleHtml ?? '', meta, {
+      dasarPelaksanaan: 'Instruksi lapangan tertulis No. 12 tanggal 1 Desember 2026',
+    });
+    expect(merged.html).toContain('Data dari isian Anda');
+    expect(merged.html).toContain('Instruksi lapangan tertulis No. 12');
+  });
+
+  it('B1/B3: contoh Surat Penawaran — nilai dari RAB proyek, masa berlaku dari isian', () => {
+    const meta = resolveTemplate(TEMPLATE_META['surat-penawaran']);
+    expect(meta.sampleHtml).toBeTruthy();
+    const merged = applyUserDataToSampleHtml(
+      meta.sampleHtml ?? '',
+      meta,
+      { nomorDokumen: '045/SPH/2026', tujuanSurat: 'PPK Dinas Pekerjaan Umum', masaBerlaku: '45' },
+      { projectName: 'Rumah Tinggal 2 Lantai — EZRAB Premium Demo', companyName: 'PT Maju Bersama', rabTotalFormatted: 'Rp1.089.879.733', rabBasisLabel: 'Grand Total RAB proyek' },
+    );
+    expect(merged.html).toContain('045/SPH/2026');
+    expect(merged.html).toContain('PPK Dinas Pekerjaan Umum');
+    expect(merged.html).toContain('45 (empat puluh lima) hari kalender');
+    expect(merged.html).toContain('Rp1.089.879.733 (Grand Total RAB proyek)');
+    expect(merged.html).toContain('PT Maju Bersama');
+    // Tanpa isian masa berlaku: penanda [ISI] tetap, tidak dikunci 30/60 hari.
+    const kosong = applyUserDataToSampleHtml(meta.sampleHtml ?? '', meta, {});
+    expect(kosong.html).toContain('[ISI: masa berlaku penawaran]');
+    expect(kosong.html).not.toContain('30 (tiga puluh) hari kalender');
+    expect(kosong.html).not.toContain('60 (enam puluh) hari kalender');
   });
 
   it('contoh valid tanpa data proyek & tanpa logo: blok kertas terbentuk; kop teks tetap jalan', () => {

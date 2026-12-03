@@ -33,7 +33,7 @@ export const generatePdf = (
       pdf.setFontSize(9);
       pdf.setFont('helvetica', 'normal');
       pdf.setTextColor(100, 116, 139);
-      pdf.text(`${data.company.name || 'EZRAB CONSTRUCTION'} · Dokumen Resmi`, 52, currentY + 9);
+      pdf.text(`${data.company.name || '[ISI: Nama Perusahaan]'} · Dokumen Resmi`, 52, currentY + 9);
       currentY += 16;
     } catch {
       // Fallback if image format not directly parsable
@@ -119,6 +119,36 @@ export const generatePdf = (
 
     const lastAutoTable = (pdf as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable;
     currentY = (lastAutoTable?.finalY || currentY + 30) + 8;
+  }
+
+  // 4b. Badan surat ter-resolusi (A7) — dokumen bertemplateBody
+  // (mis. Surat Penawaran) mencetak isi suratnya, bukan hanya metadata.
+  if (rendered.bodyText && rendered.bodyText.trim()) {
+    if (currentY > 230) {
+      pdf.addPage();
+      currentY = 20;
+    }
+    pdf.setFontSize(10);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setTextColor(15, 23, 42);
+    pdf.text('ISI DOKUMEN', 18, currentY);
+    currentY += 6;
+    pdf.setFontSize(9.5);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setTextColor(30, 41, 59);
+    for (const para of rendered.bodyText.split(/\n{2,}/)) {
+      const lines = pdf.splitTextToSize(para.replace(/\n/g, ' '), 174);
+      for (const line of lines) {
+        if (currentY > 275) {
+          pdf.addPage();
+          currentY = 20;
+        }
+        pdf.text(line, 18, currentY);
+        currentY += 5;
+      }
+      currentY += 3;
+    }
+    currentY += 4;
   }
 
   // 5. Dynamic Data Tables (BOQ / RAB / Schedule / AHSP / Personnel)

@@ -56,7 +56,8 @@ import '../../ai-credits/ai-credits.css';
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
 import { tariffFor } from '../../ai-credits/config';
 import { CreditTopUpModal } from '../../ai-credits/components/CreditTopUpModal';
-import { aiFeatureLockedMessage, planAllowsAiFeature } from '../../ai-credits/featureGate';
+import { aiFeatureLockedMessage, resolveAiFeatureGate } from '../../ai-credits/featureGate';
+import { notificationBus } from '../../notifications/notificationBus';
 
 export interface DedAiFileItem {
   file: File;
@@ -198,10 +199,20 @@ export const DedAiInputView: React.FC<Props> = ({
   // persetujuan); state ini murni tampilan, tidak mengubah gerbang.
   const [showConsentFull, setShowConsentFull] = useState(false);
   const [creditTopUpOpen, setCreditTopUpOpen] = useState(false);
-  const { balance, consume } = useCreditSimulation();
+  const { balance, consume, source: creditSource } = useCreditSimulation();
   // Gerbang paket (simulasi): DED AI tidak termasuk paket Free (fitur AI
   // Free hanya Chat AI — Keputusan Owner 2026-11-07 / Amendemen v1.2).
-  const dedAllowed = planAllowsAiFeature(balance.plan, 'ded-ai');
+  // Keputusan gerbang satu sumber: klik dalam keadaan terkunci
+  // menampilkan lockedMessage (toast + pesan inline di tombol),
+  // tidak pernah no-op diam (perbaikan 2026-12-03).
+  const dedGate = resolveAiFeatureGate(balance.plan, 'ded-ai', creditSource);
+  const dedAllowed = dedGate.allowed;
+  const [lockedNotice, setLockedNotice] = useState<string | null>(null);
+  const showLockedNotice = () => {
+    const message = dedGate.lockedMessage ?? aiFeatureLockedMessage(balance.plan, 'ded-ai');
+    setLockedNotice(message);
+    notificationBus.publish({ type: 'error', title: t('ai.ded.input.locked_title'), message });
+  };
   const dedEstimate = tariffFor(`ded-ai/${complexity}`);
   const dedTarget = dedEstimate.target ?? dedEstimate.max;
 
@@ -348,13 +359,20 @@ export const DedAiInputView: React.FC<Props> = ({
   }, [buildSession, onSessionChange, validFiles.length]);
 
   const handleStart = () => {
-    if (!canStart || !creditApproved || !dedAllowed) return;
+    // Terkunci paket: klik WAJIB menjelaskan (toast + pesan inline),
+    // bukan no-op diam — tombol sengaja tidak disabled oleh
+    // gerbang paket agar klik ini sampai ke sini.
+    if (!dedAllowed) {
+      showLockedNotice();
+      return;
+    }
+    if (!canStart || !creditApproved) return;
     // --- AI Credits: catat pemakaian SIMULASI (batas target kategori) ---
     // SIMULASI SAJA (mockAdapter lokal, bukan backend/billing nyata):
     // nilai balik consume() — boolean "saldo simulasi cukup" — SENGAJA
     // diabaikan di sini; ia TIDAK menegakkan apa pun. Satu-satunya
     // gerbang yang berjalan sebelum titik ini adalah gerbang paket
-    // simulasi (dedAllowed dari planAllowsAiFeature) di handleStart.
+    // simulasi (dedAllowed dari resolveAiFeatureGate) di handleStart.
     // Keadaan ini tercatat sebagai WIRED_SIMULATION_PARTIAL untuk
     // ded-ai/simple|medium|complex di api/_lib/featureBillingMatrix.js
     // dan didokumentasikan di docs/architecture/DED_UNIFIED_CREDITS_SPRINT_4.md.
@@ -591,10 +609,16 @@ export const DedAiInputView: React.FC<Props> = ({
                           key={o.value}
                           type="button"
                           className={complexity === o.value ? 'active' : ''}
-                          disabled={mode !== 'DETAIL' || !dedAllowed}
-                          onClick={() => { setComplexity(o.value); setCreditApproved(false); }}
+                          disabled={mode !== 'DETAIL'}
+                          aria-disabled={!dedAllowed}
+                          onClick={() => {
+                            // Terkunci paket: klik menjelaskan, tidak
+                            // mengubah kompleksitas diam-diam.
+                            if (!dedAllowed) { showLockedNotice(); return; }
+                            setComplexity(o.value); setCreditApproved(false);
+                          }}
                           aria-pressed={complexity === o.value}
-                          title={o.desc}
+                          title={!dedAllowed ? (dedGate.lockedMessage ?? o.desc) : o.desc}
                         >
                           {o.label}
                         </button>
@@ -764,12 +788,30 @@ export const DedAiInputView: React.FC<Props> = ({
               cta_hint). */}
           <button
             className="dedai-btn primary dedai-mk-start"
-            disabled={!canStart || !creditApproved || !dedAllowed}
+            disabled={!dedAllowed ? false : (!canStart || !creditApproved)}
+            aria-disabled={!dedAllowed || !canStart || !creditApproved}
+            style={!dedAllowed ? { opacity: 0.65 } : undefined}
             onClick={handleStart}
-            title={!canStart ? t('ai.ded.input.cta_hint') : undefined}
+            title={!dedAllowed ? (dedGate.lockedMessage ?? undefined) : (!canStart ? t('ai.ded.input.cta_hint') : undefined)}
           >
-            <Sparkles size={17} /> {t('ai.ded.input.cta')} →
+            {!dedAllowed ? <Lock size={17} /> : <Sparkles size={17} />} {t('ai.ded.input.cta')} →
           </button>
+          {/* Penjelasan klik terkunci tampil DI SAMPING tombol (banner
+              gerbang di atas bisa di luar layar saat tombol diklik). */}
+          {!dedAllowed && lockedNotice && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex', gap: 10, alignItems: 'flex-start',
+                background: 'var(--ez-color-danger-soft)', border: '1px solid var(--ez-color-danger-soft)', color: 'var(--ez-color-danger)',
+                borderRadius: 10, padding: '12px 14px', marginTop: 10,
+                fontSize: 13.5, lineHeight: 1.55,
+              }}
+            >
+              <Lock size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <span>{lockedNotice}</span>
+            </div>
+          )}
           {/* ---- Draft tersimpan (baris ramping, tertutup default) ----
               Tombol muat + hapus per draf dipertahankan (bukan hanya
               tautan "Lanjutkan" seperti replika — replika tidak

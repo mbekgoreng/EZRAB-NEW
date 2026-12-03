@@ -75,9 +75,13 @@ check('DocCreator: gerbang diteruskan ke panel Review + Enhance', (() => {
     enhanceMount.includes('docAiAllowed={docAiAllowed}') && enhanceMount.includes('docAiLockedMsg={docAiLockedMsg}');
 })());
 check('DocEnhance: prop gerbang + cek di runTransform', enhanceSrc.includes('docAiAllowed?: boolean') && enhanceSrc.includes('if (!docAiAllowed)') && enhanceSrc.includes("setError(docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.')"));
-check('DocEnhance: tombol transformasi nonaktif bila terkunci', enhanceSrc.includes('|| !docAiAllowed') && enhanceSrc.includes("!docAiAllowed\n                ? docAiLockedMsg"));
+// A3-DocAI (2026-12-03): tombol terkunci TIDAK dinonaktifkan — klik
+// menampilkan pesan kunci (runTransform memeriksa kunci lebih dulu).
+check('DocEnhance: tombol transformasi menampilkan pesan kunci saat diklik (A3)', !enhanceSrc.includes('|| !docAiAllowed') && enhanceSrc.includes('disabled={busy || applyBusy}'));
 check('DocStudioReview: prop gerbang + cek di requestRevision', reviewSrc.includes('docAiAllowed?: boolean') && reviewSrc.includes('if (!docAiAllowed)') && reviewSrc.includes("setReviewError(docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.')"));
-check('DocStudioReview: tombol Perbaiki/Poles/Revisi nonaktif bila terkunci', count(reviewSrc, '|| !docAiAllowed') >= 3);
+// A3-DocAI (2026-12-03): tombol Perbaiki/Poles/Revisi tetap bisa diklik
+// saat terkunci dan menampilkan pesan kunci, bukan no-op diam.
+check('DocStudioReview: tombol Perbaiki/Poles/Revisi menampilkan pesan kunci saat diklik (A3)', count(reviewSrc, '|| !docAiAllowed') === 0 && reviewSrc.includes('disabled={reviseBusy}'));
 check('DocStudioReview: review DETERMINISTIK tidak digerbang', (() => {
   const runReview = reviewSrc.slice(reviewSrc.indexOf('const runReview'), reviewSrc.indexOf('/* ---------------- revisi AI'));
   return !runReview.includes('docAiAllowed');

@@ -31,6 +31,11 @@ import { parseIndonesianNumber } from '../rab/rabCellEdit';
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
 import { groupAhspCategories, ahspGroupKey } from './ahspCategoryGroups';
 import {
+  searchAhspItems,
+  extractAhspDifferentiators,
+  AHSP_DOMAIN_SHORT_LABELS,
+} from './ahspPickerSearch';
+import {
   loadCustomAhsp,
   saveCustomAhsp,
   createCustomAhspRecord,
@@ -91,6 +96,12 @@ export interface SmartAddWorkItemModalProps {
   currentProjectId?: string | null;
   /** G3 (K-10): nama proyek aktif — hanya untuk ringkasan konteks AI. */
   currentProjectName?: string | null;
+  /** Lane C (C1): jenis bangunan proyek — peringkat picker mendahulukan
+      domain AHSP bidang proyek (bangunan → Cipta Karya di atas sungai). */
+  projectBuildingType?: string | null;
+  /** Lane C (C3): dipanggil setiap kelompok WBS tujuan berubah —
+      pemanggil mempersistensikannya sebagai kelompok terakhir. */
+  onTargetCategoryChange?: (category: string) => void;
   userRole?: string;
 }
 
@@ -546,6 +557,8 @@ export const SmartAddWorkItemModal: React.FC<SmartAddWorkItemModalProps> = ({
   initialMode = 'selector',
   currentProjectId,
   currentProjectName,
+  projectBuildingType = null,
+  onTargetCategoryChange,
   userRole = 'ESTIMATOR',
 }) => {
   const [activeMode, setActiveMode] = useState<AddItemMode>(initialMode || 'selector');
@@ -671,20 +684,46 @@ export const SmartAddWorkItemModal: React.FC<SmartAddWorkItemModalProps> = ({
   // SMKK, Custom) — bukan daftar datar. Lihat ahspCategoryGroups.ts.
   const ahspCategoryGroups = useMemo(() => groupAhspCategories(allAhspItems), [allAhspItems]);
 
-  // Filtered & Paginated AHSP Items
+  // Lane C (C1/C2): kode rekomendasi template bangunan (data nyata:
+  // defaultAhspCode + kandidat isRecommended) dan kode yang sudah
+  // dipakai RAB proyek ini — penanda "dipakai" hanya dari data ini,
+  // tidak pernah label karangan.
+  const templateRecommendedCodes = useMemo(() => {
+    const codes = new Set<string>();
+    for (const tpl of allTemplates) {
+      for (const wi of tpl.workItems ?? []) {
+        if (wi.defaultAhspCode) codes.add(wi.defaultAhspCode);
+        for (const cand of wi.ahspCandidates ?? []) {
+          if (cand.isRecommended && cand.ahspCode) codes.add(cand.ahspCode);
+        }
+      }
+    }
+    return codes;
+  }, [allTemplates]);
+
+  const inProjectAhspCodes = useMemo(() => {
+    const codes = new Set<string>();
+    for (const it of existingItems) {
+      if (it.ahspCode) codes.add(it.ahspCode);
+      if (it.code) codes.add(it.code);
+    }
+    return codes;
+  }, [existingItems]);
+
+  // Filtered & Paginated AHSP Items — Lane C (C1): pencarian per kata
+  // bebas urutan + sinonim kata sehari-hari + peringkat bidang proyek
+  // (ahspPickerSearch.ts) menggantikan substring persis lama yang
+  // membuat "pasangan dinding bata" dan "penggalian tanah" kosong.
   const filteredAhsp = useMemo(() => {
-    return allAhspItems.filter((item) => {
-      const q = ahspSearch.toLowerCase();
-      const matchSearch =
-        !ahspSearch ||
-        item.name.toLowerCase().includes(q) ||
-        item.code.toLowerCase().includes(q) ||
-        (item.category || '').toLowerCase().includes(q) ||
-        (item.sourceDocument || '').toLowerCase().includes(q);
-      const matchCat = ahspCategoryFilter === 'ALL' || ahspGroupKey(item) === ahspCategoryFilter;
-      return matchSearch && matchCat;
+    const inCategory = ahspCategoryFilter === 'ALL'
+      ? allAhspItems
+      : allAhspItems.filter((item) => ahspGroupKey(item) === ahspCategoryFilter);
+    return searchAhspItems(inCategory, ahspSearch, {
+      buildingType: projectBuildingType,
+      recommendedCodes: templateRecommendedCodes,
+      inProjectCodes: inProjectAhspCodes,
     });
-  }, [ahspSearch, ahspCategoryFilter, allAhspItems]);
+  }, [ahspSearch, ahspCategoryFilter, allAhspItems, projectBuildingType, templateRecommendedCodes, inProjectAhspCodes]);
 
   const displayedAhsp = useMemo(() => {
     return filteredAhsp.slice(0, 100);
@@ -1931,7 +1970,7 @@ Jika harga tidak pasti, unitPrice = null. Jangan mengarang harga. Jika volume ti
                   </label>
                   <select
                     value={targetCategory}
-                    onChange={(e) => setTargetCategory(e.target.value)}
+                    onChange={(e) => { setTargetCategory(e.target.value); onTargetCategoryChange?.(e.target.value); }}
                     style={{ width: '100%', height: '34px', padding: '0 10px', borderRadius: '6px', border: '1.5px solid #2563EB', fontSize: '12px', fontWeight: 650, color: 'var(--ez-hue-blue-text-deep)', background: 'var(--ez-hue-blue-bg)' }}
                   >
                     {wbsTargetCategories.map((cat) => (
@@ -2117,7 +2156,7 @@ Jika harga tidak pasti, unitPrice = null. Jangan mengarang harga. Jika volume ti
                     {displayedAhsp.length === 0 ? (
                       <tr>
                         <td colSpan={6} style={{ padding: '36px 16px', textAlign: 'center', color: '#94A3B8' }}>
-                          Tidak ada data AHSP yang sesuai dengan kata kunci "{ahspSearch}".
+                          Tidak ada data AHSP yang sesuai dengan kata kunci "{ahspSearch}". Coba kata yang lebih umum, mis. "dinding bata", "galian tanah", atau kode AHSP-nya.
                         </td>
                       </tr>
                     ) : (
@@ -2154,7 +2193,42 @@ Jika harga tidak pasti, unitPrice = null. Jangan mengarang harga. Jika volume ti
                                 </span>
                               )}
                             </td>
-                            <td style={{ padding: '8px 10px', fontWeight: 600, color: 'var(--ez-color-text-strong)' }}>{item.name}</td>
+                            <td style={{ padding: '8px 10px', fontWeight: 600, color: 'var(--ez-color-text-strong)' }}>
+                              {item.name}
+                              {/* Lane C (C2): pembeda varian nyata dari data
+                                  (domain, tebal, mortar/campuran, ukuran,
+                                  kedalaman, cara) + penanda berbasis data
+                                  (rekomendasi template / sudah dipakai di
+                                  proyek ini) — varian nyaris identik tidak
+                                  lagi tampil tanpa pembeda. */}
+                              {(() => {
+                                const chips = extractAhspDifferentiators(item);
+                                const isRecommended = templateRecommendedCodes.has(item.code);
+                                const isInProject = inProjectAhspCodes.has(item.code);
+                                return (
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
+                                    <span style={{ fontSize: '9.5px', fontWeight: 700, padding: '1px 6px', borderRadius: '999px', background: 'var(--ez-color-surface-secondary)', color: 'var(--ez-color-text-muted)', border: '1px solid var(--ez-color-border-line)' }}>
+                                      {AHSP_DOMAIN_SHORT_LABELS[item.domain]}
+                                    </span>
+                                    {chips.map((chip) => (
+                                      <span key={chip} style={{ fontSize: '9.5px', fontWeight: 650, padding: '1px 6px', borderRadius: '999px', background: 'var(--ez-hue-blue-bg)', color: 'var(--ez-hue-blue-text-deep)', border: '1px solid var(--ez-hue-blue-border)' }}>
+                                        {chip}
+                                      </span>
+                                    ))}
+                                    {isRecommended && (
+                                      <span style={{ fontSize: '9.5px', fontWeight: 750, padding: '1px 6px', borderRadius: '999px', background: 'var(--ez-color-success-soft)', color: 'var(--ez-hue-green-text)', border: '1px solid var(--ez-hue-green-border-deep)' }}>
+                                        Rekomendasi template
+                                      </span>
+                                    )}
+                                    {isInProject && (
+                                      <span style={{ fontSize: '9.5px', fontWeight: 750, padding: '1px 6px', borderRadius: '999px', background: 'var(--ez-hue-amber-bg)', color: 'var(--ez-hue-amber-text-deep)', border: '1px solid var(--ez-hue-amber-border)' }}>
+                                        Sudah dipakai di proyek ini
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </td>
                             <td style={{ padding: '8px 8px', textAlign: 'center', color: 'var(--ez-color-text-muted)' }}>{item.unit}</td>
                             <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, color: 'var(--ez-color-text-primary)', fontVariantNumeric: 'tabular-nums' }}>
                               {(() => {
@@ -2285,7 +2359,7 @@ Jika harga tidak pasti, unitPrice = null. Jangan mengarang harga. Jika volume ti
                   </label>
                   <select
                     value={targetCategory}
-                    onChange={(e) => setTargetCategory(e.target.value)}
+                    onChange={(e) => { setTargetCategory(e.target.value); onTargetCategoryChange?.(e.target.value); }}
                     style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid var(--ez-hue-slate-border)', fontSize: '12.5px', fontWeight: 600 }}
                   >
                     {wbsTargetCategories.map((cat) => (
@@ -2388,7 +2462,7 @@ Jika harga tidak pasti, unitPrice = null. Jangan mengarang harga. Jika volume ti
                   </label>
                   <select
                     value={targetCategory}
-                    onChange={(e) => setTargetCategory(e.target.value)}
+                    onChange={(e) => { setTargetCategory(e.target.value); onTargetCategoryChange?.(e.target.value); }}
                     style={{ width: '100%', height: '36px', padding: '0 10px', borderRadius: '6px', border: '1px solid var(--ez-hue-slate-border)', fontSize: '12.5px', fontWeight: 600 }}
                   >
                     {wbsTargetCategories.map((cat) => (

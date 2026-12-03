@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { CanonicalDocument, DocumentBlock, ParagraphBlock, HeadingBlock, SignatureBlock } from '../../document-engine/canonicalDocument';
 import { AVAILABLE_CANONICAL_VARIABLES } from '../../document-engine/templateMapper';
-import { resolveTemplateVariables } from '../../document-engine/templateEngine';
+import { resolveTemplateVariables, VARIABLE_REGISTRY } from '../../document-engine/templateEngine';
 
 export interface CanonicalEditorPanelProps {
   canonicalDoc: CanonicalDocument;
@@ -328,10 +328,16 @@ export const CanonicalEditorPanel: React.FC<CanonicalEditorPanelProps> = ({
   );
 };
 
+/**
+ * A7 (2026-12-03): pratinjau editor mengganti {{variabel}} dengan nilai
+ * konteks; variabel yang belum terisi tampil sebagai penanda
+ * [ISI: <label>] yang jelas — tidak pernah kurung kurawal mentah.
+ */
 function resolveTextWithContext(text: string, context: Record<string, string>): string {
-  let res = text;
-  for (const [k, v] of Object.entries(context)) {
-    res = res.split(`{{${k}}}`).join(v);
-  }
-  return res;
+  return text.replace(/\{\{([a-zA-Z0-9_.]+)\}\}/g, (_m, key: string) => {
+    const v = context[key];
+    if (v !== undefined && String(v).trim() !== '' && String(v).trim() !== '—') return String(v);
+    const label = VARIABLE_REGISTRY[key]?.label || key;
+    return `[ISI: ${label}]`;
+  });
 }

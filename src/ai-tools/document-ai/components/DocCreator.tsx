@@ -27,6 +27,7 @@ import { getDefaultProfile, kopHtml, listProfiles } from '../companyProfile';
 import {
   TEMPLATE_META, EXTRA_BUILTIN_TEMPLATES, TEMPLATE_CATEGORIES,
   resolveTemplate, subtypeLabel, referenceStatusLabel,
+  applyUserDataToSampleHtml, missingRequiredFields,
   listUserTemplates, saveUserTemplate, newUserTemplate, type UserTemplate,
 } from '../docTemplates';
 import { htmlToPaperBlocks } from '../paperModel';
@@ -46,7 +47,7 @@ import { useCreditSimulation } from '../../../ai-credits/useCreditSimulation';
 import { CreditBalance } from '../../../ai-credits/components/CreditBalance';
 import '../../../ai-credits/ai-credits.css';
 import { tariffFor } from '../../../ai-credits/config';
-import { aiFeatureLockedMessage, planAllowsAiFeature } from '../../../ai-credits/featureGate';
+import { aiDocumentDemoNotice, resolveAiFeatureGate } from '../../../ai-credits/featureGate';
 import { collectProjectContext, detectMissingFields } from '../contextAdapter';
 import { approveDraft, buildTranslatedDraft, deriveDisplayStatus, pushVersion, restoreVersion } from '../store';
 import {
@@ -165,9 +166,15 @@ export const DocCreator: React.FC<{
   // dengan mode AI, sehingga pengguna Starter bisa generate draf AI
   // lewat mode form. Gerbang kini berlaku di kedua mode (runGenerate),
   // begitu pula terjemahan, Poles/Revisi, dan Sempurnakan Teks.
-  const { balance: creditBalance, consume } = useCreditSimulation();
-  const docAiAllowed = planAllowsAiFeature(creditBalance.plan, 'ai-document');
-  const docAiLockedMsg = aiFeatureLockedMessage(creditBalance.plan, 'ai-document');
+  const { balance: creditBalance, consume, source: creditSource } = useCreditSimulation();
+  /* Gerbang efektif (keputusan koordinator 2026-12-03): simulasi
+     menghormati paket simulasi aktif — default demo 'pro' membuka
+     AI Document untuk tes; paket simulasi Free/Starter mengunci
+     lagi dengan pesan kunci (gerbang tetap bisa diuji). */
+  const docAiGate = resolveAiFeatureGate(creditBalance.plan, 'ai-document', creditSource);
+  const docAiAllowed = docAiGate.allowed;
+  const docAiLockedMsg = docAiGate.lockedMessage ?? '';
+  const docAiDemoNotice = docAiGate.demoEnabled ? aiDocumentDemoNotice(creditBalance.plan) : null;
   /* Fit remediation 2026-11-19 (Child 5): satu baris — kalimat pertama pesan
      kunci (fitur + paket) + penanda demo dari kalimat terakhir pesan yang
      sama. Seluruhnya diturunkan dari pesan dinamis, tanpa teks hardcode
@@ -1004,16 +1011,41 @@ export const DocCreator: React.FC<{
 
   /* ---------------- buat dari contoh (tanpa AI) ---------------- */
 
+  /** Konteks gabungan contoh: identitas proyek/perusahaan + total RAB
+      terverifikasi dari proyek aktif (sumber yang sama dengan generate AI). */
+  const sampleMergeContext = () => {
+    const fields = collectProjectContext(project ?? null, defaultProfile, {
+      sources: { project: true, company: true },
+    });
+    const get = (name: string) => fields.find((f) => f.fieldName === name && f.verificationStatus !== 'missing')?.value || '';
+    // totalNilaiRab terformat "Rp1.089.879.733" (A7) — parse angkanya.
+    const rabRaw = Number(get('totalNilaiRab').replace(/[^0-9]/g, ''));
+    return {
+      projectName: get('namaProyek') || undefined,
+      companyName: get('namaPerusahaan') || undefined,
+      rabTotalFormatted:
+        Number.isFinite(rabRaw) && rabRaw > 0
+          ? `Rp${Math.round(rabRaw).toLocaleString('id-ID')}`
+          : undefined,
+      rabBasisLabel: 'Grand Total RAB proyek',
+      instruction: instruction.trim() || undefined,
+    };
+  };
+
   const createFromSample = () => {
     const sample = effectiveMeta?.sampleHtml;
     if (!sample) return;
     const docName = activeSubtypeLabel ? `${template.name} — ${activeSubtypeLabel}` : template.name;
+    // B2: isian pengguna (nomor, pihak, tanggal, …) digabung ke contoh —
+    // sebelumnya contoh mentah dipakai apa adanya sehingga data pengguna
+    // tergantikan data dummy.
+    const merged = applyUserDataToSampleHtml(sample, effectiveMeta, fieldValues, sampleMergeContext());
     const rec: DraftRecord = {
       id: newId('draft'),
       templateId,
       templateName: docName,
       title: `${docName} — ${project?.name || t('ai.doc.create.no_project')}`,
-      content: sample,
+      content: merged.html,
       contentFormat: 'html',
       projectId: project?.id,
       projectName: project?.name,
@@ -1027,6 +1059,57 @@ export const DocCreator: React.FC<{
     // komponen ter-unmount sebelum efek tulis-ulang view berjalan.
     persistDraftDurable(rec);
     loadIntoEditor(rec);
+  };
+
+  /** Jalur template funnel (B1): draf dari contoh template + data proyek
+      aktif + tanggal pilihan, tanpa panggilan AI (tanpa potong kredit). */
+  const runFunnelTemplateGenerate = async (req: FunnelGenerateRequest): Promise<FunnelGenerateResult> => {
+    const baseMeta = TEMPLATE_META[req.choice.templateId];
+    if (!baseMeta) return { ok: false, error: `Template "${req.choice.templateId}" tidak ditemukan.` };
+    const meta = resolveTemplate(baseMeta, req.choice.subtypeId);
+    if (!meta.sampleHtml) {
+      return {
+        ok: false,
+        error: `Template "${req.choice.label}" belum memiliki contoh untuk jalur template — gunakan "Buat Dokumen (AI)" atau form lengkap.`,
+      };
+    }
+    const tmplName = ALL_TEMPLATES.find((x) => x.id === req.choice.templateId)?.name ?? req.choice.label;
+    const subLabel = req.choice.subtypeId ? subtypeLabel(baseMeta, req.choice.subtypeId) : '';
+    const docName = subLabel ? `${tmplName} — ${subLabel}` : tmplName;
+    const funnelFieldValues = { tanggalDokumen: req.date };
+    const merged = applyUserDataToSampleHtml(meta.sampleHtml, meta, funnelFieldValues, sampleMergeContext());
+    const funnelContext = collectProjectContext(project ?? null, defaultProfile, {
+      templateMeta: meta,
+      sources: { project: true, company: true },
+    });
+    const rec: DraftRecord = {
+      id: newId('draft'),
+      templateId: req.choice.templateId,
+      templateName: docName,
+      title: `${docName} — ${project?.name || t('ai.doc.create.no_project')}`,
+      content: merged.html,
+      contentFormat: 'html',
+      projectId: project?.id,
+      projectName: project?.name,
+      status: 'draft',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      contextSnapshot: funnelContext,
+    };
+    // Field wajib yang masih contoh dilaporkan apa adanya di layar Selesai.
+    setGenMissing(
+      missingRequiredFields(meta, funnelFieldValues).map((label) => ({
+        key: label,
+        label,
+        reason: 'Masih memakai data contoh — lengkapi di editor.',
+      })),
+    );
+    setGenTruncated(false);
+    loadingRef.current = true;
+    setHtml(merged.html);
+    setEditorKey((k) => k + 1);
+    await persist(rec);
+    return { ok: true, draft: rec, html: merged.html };
   };
 
   /* ---------------- ekspor kertas & cetak (Fase B3) ---------------- */
@@ -1326,6 +1409,7 @@ export const DocCreator: React.FC<{
         {exportPendingBox}
         <DocFunnel
           onGenerate={runFunnelGenerate}
+          onGenerateFromTemplate={runFunnelTemplateGenerate}
           onEnhancePrompt={enhanceFunnelPromptAi}
           onExport={(kind) => void doExport(kind)}
           missingLabels={genMissing.map((m) => m.label)}
@@ -1337,10 +1421,44 @@ export const DocCreator: React.FC<{
           kopHeaderHtml={kopHtml(effectiveProfile) || ''}
           docAiAllowed={docAiAllowed}
           docAiLockedMsg={docAiLockedMsg}
+          docAiDemoNotice={docAiDemoNotice}
         />
       </div>
     );
   }
+
+  /* Strip terkunci akun nyata (A1): tampil di KEDUA mode buat —
+     sebelumnya mode form tidak menampilkannya sehingga tombol
+     generate tampak inert tanpa alasan. */
+  const docAiLockStrip = !docAiAllowed ? (
+    <div
+      role="alert"
+      className="docai-lockstrip-oneline"
+      style={{
+        display: 'flex', gap: 8, alignItems: 'flex-start',
+        background: 'var(--ez-color-danger-soft)', border: '1px solid var(--ez-color-danger-soft)', color: 'var(--ez-color-danger)',
+        borderRadius: 10, padding: '8px 10px', marginBottom: 10,
+        fontSize: 12.5, lineHeight: 1.5, textAlign: 'left',
+      }}
+    >
+      <Lock size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="docai-lockstrip-short">
+          <span>{docAiLockedShort}</span>
+          <button
+            type="button"
+            className="docai-linkbtn"
+            style={{ fontSize: 12.5 }}
+            onClick={() => setLockDetailOpen((v) => !v)}
+            aria-expanded={lockDetailOpen}
+          >
+            {lockDetailOpen ? t('ai.doc.create.lock_hide') : t('ai.doc.create.lock_detail')}
+          </button>
+        </div>
+        {lockDetailOpen && <div className="docai-lockstrip-full">{docAiLockedMsg}</div>}
+      </div>
+    </div>
+  ) : null;
 
   if (mode === 'empty') {
     return (
@@ -1385,37 +1503,27 @@ export const DocCreator: React.FC<{
                 <LayoutTemplate size={14} /> Template
               </button>
             </div>
+            {/* Pemberitahuan demo jujur — AI Document aktif di simulasi
+                karena paket simulasi aktif berhak; kredit terpotong
+                adalah kredit simulasi. */}
+            {docAiDemoNotice && (
+              <div
+                role="status"
+                className="docai-demostrip"
+                style={{
+                  display: 'flex', gap: 8, alignItems: 'flex-start',
+                  background: 'var(--ez-hue-blue-bg)', border: '1px solid var(--ez-hue-blue-border)', color: 'var(--ez-hue-blue-text-deep)',
+                  borderRadius: 10, padding: '8px 10px', marginBottom: 10,
+                  fontSize: 12.5, lineHeight: 1.5, textAlign: 'left',
+                }}
+              >
+                <Sparkles size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{docAiDemoNotice}</span>
+              </div>
+            )}
             {createMode === 'ai' && (
               <>
-                {!docAiAllowed && (
-                  <div
-                    role="alert"
-                    className="docai-lockstrip-oneline"
-                    style={{
-                      display: 'flex', gap: 8, alignItems: 'flex-start',
-                      background: 'var(--ez-color-danger-soft)', border: '1px solid var(--ez-color-danger-soft)', color: 'var(--ez-color-danger)',
-                      borderRadius: 10, padding: '8px 10px', marginBottom: 10,
-                      fontSize: 12.5, lineHeight: 1.5, textAlign: 'left',
-                    }}
-                  >
-                    <Lock size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div className="docai-lockstrip-short">
-                        <span>{docAiLockedShort}</span>
-                        <button
-                          type="button"
-                          className="docai-linkbtn"
-                          style={{ fontSize: 12.5 }}
-                          onClick={() => setLockDetailOpen((v) => !v)}
-                          aria-expanded={lockDetailOpen}
-                        >
-                          {lockDetailOpen ? t('ai.doc.create.lock_hide') : t('ai.doc.create.lock_detail')}
-                        </button>
-                      </div>
-                      {lockDetailOpen && <div className="docai-lockstrip-full">{docAiLockedMsg}</div>}
-                    </div>
-                  </div>
-                )}
+                {docAiLockStrip}
                 {/* V3 2026-11-19: label langkah tenang tanpa nomor; tombol
                     perluas/ciutkan dihapus — textarea kini 120px
                     secara default (document-ai.css). */}
@@ -1456,6 +1564,7 @@ export const DocCreator: React.FC<{
             )}
             {createMode === 'form' && (
               <>
+            {docAiLockStrip}
             <div className="docai-step" style={{ textAlign: 'left' }}>{t('ai.doc.create.step_1')}</div>
             <div className="docai-search docai-tmplsearch">
               <Search size={15} />
@@ -1569,10 +1678,21 @@ export const DocCreator: React.FC<{
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
               <CreditBalance compact showTopUp={false} />
             </div>
-            <button className="docai-btn-primary docai-runbtn" onClick={() => void runGenerate(false)} disabled={busy}>
+            <button
+              className="docai-btn-primary docai-runbtn"
+              onClick={() => void runGenerate(false)}
+              disabled={busy}
+              aria-disabled={!docAiAllowed || undefined}
+              title={!docAiAllowed ? docAiLockedMsg : undefined}
+              style={!docAiAllowed ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+            >
               {busy ? (
                 <>
                   <Loader2 size={15} className="spin" /> {t('ai.doc.create.gen_busy')}
+                </>
+              ) : !docAiAllowed ? (
+                <>
+                  <Lock size={15} /> {createMode === 'ai' ? 'Buat Draf dengan AI' : t('ai.doc.create.gen')}
                 </>
               ) : createMode === 'ai' ? (
                 <>
@@ -2159,6 +2279,7 @@ export const DocCreator: React.FC<{
           onRestoreVersion={restoreVersionById}
           docAiAllowed={docAiAllowed}
           docAiLockedMsg={docAiLockedMsg}
+          docAiDemoNotice={docAiDemoNotice}
           onFindingStatusesChange={changeFindingStatuses}
         />
       )}
@@ -2171,6 +2292,7 @@ export const DocCreator: React.FC<{
           onApplyEnhance={applyEnhance}
           docAiAllowed={docAiAllowed}
           docAiLockedMsg={docAiLockedMsg}
+          docAiDemoNotice={docAiDemoNotice}
         />
       )}
 

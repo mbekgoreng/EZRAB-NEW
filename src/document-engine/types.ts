@@ -194,6 +194,9 @@ export interface RenderedDocument {
     contractValue?: string | number;
   };
   sections: string[];
+  /** A7 (2026-12-03): badan surat ter-resolusi (tanpa placeholder mentah)
+      untuk dokumen bertemplateBody — dicetak di ekspor PDF/DOCX. */
+  bodyText?: string;
   tables: Array<Record<string, unknown>>;
   tableColumns?: Array<{ key: string; label: string; width?: number }>;
   signatures: Array<{

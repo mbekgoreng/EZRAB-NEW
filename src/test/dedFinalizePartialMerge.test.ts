@@ -390,10 +390,14 @@ check('f.3 origin chat-ai pada kunci finalize tetap ditolak kalimat owner; kunci
 
 check('f.4 handler menu DED meneruskan origin ui; permukaan chat tidak memakai kunci finalize', () => {
   const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
-  assert.ok(dedView.includes("authorizeChatAiMutation('DED_FINALIZE', hasCapability('edit-estimate'), 'ui')"),
-    'handler standar meneruskan origin ui');
-  assert.ok(dedView.includes("authorizeChatAiMutation('DED_FINALIZE_FULL_AI', hasCapability('edit-estimate'), 'ui')"),
-    'handler Full AI meneruskan origin ui');
+  assert.ok(dedView.includes("authorizeChatAiMutation('DED_FINALIZE', resolveChatWritesEnabled({"),
+    'handler standar meneruskan resolusi peran efektif + origin ui');
+  assert.ok(dedView.includes("authorizeChatAiMutation('DED_FINALIZE_FULL_AI', resolveChatWritesEnabled({"),
+    'handler Full AI meneruskan resolusi peran efektif + origin ui');
+  assert.equal((dedView.match(/hasPinDemoSession: activeRole !== null/g) ?? []).length, 2,
+    'kedua handler DED membedakan sesi PIN dari Tamu demo/test');
+  assert.equal((dedView.match(/hasRealAuthSession: supabaseSession !== null/g) ?? []).length, 2,
+    'kedua handler DED meneruskan keadaan sesi auth nyata');
   assert.ok(!dedView.includes('aturan owner §4.2 mutlak'),
     'klaim cakupan lama (§4.2 mutlak untuk finalisasi menu DED) sudah dikoreksi');
   const chatView = srcOf('../ai-tools/ezrab-ai/view.tsx');
@@ -402,7 +406,9 @@ check('f.4 handler menu DED meneruskan origin ui; permukaan chat tidak memakai k
     'permukaan chat tidak memfinalisasi DED lewat kunci finalize');
   assert.ok(!registry.includes("'DED_FINALIZE'") && !registry.includes("'DED_FINALIZE_FULL_AI'"),
     'registry perintah langsung tidak memakai kunci finalize');
-  assert.ok(!chatView.includes("authorizeChatAiMutation(key, hasCapability('edit-estimate'), 'ui')"),
+  assert.ok(chatView.includes('authorizeChatAiMutation(key, resolveChatWritesEnabled({'),
+    'gerbang push chat memakai resolusi peran efektif yang sama');
+  assert.ok(!chatView.includes("}), 'ui')"),
     'gerbang push chat tidak meneruskan origin ui');
   // Navigasi sesudah sukses tetap terikat res.ok (keputusan navigasi
   // Push #18): standar c.3 + Full AI D-05.

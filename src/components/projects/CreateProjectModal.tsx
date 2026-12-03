@@ -4,6 +4,7 @@ import {
   FileEdit,
   Calculator,
   Layers,
+  FileScan,
   X,
   ArrowRight,
   ChevronLeft,
@@ -284,7 +285,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
    * opsional kosong tidak ditulis service (M-04).
    */
   const buildProjectFromForm = (
-    creationMethod: 'manual' | 'magic_ai' | 'volume_calculation' | 'template',
+    creationMethod: 'manual' | 'magic_ai' | 'volume_calculation' | 'template' | 'ded_ai',
   ): Partial<Project> =>
     buildProjectFromFormRaw(
       {
@@ -391,9 +392,16 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
     }
   };
 
+  // Lane C (C5, bukti live 2026-12-03): Step 1 dulu punya DUA tombol
+  // maju yang membingungkan ("Simpan & Buka Lembar RAB" membuat proyek
+  // seketika, "Lanjut" memilih cara) — pengguna tidak tahu mana jalan
+  // utamanya. Kini satu-satunya aksi maju Step 1 adalah Lanjut ke
+  // pilihan cara; pembuatan manual tetap satu klik di kartu Manual
+  // RAB Builder langkah 2 (createManualProject yang sama). Submit
+  // form (Enter) mengikuti aksi utama yang sama.
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    createManualProject();
+    handleFormNext();
   };
 
   /** Buat proyek BARU dari metadata hasil ekstraksi intent (idempoten). */
@@ -552,6 +560,33 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
     handleClose();
   };
 
+  // Launch DED AI Pathway: proyek dibuat langsung dari identitas form
+  // Step 1 (pola kartu Manual), lalu pengguna diarahkan ke menu DED
+  // AI proyek itu untuk mengunggah gambar kerja (PDF) dan menyusun
+  // RAB dari DED. Gagal validasi Step 1 membawa kembali ke form,
+  // sama seperti kartu Manual.
+  const handleDedAiPathway = () => {
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      if (!validateStep1()) {
+        setActiveStep('manual');
+        return;
+      }
+      setFormSubmitError(null);
+      setIsSubmitting(true);
+      const newProj = onCreateProject(buildProjectFromForm('ded_ai'));
+      handleClose();
+      onNavigateToTab('ded-ai', newProj.id);
+    } catch {
+      setFormSubmitError(t('proj.create.create_failed'));
+      setIsSubmitting(false);
+      setActiveStep('manual');
+    } finally {
+      submitLockRef.current = false;
+    }
+  };
+
   // M-20: input aktif digeser ke tengah pandangan saat fokus (keyboard
   // HP tidak menutup field yang sedang diisi).
   const scrollInputIntoView = (e: React.FocusEvent<HTMLElement>) => {
@@ -624,6 +659,10 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
         // M-09: di atas bottom nav (9985), launcher (9990), menu sheet (10005).
         zIndex: 10020,
         padding: '20px',
+        // B6 (2026-12-03): ruang atas memperhitungkan banner demo
+        // (--ez-failsafe-banner-h) agar judul dialog tidak terpotong
+        // banner di layar pendek.
+        paddingTop: 'calc(20px + var(--ez-failsafe-banner-h, 0px))',
       }}
       onClick={requestClose}
     >
@@ -636,7 +675,9 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
           width: '100%',
           maxWidth: activeStep === 'magic_ai' || activeStep === 'volume_calculation' ? '540px' : '680px',
           // M-19/M-20: dvh mengikuti keyboard; header sticky di dalam kartu.
-          maxHeight: 'calc(100dvh - 40px)',
+          // B6: tinggi banner demo ikut dikurangkan agar kartu tidak
+          // meluber ke bawah banner.
+          maxHeight: 'calc(100dvh - 40px - var(--ez-failsafe-banner-h, 0px))',
           overflowY: 'auto',
           padding: '0',
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
@@ -1007,12 +1048,73 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 <ArrowRight size={14} />
               </div>
             </button>
+
+            {/* 5. DED AI — buat proyek lalu buka menu DED AI proyek itu */}
+            <button
+              type="button"
+              onClick={handleDedAiPathway}
+              style={{
+                background: 'var(--ez-color-surface)',
+                border: '1.5px solid var(--ez-color-border-line)',
+                borderRadius: 'var(--ez-radius-control)',
+                padding: '16px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                transition: 'all 0.15s ease',
+                textAlign: 'left',
+                font: 'inherit',
+                width: '100%',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.transform = 'translateY(-2px)';
+                e.currentTarget.style.borderColor = 'var(--ez-hue-purple-text)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.transform = 'translateY(0)';
+                e.currentTarget.style.borderColor = 'var(--ez-color-border)';
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                  <div
+                    style={{
+                      width: '38px',
+                      height: '38px',
+                      borderRadius: 'var(--ez-radius-control)',
+                      background: 'var(--ez-hue-purple-bg)',
+                      color: 'var(--ez-hue-purple-text)',
+                      border: '1px solid var(--ez-hue-purple-border)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <FileScan size={19} />
+                  </div>
+                  <span style={{ fontSize: '10px', fontWeight: 700, background: 'var(--ez-hue-purple-bg)', color: 'var(--ez-hue-purple-text)', padding: '2px 8px', borderRadius: 'var(--ez-radius-pill)', border: '1px solid var(--ez-hue-purple-border)' }}>
+                    {t('proj.create.card5_tag')}
+                  </span>
+                </div>
+                <h3 style={{ fontSize: '15px', fontWeight: 750, color: 'var(--ez-color-text-primary)', margin: '0 0 4px 0' }}>
+                  {t('proj.create.card5_t')}
+                </h3>
+                <p style={{ fontSize: '12px', color: 'var(--ez-color-text-muted)', lineHeight: 1.45, margin: 0 }}>
+                  {t('proj.create.card5_b')}
+                </p>
+              </div>
+              <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-purple-text)' }}>
+                <span>{t('proj.create.card5_cta')}</span>
+                <ArrowRight size={14} />
+              </div>
+            </button>
           </div>
         )}
 
         {/* =========================================================================
             STEP 1: PROJECT FORM (identitas proyek — nama wajib).
-            Sesudah valid, "Lanjut" membuka STEP 2 (wizard 4 kartu).
+            Sesudah valid, "Lanjut" membuka STEP 2 (wizard 5 kartu).
             Tombol submit di sini dan kartu Manual wizard memakai
             createManualProject yang sama. noValidate: validasi JS
             (validateStep1) yang berlaku di kedua jalur (M-08).
@@ -1266,26 +1368,37 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 paddingTop: '10px',
               }}
             >
+              {/* B5 (2026-12-03, bukti live): dua aksi maju Step 1 kini
+                  berlabel jelas bedanya — utama "Lanjut: Pilih Cara
+                  Susun RAB" (ke pilihan cara langkah 2) dan sekunder
+                  "Lewati — langsung ke Lembar RAB kosong" (buat proyek
+                  manual seketika, createManualProject yang sama dengan
+                  kartu Manual). Submit form (Enter) mengikuti aksi
+                  utama. */}
               <button
-                type="submit"
+                type="button"
+                onClick={createManualProject}
                 disabled={isSubmitting}
+                title="Buat proyek sekarang dan langsung buka Lembar RAB kosong untuk diisi manual"
                 style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
                   padding: '9px 16px',
                   borderRadius: '8px',
-                  border: '1px solid var(--ez-color-border-line)',
                   background: 'var(--ez-color-surface)',
-                  color: 'var(--ez-color-primary)',
+                  color: 'var(--ez-color-text-primary)',
+                  border: '1px solid var(--ez-color-border-line)',
                   fontSize: '13px',
                   fontWeight: 600,
                   cursor: isSubmitting ? 'wait' : 'pointer',
                 }}
               >
-                {isSubmitting ? t('proj.create.saving') : t('proj.create.save_open')}
+                <span>{t('proj.create.save_open')}</span>
               </button>
               <button
-                type="button"
+                type="submit"
                 data-tutorial="proyek-form-next"
-                onClick={handleFormNext}
                 disabled={isSubmitting}
                 style={{
                   display: 'inline-flex',

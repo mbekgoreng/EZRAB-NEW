@@ -672,7 +672,7 @@ export interface Project {
   updatedAt?: string;
 
   // Project Creation & Lifecycle Contract
-  creationMethod?: 'magic_ai' | 'manual' | 'volume_calculation' | 'template' | 'magic_ai_dashboard';
+  creationMethod?: 'magic_ai' | 'manual' | 'volume_calculation' | 'template' | 'magic_ai_dashboard' | 'ded_ai';
   initialPrompt?: string;
   currentPrompt?: string;
   projectType?: string;

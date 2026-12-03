@@ -89,7 +89,9 @@ export const DocStudioReview: React.FC<{
    */
   docAiAllowed?: boolean;
   docAiLockedMsg?: string;
-}> = ({ draft, html, templateMeta, contextFields, getEditor, onApplyCandidate, onRestoreVersion, onFindingStatusesChange, docAiAllowed = true, docAiLockedMsg = '' }) => {
+  /** Pemberitahuan mode demo (A1): AI aktif via kredit simulasi. */
+  docAiDemoNotice?: string | null;
+}> = ({ draft, html, templateMeta, contextFields, getEditor, onApplyCandidate, onRestoreVersion, onFindingStatusesChange, docAiAllowed = true, docAiLockedMsg = '', docAiDemoNotice = null }) => {
   const { consume } = useCreditSimulation();
   const [findings, setFindings] = useState<ReviewFinding[] | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
@@ -224,7 +226,16 @@ export const DocStudioReview: React.FC<{
   };
 
   const runFreeRevise = async () => {
-    if (!reviseText.trim()) return;
+    // A3-DocAI: klik saat terkunci menampilkan pesan kunci; klik tanpa
+    // instruksi menjelaskan prasyaratnya — tidak pernah no-op diam.
+    if (!docAiAllowed) {
+      setReviewError(docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.');
+      return;
+    }
+    if (!reviseText.trim()) {
+      setReviewError('Tulis dulu instruksi revisi pada kolom di atas, lalu tekan tombol ini lagi.');
+      return;
+    }
     setReviseBusy(true);
     setReviewError(null);
     try {
@@ -367,7 +378,7 @@ export const DocStudioReview: React.FC<{
         <button
           className="docai-btn-ghost docai-mini"
           onClick={() => void fixFinding(f)}
-          disabled={fixBusyId !== null || f.status === 'fixed' || !docAiAllowed}
+          disabled={fixBusyId !== null || f.status === 'fixed'}
           title={!docAiAllowed ? (docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.') : undefined}
         >
           {fixBusyId === f.id ? <Loader2 size={13} className="spin" /> : <Wand2 size={13} />}{' '}
@@ -439,6 +450,11 @@ export const DocStudioReview: React.FC<{
           {docAiLockedMsg} Periksa Dokumen (deterministik) dan Bandingkan Versi tetap tersedia.
         </div>
       )}
+      {docAiAllowed && docAiDemoNotice && (
+        <div className="docai-demostrip" role="note">
+          {docAiDemoNotice}
+        </div>
+      )}
       {jumpNote && <div className="docai-warn">{jumpNote}</div>}
 
       <div className="docai-polishbox">
@@ -454,7 +470,7 @@ export const DocStudioReview: React.FC<{
               key={p.id}
               className="docai-btn-ghost docai-mini"
               onClick={() => void runPolish(p)}
-              disabled={polishBusyId !== null || reviseBusy || fixBusyId !== null || !docAiAllowed}
+              disabled={polishBusyId !== null || reviseBusy || fixBusyId !== null}
               title={!docAiAllowed ? (docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.') : `Jalankan preset: ${p.label}`}
             >
               {polishBusyId === p.id ? <Loader2 size={13} className="spin" /> : <Wand2 size={13} />}{' '}
@@ -531,7 +547,7 @@ export const DocStudioReview: React.FC<{
           <button
             className="docai-btn-ghost"
             onClick={() => void runFreeRevise()}
-            disabled={reviseBusy || !reviseText.trim() || !docAiAllowed}
+            disabled={reviseBusy}
             title={!docAiAllowed ? (docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.') : undefined}
           >
             {reviseBusy ? <Loader2 size={14} className="spin" /> : <Wand2 size={14} />} Buat Kandidat Revisi

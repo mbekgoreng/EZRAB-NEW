@@ -75,6 +75,11 @@ const COMPANY_FIELDS_6 = [
 
 const ALL_22 = [...PROJECT_FIELDS_16, ...COMPANY_FIELDS_6];
 
+/* Re-pin 2026-12-03 (B4): field ke-23 basisTotalRab — label basis
+   Grand Total yang menyertai totalNilaiRab bila total RAB ada.
+   Proyek tanpa total RAB tetap 22 field (basis tidak dikarang). */
+const ALL_23 = [...PROJECT_FIELDS_16, 'basisTotalRab', ...COMPANY_FIELDS_6];
+
 async function main(): Promise<void> {
   const creatorSrc = read('../ai-tools/document-ai/components/DocCreator.tsx');
   const ctxSrc = read('../ai-tools/document-ai/components/DocContextPanel.tsx');
@@ -132,23 +137,25 @@ async function main(): Promise<void> {
   });
   const fullFields = collectProjectContext(fullProject, fullCompany, { sources: { project: true, company: true } });
   const fullNames = fullFields.map((f) => f.fieldName);
-  check('proyek lengkap + perusahaan lengkap = 22 field', fullFields.length === 22, `dapat ${fullFields.length}`);
+  check('proyek lengkap + perusahaan lengkap = 23 field (termasuk basisTotalRab)', fullFields.length === 23, `dapat ${fullFields.length}`);
   for (const key of PROJECT_FIELDS_16) {
     check(`field proyek brief ada: ${key}`, fullNames.includes(key));
   }
   for (const key of COMPANY_FIELDS_6) {
     check(`field perusahaan tambahan ada: ${key}`, fullNames.includes(key));
   }
-  check('semua 22 field terverifikasi bila terisi', fullFields.every((f) => f.verificationStatus === 'verified'));
+  check('semua 23 field terverifikasi bila terisi', fullFields.every((f) => f.verificationStatus === 'verified'));
   const rab = fullFields.find((f) => f.fieldName === 'totalNilaiRab');
-  check('totalNilaiRab dari costSummary.grandTotal + sumber rab', rab?.value === '1250000000' && rab?.sourceType === 'rab');
+  /* Re-pin B4: nilai terformat Rp + basis dinyatakan eksplisit. */
+  check('totalNilaiRab = Grand Total terformat + sumber rab', rab?.value === 'Rp1.250.000.000' && rab?.sourceType === 'rab');
+  check('basisTotalRab menyatakan basis Grand Total', (fullFields.find((f) => f.fieldName === 'basisTotalRab')?.value ?? '').startsWith('Grand Total'));
   check('tanggal memakai sumber schedule', fullFields.find((f) => f.fieldName === 'tanggalMulai')?.sourceType === 'schedule' && fullFields.find((f) => f.fieldName === 'tanggalTargetSelesai')?.sourceType === 'schedule');
   check('namaKlien memakai clientName', fullFields.find((f) => f.fieldName === 'namaKlien')?.value === 'PT Klien Sejahtera');
 
   console.log('\n[3b] Field kosong = missing, TIDAK pernah dikarang:');
   const bareProject = { id: 'prj_bare', name: 'Proyek Tanpa Data' } as unknown as Project;
   const bareFields = collectProjectContext(bareProject, emptyProfile({}), { sources: { project: true, company: true } });
-  check('proyek minim tetap mengembalikan 22 field', bareFields.length === 22, `dapat ${bareFields.length}`);
+  check('proyek minim tetap mengembalikan 22 field (tanpa total RAB → tanpa basisTotalRab)', bareFields.length === 22, `dapat ${bareFields.length}`);
   const bareMissing = bareFields.filter((f) => f.fieldName !== 'namaProyek');
   check('21 field kosong berstatus missing + nilai kosong', bareMissing.every((f) => f.verificationStatus === 'missing' && f.value === ''));
   check('namaProyek terisi tetap verified', bareFields.find((f) => f.fieldName === 'namaProyek')?.verificationStatus === 'verified');
@@ -158,9 +165,9 @@ async function main(): Promise<void> {
   const groupedNames = CONTEXT_FIELD_GROUPS.flatMap((g) => g.fields);
   check('5 kelompok', CONTEXT_FIELD_GROUPS.length === 5, `dapat ${CONTEXT_FIELD_GROUPS.length}`);
   check('label kelompok sesuai brief + perusahaan', CONTEXT_FIELD_GROUPS.map((g) => g.label).join('|') === 'Identitas Proyek|Informasi Administratif|Pelaksana Proyek|Jadwal dan Anggaran|Profil Perusahaan');
-  check('ukuran kelompok 4/6/2/4/6', CONTEXT_FIELD_GROUPS.map((g) => g.fields.length).join(',') === '4,6,2,4,6');
-  check('kelompok mencakup semua 22 field tepat sekali', ALL_22.every((k) => groupedNames.filter((n) => n === k).length === 1) && groupedNames.length === 22);
-  check('semua 22 field punya label ramah', ALL_22.every((k) => typeof CONTEXT_FIELD_LABELS[k] === 'string' && CONTEXT_FIELD_LABELS[k].length > 0));
+  check('ukuran kelompok 4/6/2/5/6', CONTEXT_FIELD_GROUPS.map((g) => g.fields.length).join(',') === '4,6,2,5,6');
+  check('kelompok mencakup semua 23 field tepat sekali', ALL_23.every((k) => groupedNames.filter((n) => n === k).length === 1) && groupedNames.length === 23);
+  check('semua 23 field punya label ramah', ALL_23.every((k) => typeof CONTEXT_FIELD_LABELS[k] === 'string' && CONTEXT_FIELD_LABELS[k].length > 0));
   check('panel merender kelompok + fallback Lainnya', ctxSrc.includes('groupsToRender') && ctxSrc.includes("'Lainnya'"));
   /* Re-baseline 2026-11-19 (v3, mockup di-ACC owner): SEMUA kelompok
      default tertutup, termasuk Identitas Proyek — pengecualian identitas
@@ -193,12 +200,16 @@ async function main(): Promise<void> {
   const noProject = collectProjectContext(fullProject, fullCompany, { sources: { project: false, company: true } });
   check('fungsional: proyek OFF membuang 16 field proyek', noProject.length === 6 && noProject.every((f) => f.sourceType === 'company'), `dapat ${noProject.length}`);
   const noCompany = collectProjectContext(fullProject, fullCompany, { sources: { project: true, company: false } });
-  check('fungsional: perusahaan OFF membuang 6 field perusahaan', noCompany.length === 16 && noCompany.every((f) => f.sourceType !== 'company'), `dapat ${noCompany.length}`);
+  check('fungsional: perusahaan OFF membuang 6 field perusahaan (23→17)', noCompany.length === 17 && noCompany.every((f) => f.sourceType !== 'company'), `dapat ${noCompany.length}`);
   check('fungsional: kedua sumber OFF = 0 field', collectProjectContext(fullProject, fullCompany, { sources: { project: false, company: false } }).length === 0);
 
   console.log('\n[6] Pemberitahuan paket/demo (§9) — dinamis, restriksi + disclosure utuh:');
-  check('creator memakai gerbang dinamis planAllowsAiFeature', creatorSrc.includes("planAllowsAiFeature(creditBalance.plan, 'ai-document')"));
-  check('creator memakai pesan dinamis aiFeatureLockedMessage', creatorSrc.includes("aiFeatureLockedMessage(creditBalance.plan, 'ai-document')"));
+  // Gerbang efektif (keputusan koordinator 2026-12-03): creator memakai
+  // resolveAiFeatureGate (planAllowsAiFeature + aiFeatureLockedMessage di
+  // dalamnya; simulasi menghormati paket simulasi aktif) — pin mengikuti
+  // bentuk dinamis yang berlaku.
+  check('creator memakai gerbang dinamis planAllowsAiFeature', creatorSrc.includes("resolveAiFeatureGate(creditBalance.plan, 'ai-document'") || creatorSrc.includes("planAllowsAiFeature(creditBalance.plan, 'ai-document')"));
+  check('creator memakai pesan dinamis aiFeatureLockedMessage', creatorSrc.includes('docAiGate.lockedMessage') || creatorSrc.includes("aiFeatureLockedMessage(creditBalance.plan, 'ai-document')"));
   check('creator merender pesan dinamis (bukan teks hardcode)', creatorSrc.includes('{docAiLockedMsg}'));
   check('creator TIDAK menghardcode teks Starter', !creatorSrc.includes('tidak tersedia untuk paket Starter'));
   check('creator TIDAK menghardcode MODE DEMO', !creatorSrc.includes('MODE DEMO'));

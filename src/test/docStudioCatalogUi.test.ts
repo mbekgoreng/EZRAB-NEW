@@ -109,29 +109,32 @@ function main(): void {
   check('tidak ada opsi final yang bisa dipilih manual', !creatorSrc.includes('<option value="final">'));
   check('memakai approveDraft dari store', creatorSrc.includes('approveDraft('));
   check('memakai deriveDisplayStatus untuk badge', creatorSrc.includes('deriveDisplayStatus(draft, statusMissingCount)'));
-  check('tombol Setujui & Tandai Final ada', creatorSrc.includes('Setujui &amp; Tandai Final') || creatorSrc.includes('Setujui & Tandai Final'));
-  check('persetujuan final terkunci (approvedBy ditampilkan)', creatorSrc.includes('disetujui oleh'));
+  /* Re-pin 2026-12-03: label UI pindah ke i18n — pin membuktikan kunci
+     dipakai komponen + literal Indonesia ada di kamus. */
+  const dictSrc = read('../i18n/dictionaries.ts');
+  check('tombol Setujui & Tandai Final ada', creatorSrc.includes("t('ai.doc.create.approve_final')") && dictSrc.includes("approve_final: 'Setujui & Tandai Final'"));
+  check('persetujuan final terkunci (approvedBy ditampilkan)', creatorSrc.includes("t('ai.doc.create.final_by_a')") && creatorSrc.includes('draft.approvedBy') && dictSrc.includes("final_by_a: 'Final — disetujui oleh'"));
   check('perubahan isi membatalkan persetujuan lama', creatorSrc.includes('approvedBy: undefined'));
   check('kop per-dokumen tersimpan ke companyProfileId', creatorSrc.includes('companyProfileId: profileId || null'));
   check('daftar profil dibaca (listProfiles)', creatorSrc.includes('listProfiles()'));
   check('ekspor memakai profil efektif draf', creatorSrc.includes('profile: effectiveProfile'));
   check('editor memakai kop profil efektif', creatorSrc.includes('kopHtml(effectiveProfile)'));
   check('mode pratinjau diteruskan ke editor', creatorSrc.includes('editable={!previewMode}'));
-  check('label mode pratinjau jelas', creatorSrc.includes('Mode Pratinjau — dokumen tidak dapat disunting'));
+  check('label mode pratinjau jelas', creatorSrc.includes("t('ai.doc.create.preview_warn')") && dictSrc.includes('Mode Pratinjau — dokumen tidak dapat disunting'));
   check('katalog memakai TEMPLATE_CATEGORIES', creatorSrc.includes('TEMPLATE_CATEGORIES.map'));
   check('katalog memakai pengelompokan + pencarian', creatorSrc.includes('groupCatalogEntries(') && creatorSrc.includes('filterCatalogEntries('));
   check('kartu katalog punya penanda Terpilih', creatorSrc.includes('Terpilih'));
-  check('panel detail: data yang diambil dari proyek', creatorSrc.includes('Data yang diambil dari proyek &amp; perusahaan') || creatorSrc.includes('Data yang diambil dari proyek & perusahaan'));
-  check('panel detail: pilihan Buat dengan AI / Isi Manual', creatorSrc.includes('Buat dengan AI') && creatorSrc.includes('Isi Manual'));
+  check('panel detail: data yang diambil dari proyek', creatorSrc.includes("t('ai.doc.create.ctx_data_title')") && dictSrc.includes("ctx_data_title: 'Data yang diambil dari proyek & perusahaan'"));
+  check('panel detail: pilihan Buat dengan AI / Isi Manual', creatorSrc.includes("t('ai.doc.create.mode_ai')") && creatorSrc.includes("t('ai.doc.create.mode_manual')") && dictSrc.includes("mode_ai: 'Buat dengan AI'") && dictSrc.includes("mode_manual: 'Isi Manual'"));
 
   console.log('\n[7] Kontrak sumber — DocPanels (kop dua mode + konfirmasi) & DocEditor (editable):');
   const panelsSrc = read('../ai-tools/document-ai/components/DocPanels.tsx');
-  check('mode Kop Terstruktur ada', panelsSrc.includes('Kop Terstruktur'));
-  check('mode Kop Gambar Penuh ada', panelsSrc.includes('Kop Gambar Penuh'));
+  check('mode Kop Terstruktur ada', panelsSrc.includes("t('ai.doc.panels.kop_mode_structured')") && dictSrc.includes("kop_mode_structured: 'Kop Terstruktur'"));
+  check('mode Kop Gambar Penuh ada', panelsSrc.includes("t('ai.doc.panels.kop_mode_full')") && dictSrc.includes("kop_mode_full: 'Kop Gambar Penuh'"));
   check('upload kop penuh via validateFullKopFile', panelsSrc.includes('validateFullKopFile'));
   check('peringatan fallback via kopModeEffective', panelsSrc.includes('kopModeEffective'));
   check('kontrol lebar % dan margin mm kop penuh', panelsSrc.includes('fullKopWidthPct') && panelsSrc.includes('fullKopMarginMm'));
-  check('konfirmasi inline dua langkah (Ya, Hapus)', panelsSrc.includes('Ya, Hapus') && panelsSrc.includes('confirmKind'));
+  check('konfirmasi inline dua langkah (Ya, Hapus)', panelsSrc.includes("t('ai.doc.panels.confirm_yes')") && panelsSrc.includes('confirmKind') && dictSrc.includes("confirm_yes: 'Ya, Hapus'"));
   check('hapus logo lewat konfirmasi, bukan langsung', panelsSrc.includes("setConfirmKind('logo')"));
   check('hapus gambar kop lewat konfirmasi', panelsSrc.includes("setConfirmKind('fullkop')"));
   check('hapus profil lewat konfirmasi', panelsSrc.includes("setConfirmKind('profile')"));

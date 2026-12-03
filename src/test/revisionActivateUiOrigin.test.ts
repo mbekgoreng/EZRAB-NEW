@@ -275,7 +275,13 @@ async function main(): Promise<void> {
     assert(seg.includes('pendingRevisionRef.current === pending'), 'identitas pratinjau menunggu harus diperiksa');
     assert(seg.includes('pendingRevisionConversationRef.current'), 'kepemilikan percakapan harus diperiksa');
     assert(seg.includes('authorizeRevisionActivation({'), 'wajib lewat authorizeRevisionActivation');
-    assert(seg.includes("writesEnabled: hasCapability('edit-estimate')"), 'bit capability diteruskan');
+    assert(seg.includes('resolveChatWritesEnabled({'), 'bit capability diteruskan lewat resolusi peran efektif satu sumber');
+    assert(seg.includes("demoWritesEnabled: hasCapability('edit-estimate')"), 'bit capability sesi PIN demo tetap menjadi masukan resolusi');
+    // Mode Tes 2026-12-03: resolusi wajib membedakan "tanpa sesi
+    // PIN" (Tamu demo/test → Super Admin) dari "sesi PIN tanpa
+    // edit-estimate", dan sesi auth nyata tidak tersentuh.
+    assert(seg.includes('hasPinDemoSession: activeRole !== null'), 'keberadaan sesi PIN diteruskan jujur ke resolusi');
+    assert(seg.includes('hasRealAuthSession: supabaseSession !== null'), 'sesi auth nyata diteruskan jujur ke resolusi');
     // Sisa 3: aktivasi nyata berjalan lewat resolusi proyek SESUDAH
     // gerbang — urutan cap.ok → activateRevisionResolvingProject.
     assert(seg.includes('activateRevisionResolvingProject('), 'aktivasi nyata sesudah gerbang lewat resolusi proyek');
@@ -295,8 +301,8 @@ async function main(): Promise<void> {
     assert(view.includes('const revisionPreviewAffirmation ='), 'keadaan afirmasi pratinjau dihitung dari pendingOwnedHere');
   });
   await check('S1-SRC-04 gerbang push generik TIDAK meneruskan origin ui (permukaan chat utuh)', () => {
-    assert(view.includes("authorizeChatAiMutation(key, hasCapability('edit-estimate'))"), 'gerbang push generik tetap default chat-ai');
-    assert(!view.includes("authorizeChatAiMutation(key, hasCapability('edit-estimate'), 'ui')"), 'gerbang push tidak boleh origin ui');
+    assert(view.includes('authorizeChatAiMutation(key, resolveChatWritesEnabled({'), 'gerbang push generik tetap default chat-ai lewat resolusi peran efektif');
+    assert(!view.includes("authorizeChatAiMutation(key, resolveChatWritesEnabled({\n      demoWritesEnabled: hasCapability('edit-estimate'),\n      explicitTryoutRole: readExplicitTryoutRole(),\n    }), 'ui')"), 'gerbang push tidak boleh origin ui');
     assert(!view.includes("authorizePushMutation('REVISION_ACTIVATE')"), 'aktivasi revisi tidak lagi lewat gerbang push generik');
   });
   await check('S1-SRC-05 inventaris: aturan ui menghormati two-step terkonfirmasi, bukan button-only', () => {

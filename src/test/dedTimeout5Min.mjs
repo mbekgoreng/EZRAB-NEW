@@ -7,38 +7,50 @@
  * Database). Owner minta UJI DULU: khawatir LLM pertama yang tidak
  * menjawab memakan seluruh waktu — suite ini membuktikan dengan WAKTU
  * NYATA (bukan AbortError simulasi seperti suite F3) bahwa satu kaki
- * yang menggantung dibatalkan tepat 55 dtk lalu rantai pindah ke kaki
- * berikutnya, dan rantai berhenti sebelum plafon fungsi 300 dtk.
+ * yang menggantung dibatalkan tepat pada batas attempt-nya lalu rantai
+ * pindah ke kaki berikutnya, dan rantai berhenti sebelum plafon fungsi
+ * 300 dtk.
  *
  * Ditulis ulang 2026-11-22 untuk SPESIFIKASI FINAL owner 01:37 — rantai
  * 'ded' kini PERSIS 2 kaki Atmo (cx/gpt-6-luna -> ag/gemini-3.8-flash-high),
- * bukan lagi 12 kaki WeizeRouter+Crown+River+Atmo. Konsekuensi penting
- * yang dipin skenario B: worst case semua-menggantung kini hanya
- * 2 x 55 dtk = ~110 dtk — jalur entri budget 240 dtk TIDAK LAGI
- * terjangkau lewat timeout (rantai habis dulu); budget tetap ada sebagai
- * jaring pengaman untuk rantai 4-kaki (4 x 55 = 220 dtk < 240 dtk).
+ * bukan lagi 12 kaki WeizeRouter+Crown+River+Atmo.
+ *
+ * Diperbarui 2026-12-03 (keputusan owner voice): timeout attempt rute
+ * 'ded' (DED Dalam/Mendalam) naik 55 -> 110 dtk, digabung kelompok kecil
+ * ronde 7; rute lain TETAP 55 dtk. Konsekuensi yang dipin di sini:
+ * worst case semua-menggantung rantai ded kini 2 x 110 = 220 dtk — masih
+ * di bawah budget rantai 240 dtk (jalur entri budget tetap tidak
+ * terjangkau lewat timeout) dan jauh di bawah plafon fungsi 300 dtk.
+ * Attempt yang dimulai menjelang akhir budget di-clamp ke sisa budget
+ * + 55 dtk (clampedAttemptTimeoutMs), sehingga worst case total rantai
+ * tetap <= 295 dtk untuk semua rute — dipin aritmetikanya di C.
+ * Skenario E membuktikan rute 'fast' TIDAK ikut naik (tetap ~55 dtk).
  *
  * Yang dibuktikan (semua provider di-mock — fetch di-stub per model,
  * tanpa panggilan jaringan nyata, tanpa key asli):
- *  A. Failover kaki pertama yang MENGGANTUNG (waktu nyata ~55 dtk):
- *     kaki 1 (cx/gpt-6-luna) diam total → diaborsi 55 dtk (errorClass
- *     'timeout') → kaki 2 (ag/gemini-3.8-flash-high) menjawab → sukses.
- *     Total ~55 dtk, BUKAN 5 menit.
- *  B. Semua kaki menggantung (waktu nyata ~110 dtk): tepat 2 kaki x
- *     55 dtk, TANPA entri budget — total ~110 dtk, JAUH DI BAWAH plafon
- *     bunuh Vercel 300 dtk. (Dulu: 5 kaki x 55 dtk lalu entri budget,
- *     ~275 dtk — rantai lama 12 kaki.)
- *  C. Pin sumber nilai baru: CHAIN_BUDGET_MS 240000, MAX_TIMEOUT_MS
+ *  A. Failover kaki pertama yang MENGGANTUNG di rute ded (waktu nyata
+ *     ~110 dtk): kaki 1 (cx/gpt-6-luna) diam total → diaborsi 110 dtk
+ *     (errorClass 'timeout') → kaki 2 (ag/gemini-3.8-flash-high)
+ *     menjawab → sukses. Total ~110 dtk, BUKAN 5 menit.
+ *  B. Semua kaki ded menggantung (waktu nyata ~220 dtk): tepat 2 kaki x
+ *     110 dtk, TANPA entri budget — total ~220 dtk < budget 240 dtk <
+ *     plafon bunuh Vercel 300 dtk.
+ *  C. Pin sumber + aritmetika: CHAIN_BUDGET_MS 240000, MAX_TIMEOUT_MS
  *     300_000 (3 situs clamp), FULL_AI_TIMEOUT_MS 300000/300000,
  *     timeout pass DED standar 300000; ATTEMPT_TIMEOUT_MS TETAP 55000
- *     (tidak diubah — keputusan owner); worst case 4-kaki 220 dtk <
- *     maxDuration Vercel (dibaca dari vercel.json, bukan hardcode).
+ *     dan DED_ATTEMPT_TIMEOUT_MS = 110000; attemptTimeoutForMode hanya
+ *     'ded' yang 110000; clamp menjaga elapsed+timeout <= 295000 untuk
+ *     semua titik mulai; worst case 4-kaki 220 dtk dan ded 2x110=220
+ *     dtk < maxDuration Vercel (dibaca dari vercel.json).
  *  D. Kegagalan CEPAT tetap menelusuri seluruh rantai (2 kaki ded +
  *     4 kaki fast dalam hitungan detik) — failover cepat tidak rusak.
+ *  E. Rute 'fast' kaki pertama menggantung (waktu nyata ~55 dtk):
+ *     diaborsi ~55 dtk (BUKAN 110) → kaki kedua menjawab → sukses.
+ *     Membuktikan kenaikan timeout hanya untuk rute ded.
  *
- * RUNTIME: ~3 menit (55 + 110 dtk waktu nyata + sisanya seketika).
- * Itu harga bukti waktu-nyata; JANGAN "mempercepat" dengan AbortError
- * simulasi — simulasi membuktikan klasifikasi, bukan timer.
+ * RUNTIME: ~6,5 menit (110 + 220 + 55 dtk waktu nyata + sisanya
+ * seketika). Itu harga bukti waktu-nyata; JANGAN "mempercepat" dengan
+ * AbortError simulasi — simulasi membuktikan klasifikasi, bukan timer.
  * Jalankan: node src/test/dedTimeout5Min.mjs
  */
 import assert from 'node:assert';
@@ -62,7 +74,7 @@ process.env.ATMO_API_KEY = 'probe-atmo';
 // Perilaku per MODEL (kaki ded berbagi host — stub per host tidak cukup).
 // 'hang' = tidak pernah merespons kecuali sinyal abort menembak (meniru
 // provider yang diam total; stub WAJIB menghormati sinyal seperti fetch
-// asli, kalau tidak timer 55 dtk gateway tidak bisa dibuktikan).
+// asli, kalau tidak timer attempt gateway tidak bisa dibuktikan).
 // 'ok' = menjawab seketika. 'fail500' = HTTP 500 seketika.
 const behavior = new Map();
 function modelOf(init) {
@@ -106,7 +118,7 @@ global.fetch = (url, init = {}) => {
   });
 };
 
-const { executeAI } = await import('../../api/_lib/aiGateway.js');
+const { executeAI, attemptTimeoutForMode, clampedAttemptTimeoutMs } = await import('../../api/_lib/aiGateway.js');
 
 const DED_MODELS = ['cx/gpt-6-luna', 'ag/gemini-3.8-flash-high'];
 const FAST_MODELS = [
@@ -126,8 +138,9 @@ function check(name, fn) {
 const fmt = (r) => r.attempts.map((a) => `${a.provider}:${a.model ?? '-'}[${a.ok ? 'ok' : a.errorClass}]${a.ms}ms`).join(' | ');
 const readSrc = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
-// --- A. Failover kaki pertama yang menggantung (waktu nyata ~55 dtk) ---
-console.log('A: leg 1 hang, leg 2 ok (ekspektasi: sukses via ag/gemini-3.8-flash-high dalam ~55 dtk)...');
+// --- A. Failover kaki pertama yang menggantung, rute ded (waktu nyata
+//      ~110 dtk — timeout attempt ded sesudah kenaikan 2026-12-03) ---
+console.log('A: ded leg 1 hang, leg 2 ok (ekspektasi: sukses via ag/gemini-3.8-flash-high dalam ~110 dtk)...');
 setAll('ok');
 behavior.set('cx/gpt-6-luna', 'hang');
 const tA = Date.now();
@@ -143,16 +156,16 @@ check('A1 sukses via kaki kedua (ag/gemini-3.8-flash-high), bukan kaki pertama',
 check('A2 kaki pertama errorClass timeout (bukan network/aborted)', () => {
   assert.equal(rA.attempts[0].errorClass, 'timeout');
 });
-check('A3 kaki pertama diaborsi ~55 dtk (50-60 dtk)', () => {
-  assert.ok(rA.attempts[0].ms >= 50000 && rA.attempts[0].ms <= 60000, `ms=${rA.attempts[0].ms}`);
+check('A3 kaki pertama diaborsi ~110 dtk (105-118 dtk) — timeout ded baru', () => {
+  assert.ok(rA.attempts[0].ms >= 105000 && rA.attempts[0].ms <= 118000, `ms=${rA.attempts[0].ms}`);
 });
-check('A4 total wall ~55 dtk (50-65 dtk) — SATU kaki diam TIDAK memakan 5 menit', () => {
-  assert.ok(wallA >= 50000 && wallA <= 65000, `wall=${wallA}`);
+check('A4 total wall ~110 dtk (105-125 dtk) — SATU kaki diam TIDAK memakan 5 menit', () => {
+  assert.ok(wallA >= 105000 && wallA <= 125000, `wall=${wallA}`);
 });
 
-// --- B. Semua kaki menggantung (waktu nyata ~110 dtk): 2 kaki x 55 dtk,
-//      TANPA entri budget — rantai 2-kaki habis sebelum budget 240 dtk. ---
-console.log('B: semua kaki hang (ekspektasi: 2 kaki x 55 dtk, tanpa entri budget, ~110 dtk total)...');
+// --- B. Semua kaki ded menggantung (waktu nyata ~220 dtk): 2 kaki x
+//      110 dtk, TANPA entri budget — 220 < budget 240 dtk. ---
+console.log('B: semua kaki ded hang (ekspektasi: 2 kaki x 110 dtk, tanpa entri budget, ~220 dtk total)...');
 setAll('hang');
 const tB = Date.now();
 const rB = await executeAI({ message: 'halo', mode: 'ded' });
@@ -160,30 +173,30 @@ const wallB = Date.now() - tB;
 console.log(`  TERUKUR wall=${wallB}ms ok=${rB.ok}`);
 console.log(`  attempts: ${fmt(rB)}`);
 check('B1 gagal fail-closed (ok=false)', () => assert.equal(rB.ok, false));
-check('B2 tepat 2 kaki menggantung, TANPA entri budget (2 entri, bukan 6)', () => {
+check('B2 tepat 2 kaki menggantung, TANPA entri budget (2 entri)', () => {
   assert.equal(rB.attempts.length, 2);
   assert.equal(rB.attempts[0].errorClass, 'timeout');
   assert.equal(rB.attempts[1].errorClass, 'timeout');
   assert.equal(rB.attempts.some((a) => a.provider === 'gateway'), false);
 });
-check('B3 tiap kaki menggantung diaborsi ~55 dtk (54-56 dtk)', () => {
+check('B3 tiap kaki menggantung diaborsi ~110 dtk (108-115 dtk)', () => {
   for (let i = 0; i < 2; i++) {
     const ms = rB.attempts[i].ms;
-    assert.ok(ms >= 54000 && ms <= 56000, `kaki ${i + 1} ms=${ms}`);
+    assert.ok(ms >= 108000 && ms <= 115000, `kaki ${i + 1} ms=${ms}`);
   }
 });
-check('B4 total wall ~110 dtk (105-125 dtk)', () => {
-  assert.ok(wallB >= 105000 && wallB <= 125000, `wall=${wallB}`);
+check('B4 total wall ~220 dtk (215-235 dtk)', () => {
+  assert.ok(wallB >= 215000 && wallB <= 235000, `wall=${wallB}`);
 });
 check('B5 wall DI BAWAH plafon bunuh Vercel 300 dtk', () => {
   assert.ok(wallB < 300000, `wall=${wallB}`);
 });
-check('B6 jalur budget-entry TIDAK terjangkau lewat timeout di rantai 2-kaki (budget 240 dtk > 2 x 55 dtk)', () => {
+check('B6 jalur budget-entry TIDAK terjangkau lewat timeout di rantai ded 2-kaki (budget 240 dtk > 2 x 110 dtk)', () => {
   assert.equal(rB.error.includes('chain time budget exceeded'), false);
 });
 
-// --- C. Pin sumber nilai baru (tanpa penantian) ---
-console.log('C: pin sumber nilai timeout baru...');
+// --- C. Pin sumber + aritmetika timeout (tanpa penantian) ---
+console.log('C: pin sumber nilai timeout + aritmetika clamp...');
 const gw = readSrc('api/_lib/aiGateway.js');
 const pc = readSrc('src/ai-tools/providerClient.ts');
 const fullAi = readSrc('src/ai-tools/ded-full-ai/service.ts');
@@ -196,7 +209,7 @@ check('C2 string error budget menyebut (240s)', () => {
   assert.ok(gw.includes("chain time budget exceeded (240s)"));
   assert.ok(!gw.includes('chain time budget exceeded (100s)'));
 });
-check('C3 ATTEMPT_TIMEOUT_MS TETAP 55000 (tidak diubah)', () => {
+check('C3 ATTEMPT_TIMEOUT_MS TETAP 55000 (rute non-ded tidak berubah)', () => {
   assert.ok(gw.includes('const ATTEMPT_TIMEOUT_MS = 55000;'));
 });
 check('C4 MAX_TIMEOUT_MS = 300_000 (bukan 180_000)', () => {
@@ -225,6 +238,38 @@ check('C8 worst case rantai 4-kaki 220 dtk < maxDuration Vercel (dari vercel.jso
   assert.ok(240 + 55 < maxDuration, `295 !< ${maxDuration}`);
   console.log(`     (maxDuration Vercel = ${maxDuration} dtk; worst case rantai 4-kaki = 220 dtk; budget+overshoot = 295 dtk)`);
 });
+check('C9 DED_ATTEMPT_TIMEOUT_MS = 110000 (keputusan owner 2026-12-03)', () => {
+  assert.ok(gw.includes('const DED_ATTEMPT_TIMEOUT_MS = 110000;'));
+});
+check('C10 attemptTimeoutForMode: hanya ded yang 110000, rute lain 55000', () => {
+  assert.equal(attemptTimeoutForMode('ded'), 110000);
+  for (const m of ['chat', 'fast', 'advanced', 'docai', 'vision', 'quick', undefined]) {
+    assert.equal(attemptTimeoutForMode(m), 55000, `mode=${m}`);
+  }
+});
+check('C11 clamp: ded penuh di awal rantai, dipersingkat menjelang akhir budget', () => {
+  assert.equal(clampedAttemptTimeoutMs('ded', 0), 110000);
+  assert.equal(clampedAttemptTimeoutMs('ded', 130000), 110000); // sisa 110000 + 55000 >= 110000
+  assert.equal(clampedAttemptTimeoutMs('ded', 200000), 95000); // sisa 40000 + 55000
+  assert.equal(clampedAttemptTimeoutMs('ded', 240000), 55000); // sisa 0 + 55000
+  assert.equal(clampedAttemptTimeoutMs('chat', 0), 55000);
+  assert.equal(clampedAttemptTimeoutMs('fast', 200000), 55000);
+});
+check('C12 invariant worst case: elapsed + clamped <= 295000 untuk semua titik mulai (semua rute)', () => {
+  const vercel = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const maxDurationMs = vercel.functions?.['api/ai/**/*.js']?.maxDuration * 1000;
+  for (const mode of ['ded', 'chat', 'fast', 'advanced', 'docai', 'vision']) {
+    for (let elapsed = 0; elapsed <= 240000; elapsed += 5000) {
+      const total = elapsed + clampedAttemptTimeoutMs(mode, elapsed);
+      assert.ok(total <= 295000, `mode=${mode} elapsed=${elapsed} total=${total}`);
+      assert.ok(total < maxDurationMs, `mode=${mode} elapsed=${elapsed} total=${total} >= plafon ${maxDurationMs}`);
+    }
+  }
+});
+check('C13 aritmetika ded: 2 kaki x 110 dtk = 220 < budget 240 < plafon 300', () => {
+  assert.ok(2 * 110 < 240);
+  assert.ok(240 < 300);
+});
 
 // --- D. Kegagalan cepat tetap menelusuri seluruh rantai ---
 console.log('D: semua kaki fail 500 cepat (ekspektasi: 2 kaki ded + 4 kaki fast dalam hitungan detik)...');
@@ -250,6 +295,30 @@ check('D4 keempat kaki fast dicoba (Crown -> Nemotron -> 1017 -> cx)', () => {
   assert.equal(rD2.attempts.length, 4);
   assert.deepEqual(rD2.attempts.map((a) => a.model), FAST_MODELS);
   assert.ok(wallD2 < 10000, `wall=${wallD2}`);
+});
+
+// --- E. Rute fast kaki pertama menggantung: TETAP ~55 dtk (kenaikan
+//      timeout hanya untuk ded) ---
+console.log('E: fast leg 1 hang, leg 2 ok (ekspektasi: diaborsi ~55 dtk, BUKAN 110)...');
+setAll('ok');
+behavior.set('deepseek-ai/DeepSeek-V4-Flash-0731', 'hang');
+const tE = Date.now();
+const rE = await executeAI({ message: 'halo', mode: 'fast' });
+const wallE = Date.now() - tE;
+console.log(`  TERUKUR wall=${wallE}ms ok=${rE.ok} provider=${rE.provider} model=${rE.model}`);
+console.log(`  attempts: ${fmt(rE)}`);
+check('E1 sukses via kaki kedua fast (Nemotron)', () => {
+  assert.equal(rE.ok, true);
+  assert.equal(rE.model, 'nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4');
+});
+check('E2 kaki pertama fast errorClass timeout', () => {
+  assert.equal(rE.attempts[0].errorClass, 'timeout');
+});
+check('E3 kaki pertama fast diaborsi ~55 dtk (50-60 dtk) — fast TIDAK ikut naik', () => {
+  assert.ok(rE.attempts[0].ms >= 50000 && rE.attempts[0].ms <= 60000, `ms=${rE.attempts[0].ms}`);
+});
+check('E4 total wall fast ~55 dtk (50-65 dtk)', () => {
+  assert.ok(wallE >= 50000 && wallE <= 65000, `wall=${wallE}`);
 });
 
 console.log(`\nHasil: ${passed} lolos, ${failed} gagal${failed ? ` — GAGAL: ${failures.join(', ')}` : ''}`);

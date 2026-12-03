@@ -10,6 +10,7 @@ import type {
 import { buildDocumentData, DocumentSourceContext } from './documentData';
 import { validateDocument } from './validationEngine';
 import { renderDocument } from './renderer';
+import { buildTemplateContext, resolveTemplateVariables } from './templateEngine';
 import { generatePdf } from './exporters/pdfGenerator';
 import { generateDocx } from './exporters/docxGenerator';
 import { generateXlsx } from './exporters/xlsxGenerator';
@@ -177,6 +178,14 @@ export async function exportDocument(options: ExportOptions): Promise<ExportResu
 
   // 4. Render Document
   const renderedDoc = renderDocument(definition, documentData);
+
+  // A7 (2026-12-03): badan surat ter-resolusi ikut diekspor — resolver
+  // yang sama dengan pratinjau (placeholder tak terisi dibuang bersih,
+  // tidak pernah {{…}} mentah di keluaran).
+  if (definition.templateBody) {
+    const tplContext = buildTemplateContext(context, userVals);
+    renderedDoc.bodyText = resolveTemplateVariables(definition.templateBody, tplContext).text;
+  }
 
   // 5. Generate target format
   let blob: Blob;

@@ -37,6 +37,8 @@ import {
   buildTemplateContext,
   resolveTemplateVariables,
   classifyDocumentFields,
+  applyFormalOpeningPreset,
+  formatOfferValidity,
 } from '../document-engine/templateEngine';
 import {
   CompanyHeaderRepository,
@@ -598,6 +600,85 @@ assert(
   'Project B repository cannot access Project A documents (Repository Isolation verified)'
 );
 
+
+// -------------------------------------------------------------
+// TEST SUITE 11: Perbaikan Lane B 2026-12-03 (B3/B4/B5)
+// -------------------------------------------------------------
+console.log('\nTEST SUITE 11: Lane B — placeholder bersih, masa berlaku, total kanonis, preset jujur');
+
+// B3a/B3b: placeholder tak terisi tidak pernah tampil mentah; durasi
+// kosong tidak menghasilkan "selama —".
+{
+  const ctxKosong = buildTemplateContext(
+    { master: { ...EMPTY_MASTER_DATA, projectName: 'Proyek Uji', location: 'Surabaya' }, rabItems: [] as any },
+    { 'letter.number': '001/UJI/2026', 'recipient.name': 'PPK Uji', 'signatory.name': 'Penguji' }
+  );
+  const res = resolveTemplateVariables(offerLetterDef.templateBody!, ctxKosong);
+  assert(!res.text.includes('[recipient.position]'), 'B3a: tidak ada placeholder mentah [recipient.position]');
+  assert(!res.text.includes('{{'), 'B3a: tidak ada placeholder mentah {{…}}');
+  assert(!res.text.includes('selama —'), 'B3b: durasi kosong tidak menghasilkan "selama —"');
+  assert(!res.text.includes('Waktu pelaksanaan pekerjaan selama'), 'B3b: kalimat durasi kosong dibuang bersih');
+  assert(res.text.includes('Proyek Uji'), 'B3a: variabel terisi tetap tampil');
+  assert(res.missingVariables.includes('recipient.position'), 'B3a: variabel kosong tetap tercatat di missingVariables');
+}
+
+// B3c: masa berlaku mengikuti isian pengguna, bukan kunci 60 hari.
+{
+  const ctx45 = buildTemplateContext(contextA, { 'offer.validityDays': '45' });
+  const res45 = resolveTemplateVariables(offerLetterDef.templateBody!, ctx45);
+  assert(res45.text.includes('45 (empat puluh lima) hari kalender'), 'B3c: masa berlaku 45 hari dari isian pengguna');
+  assert(!res45.text.includes('60 (enam puluh)'), 'B3c: tidak ada kunci 60 hari');
+  const resTanpa = resolveTemplateVariables(offerLetterDef.templateBody!, buildTemplateContext(contextA, {}));
+  assert(!resTanpa.text.includes('hari kalender sejak tanggal pembukaan'), 'B3c: tanpa isian, kalimat masa berlaku dibuang (bukan dikunci)');
+  assert(formatOfferValidity('30') === '30 (tiga puluh) hari kalender', 'B3c: formatOfferValidity(30)');
+  assert(formatOfferValidity('') === '', 'B3c: formatOfferValidity kosong = kosong');
+}
+
+// B3e: nama perusahaan dari isian pengguna (kop) menang atas master.
+{
+  const ctxKop = buildTemplateContext(contextA, { 'company.name': 'PT Kop Pilihan Pengguna' });
+  assert(ctxKop.company.name === 'PT Kop Pilihan Pengguna', 'B3e: company.name dari isian pengguna menang');
+  const resKop = resolveTemplateVariables(offerLetterDef.templateBody!, ctxKop);
+  assert(resKop.text.includes('PT Kop Pilihan Pengguna'), 'B3e: badan surat memakai nama perusahaan pengguna');
+}
+
+// B4: total surat = grand total kanonis (satu sumber dengan dashboard/chat).
+{
+  const ctxDemo = buildTemplateContext(
+    {
+      master: { ...EMPTY_MASTER_DATA, projectName: 'Demo' },
+      rabItems: [{ id: 'd1', volume: 1, unitPrice: 892612393, amount: 892612393, totalPrice: 892612393, priceStatus: 'PRICE_RESOLVED' }] as any,
+      costConfig: {
+        overheadPercent: 5,
+        ppnEnabled: true,
+        costSummary: { profitPercent: 5, taxPercent: 11 } as any,
+      },
+    },
+    {}
+  );
+  assert(ctxDemo.rab.directCostNumeric === 892612393, 'B4: biaya langsung surat = Rp892.612.393');
+  assert(ctxDemo.rab.grandTotalNumeric === 1089879733, 'B4: grand total surat = golden Rp1.089.879.733');
+  assert(String(ctxDemo.rab.totalLabel).includes('Grand Total') && String(ctxDemo.rab.totalLabel).includes('PPN 11%'), 'B4: label basis grand total jujur (overhead/profit/PPN)');
+  const resDemo = resolveTemplateVariables(offerLetterDef.templateBody!, ctxDemo);
+  assert(resDemo.text.includes('Rp 1.089.879.733'), 'B4: surat mencetak grand total kanonis');
+  assert(resDemo.text.includes('Basis nilai: Grand Total'), 'B4: surat mencetak label basis nilai');
+}
+
+// B5: preset pembuka formal — sukses hanya bila ada perubahan nyata.
+{
+  const kosong = applyFormalOpeningPreset({});
+  assert(kosong.changed.length === 3, 'B5: preset pada field kosong mengubah 3 field');
+  const penuh = applyFormalOpeningPreset({
+    'letter.number': '777/SPH/2026',
+    'recipient.name': 'PPK Dinas X',
+    'signatory.position': 'Direktur',
+  });
+  assert(penuh.changed.length === 0, 'B5: preset pada field penuh = 0 perubahan (tanpa toast sukses)');
+  assert(penuh.values['letter.number'] === '777/SPH/2026', 'B5: nilai pengguna tidak ditimpa preset');
+  const sebagian = applyFormalOpeningPreset({ 'letter.number': '777/SPH/2026' });
+  assert(sebagian.changed.length === 2 && sebagian.values['letter.number'] === '777/SPH/2026', 'B5: preset hanya mengisi yang kosong');
+  assert(kosong.changed.some((c) => c.example), 'B5: nilai contoh preset dilabeli contoh');
+}
 
 // -------------------------------------------------------------
 // SUMMARY REPORT

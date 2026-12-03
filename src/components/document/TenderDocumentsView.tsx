@@ -83,17 +83,29 @@ export const TenderDocumentsView: React.FC<TenderDocumentsViewProps> = ({
       };
     }
     const resolved = resolveProjectIdentity(activeProject);
+    // Durasi pelaksanaan (B3b): hitung hari kalender dari tanggal proyek
+    // agar surat berbunyi "selama 123 hari kalender", bukan rentang tanggal
+    // mentah atau kosong ("selama —").
+    let duration = '';
+    if (activeProject.startDate && activeProject.targetDate) {
+      const start = new Date(activeProject.startDate).getTime();
+      const end = new Date(activeProject.targetDate).getTime();
+      if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+        duration = `${Math.round((end - start) / 86400000) + 1} hari kalender`;
+      }
+    }
     return {
       ...EMPTY_MASTER_DATA,
       projectName: activeProject.name || 'Proyek Tanpa Nama',
       projectNumber: projectId,
       owner: resolved.clientName || '',
-      contractor: '',
+      // B3e: nama perusahaan pelaksana dari data proyek (kontraktor) —
+      // sebelumnya selalu kosong sehingga badan surat mengabaikannya.
+      contractor: (activeProject as any).contractorName || '',
+      companyName: (activeProject as any).contractorName || '',
       location: resolved.location || '',
       contractValue: activeProject.totalRab || 0,
-      duration: activeProject.startDate && activeProject.targetDate
-        ? `${activeProject.startDate} s/d ${activeProject.targetDate}`
-        : '',
+      duration,
       startDate: activeProject.startDate || '',
       endDate: activeProject.targetDate || '',
       tenderNumber: activeProject.projectNumber || '',
@@ -294,6 +306,7 @@ export const TenderDocumentsView: React.FC<TenderDocumentsViewProps> = ({
       <DocumentWorkspace
         definition={activeDocumentDef}
         master={masterData}
+        costConfig={activeProject ?? null}
         onBack={() => {
           setActiveDocumentDef(null);
           reloadActiveRecords();

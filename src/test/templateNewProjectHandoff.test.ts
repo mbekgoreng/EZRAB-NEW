@@ -442,6 +442,20 @@ const sparse = buildProjectFromFormRaw(
   { ...FULL_RAW, client: '', location: '', landArea: '', notes: '', startDate: '' },
   'template',
 );
+
+// Kartu DED RAB AI (wizard cara susun RAB): jalur ded_ai membawa
+// identitas form yang sama persis, dengan creationMethod 'ded_ai'
+// (proyek dibuat langsung lalu menu DED AI dibuka untuk proyek itu).
+const dedPending = buildProjectFromFormRaw(FULL_RAW, 'ded_ai');
+check(
+  'A.3 jalur DED AI: identitas form terbawa + creationMethod ded_ai',
+  dedPending.name === 'Rumah Uji' &&
+    dedPending.buildingArea === 120 &&
+    dedPending.floorCount === 2 &&
+    dedPending.creationMethod === 'ded_ai' &&
+    dedPending.status === 'draft',
+  JSON.stringify(dedPending),
+);
 check(
   'A.2 field opsional kosong: tidak ditulis sama sekali (M-04 — tanpa fallback karangan)',
   !('client' in sparse) &&

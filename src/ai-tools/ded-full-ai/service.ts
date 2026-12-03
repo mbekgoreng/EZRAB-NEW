@@ -49,7 +49,7 @@ import { createVisionAhspMatcher } from '../ded-vision/visionAhsp';
 import { parseDedPdf } from '../ded-ai-estimate/parser';
 import { PAGE_TYPE_PRIORITY, formatPageRanges, type SelectedPage } from '../ded-ai-estimate/analysisTrace';
 import { planDedPasses, DED_PASS_REQUEST_BUDGET_CHARS } from '../ded-ai-estimate/service';
-import { expandPagesIntoSegments, segmentBudgetFromEmptyRequest, renderDedPageBlocks, type DedPageSegment } from '../ded-ai-estimate/pageSegments';
+import { splitTextAtWordBoundaries, segmentBudgetFromEmptyRequest, renderDedPageBlocks, MIN_SEGMENT_CHARS, SEGMENT_MEASURE_MARGIN_CHARS, type DedPageSegment } from '../ded-ai-estimate/pageSegments';
 import { buildFullAiPrompt, buildFullAiQuantityAssumptionPrompt } from './prompts';
 import { validateFullAiItem, verifySubtotal, describeProposedDiscrepancy } from './validator';
 import {
@@ -151,23 +151,47 @@ export function isFullAiTransportFailure(result: {
 export const FULL_AI_PROVIDER_SPLIT_BUDGET = 2;
 
 /**
- * Fix round 6 (2026-12-03, bukti live Push #23): anggaran request per
- * kelompok untuk mode Mendalam (ADVANCED) jauh lebih kecil daripada
- * mode Cepat. Sebabnya aritmetika timeout: gateway non-streaming
- * membatasi SATU attempt 55 detik total, sedangkan keluaran Mendalam
- * per kelompok (~21 halaman pada anggaran 19.500 karakter) menuntut
- * belasan ribu token JSON terperinci — tidak mungkin selesai dalam
- * 55 detik di kaki Atmo, sehingga attempt timeout, model dilewati,
- * dan rantai habis (MODEL_ERROR generik). Membelah dua pun tidak
- * menolong: anak ~10 halaman masih menuntut keluaran >55 detik.
- * Anggaran 6.500 karakter membuat kelompok awal Mendalam ±3x lebih
- * kecil (±7 halaman pada dokumen uji) sehingga keluaran per
- * panggilan realistis selesai dalam satu attempt; split-retry
+ * Fix round 6 (2026-12-03, bukti live Push #23): kelompok awal mode
+ * Mendalam (ADVANCED) jauh lebih kecil daripada mode Cepat. Sebabnya
+ * aritmetika timeout: gateway non-streaming membatasi SATU attempt
+ * 55 detik total, sedangkan keluaran Mendalam per kelompok (~21
+ * halaman pada anggaran 19.500 karakter) menuntut belasan ribu token
+ * JSON terperinci — tidak mungkin selesai dalam 55 detik di kaki
+ * Atmo, sehingga attempt timeout, model dilewati, dan rantai habis
+ * (MODEL_ERROR generik). Membelah dua pun tidak menolong: anak ~10
+ * halaman masih menuntut keluaran >55 detik. Kelompok awal Mendalam
+ * ±3x lebih kecil (±7 halaman pada dokumen uji) membuat keluaran
+ * per panggilan realistis selesai dalam satu attempt; split-retry
  * provider (+2 per akar) tetap menjadi jaring pengaman untuk
  * kelompok yang masih gagal. Mode Cepat tidak berubah (terbukti
  * lolos live pada anggaran 19.500).
+ *
+ * Fix round 7 (2026-12-03, bukti live Push #24): nilai 6.500 ini
+ * adalah anggaran TEKS DOKUMEN per kelompok, BUKAN anggaran request
+ * total. Ronde 6 keliru meneruskannya sebagai anggaran request
+ * total ke planFullAiDocument, padahal request kosong Mendalam
+ * (system + prompt tanpa halaman) saja sudah 8.156 karakter —
+ * anggaran di bawah overhead-nya sendiri membuat SETIAP segmen
+ * mustahil muat, sehingga seluruh 60 segmen berteks Gambar_Kerja.pdf
+ * ter-eksklusi sebelum panggilan AI pertama (run 4 detik, 0 item,
+ * Rp0). Anggaran request total Mendalam kini diturunkan dengan
+ * fullAiAdvancedRequestBudget(): overhead terukur + anggaran teks
+ * ini + margin — kelompok tetap kecil (teks ≤ ±6.500) tanpa
+ * meng-eksklusi apa pun.
  */
 export const FULL_AI_ADVANCED_GROUP_BUDGET_CHARS = 6500;
+
+/**
+ * Anggaran REQUEST TOTAL (system + prompt) per kelompok Mendalam:
+ * overhead prompt terukur (request kosong) + anggaran teks dokumen
+ * FULL_AI_ADVANCED_GROUP_BUDGET_CHARS + margin pengukuran segmen.
+ * Fungsi murni agar pemanggil dan tes memakai rumus produksi yang
+ * sama persis (tes ronde 6 memakai pengukur stub ber-overhead 2.000
+ * sehingga cacat anggaran-di-bawah-overhead tidak terlihat).
+ */
+export function fullAiAdvancedRequestBudget(emptyRequestChars: number): number {
+  return emptyRequestChars + FULL_AI_ADVANCED_GROUP_BUDGET_CHARS + SEGMENT_MEASURE_MARGIN_CHARS;
+}
 
 /**
  * Klasifikasi kegagalan provider/model yang layak split-retry:
@@ -259,6 +283,75 @@ export interface FullAiDocumentPlan {
   totalChars: number;
   /** Segmen yang bahkan sendirian melebihi anggaran (backstop; lazimnya kosong). */
   skippedSegments: FullAiSkippedSegment[];
+  /**
+   * Anggaran request total yang BENAR-BENAR dipakai perencanaan
+   * (sesudah lantai efektif ronde 7). Peringatan eksklusi WAJIB
+   * menyebut angka ini — bukan konstanta anggaran lain.
+   */
+  budgetUsed: number;
+}
+
+/**
+ * Lantai potongan subdivisi terverifikasi (ronde 7): potongan yang
+ * sudah ≤ nilai ini tidak dipecah lagi. Dengan lantai anggaran
+ * efektif (overhead + MIN_SEGMENT_CHARS + margin), potongan sebesar
+ * ini selalu muat — eksklusi hanya tersisa untuk pengukur yang
+ * berperilaku tidak wajar, dan itu pun dinyatakan dengan alasan
+ * sebenarnya dari planDedPasses.
+ */
+const MIN_SUBDIVIDED_SEGMENT_CHARS = 100;
+
+/**
+ * Pecah SATU halaman menjadi segmen yang masing-masing TERBUKTI muat
+ * sendirian dalam anggaran (diukur dengan pengukur prompt asli,
+ * termasuk penanda "bagian i dari j" yang akan dirender). Halaman
+ * yang muat kembali utuh sebagai satu segmen tanpa penanda bagian.
+ * Partisi teks EKSAK (splitTextAtWordBoundaries): gabungan potongan
+ * sama persis dengan teks halaman — tidak ada karakter yang dibuang.
+ *
+ * Fix round 7: subdivisi TIDAK berhenti pada anggaran segmen turunan
+ * (budget − overhead − margin). Setiap potongan diverifikasi dengan
+ * measure(); potongan yang masih melebihi anggaran (header blok,
+ * pertumbuhan safePrompt, penanda bagian) dipecah dua lagi sampai
+ * muat. Halaman berteks tidak pernah di-eksklusi utuh hanya karena
+ * ukurannya.
+ */
+function subdividePageToFit(
+  page: SelectedPage,
+  segmentBudget: number,
+  measure: (pages: SelectedPage[]) => number,
+  budget: number,
+): DedPageSegment[] {
+  let pieces = splitTextAtWordBoundaries(page.text, segmentBudget);
+  for (let round = 0; round < 12; round++) {
+    let changed = false;
+    const next: string[] = [];
+    pieces.forEach((text, i) => {
+      const seg: DedPageSegment = {
+        ...page,
+        text,
+        ...(pieces.length > 1 ? { partIndex: i + 1, partCount: pieces.length } : {}),
+      };
+      if (text.length > MIN_SUBDIVIDED_SEGMENT_CHARS && measure([seg]) > budget) {
+        next.push(
+          ...splitTextAtWordBoundaries(
+            text,
+            Math.max(MIN_SUBDIVIDED_SEGMENT_CHARS, Math.ceil(text.length / 2)),
+          ),
+        );
+        changed = true;
+      } else {
+        next.push(text);
+      }
+    });
+    pieces = next;
+    if (!changed) break;
+  }
+  return pieces.map((text, i) => ({
+    ...page,
+    text,
+    ...(pieces.length > 1 ? { partIndex: i + 1, partCount: pieces.length } : {}),
+  }));
 }
 
 /**
@@ -268,12 +361,23 @@ export interface FullAiDocumentPlan {
  * Seluruh halaman berteks direncanakan ke dalam KELOMPOK halaman
  * (satu panggilan AI per kelompok), masing-masing terukur ≤ anggaran
  * request gateway lewat `measure` (pembangun prompt asli). Halaman
- * panjang dipecah menjadi segmen sebelum perencanaan (pageSegments)
- * — tidak ada teks yang dipotong. Pengurutan prioritas jenis F4 (3.4)
- * (denah/struktur/kusen/… didahulukan) dipertahankan agar
- * halaman-halaman yang berkaitan mengelompok bersama; di dalam
- * kelompok, teks disusun menurut urutan halaman asli dokumen.
- * Fungsi murni, dapat diuji (suite F4 3.4 + noTruncationPagination).
+ * panjang dipecah menjadi segmen sebelum perencanaan
+ * (subdividePageToFit) — tidak ada teks yang dipotong. Pengurutan
+ * prioritas jenis F4 (3.4) (denah/struktur/kusen/… didahulukan)
+ * dipertahankan agar halaman-halaman yang berkaitan mengelompok
+ * bersama; di dalam kelompok, teks disusun menurut urutan halaman
+ * asli dokumen. Fungsi murni, dapat diuji (suite F4 3.4 +
+ * noTruncationPagination).
+ *
+ * Fix round 7 (bukti live Push #24): anggaran efektif tidak pernah
+ * berada di bawah overhead prompt itu sendiri. Anggaran 6.500 yang
+ * diteruskan ronde 6 sebagai anggaran total berada di bawah request
+ * kosong Mendalam (8.156 karakter), sehingga SETIAP segmen mustahil
+ * muat dan seluruh dokumen ter-eksklusi sebelum panggilan AI
+ * pertama. Lantai efektif (overhead terukur + segmen minimum +
+ * margin) membuat konfigurasi anggaran yang keliru merosot menjadi
+ * kelompok kecil yang tetap terkirim — bukan eksklusi total.
+ * Anggaran yang sudah di atas lantai dihormati apa adanya.
  */
 export function planFullAiDocument(
   pages: Array<{ page: number; title?: string; text: string; pageType?: string }>,
@@ -302,9 +406,16 @@ export function planFullAiDocument(
       a.page - b.page
   );
 
-  const segmentBudget = segmentBudgetFromEmptyRequest(measure([]), budget);
-  const segments = expandPagesIntoSegments(byPriority, segmentBudget);
-  const plan = planDedPasses([{ label: 'Semua Halaman', pages: segments }], measure, budget);
+  const emptyRequestChars = measure([]);
+  const effectiveBudget = Math.max(
+    budget,
+    emptyRequestChars + MIN_SEGMENT_CHARS + SEGMENT_MEASURE_MARGIN_CHARS,
+  );
+  const segmentBudget = segmentBudgetFromEmptyRequest(emptyRequestChars, effectiveBudget);
+  const segments = byPriority.flatMap((page) =>
+    subdividePageToFit(page, segmentBudget, measure, effectiveBudget),
+  );
+  const plan = planDedPasses([{ label: 'Semua Halaman', pages: segments }], measure, effectiveBudget);
 
   const groups: FullAiPageGroup[] = [];
   const skippedSegments: FullAiSkippedSegment[] = [];
@@ -342,6 +453,7 @@ export function planFullAiDocument(
     emptyTextPages: emptyTextPages.sort((a, b) => a - b),
     totalChars,
     skippedSegments,
+    budgetUsed: effectiveBudget,
   };
 }
 
@@ -593,9 +705,15 @@ export class FullAiDedService {
       const docPlan = planFullAiDocument(
         pages.map((p: any) => ({ page: p.page, title: p.title, text: p.text || '', pageType: p.pageType })),
         measureFullAiRequest,
-        // Fix round 6: kelompok awal Mendalam jauh lebih kecil agar
-        // keluaran per panggilan muat dalam timeout attempt 55 dtk.
-        mode === 'ADVANCED' ? FULL_AI_ADVANCED_GROUP_BUDGET_CHARS : DED_PASS_REQUEST_BUDGET_CHARS,
+        // Fix round 6+7: kelompok awal Mendalam jauh lebih kecil agar
+        // keluaran per panggilan muat dalam timeout attempt 55 dtk —
+        // anggaran TEKS ±6.500 karakter per kelompok di atas overhead
+        // prompt terukur (fullAiAdvancedRequestBudget), bukan 6.500
+        // sebagai anggaran total (di bawah overhead 8.156 → eksklusi
+        // total live Push #24).
+        mode === 'ADVANCED'
+          ? fullAiAdvancedRequestBudget(measureFullAiRequest([]))
+          : DED_PASS_REQUEST_BUDGET_CHARS,
       );
       const totalChars = docPlan.totalChars;
       const groupCount = docPlan.groups.length;
@@ -620,7 +738,10 @@ export class FullAiDedService {
         const skippedPages = [...new Set(docPlan.skippedSegments.map((s) => s.page))].sort((a, b) => a - b);
         warnings.push(
           `${docPlan.skippedSegments.length} segmen halaman tidak dapat dikirim ke AI karena bahkan sendirian melebihi ` +
-          `anggaran request ${DED_PASS_REQUEST_BUDGET_CHARS.toLocaleString('id-ID')} karakter: halaman ${formatPageRanges(skippedPages)}. ` +
+          // Fix round 7: sebut anggaran yang BENAR-BENAR dipakai
+          // perencanaan — live Push #24 peringatan ini menyebut
+          // 19.500 padahal anggaran efektifnya 6.500.
+          `anggaran request ${docPlan.budgetUsed.toLocaleString('id-ID')} karakter: halaman ${formatPageRanges(skippedPages)}. ` +
           `Analisis tidak mencakup bagian tersebut.`
         );
       }
@@ -638,6 +759,44 @@ export class FullAiDedService {
           `Mode Mendalam dibatasi ${Math.round(FULL_AI_TIMEOUT_MS.ADVANCED / 1000)} detik waktu pemrosesan ` +
           `per panggilan AI (plafon gateway). Dokumen sangat besar yang melewati batas ini akan berakhir ` +
           `sebagai timeout pemrosesan — bukan karena model lambat.`
+        );
+      }
+
+      // Fix round 7 (bukti live Push #24): nol kelompok = nol
+      // panggilan AI. Run seperti ini TIDAK boleh berakhir sebagai
+      // "Analisis selesai" dengan Total Rp0 — itu membaca seperti
+      // hasil padahal tidak ada yang dianalisis. Akhiri sebagai
+      // kegagalan jujur dengan sebab sebenarnya: segmen berteks yang
+      // tidak terkirim (backstop sesudah subdivisi terverifikasi),
+      // atau dokumen tanpa teks terekstrak sama sekali.
+      if (groupCount === 0) {
+        if (docPlan.skippedSegments.length > 0) {
+          return this.errorOutput(
+            mode,
+            policy,
+            {
+              code: 'NO_SENDABLE_SEGMENTS',
+              message:
+                `Analisis tidak dapat dijalankan: ${docPlan.skippedSegments.length} segmen halaman berteks ` +
+                `tidak dapat dikirim ke AI dalam anggaran request ${docPlan.budgetUsed.toLocaleString('id-ID')} karakter, ` +
+                `sehingga tidak ada panggilan AI yang dilakukan dan tidak ada hasil yang dihasilkan.`,
+              retryable: true,
+            },
+            warnings,
+          );
+        }
+        return this.errorOutput(
+          mode,
+          policy,
+          {
+            code: 'NO_EXTRACTABLE_TEXT',
+            message:
+              'Analisis tidak dapat dijalankan: tidak ada teks yang dapat diekstrak dari dokumen ' +
+              '(kemungkinan hasil scan/gambar — butuh OCR), sehingga tidak ada panggilan AI yang ' +
+              'dilakukan dan tidak ada hasil yang dihasilkan.',
+            retryable: false,
+          },
+          warnings,
         );
       }
 
@@ -943,7 +1102,16 @@ export class FullAiDedService {
         );
       }
 
-      if (mergedRawItems.length === 0 && failedGroups.length > 0 && lastAiResult == null) {
+      // Fix round 7: nol item ter-merge + ada kelompok gagal = tidak
+      // ada hasil, APA PUN sebab kegagalannya. Syarat lama
+      // (lastAiResult == null) membiarkan run yang seluruh kelompoknya
+      // gagal parse (JSON invalid / rencana kosong sesudah belahan
+      // habis) lolos menjadi "sukses" 0 item Rp0, karena lastAiResult
+      // di-set pada keberhasilan transport SEBELUM parse. Kelompok
+      // yang berhasil selalu meng-merge ≥1 item, jadi
+      // mergedRawItems === 0 berarti tidak ada kelompok yang
+      // menghasilkan item.
+      if (mergedRawItems.length === 0 && failedGroups.length > 0) {
         // Semua kelompok gagal — perilaku lama dipertahankan (error, bukan hasil kosong).
         // Fix round 6: deklarasi belahan TIDAK lagi hilang — warnings run
         // diteruskan ke output error dan pesan kegagalan menyebut belahan

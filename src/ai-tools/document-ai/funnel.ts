@@ -114,9 +114,12 @@ function templateChoice(templateId: string): FunnelChoice | null {
  *   katalog TEMPLATE_CATEGORY_BY_ID).
  * - QC: Checklist QC saja.
  * - Rapat: Notulen Rapat saja.
- * - Penawaran dan Tender: TIDAK ada pilihan template — kategori ini
- *   menampilkan kartu info "Paket 19 dokumen tender" yang mengarah ke
- *   wizard Tender yang sudah ada (Dokumen Proyek).
+ * - Penawaran dan Tender: Surat Penawaran (`surat-penawaran`) bisa dibuat
+ *   langsung dari funnel (jalur AI maupun template, memakai data proyek
+ *   aktif) — perbaikan B1 2026-12-03: sebelumnya kategori ini hanya
+ *   mengalihkan ke Dokumen Proyek sehingga Surat Penawaran tidak bisa
+ *   dipilih. Kartu info "Paket 19 dokumen tender" tetap tampil sebagai
+ *   jalan ke wizard Tender (Dokumen Proyek) untuk paket lengkapnya.
  * - Dokumen bebas: template `bebas`.
  */
 export function funnelChoicesFor(category: FunnelCategoryId): FunnelChoice[] {
@@ -134,7 +137,7 @@ export function funnelChoicesFor(category: FunnelCategoryId): FunnelChoice[] {
     case 'rapat':
       return [templateChoice('notulen')].filter((c): c is FunnelChoice => c !== null);
     case 'penawaran-tender':
-      return [];
+      return [templateChoice('surat-penawaran')].filter((c): c is FunnelChoice => c !== null);
     case 'bebas':
       return [templateChoice('bebas')].filter((c): c is FunnelChoice => c !== null);
     default:

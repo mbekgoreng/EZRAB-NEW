@@ -86,16 +86,20 @@ describe('ai-credits config', () => {
 });
 
 describe('ai-credits mockAdapter (SIMULASI)', () => {
-  it('8. saldo awal = paket starter 5.000', () => {
+  // RE-PIN DISENGAJA (Mode Tes owner 2026-12-03): paket demo
+  // default starter → pro. Pin mekanik di bawah memasang starter
+  // eksplisit agar aritmetikanya tidak bergantung pada default.
+  it('8. saldo awal demo = paket pro 10.000 (Mode Tes)', () => {
     mockReset();
     const b = mockGetBalance();
-    expect(b.total).toBe(5_000);
-    expect(b.plan).toBe('starter');
-    expect(b.subscription).toBe(5_000);
+    expect(b.total).toBe(10_000);
+    expect(b.plan).toBe('pro');
+    expect(b.subscription).toBe(10_000);
   });
 
   it('9. consume mengurangi saldo dan mencatat ledger simulasi', () => {
     mockReset();
+    mockSetPlan('starter');
     const ok = mockConsume('chat-ai', 20, 'test chat', { model: 'FAST' });
     expect(ok).toBe(true);
     expect(mockGetBalance().total).toBe(4_980);
@@ -107,6 +111,7 @@ describe('ai-credits mockAdapter (SIMULASI)', () => {
 
   it('10. consume gagal bila saldo tidak cukup (tidak jadi negatif)', () => {
     mockReset();
+    mockSetPlan('starter');
     const ok = mockConsume('ded-ai', 99_999, 'test');
     expect(ok).toBe(false);
     expect(mockGetBalance().total).toBe(5_000);
@@ -115,6 +120,7 @@ describe('ai-credits mockAdapter (SIMULASI)', () => {
 
   it('11. top-up simulasi per tier K6 (tanpa bonus; itemId tak dikenal ditolak)', () => {
     mockReset();
+    mockSetPlan('starter');
     const res = mockTopUp('topup-1500');
     expect(res.simulated).toBe(true);
     expect(res.totalCredits).toBe(1_500);
@@ -125,9 +131,11 @@ describe('ai-credits mockAdapter (SIMULASI)', () => {
     expect(b.total).toBe(6_500);
     // Default tanpa argumen = tier terkecil.
     mockReset();
+    mockSetPlan('starter');
     expect(mockTopUp().totalCredits).toBe(500);
     // ItemId tak dikenal: gagal tanpa mengubah state.
     mockReset();
+    mockSetPlan('starter');
     const bad = mockTopUp('topup-3600');
     expect(bad.status).toBe('failed');
     expect(mockGetBalance().total).toBe(5_000);
@@ -135,6 +143,7 @@ describe('ai-credits mockAdapter (SIMULASI)', () => {
 
   it('12. K5: urutan pakai kanonis server — langganan → bonus → top-up', () => {
     mockReset();
+    mockSetPlan('starter');
     mockTopUp('topup-1500'); // topup 1500, bonus 0
     mockConsume('chat-ai', 1_000, 'test');
     const b = mockGetBalance();
@@ -145,6 +154,7 @@ describe('ai-credits mockAdapter (SIMULASI)', () => {
 
   it('12b. K5: sesudah langganan habis, top-up yang dipakai berikutnya', () => {
     mockReset();
+    mockSetPlan('starter');
     mockTopUp('topup-500'); // topup 500
     mockConsume('chat-ai', 5_000, 'habiskan langganan');
     const mid = mockGetBalance();

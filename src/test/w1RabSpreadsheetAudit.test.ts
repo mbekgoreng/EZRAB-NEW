@@ -32,6 +32,7 @@ import {
   parseIndonesianNumber,
   computeManualPriceEdit,
   buildRabCellUpdates,
+  validateCellEdit,
 } from '../components/rab/rabCellEdit';
 import { UnifiedProjectEngine } from '../engine/unifiedProjectEngine';
 import { computeRekapSummary } from '../components/estimator/rekapSummary';
@@ -223,6 +224,38 @@ const tableSource = readFileSync(
 check(
   'SpreadsheetTable: Jumlah baris via exportItemAmount',
   tableSource.includes('const itemTotal = exportItemAmount(item as any)')
+);
+
+// ---------------------------------------------------------------------------
+// 8. Lane C (C4, bukti live 2026-12-03): edit volume tidak lagi batal senyap
+// ---------------------------------------------------------------------------
+const volTarget = { description: 'Galian', volume: 12, unit: 'm3', unitPrice: 82600 } as any;
+const volApplied = buildRabCellUpdates(volTarget, 'volume', '15');
+eq('C4 edit volume "15" diterapkan → 15', volApplied.volume, 15);
+eq('C4 edit volume menghitung ulang amount 15×82600', volApplied.amount, 15 * 82600);
+check('C4 volume sah lolos validasi', validateCellEdit('volume', '15').ok === true);
+const volInvalid = validateCellEdit('volume', 'abc');
+check('C4 volume "abc" ditolak dengan pesan terlihat', volInvalid.ok === false && volInvalid.message.includes('tidak terbaca'));
+const volEmpty = validateCellEdit('volume', '  ');
+check('C4 volume kosong ditolak dengan pesan terlihat', volEmpty.ok === false && volEmpty.message.includes('nilai lama dipertahankan'));
+const volUnchanged = buildRabCellUpdates(volTarget, 'volume', 'abc');
+eq('C4 volume tak terbaca → nilai lama utuh (12)', volUnchanged.volume, 12);
+const priceInvalid = validateCellEdit('unitPrice', 'xyz');
+check('C4 harga "xyz" ditolak dengan pesan terlihat', priceInvalid.ok === false);
+check('C4 harga kosong tetap sah (pengosongan eksplisit)', validateCellEdit('unitPrice', '').ok === true);
+check(
+  'C4 sel volume: satu klik langsung masuk edit',
+  tableSource.includes("onStartEditing(item.id, 'volume', item.volume)") &&
+    tableSource.includes('editError')
+);
+const rabViewSource = readFileSync(
+  resolve(__dirname, '../components/rab/RabEstimasiView.tsx'),
+  'utf8'
+);
+check(
+  'C4 commit tidak sah: editor tetap terbuka + toast pesan (bukan batal senyap)',
+  rabViewSource.includes('validateCellEdit(column, editValue)') &&
+    rabViewSource.includes("showToast('Edit dibatalkan — nilai tidak berubah')")
 );
 
 console.log(`\nTOTAL: ${pass} PASS, ${fail} FAIL`);

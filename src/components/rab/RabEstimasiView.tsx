@@ -51,9 +51,15 @@ import { openEzrabAI } from '../../ai-tools/aiNavigation';
 import { ProjectHistory } from '../../lib/projectHistory';
 import {
   buildRabCellUpdates,
+  validateCellEdit,
   recalculateRabItemAmounts,
   insertRabItemRelative,
 } from './rabCellEdit';
+import {
+  readLastWbsGroup,
+  recordLastWbsGroup,
+  resolveInitialWbsGroup,
+} from '../estimator/lastWbsGroup';
 import { WorkItemInspectorDrawer } from '../inspector/WorkItemInspectorDrawer';
 import { IntelligentExcelImportModal } from '../import/IntelligentExcelImportModal';
 import { EstimateVersionAndScenarioModal } from '../versioning/EstimateVersionAndScenarioModal';
@@ -218,6 +224,10 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // In-cell Editing
   const [activeCell, setActiveCell] = useState<{ itemId: string; column: string } | null>(null);
   const [editingCell, setEditingCell] = useState<{ itemId: string; column: string } | null>(null);
+  // Lane C (C4): pesan edit tidak sah yang tampil di sel — commit yang
+  // gagal validasi membiarkan editor terbuka dengan pesan ini, bukan
+  // membatalkan edit diam-diam.
+  const [editError, setEditError] = useState<{ itemId: string; column: string; message: string } | null>(null);
   const [editValue, setEditValue] = useState<string>('');
 
   // F1a: pagination lama adalah fiksi (kontrolnya tidak pernah memotong
@@ -393,8 +403,18 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // Open Smart Add Modal with specific mode & WBS category context
   const handleOpenSmartAdd = (mode: AddItemMode = 'selector', categoryContext?: string) => {
     setSmartAddInitialMode(mode);
+    // Lane C (C3): kelompok awal picker = konteks eksplisit header
+    // kelompok, else kelompok terakhir dipakai proyek ini (persisten),
+    // else filter kategori aktif, else bawaan — picker tidak lagi
+    // selalu kembali ke "Pekerjaan Persiapan & Bowplank".
+    const projectIdForWbs = currentProjectId || currentProject?.id || null;
     setSmartAddCategoryContext(
-      categoryContext || (filters.category !== 'ALL' ? filters.category : 'Pekerjaan Persiapan & Bowplank')
+      resolveInitialWbsGroup({
+        explicit: categoryContext ?? null,
+        stored: readLastWbsGroup(projectIdForWbs),
+        filterCategory: filters.category !== 'ALL' ? filters.category : null,
+        allowed: [...WORK_CATEGORIES, ...(currentProject?.customWbsGroups ?? [])],
+      })
     );
     setSmartAddModalOpen(true);
   };
@@ -837,6 +857,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   const handleStartEditing = (itemId: string, column: string, currentValue: any) => {
     setActiveCell({ itemId, column });
     setEditingCell({ itemId, column });
+    setEditError(null);
     setEditValue(currentValue !== undefined && currentValue !== null ? String(currentValue) : '');
   };
 
@@ -848,6 +869,19 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
       setEditingCell(null);
       return;
     }
+
+    // Lane C (C4): ketikan tidak sah (volume kosong/tak terbaca, harga
+    // tak terbaca) tidak diterapkan DAN tidak membatalkan edit diam-
+    // diam — editor tetap terbuka, pesan tampil di sel + toast, nilai
+    // lama utuh. Pengguna memperbaiki ketikannya atau menekan Escape
+    // (pembatalan eksplisit ber-toast di handleCancelEdit).
+    const validation = validateCellEdit(column, editValue);
+    if (!validation.ok) {
+      setEditError({ itemId, column, message: validation.message });
+      showToast(validation.message);
+      return;
+    }
+    setEditError(null);
 
     const updates = buildRabCellUpdates(targetItem, column, editValue);
 
@@ -867,6 +901,10 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   const handleCancelEdit = () => {
+    // Lane C (C4): pembatalan eksplisit (Escape) berumpan-balik terlihat
+    // — tidak ada lagi pembatalan senyap.
+    if (editingCell) showToast('Edit dibatalkan — nilai tidak berubah');
+    setEditError(null);
     setEditingCell(null);
   };
 
@@ -1330,8 +1368,9 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
               activeCell={activeCell}
               onCellClick={(itemId, column) => setActiveCell({ itemId, column })}
               editingCell={editingCell}
+              editError={editError}
               editValue={editValue}
-              onEditValueChange={setEditValue}
+              onEditValueChange={(v) => { setEditValue(v); if (editError) setEditError(null); }}
               onStartEditing={handleStartEditing}
               onCommitEdit={handleCommitEdit}
               onCancelEdit={handleCancelEdit}
@@ -1678,6 +1717,10 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
           currentProjectId={currentProjectId || currentProject?.id || (allProjects.length > 0 ? allProjects[0].id : null)}
           currentProjectName={currentProject?.name ?? (allProjects.length > 0 ? allProjects[0].name : null)}
           activeCategory={smartAddCategoryContext}
+          projectBuildingType={currentProject?.buildingType ?? null}
+          onTargetCategoryChange={(cat) =>
+            recordLastWbsGroup(currentProjectId || currentProject?.id || null, cat)
+          }
           customCategories={currentProject?.customWbsGroups ?? []}
           existingItems={projectRabItems}
           onAddItem={(itemData) => {
@@ -1686,6 +1729,12 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
                 setCurrentProjectId(allProjects[0].id);
               }
               createRabItemDirect(itemData);
+              // Lane C (C3): kelompok tujuan item yang benar-benar
+              // ditambahkan menjadi kelompok terakhir proyek ini.
+              recordLastWbsGroup(
+                currentProjectId || currentProject?.id || null,
+                itemData.category || itemData.sectionName || '',
+              );
               showToast('1 pekerjaan berhasil ditambahkan: "' + itemData.description + '"');
             } catch (err: any) {
               console.error('Error adding item:', err);
@@ -1698,6 +1747,12 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
                 setCurrentProjectId(allProjects[0].id);
               }
               itemsData.forEach((it) => createRabItemDirect(it));
+              if (itemsData.length > 0) {
+                recordLastWbsGroup(
+                  currentProjectId || currentProject?.id || null,
+                  itemsData[0].category || itemsData[0].sectionName || '',
+                );
+              }
               showToast(itemsData.length + ' pekerjaan berhasil ditambahkan ke RAB');
             } catch (err: any) {
               console.error('Error adding items:', err);
@@ -1713,7 +1768,9 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
       {groupDialogOpen && (
         <div
           style={{
-            position: 'fixed', inset: 0, zIndex: 1000,
+            // Lane C (C6): di atas launcher asisten melayang (9990) —
+            // dialog tidak lagi tertutup maskot di pojok kanan bawah.
+            position: 'fixed', inset: 0, zIndex: 10010,
             background: 'rgba(15, 23, 42, 0.45)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             padding: '16px',
@@ -1911,7 +1968,8 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 140,
+            // Lane C (C6): di atas launcher asisten melayang (9990).
+            zIndex: 10010,
             backdropFilter: 'blur(4px)',
           }}
         >
@@ -2015,7 +2073,9 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             fontSize: '12.5px',
             fontWeight: 650,
             boxShadow: '0 10px 20px -3px rgba(0,0,0,0.3)',
-            zIndex: 300,
+            // Lane C (C6): toast pojok kanan bawah tampil di atas
+            // launcher asisten (9990) — dulu tertutup maskot.
+            zIndex: 10030,
             display: 'flex',
             alignItems: 'center',
             gap: '8px',

@@ -112,12 +112,14 @@ import { useProject } from '../../context/ProjectContext';
 import { useI18n } from '../../i18n';
 import type { SkillRole } from '../../ai-tools/skill-engine/types';
 import {
-  canTryout,
   tryoutMenuAccess,
   tryoutDeniedMenuMessage,
   tryoutEnteredMessage,
   tryoutReadOnlyBanner,
   readStoredTryoutRole,
+  readExplicitTryoutRole,
+  resolveChatWritesEnabled,
+  resolveEffectiveDemoRole,
   storeTryoutRole,
 } from '../../roles/serverRoleTryout';
 import { routeLabel, type WorkspaceRoute } from '../../routing/routes';
@@ -191,6 +193,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
   // tidak dipetakan satu sama lain (K-16 tetap terbuka). Default mengikuti
   // mockup (Super Admin = akses penuh, perilaku lama dipertahankan).
   const [tryoutRole, setTryoutRoleState] = useState<SkillRole>(() => readStoredTryoutRole());
+  // Pilihan peran EKSPLISIT (kunci tersimpan) — masukan resolusi
+  // peran efektif untuk izin tulis Chat AI + label pemilih peran.
+  // null = belum memilih: resolusi sesudahnya membedakan sesi PIN
+  // demo (kapabilitas PIN) dari Tamu demo/test (Super Admin,
+  // Mode Tes owner 2026-12-03) dan sesi auth nyata (tak berubah).
+  const [explicitTryoutRole, setExplicitTryoutRole] = useState<SkillRole | null>(() => readExplicitTryoutRole());
   const [tryoutToast, setTryoutToast] = useState<{ message: string; kind: 'denied' | 'ok' } | null>(null);
   const tryoutToastTimerRef = useRef<number | null>(null);
   const showTryoutToast = useCallback((message: string, kind: 'denied' | 'ok') => {
@@ -204,6 +212,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
   }, []);
   const handleTryoutRoleChange = useCallback((role: SkillRole) => {
     setTryoutRoleState(role);
+    setExplicitTryoutRole(role);
     storeTryoutRole(role);
     showTryoutToast(tryoutEnteredMessage(role), 'ok');
     // Bila menu aktif terkunci untuk peran baru, pengalihan ke dashboard
@@ -267,15 +276,22 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
   // lewat logoutAll — sesi Supabase diperlukan di sini agar alur keluar
   // sidebar sama persis dengan TopBar.
   const { session: supabaseSession, signOut: signOutAuth } = useAuth();
-  // Try-out 5 peran (mockup, CAPS 'chat'): operasi tulis Chat AI hanya
-  // untuk SUPER_ADMIN / ESTIMATOR / EDITOR. Syarat ini DITAMBAHKAN
-  // (AND) ke pemetaan demo-role yang sudah ada — pemetaan fail-closed
-  // F-2.2 (tanpa sesi demo -> CLIENT) tetap dipertahankan, try-out
-  // hanya bisa mempersempit, tidak pernah melonggarkan.
-  const coAssistantUserRole =
-    activeRole && hasCapability('edit-estimate') && canTryout(tryoutRole, 'chat')
-      ? 'ESTIMATOR'
-      : 'CLIENT';
+  // Peran efektif Chat AI (keputusan owner 2026-12-03, Mode Tes):
+  // SATU resolusi untuk gerbang dan label pemilih peran — pilihan
+  // try-out eksplisit menang; sesi PIN demo mengikuti kapabilitas
+  // PIN seperti semula; Tamu demo/test tanpa sesi PIN & tanpa
+  // sesi auth nyata terselesaikan SUPER_ADMIN; sesi auth nyata
+  // tidak berubah.
+  const chatWritesResolution = {
+    demoWritesEnabled: hasCapability('edit-estimate'),
+    explicitTryoutRole,
+    hasPinDemoSession: activeRole !== null,
+    hasRealAuthSession: supabaseSession !== null,
+  };
+  const effectiveTryoutRole = resolveEffectiveDemoRole(chatWritesResolution);
+  const coAssistantUserRole = resolveChatWritesEnabled(chatWritesResolution)
+    ? 'ESTIMATOR'
+    : 'CLIENT';
 
   // Mobile Navigation & Viewport State
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -666,7 +682,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
           // 2026-11-10): halaman TIDAK scroll — scroll dikunci di sini dan
           // kedua fitur mengurus scroll internalnya sendiri.
           overflowY: (activeMenu === 'ded-ai' || activeMenu === 'dokumen-ai') ? 'hidden' : 'auto',
-          paddingBottom: isNarrowMobile ? 'calc(96px + var(--ezrab-safe-bottom, 0px))' : '0px',
+          // Lane C (C6): ruang bebas bawah untuk launcher asisten
+          // melayang (fixed kanan bawah, ±74px + tarikan pegas 34px +
+          // inset 24px) — kontrol bawah halaman (Simpan/Lanjut/total)
+          // selalu bisa digeser keluar dari zona maskot. Mobile sudah
+          // punya ruang bebas bottom-nav 96px; desktop kini 132px.
+          paddingBottom: isNarrowMobile ? 'calc(96px + var(--ezrab-safe-bottom, 0px))' : '132px',
         }}
       >
         {/* TOPBAR (CLEAN, MINIMAL — breadcrumb menyatu dalam satu header).
@@ -747,7 +768,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
             setActiveMenu('rab-estimasi', id);
           }}
           onCreateProject={() => setCreateModalOpen(true)}
-          tryoutRole={tryoutRole}
+          tryoutRole={effectiveTryoutRole ?? tryoutRole}
+          tryoutEffective={effectiveTryoutRole !== null}
           onTryoutRoleChange={handleTryoutRoleChange}
         />
         )}

@@ -33,13 +33,16 @@ import {
   shouldDebitChatCredit,
 } from '../ai-tools/ezrab-ai/chatCreditDebit';
 import { PLAN_CREDITS, tariffFor } from '../ai-credits/config';
-import { mockConsume, mockGetBalance, mockGetLedger, mockReset } from '../ai-credits/mockAdapter';
+import { mockConsume, mockGetBalance, mockGetLedger, mockReset, mockSetPlan } from '../ai-credits/mockAdapter';
 
 const FAST_MAX = tariffFor('chat-ai/fast').max; // 20
 const ADV_MAX = tariffFor('chat-ai/advanced').max; // 50
 // Jatah awal Starter dari definisi paket kanonis (src/billing/plans.ts via
 // PLAN_CREDITS): 5.000 sejak Fase 1 entitlement (sebelumnya hardcoded 10.000).
-const START = PLAN_CREDITS.starter; // dipulihkan mockReset()
+// RE-PIN (Mode Tes owner 2026-12-03): default demo kini pro, jadi
+// suite ini memasang starter EKSPLISIT sesudah mockReset — START
+// tetap jatah starter yang dipulihkan pasangan reset+setPlan itu.
+const START = PLAN_CREDITS.starter;
 
 /**
  * Tiruan persis langkah debit di view.tsx (jalur online): gerbang menerima
@@ -59,6 +62,7 @@ const ledgerCount = () => mockGetLedger().length;
 
 beforeEach(() => {
   mockReset();
+  mockSetPlan('starter');
 });
 
 describe('Fase 1 — debit hanya saat sukses tegas', () => {
@@ -106,6 +110,7 @@ describe('Fase 1 — kegagalan TIDAK mengubah saldo (kontrak service success:fal
     it(`gagal (${label}) di kedua mode: saldo & ledger tidak berubah`, () => {
       for (const mode of ['fast', 'advanced'] as const) {
         mockReset();
+        mockSetPlan('starter');
         const before = balance();
         const debited = viewDebitStep(outcome, mode);
         expect(debited).toBe(false);

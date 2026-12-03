@@ -22,6 +22,10 @@ import {
   PREMIUM_DEMO_PROJECT_ID,
 } from '../data/premiumDemoData';
 import { officialAhspRepository } from '../data/nationalCostDatabase/officialAhspRepository';
+import { buildProjectSnapshot } from '../ai-tools/ezrab-ai/projectContext';
+import { computeRekapSummary } from '../components/estimator/rekapSummary';
+import { buildTemplateContext } from '../document-engine/templateEngine';
+import { EMPTY_MASTER_DATA } from '../document-engine/types';
 
 let passed = 0;
 let failed = 0;
@@ -110,6 +114,33 @@ check('proyek: itemsCount = jumlah item', (PREMIUM_DEMO_PROJECT as { itemsCount?
 check('proyek: directCost = Σ jumlah item', cs.directCost === direct, `${cs.directCost} vs ${direct}`);
 check('proyek: grandTotal rekonsiliasi', cs.grandTotal === cs.subtotalBeforeTax + cs.taxAmount);
 check('proyek: totalRab = grandTotal', (PREMIUM_DEMO_PROJECT as { totalRab?: number }).totalRab === cs.grandTotal);
+
+// ---------- B4: satu sumber total (dashboard = chat = surat) ----------
+{
+  const golden = 1089879733;
+  // Dashboard/Rekap: resolver kanonis.
+  const rekap = computeRekapSummary(items as never, PREMIUM_DEMO_PROJECT as never);
+  check('B4: Rekap grand total = golden', rekap.grandTotal === golden, `dapat ${rekap.grandTotal}`);
+  check('B4: Rekap biaya langsung = 892.612.393', rekap.directCost === 892612393, `dapat ${rekap.directCost}`);
+  // Chat: snapshot proyek dengan field konfigurasi utuh.
+  const snap = buildProjectSnapshot(
+    PREMIUM_DEMO_PROJECT as never,
+    items as unknown as Array<Record<string, unknown>>,
+  );
+  check('B4: chat grand total = golden (bukan 937.243.013)', snap?.costBreakdown?.grandTotal === golden, `dapat ${snap?.costBreakdown?.grandTotal}`);
+  check('B4: chat subtotal langsung = biaya langsung', snap?.totalDirect === 892612393, `dapat ${snap?.totalDirect}`);
+  // Surat (Dokumen Proyek): konteks template dari resolver yang sama.
+  const letterCtx = buildTemplateContext(
+    {
+      master: { ...EMPTY_MASTER_DATA, projectName: PREMIUM_DEMO_PROJECT.name },
+      rabItems: items as never,
+      costConfig: PREMIUM_DEMO_PROJECT as never,
+    },
+    {},
+  );
+  check('B4: surat grand total = golden (bukan 892.612.393)', letterCtx.rab.grandTotalNumeric === golden, `dapat ${letterCtx.rab.grandTotalNumeric}`);
+  check('B4: surat biaya langsung terpisah & berlabel', letterCtx.rab.directCostNumeric === 892612393 && String(letterCtx.rab.totalLabel).includes('Grand Total'));
+}
 
 console.log(`\npremiumDemoData: ${passed} passed, ${failed} failed`);
 if (failed) {

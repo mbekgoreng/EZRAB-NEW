@@ -153,9 +153,11 @@ function main(): void {
     laporan.map((c) => c.label).join('|') === 'Laporan Harian|Laporan Mingguan|Laporan K3');
   check('QC: hanya Checklist QC', qc.length === 1 && qc[0].label === 'Checklist QC' && qc[0].templateId === 'checklist-qc');
   check('Rapat: hanya Notulen Rapat', rapat.length === 1 && rapat[0].label === 'Notulen Rapat' && rapat[0].templateId === 'notulen');
-  check('Tender: TIDAK ada pilihan template (kartu info → wizard Tender)', tender.length === 0);
+  // B1 (2026-12-03): Surat Penawaran bisa dibuat dari funnel (AI + template);
+  // kartu info paket tender tetap ada sebagai jalan ke Dokumen Proyek.
+  check('Tender: Surat Penawaran bisa dipilih dari funnel', tender.length === 1 && tender[0].templateId === 'surat-penawaran' && tender[0].label === 'Surat Penawaran');
   check('Dokumen Bebas: 1 pilihan template bebas', bebas.length === 1 && bebas[0].templateId === 'bebas');
-  check('total 17 pilihan funnel', allFunnelChoices().length === 17,
+  check('total 18 pilihan funnel', allFunnelChoices().length === 18,
     `dapat ${allFunnelChoices().length}`);
 
   // Setiap pilihan harus resolve ke template/subjenis yang BENAR-BENAR ADA.
@@ -165,8 +167,8 @@ function main(): void {
     if (c.subtypeId) return (meta.subtypes ?? []).some((s) => s.id === c.subtypeId);
     return true;
   });
-  check('semua 17 pilihan resolve ke template/subjenis yang ada di TEMPLATE_META', allResolve);
-  const keysUnique = new Set(allFunnelChoices().map((c) => c.key)).size === 17;
+  check('semua 18 pilihan resolve ke template/subjenis yang ada di TEMPLATE_META', allResolve);
+  const keysUnique = new Set(allFunnelChoices().map((c) => c.key)).size === 18;
   check('semua kunci pilihan unik', keysUnique);
 
   // Label template laporan silang ke EXTRA_BUILTIN_TEMPLATES (sumber katalog).
@@ -350,6 +352,12 @@ function main(): void {
   check('DocFunnel: tautan analisis → onOpenAnalysis', funnelSrc.includes('onOpenAnalysis'));
   check('DocFunnel: gerbang paket — generate diblokir bila docAiAllowed false',
     funnelSrc.includes('!docAiAllowed') && funnelSrc.includes('docAiLockedMsg'));
+  // B1/A3 (2026-12-03): jalur template tersedia di funnel; tombol AI tidak
+  // dinonaktifkan saat terkunci (klik menampilkan pesan kunci).
+  check('DocFunnel: jalur template (onGenerateFromTemplate + tombol tanpa AI)',
+    funnelSrc.includes('onGenerateFromTemplate') && funnelSrc.includes('Buat dari Template (tanpa AI)'));
+  check('DocFunnel: tombol Buat Dokumen tidak disabled oleh kunci paket (A3)',
+    !funnelSrc.includes('disabled={busy || !docAiAllowed}'));
   check('DocFunnel: TANPA emoji di UI (tidak ada karakter ✨/📄/✅ literal)',
     !/[\u2728\u{1F4C4}\u2705]/u.test(funnelSrc));
 

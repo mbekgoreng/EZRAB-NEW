@@ -51,7 +51,10 @@
  *        Crown walau 2 key tersedia.
  *
  * Yang SENGAJA tidak diubah (tercatat di aiGateway.js):
- *  - Budget rantai tetap 240 dtk dan timeout attempt tetap 55 dtk.
+ *  - Budget rantai tetap 240 dtk dan timeout attempt standar tetap
+ *    55 dtk (rute ded naik ke 110 dtk 2026-12-03 — di luar cakupan
+ *    suite ini; worst case ded 2 kaki x 110 dtk = 220 dtk < budget,
+ *    lihat dedTimeout5Min.mjs).
  *    Worst case rantai baru = 4 kaki x 55 dtk = 220 dtk < budget, jadi
  *    jalur budget-entry tidak lagi terjangkau lewat timeout (lihat
  *    dedTimeout5Min.mjs).

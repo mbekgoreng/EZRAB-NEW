@@ -61,7 +61,9 @@ export const DocEnhance: React.FC<{
    */
   docAiAllowed?: boolean;
   docAiLockedMsg?: string;
-}> = ({ draft, getEditor, onApplyEnhance, docAiAllowed = true, docAiLockedMsg = '' }) => {
+  /** Pemberitahuan mode demo (A1): AI aktif via kredit simulasi. */
+  docAiDemoNotice?: string | null;
+}> = ({ draft, getEditor, onApplyEnhance, docAiAllowed = true, docAiLockedMsg = '', docAiDemoNotice = null }) => {
   const { consume } = useCreditSimulation();
   const [captured, setCaptured] = useState<CapturedSelection | null>(null);
   const [captureNote, setCaptureNote] = useState<string | null>(null);
@@ -112,9 +114,18 @@ export const DocEnhance: React.FC<{
   /* ---------------- jalankan transformasi (kandidat) ---------------- */
 
   const runTransform = async (params: RunParams) => {
-    if (!captured || blockReason) return;
+    // A3-DocAI: pesan kunci tampil pada klik — pemeriksaan kunci SEBELUM
+    // prasyarat lain agar klik tidak pernah menjadi no-op diam.
     if (!docAiAllowed) {
       setError(docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.');
+      return;
+    }
+    if (!captured) {
+      setCaptureNote('Pilih dulu teks di editor — sorot bagian yang ingin disempurnakan, lalu tekan tombol ini lagi.');
+      return;
+    }
+    if (blockReason) {
+      setError(blockReason);
       return;
     }
     if (params.transform === 'bebas' && !params.instruction.trim()) {
@@ -221,6 +232,11 @@ export const DocEnhance: React.FC<{
           <AlertTriangle size={13} /> {docAiLockedMsg}
         </div>
       )}
+      {docAiAllowed && docAiDemoNotice && (
+        <div className="docai-demostrip" role="note">
+          {docAiDemoNotice}
+        </div>
+      )}
 
       {captureNote && <div className="docai-warn">{captureNote}</div>}
 
@@ -247,7 +263,7 @@ export const DocEnhance: React.FC<{
             key={a.transform}
             className="docai-btn-ghost docai-mini"
             onClick={() => void runTransform({ transform: a.transform, instruction })}
-            disabled={!captured || !!blockReason || busy || applyBusy || !docAiAllowed}
+            disabled={busy || applyBusy}
             title={
               !docAiAllowed
                 ? docAiLockedMsg || 'Fitur AI Document terkunci untuk paket Anda.'

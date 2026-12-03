@@ -24,7 +24,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderOpen, ScanSearch, History, Sparkles, LayoutTemplate, ClipboardCheck, Lock } from 'lucide-react';
 import { FeaturePageShell } from '../../components/feature-shell/FeaturePageShell';
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
-import { aiFeatureLockedMessage, planAllowsAiFeature } from '../../ai-credits/featureGate';
+import { resolveAiFeatureGate } from '../../ai-credits/featureGate';
 import type { DraftVersion } from './store';
 import type { ContextField } from './types';
 
@@ -320,8 +320,11 @@ export const DokumenAiView: React.FC<DokumenAiViewProps> = ({ onAnalysisActiveCh
   // plans.ts) — seluruh permukaan AI Document dikunci untuk Free dengan
   // pesan yang jelas. Paket lain diteruskan ke gerbang per-permukaan
   // (DocAnalyzer untuk Starter, DocCreator mode AI untuk Starter).
-  const { balance: creditBalance } = useCreditSimulation();
-  const docViewLockedForFree = creditBalance.plan === 'free' && !planAllowsAiFeature(creditBalance.plan, 'ai-document');
+  const { balance: creditBalance, source: creditSource } = useCreditSimulation();
+  /* A1 (2026-12-03): gerbang efektif — mode demo showcase tidak mengunci
+     permukaan; akun nyata Free tetap terkunci persis seperti semula. */
+  const docViewGate = resolveAiFeatureGate(creditBalance.plan, 'ai-document', creditSource);
+  const docViewLockedForFree = creditBalance.plan === 'free' && !docViewGate.allowed;
 
   useEffect(() => {
     onAnalysisActiveChange?.(analysisActive);
@@ -482,7 +485,7 @@ export const DokumenAiView: React.FC<DokumenAiViewProps> = ({ onAnalysisActiveCh
             style={{ maxWidth: 640 }}
           >
             <Lock size={18} />
-            <span>{aiFeatureLockedMessage(creditBalance.plan, 'ai-document')}</span>
+            <span>{docViewGate.lockedMessage ?? ''}</span>
           </div>
         ) : (
           <>

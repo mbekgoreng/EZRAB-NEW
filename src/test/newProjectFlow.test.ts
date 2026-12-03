@@ -182,8 +182,11 @@ console.log('== A — Validasi form Step 1 ==');
   check('A.5 kesembilan field form hadir (nama, klien, kategori, luas bangunan, luas lahan, lantai, tanggal, budget, catatan)',
     ['f_name', 'f_client', 'f_type', 'f_area', 'f_land_area', 'f_floors', 'f_start_date', 'f_budget', 'f_notes']
       .every((k) => modal.includes(`t('proj.create.${k}')`)));
-  check('A.6 budget berlabel maksimal: "Budget Maksimal (Batas Atas)"',
-    dictionaries.includes("f_budget: 'Budget Maksimal (Batas Atas)'"));
+  // Pin B5 (2026-12-03, bukti live): label jargon "Budget Maksimal
+  // (Batas Atas)" diganti bahasa polos "Anggaran Maksimal" (render
+  // menambahkan "(opsional)").
+  check('A.6 budget berlabel polos: "Anggaran Maksimal"',
+    dictionaries.includes("f_budget: 'Anggaran Maksimal'"));
   check('A.7 nama valid -> error dibersihkan saat mengetik + validasi lolos (errors kosong)',
     modal.includes('name: undefined') && modal.includes('setFormErrors(errors);'));
 }
@@ -210,6 +213,17 @@ console.log('== B — Wizard 4 kartu + routing ==');
   check('B.3 Magic AI: buat proyek dari form -> handler dengan id + nama + opsi sapaan',
     modal.includes("onOpenMagicAiWithPrompt(aiPrompt, newProj.id, newProj.name, magicOpenOptions())") &&
     modal.includes("buildProjectFromForm('magic_ai')"));
+  // Pin B5 (2026-12-03, bukti live): Step 1 punya aksi utama
+  // "Lanjut: Pilih Cara Susun RAB" DAN aksi sekunder berlabel jelas
+  // "Lewati — langsung ke Lembar RAB kosong" (createManualProject);
+  // submit form (Enter) mengikuti aksi utama.
+  check('B5 Step 1: utama Lanjut + sekunder Lewati berlabel jelas',
+    modal.includes("t('proj.create.next_btn')") &&
+    modal.includes("t('proj.create.save_open')") &&
+    dictionaries.includes("save_open: 'Lewati — langsung ke Lembar RAB kosong'") &&
+    modal.includes('onClick={createManualProject}') &&
+    modal.includes('onSubmit={handleManualSubmit}') &&
+    modal.slice(modal.indexOf('const handleManualSubmit'), modal.indexOf('const handleManualSubmit') + 200).includes('handleFormNext()'));
   check('B.4 Manual: buat proyek dari form -> rab-estimasi dengan id proyek baru',
     modal.includes("buildProjectFromForm('manual')") &&
     modal.includes("onNavigateToTab('rab-estimasi', newProj.id)"));

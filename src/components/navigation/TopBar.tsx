@@ -125,6 +125,13 @@ interface TopBarProps {
    * handler ganti peran — disediakan WorkspaceView. Tanpa keduanya,
    * seksi ganti peran tidak tampil di menu pengguna. */
   tryoutRole?: SkillRole;
+  /** True bila peran try-out EFEKTIF terselesaikan (pilihan
+   * eksplisit pengguna, atau SUPER_ADMIN Mode Tes untuk Tamu
+   * demo/test tanpa sesi PIN & tanpa sesi auth nyata —
+   * resolveEffectiveDemoRole). Label pemilih peran membaca
+   * resolusi yang sama dengan gerbang mutasi Chat AI; tanpa
+   * peran efektif label menampilkan "Tamu". */
+  tryoutEffective?: boolean;
   onTryoutRoleChange?: (role: SkillRole) => void;
 breadcrumb?: React.ReactNode;
 }
@@ -142,6 +149,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onLogout,
   workspaceName = 'EZRAB Construction Workspace',
   tryoutRole,
+  tryoutEffective = false,
   onTryoutRoleChange,
   breadcrumb,
 }) => {
@@ -1556,7 +1564,7 @@ color: 'var(--ez-hue-violet-text)', background: 'var(--ez-hue-violet-bg)',
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <span style={{ fontSize: '11px', color: 'var(--ez-color-text-muted)', fontWeight: 600 }}>
-                        {TRYOUT_ROLE_META[tryoutRole].label}
+                        {tryoutEffective ? TRYOUT_ROLE_META[tryoutRole].label : 'Tamu'}
                       </span>
                       <ChevronDown
                         size={13}
@@ -1574,7 +1582,7 @@ color: 'var(--ez-hue-violet-text)', background: 'var(--ez-hue-violet-bg)',
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                         {TRYOUT_ROLE_ORDER.map((role) => {
                           const meta = TRYOUT_ROLE_META[role];
-                          const isActive = role === tryoutRole;
+                          const isActive = tryoutEffective && role === tryoutRole;
                           return (
                             <button
                               key={role}

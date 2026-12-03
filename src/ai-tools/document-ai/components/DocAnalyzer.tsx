@@ -66,7 +66,7 @@ import type { DocRecord, ChatMessage, HistoryEntry, HistoryType } from '../view'
 import { useI18n } from '../../../i18n/I18nContext';
 import '../../../ai-credits/ai-credits.css';
 import { useCreditSimulation } from '../../../ai-credits/useCreditSimulation';
-import { aiFeatureLockedMessage, planAllowsAiFeature } from '../../../ai-credits/featureGate';
+import { aiDocumentDemoNotice, resolveAiFeatureGate } from '../../../ai-credits/featureGate';
 import { tariffFor } from '../../../ai-credits/config';
 import { CreditBalance } from '../../../ai-credits/components/CreditBalance';
 import { CreditEstimateBadge } from '../../../ai-credits/components/CreditEstimateBadge';
@@ -198,12 +198,16 @@ export const DocAnalyzer: React.FC<{
   );
   const chatEndRef = useRef<HTMLDivElement>(null);
   // --- AI Credits (simulasi frontend) ---
-  const { consume, balance } = useCreditSimulation();
-  // Gerbang paket (simulasi): AI Document tertutup untuk Free & Starter
-  // (entitlement aiDocuments 'locked' di plans.ts — Keputusan Owner
-  // 2026-11-07 / Amendemen v1.2). Analisis tidak boleh jalan sama sekali.
-  const docAiAllowed = planAllowsAiFeature(balance.plan, 'ai-document');
-  const docAiLockedMsg = aiFeatureLockedMessage(balance.plan, 'ai-document');
+  const { consume, balance, source: creditSource } = useCreditSimulation();
+  // Gerbang efektif (A1, 2026-12-03): mode demo showcase (saldo
+  // simulasi) mengaktifkan analisis AI Document dengan kredit simulasi;
+  // akun nyata tetap tertutup untuk Free & Starter (entitlement
+  // aiDocuments 'locked' di plans.ts — Keputusan Owner 2026-11-07 /
+  // Amendemen v1.2) dan analisis tidak boleh jalan sama sekali.
+  const docAiGate = resolveAiFeatureGate(balance.plan, 'ai-document', creditSource);
+  const docAiAllowed = docAiGate.allowed;
+  const docAiLockedMsg = docAiGate.lockedMessage ?? '';
+  const docAiDemoNotice = docAiGate.demoEnabled ? aiDocumentDemoNotice(balance.plan) : null;
   const docEstimate = tariffFor(`ai-document/${TAB_CREDIT_CATEGORY[tab]}`);
 
   const pages = useMemo(() => splitPages(doc.text), [doc.text]);
@@ -567,6 +571,11 @@ export const DocAnalyzer: React.FC<{
         >
           <Lock size={16} />
           <span>{docAiLockedMsg}</span>
+        </div>
+      )}
+      {docAiAllowed && docAiDemoNotice && (
+        <div role="note" className="docai-demostrip" style={{ margin: '0 0 12px' }}>
+          {docAiDemoNotice}
         </div>
       )}
 

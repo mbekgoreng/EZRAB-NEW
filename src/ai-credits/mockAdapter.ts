@@ -23,7 +23,7 @@ import type {
   TopUpStatus,
 } from './types';
 import { FREE_INITIAL_CREDITS, PLAN_CREDITS, TOPUP_OFFERS, topUpOfferFor } from './config';
-import { planAllowsAiFeature } from './featureGate';
+import { resolveAiFeatureGate } from './featureGate';
 
 const nowIso = () => new Date().toISOString();
 
@@ -36,9 +36,14 @@ interface MockState {
   seq: number;
 }
 
+// Paket demo DEFAULT = 'pro' (keputusan owner 2026-12-03, Mode
+// Tes Super Admin): keadaan demo segar membuka DED AI + AI
+// Document agar pengujian tidak terblokir gerbang paket.
+// mockSetPlan tetap bisa beralih ke free/starter untuk menguji
+// gerbang; matriks entitlement kanonis (plans.ts) tidak berubah.
 const state: MockState = {
-  plan: 'starter',
-  subscription: PLAN_CREDITS.starter,
+  plan: 'pro',
+  subscription: PLAN_CREDITS.pro,
   topup: 0,
   bonus: 0,
   ledger: [],
@@ -108,9 +113,15 @@ export function mockConsume(
   description: string,
   opts: { model?: string; jobReference?: string; tokensIn?: number; tokensOut?: number; weightedTokens?: number } = {}
 ): boolean {
+  // Gerbang efektif (2026-12-03): lapisan ini HANYA melayani saldo
+  // simulasi (mode demo) — gerbang mengikuti paket simulasi aktif
+  // (default demo Pro membuka DED + AI Document; beralih ke
+  // Free/Starter mengunci lagi dengan pesan). Akun nyata tidak
+  // pernah melewati fungsi ini (server/unavailable ditangani
+  // useCreditSimulation).
   if (
     (feature === 'chat-ai' || feature === 'ded-ai' || feature === 'ai-document') &&
-    !planAllowsAiFeature(state.plan, feature)
+    !resolveAiFeatureGate(state.plan, feature, 'simulation').allowed
   ) {
     return false;
   }
@@ -249,10 +260,11 @@ export function mockGetLedger(): LedgerEntry[] {
   return [...state.ledger];
 }
 
-/** Reset seluruh state simulasi (untuk demo/testing). */
+/** Reset seluruh state simulasi (untuk demo/testing) — kembali ke
+ * paket demo default 'pro' (Mode Tes owner 2026-12-03). */
 export function mockReset(): void {
-  state.plan = 'starter';
-  state.subscription = PLAN_CREDITS.starter;
+  state.plan = 'pro';
+  state.subscription = PLAN_CREDITS.pro;
   state.topup = 0;
   state.bonus = 0;
   state.ledger = [];

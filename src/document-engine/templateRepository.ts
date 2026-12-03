@@ -31,6 +31,7 @@ export const BUILTIN_TEMPLATES: TemplateDefinition[] = [
       { id: 'recipient.position', label: 'Jabatan Penerima', type: 'OPTIONAL', variable: '{{recipient.position}}' },
       { id: 'recipient.organization', label: 'Instansi / Perusahaan Penerima', type: 'OPTIONAL', variable: '{{recipient.organization}}' },
       { id: 'project.duration', label: 'Waktu Pelaksanaan', type: 'OPTIONAL', variable: '{{project.duration}}' },
+      { id: 'offer.validityDays', label: 'Masa Berlaku Penawaran (hari kalender)', type: 'REQUIRED_USER', variable: '{{offer.validity}}', placeholder: 'mis. 30' },
     ],
     body: `SURAT PENAWARAN HARGA
 
@@ -49,8 +50,9 @@ Sehubungan dengan pengadaan pekerjaan konstruksi untuk {{project.name}} yang ber
 
 {{rab.grandTotal}}
 (Terbilang: {{rab.grandTotalInWords}})
+Basis nilai: {{rab.totalLabel}}.
 
-Waktu pelaksanaan pekerjaan diestimasikan selama {{project.duration}} kalender. Penawaran ini berlaku selama 30 (tiga puluh) hari kalender sejak tanggal diterbitkan.
+Waktu pelaksanaan pekerjaan diestimasikan selama {{project.duration}}. Penawaran ini berlaku selama {{offer.validity}} sejak tanggal diterbitkan.
 
 Demikian surat penawaran ini kami sampaikan, atas perhatian dan kerjasamanya kami ucapkan terima kasih.`,
   },

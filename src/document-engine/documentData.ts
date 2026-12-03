@@ -16,6 +16,12 @@ import type { ProjectAhspItem, ProjectEquipment, ProjectJsaItem, ProjectPersonne
 
 export interface DocumentSourceContext {
   master: ProjectMasterData;
+  /**
+   * Konfigurasi biaya proyek (field proyek + costSummary) untuk resolver
+   * kanonis — sumber grand total dokumen (B4). Tanpa ini total dokumen
+   * jatuh ke default mesin 0%/0%/pajak mati.
+   */
+  costConfig?: import('../engine/projectCostConfig').ProjectCostConfigInput | null;
   rabItems?: Array<RABItem | RabItem>;
   scheduleTasks?: ScheduleTask[];
   kurvaSData?: KurvaSDataPoint[];
@@ -83,10 +89,12 @@ export const buildDocumentData = (
   return {
     project: context.master,
     company: {
-      name: context.master.companyName || '',
-      address: context.master.companyAddress || '',
-      phone: context.master.companyPhone || '',
-      email: context.master.companyEmail || '',
+      // B3e: identitas perusahaan dari isian pengguna (kop terpilih)
+      // menang atas master — ekspor tidak boleh mengabaikannya.
+      name: userVals['company.name'] || userVals['companyName'] || context.master.companyName || '',
+      address: userVals['company.address'] || userVals['companyAddress'] || context.master.companyAddress || '',
+      phone: userVals['company.phone'] || userVals['companyPhone'] || context.master.companyPhone || '',
+      email: userVals['company.email'] || userVals['companyEmail'] || context.master.companyEmail || '',
       logo: context.master.companyLogo,
       signature: context.master.companySignature,
       signatory: signatoryName,

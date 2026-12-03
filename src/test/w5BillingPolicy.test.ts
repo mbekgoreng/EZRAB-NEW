@@ -31,7 +31,7 @@ import {
   getEntitlement,
   isChatAiOnly,
 } from '../billing/plans';
-import { planAllowsAiFeature, aiFeatureLockedMessage } from '../ai-credits/featureGate';
+import { planAllowsAiFeature, aiFeatureLockedMessage, resolveAiFeatureGate } from '../ai-credits/featureGate';
 import {
   mockConsume,
   mockGetBalance,
@@ -117,12 +117,25 @@ check('Free: mockTopUp gagal (status failed) + saldo tidak berubah',
   mockTopUp('topup-500').status === 'failed' && mockGetBalance().total === freeBefore);
 check('Free: mockConsume ded-ai ditolak walau saldo cukup',
   mockConsume('ded-ai', 50, 'probe W5') === false && mockGetBalance().total === freeBefore);
-check('Free: mockConsume ai-document ditolak walau saldo cukup',
+// RE-PIN ANTAR-LANE (keputusan koordinator 2026-12-03, menggantikan
+// pengecualian showcase): simulasi menghormati paket simulasi aktif —
+// Free/Starter mengunci ai-document juga di lapisan debit simulasi;
+// default demo 'pro' yang membuka Document AI untuk tes.
+check('Free: mockConsume ai-document DITOLAK di simulasi (paket simulasi mengunci) + saldo utuh',
   mockConsume('ai-document', 50, 'probe W5') === false && mockGetBalance().total === freeBefore);
 check('Free: mockConsume chat-ai diizinkan + memotong saldo',
   mockConsume('chat-ai', 10, 'probe W5') === true && mockGetBalance().total === freeBefore - 10);
+check('akun nyata (server): Free + Starter ai-document TETAP terkunci di gerbang efektif',
+  resolveAiFeatureGate('free', 'ai-document', 'server').allowed === false
+  && resolveAiFeatureGate('starter', 'ai-document', 'server').allowed === false
+  && resolveAiFeatureGate('free', 'ai-document', 'server').lockedMessage !== null);
+check('simulasi: Free + Starter ai-document terkunci dengan lockedMessage; Pro (default demo) terbuka',
+  resolveAiFeatureGate('free', 'ai-document', 'simulation').allowed === false
+  && resolveAiFeatureGate('starter', 'ai-document', 'simulation').allowed === false
+  && resolveAiFeatureGate('starter', 'ai-document', 'simulation').lockedMessage !== null
+  && resolveAiFeatureGate('pro', 'ai-document', 'simulation').allowed === true);
 mockSetPlan('starter');
-check('Starter: mockConsume ai-document ditolak',
+check('Starter: mockConsume ai-document DITOLAK di simulasi (paket simulasi mengunci)',
   mockConsume('ai-document', 50, 'probe W5') === false);
 check('Starter: mockConsume ded-ai diizinkan',
   mockConsume('ded-ai', 50, 'probe W5') === true);

@@ -1,4 +1,5 @@
 import type { DocumentData, DocumentDefinition, ProjectMasterData } from './types';
+import { omitUnresolvedPlaceholders } from './templateEngine';
 
 export type BlockType = 
   | 'paragraph' 
@@ -137,8 +138,12 @@ export function buildDefaultCanonicalBlocks(
   const blocks: DocumentBlock[] = [];
   let order = 1;
 
-  // 1. Header block
-  const companyName = data?.company?.name || data?.project?.companyName || 'PT. KONTRAKTOR UTAMA';
+  // 1. Header block — A4 (2026-12-03): satu sumber identitas perusahaan
+  // (isian pengguna/kop terpilih → data dokumen → master). Fallback
+  // karangan "PT. KONTRAKTOR UTAMA" dihapus: belum diisi = penanda
+  // [ISI: …] yang terlihat, bukan nama perusahaan fiktif.
+  const userCompany = (userFields?.['company.name'] || userFields?.['companyName'] || '') as string;
+  const companyName = String(userCompany).trim() || data?.company?.name || data?.project?.companyName || '[ISI: Nama Perusahaan]';
   blocks.push({
     id: generateBlockId(),
     type: 'header',
@@ -223,22 +228,28 @@ export function buildDefaultCanonicalBlocks(
     });
   }
 
-  // 5. Signature block
-  const signatoryName = userFields?.['signatory.name'] || userFields?.['director_name'] || data?.company?.signatory || data?.project?.director || 'Direktur Utama';
-  const signatoryPosition = userFields?.['signatory.position'] || userFields?.['director_position'] || data?.company?.signatoryPosition || 'Direktur';
+  // 5. Signature block — A4: bila badan template sudah memuat penutup
+  // "Hormat kami, {{company.name}}", blok tanda tangan terpisah TIDAK
+  // ditambahkan (dulu tanda tangan tampil dua kali). Nama/jabatan
+  // kosong = penanda [ISI: …], bukan nama karangan.
+  const bodyHasSignoff = !!definition.templateBody && /hormat kami/i.test(definition.templateBody);
+  if (!bodyHasSignoff) {
+    const signatoryName = userFields?.['signatory.name'] || userFields?.['director_name'] || data?.company?.signatory || data?.project?.director || '[ISI: Nama Penandatangan]';
+    const signatoryPosition = userFields?.['signatory.position'] || userFields?.['director_position'] || data?.company?.signatoryPosition || '[ISI: Jabatan Penandatangan]';
 
-  blocks.push({
-    id: generateBlockId(),
-    type: 'signature',
-    order: order++,
-    signatories: [
-      {
-        name: String(signatoryName),
-        position: String(signatoryPosition),
-        organization: companyName,
-      },
-    ],
-  });
+    blocks.push({
+      id: generateBlockId(),
+      type: 'signature',
+      order: order++,
+      signatories: [
+        {
+          name: String(signatoryName),
+          position: String(signatoryPosition),
+          organization: companyName,
+        },
+      ],
+    });
+  }
 
   return blocks;
 }
@@ -298,8 +309,10 @@ export function resolveCanonicalDocumentText(
       }
       parts.push(resolved);
     } else if (block.type === 'variable') {
-      const val = contextData[block.variableName] || block.fallbackValue || `[${block.variableName}]`;
-      parts.push(val);
+      // B3a: variabel tanpa nilai tidak dicetak sebagai "[nama.variabel]"
+      // mentah — bloknya dilewati (fallback eksplisit tetap dipakai).
+      const val = contextData[block.variableName] || block.fallbackValue || '';
+      if (val) parts.push(val);
     } else if (block.type === 'signature') {
       if (Array.isArray((block as any).signatories)) {
         for (const sig of (block as any).signatories) {
@@ -323,7 +336,9 @@ export function resolveCanonicalDocumentText(
     }
   }
 
-  return parts.join('\n\n');
+  // B3a/B3b: placeholder {{…}} yang tidak terisi dibuang bersih
+  // (baris/kalimatnya), tidak pernah tampil mentah di keluaran.
+  return omitUnresolvedPlaceholders(parts.join('\n\n'));
 }
 
 /**

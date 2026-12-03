@@ -56,6 +56,7 @@ export const DOCUMENT_REGISTRY: DocumentDefinition[] = [
       'project.location',
       'rab.grandTotal',
       'rab.grandTotalInWords',
+      'rab.totalLabel',
       'project.duration',
       'company.name',
       'project.owner',
@@ -69,6 +70,7 @@ export const DOCUMENT_REGISTRY: DocumentDefinition[] = [
       userField('recipient.name', 'Nama Penerima', '{{recipient.name}}', 'Pokja Pemilihan / PPK'),
       userField('recipient.position', 'Jabatan Penerima', '{{recipient.position}}', 'Ketua Pokja Pemilihan'),
       userField('recipient.organization', 'Instansi Penerima', '{{recipient.organization}}', 'Dinas / Kementerian'),
+      userField('offer.validityDays', 'Masa Berlaku Penawaran (hari kalender)', '{{offer.validity}}', 'mis. 30'),
     ],
     optionalFields: [
       optionalField('recipient.address', 'Alamat Penerima', '{{recipient.address}}', 'Alamat lengkap instansi'),
@@ -94,8 +96,9 @@ Lokasi         : {{project.location}}
 Dengan ini kami mengajukan penawaran pekerjaan dengan total nilai sebesar:
 {{rab.grandTotal}}
 (Terbilang: {{rab.grandTotalInWords}})
+Basis nilai: {{rab.totalLabel}}.
 
-Waktu pelaksanaan pekerjaan selama {{project.duration}} terhitung sejak diterbitkannya Surat Perintah Mulai Kerja (SPMK). Penawaran ini berlaku selama 60 (enam puluh) hari kalender sejak tanggal pembukaan dokumen penawaran.
+Waktu pelaksanaan pekerjaan selama {{project.duration}} terhitung sejak diterbitkannya Surat Perintah Mulai Kerja (SPMK). Penawaran ini berlaku selama {{offer.validity}} sejak tanggal pembukaan dokumen penawaran.
 
 Demikian surat penawaran ini kami sampaikan dengan penuh tanggung jawab atas kebenaran seluruh data.
 

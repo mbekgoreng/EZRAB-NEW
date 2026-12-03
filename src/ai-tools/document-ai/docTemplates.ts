@@ -581,10 +581,32 @@ export const TEMPLATE_META: Record<string, DocTemplateMeta> = {
   },
   'surat-penawaran': {
     id: 'surat-penawaran',
-    fields: [F_NOMOR, F_TANGGAL, { key: 'tujuanSurat', label: 'Tujuan Surat (Yth.)', required: true }, { key: 'perihal', label: 'Perihal', required: true }],
+    fields: [
+      F_NOMOR, F_TANGGAL,
+      { key: 'tujuanSurat', label: 'Tujuan Surat (Yth.)', required: true },
+      { key: 'perihal', label: 'Perihal', required: true },
+      { key: 'ruangLingkup', label: 'Ruang Lingkup yang Ditawarkan', type: 'textarea', placeholder: 'Lingkup pekerjaan/jasa yang ditawarkan' },
+      { key: 'nilaiPenawaran', label: 'Nilai Penawaran (bila tidak memakai total RAB proyek)', placeholder: 'mis. Rp 250.000.000' },
+      { key: 'masaBerlaku', label: 'Masa Berlaku Penawaran (hari kalender)', placeholder: 'mis. 30' },
+    ],
     scaffold:
       'Struktur SURAT PENAWARAN: pembuka, ruang lingkup yang ditawarkan, masa berlaku penawaran, syarat & ketentuan umum; rincian harga HANYA bila pengguna memberikan angkanya — jangan mengarang harga, tandai [ISI: rincian harga] bila belum diberikan.',
+    aiGuidance:
+      'Nilai penawaran HANYA dari totalNilaiRab konteks proyek terverifikasi atau angka yang diberikan pengguna; sebutkan basisnya (Grand Total) apa adanya. Masa berlaku HANYA dari field masaBerlaku pengguna — bila kosong tandai [ISI: masa berlaku penawaran], jangan mengunci 30/60 hari.',
     reference: REF_ADMIN,
+    sampleHtml: [
+      CONTOH_BANNER_HTML,
+      '<p>Nomor: 0xx/SPH/CONTOH/2026<br>Lampiran: 1 (satu) Berkas<br>Perihal: Penawaran Pekerjaan (Contoh)</p>',
+      '<p style="text-align: right">Kota Contoh, 22 Oktober 2026</p>',
+      '<p>Kepada Yth.<br><strong>Bapak/Ibu Pimpinan Pemberi Tugas (Contoh)</strong><br>di tempat</p>',
+      '<p>Dengan hormat,</p>',
+      '<p>Sehubungan dengan kebutuhan pekerjaan pada proyek yang Bapak/Ibu kelola, bersama ini kami mengajukan penawaran untuk lingkup pekerjaan berikut: [ISI: ruang lingkup yang ditawarkan].</p>',
+      '<p>Total nilai penawaran kami sebesar <strong>[ISI: nilai penawaran]</strong>. Nilai tersebut mengikuti total RAB proyek aktif (Grand Total) bila proyek dipilih; rincian harga mengikuti rekapitulasi RAB proyek dan tidak diubah dalam surat ini.</p>',
+      '<p>Penawaran ini berlaku selama [ISI: masa berlaku penawaran] sejak tanggal surat ini diterbitkan. Syarat dan ketentuan umum mengikuti dokumen kontrak/SPK yang disepakati para pihak.</p>',
+      '<p>Demikian surat penawaran ini kami sampaikan. Atas perhatian dan kesempatan yang diberikan kami ucapkan terima kasih.</p>',
+      '<p>Hormat kami,<br><strong>PT Contoh Konstruksi</strong></p>',
+      TTD2('C. Pemimpin, ST<br>Project Manager', '&nbsp;'),
+    ].join(''),
   },
   'surat-undangan': {
     id: 'surat-undangan',
@@ -689,6 +711,188 @@ export function buildFieldBlock(meta: DocTemplateMeta | undefined, values: Recor
   if (meta.scaffold) parts.push(`KERANGKA STRUKTUR: ${meta.scaffold}`);
   if (meta.aiGuidance) parts.push(`PANDUAN KEJUJURAN ISI: ${meta.aiGuidance}`);
   return parts.join('\n');
+}
+
+/* ------------------------------------------------------------------ */
+/* Contoh → draf: data pengguna TIDAK boleh dibuang (B2)               */
+/* ------------------------------------------------------------------ */
+
+function escapeHtmlText(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Terbilang hari (cermin kecil formatOfferValidity di document-engine). */
+function terbilangHari(days: number): string {
+  const units = ['', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan', 'sepuluh', 'sebelas'];
+  const conv = (n: number): string => {
+    n = Math.floor(n);
+    if (n === 0) return '';
+    if (n < 12) return units[n];
+    if (n < 20) return (conv(n - 10) + ' belas').trim();
+    if (n < 100) return (conv(Math.floor(n / 10)) + ' puluh ' + conv(n % 10)).trim();
+    if (n < 200) return ('seratus ' + conv(n - 100)).trim();
+    if (n < 1000) return (conv(Math.floor(n / 100)) + ' ratus ' + conv(n % 100)).trim();
+    return String(n);
+  };
+  return conv(days) || 'nol';
+}
+
+export interface SampleMergeContext {
+  projectName?: string;
+  companyName?: string;
+  /** Total RAB proyek terformat (mis. "Rp1.089.879.733") + label basisnya. */
+  rabTotalFormatted?: string;
+  rabBasisLabel?: string;
+  /** Instruksi bebas pengguna (textarea form) — A3: tidak boleh dibuang. */
+  instruction?: string;
+}
+
+export interface SampleMergeResult {
+  html: string;
+  /** Label field yang datanya benar-benar masuk ke dokumen. */
+  appliedLabels: string[];
+  /** Label field wajib yang masih memakai data contoh (belum diisi pengguna). */
+  exampleLabels: string[];
+}
+
+/**
+ * Gabungkan isian pengguna ke contoh dokumen (jalur template/tanpa AI).
+ * Aturan B2: data yang diisi pengguna SELALU terbawa ke dokumen; data
+ * contoh (dummy) hanya mengisi field yang benar-benar kosong dan tetap
+ * dilabeli contoh lewat banner. Field terisi yang tidak punya jangkar
+ * pengganti di contoh dimasukkan sebagai blok "Data dari isian Anda"
+ * sesudah banner — tidak pernah dibuang diam-diam.
+ */
+export function applyUserDataToSampleHtml(
+  sampleHtml: string,
+  meta: DocTemplateMeta | undefined,
+  fieldValues: Record<string, string>,
+  context: SampleMergeContext = {},
+): SampleMergeResult {
+  let html = sampleHtml || '';
+  const applied = new Set<string>();
+  const labelOf = (key: string): string =>
+    meta?.fields.find((f) => f.key === key)?.label ?? key;
+  const val = (key: string): string => (fieldValues[key] || '').trim();
+
+  const replace = (key: string, pattern: RegExp, replacement: string): void => {
+    if (!pattern.test(html)) return;
+    html = html.replace(pattern, replacement);
+    applied.add(key);
+  };
+
+  // --- field pengguna ---
+  if (val('nomorDokumen')) {
+    replace('nomorDokumen', /Nomor: [^<\n]+/, `Nomor: ${escapeHtmlText(val('nomorDokumen'))}`);
+  }
+  if (val('tanggalDokumen')) {
+    const formatted = formatFieldDate(val('tanggalDokumen'));
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val('tanggalDokumen'));
+    const dmy = m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+    replace('tanggalDokumen', /tanggal dua puluh dua Oktober tahun dua ribu dua puluh enam \(22-10-2026\)/, `tanggal ${escapeHtmlText(formatted)}${dmy ? ` (${dmy})` : ''}`);
+    replace('tanggalDokumen', /22 Oktober 2026/g, escapeHtmlText(formatted));
+    replace('tanggalDokumen', /\(22-10-2026\)/g, dmy ? `(${dmy})` : escapeHtmlText(formatted));
+  }
+  if (val('pihakPertama')) {
+    replace('pihakPertama', /(<strong>PIHAK PERTAMA<\/strong> — )[^<]+/, `$1${escapeHtmlText(val('pihakPertama'))}`);
+  }
+  if (val('pihakKedua')) {
+    replace('pihakKedua', /(<strong>PIHAK KEDUA<\/strong> — )[^<]+/, `$1${escapeHtmlText(val('pihakKedua'))}`);
+  }
+  if (val('tujuanSurat')) {
+    replace('tujuanSurat', /(Kepada Yth\.<br><strong>)[^<]+(<\/strong>)/, `$1${escapeHtmlText(val('tujuanSurat'))}$2`);
+  }
+  if (val('perihal')) {
+    replace('perihal', /Perihal: [^<\n]+/, `Perihal: ${escapeHtmlText(val('perihal'))}`);
+  }
+  if (val('lokasi')) {
+    replace('lokasi', /bertempat di lokasi Proyek Pembangunan Rumah Tinggal 2 Lantai \(contoh\)/, `bertempat di ${escapeHtmlText(val('lokasi'))}`);
+    replace('lokasi', /\[ISI: lokasi pekerjaan\]/g, escapeHtmlText(val('lokasi')));
+  }
+  if (val('nomorKontrak')) {
+    replace('nomorKontrak', /045\/SPK\/CONTOH\/X\/2026( \(dummy\))?/g, escapeHtmlText(val('nomorKontrak')));
+  }
+  if (val('waktu')) {
+    // A3: jam pelaksanaan masuk ke kalimat pembuka berita acara.
+    replace('waktu', /Pada hari ini,/, `Pada hari ini, pukul ${escapeHtmlText(val('waktu'))},`);
+  }
+  if (val('dasarPelaksanaan')) {
+    // A3: dasar pelaksanaan pengguna menjadi butir pertama daftar Dasar.
+    replace(
+      'dasarPelaksanaan',
+      /(<p><strong>Dasar:<\/strong><\/p><ul>)/,
+      `$1<li>${escapeHtmlText(val('dasarPelaksanaan'))}</li>`,
+    );
+  }
+  if (val('ruangLingkup')) {
+    replace('ruangLingkup', /\[ISI: ruang lingkup yang ditawarkan\]/, escapeHtmlText(val('ruangLingkup')));
+  }
+  if (val('nilaiPenawaran')) {
+    replace('nilaiPenawaran', /\[ISI: nilai penawaran\]/, escapeHtmlText(val('nilaiPenawaran')));
+  }
+  if (val('masaBerlaku')) {
+    const days = Math.round(parseFloat(val('masaBerlaku').replace(/[^0-9.-]/g, '')));
+    if (Number.isFinite(days) && days > 0) {
+      replace('masaBerlaku', /\[ISI: masa berlaku penawaran\]/, `${days} (${terbilangHari(days)}) hari kalender`);
+    }
+  }
+
+  // --- konteks proyek/perusahaan terverifikasi ---
+  if ((context.projectName || '').trim()) {
+    const p = escapeHtmlText(context.projectName!.trim());
+    replace('__projectName', /Proyek Pembangunan Rumah Tinggal 2 Lantai \(contoh\)/g, p);
+    replace('__projectName', /Pembangunan Rumah Tinggal 2 Lantai \(contoh\)/g, p);
+  }
+  if ((context.companyName || '').trim()) {
+    replace('__companyName', /PT Contoh Konstruksi/g, escapeHtmlText(context.companyName!.trim()));
+  }
+  if ((context.rabTotalFormatted || '').trim() && !applied.has('nilaiPenawaran')) {
+    const basis = (context.rabBasisLabel || 'Grand Total').trim();
+    replace('__rabTotal', /\[ISI: nilai penawaran\]/, `${escapeHtmlText(context.rabTotalFormatted!.trim())} (${escapeHtmlText(basis)})`);
+  }
+
+  // --- instruksi bebas pengguna (A3): masuk sebagai paragraf berlabel ---
+  const instruction = (context.instruction || '').trim();
+  if (instruction) {
+    const block = `<p><strong>Uraian dari pengguna:</strong> ${escapeHtmlText(instruction)}</p>`;
+    html = html.includes(CONTOH_BANNER_HTML)
+      ? html.replace(CONTOH_BANNER_HTML, CONTOH_BANNER_HTML + block)
+      : block + html;
+    applied.add('__instruction');
+  }
+
+  // --- field terisi tanpa jangkar: masuk sebagai blok data pengguna ---
+  const filledKeys = Object.keys(fieldValues).filter((k) => val(k));
+  const unapplied = filledKeys.filter((k) => !applied.has(k));
+  const appliedLabels = filledKeys.filter((k) => applied.has(k)).map(labelOf);
+  if (applied.has('__instruction')) appliedLabels.push('Instruksi');
+  if (unapplied.length > 0) {
+    const items = unapplied
+      .map((k) => `<li><strong>${escapeHtmlText(labelOf(k))}:</strong> ${escapeHtmlText(val(k))}</li>`)
+      .join('');
+    const block = `<p><strong>Data dari isian Anda</strong> (masukkan ke bagian terkait sebelum dokumen dipakai resmi):</p><ul>${items}</ul>`;
+    html = html.includes(CONTOH_BANNER_HTML)
+      ? html.replace(CONTOH_BANNER_HTML, CONTOH_BANNER_HTML + block)
+      : block + html;
+    for (const k of unapplied) appliedLabels.push(labelOf(k));
+  }
+
+  // --- banner: nyatakan mana data pengguna, mana yang masih contoh ---
+  const exampleLabels = (meta?.fields ?? [])
+    .filter((f) => f.required && !val(f.key))
+    .map((f) => f.label);
+  if (appliedLabels.length > 0 && html.includes(CONTOH_BANNER_HTML)) {
+    const banner =
+      `<p><strong>DRAF DARI TEMPLATE</strong> — data yang Anda isi sudah dimasukkan ke dokumen ini (${appliedLabels.map(escapeHtmlText).join('; ')}). ` +
+      'Bagian lain yang masih memuat nama, nomor, tanggal, atau nilai dummy adalah <strong>CONTOH</strong> struktur — ganti dengan data sebenarnya sebelum dokumen dipakai secara resmi.</p>';
+    html = html.replace(CONTOH_BANNER_HTML, banner);
+  }
+
+  return { html, appliedLabels, exampleLabels };
 }
 
 /* ------------------------------------------------------------------ */

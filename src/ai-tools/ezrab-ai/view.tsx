@@ -220,6 +220,12 @@ import { navigateTo, paths, routeForMenu } from '../../routing/routes';
 import { EZRABMascotLucu } from '../../components/mascot/EZRABMascotLucu';
 import { useProject } from '../../context/ProjectContext';
 import { useRole } from '../../auth/RoleContext';
+import { useAuth } from '../../auth/AuthContext';
+import {
+  readExplicitTryoutRole,
+  resolveChatWritesEnabled,
+  TRYOUT_ROLE_CHANGED_EVENT,
+} from '../../roles/serverRoleTryout';
 import {
   setAssistantOperationContext,
   listPendingPlans,
@@ -273,7 +279,7 @@ import { exportProjectToPDF } from '../../export/pdfExporter';
 import { brandingClient } from '../../services/brandingClient';
 import { resolveHonestCompany } from '../../lib/scheduleHonesty';
 import { nextVersionNumber } from '../../engine/estimateVersioning';
-import { planAllowsAiFeature, aiFeatureLockedMessage } from '../../ai-credits/featureGate';
+import { planAllowsAiFeature, aiFeatureLockedMessage, resolveAiFeatureGate } from '../../ai-credits/featureGate';
 import { tariffFor, PLAN_CREDITS, FREE_INITIAL_CREDITS } from '../../ai-credits/config';
 import { dokumenAiService } from '../document-ai/service';
 import { getDocFromLibrary } from './dedDocSessionHolder';
@@ -749,7 +755,22 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
   // konteks workspace — registry yang menerima null tidak dapat mengikat
   // konteks intake/draft ke proyek (snapshot registry tidak tersimpan).
   const projectSnapshot: ProjectSnapshot | null = buildProjectSnapshot(
-    effProject ? { id: effProject.id, name: effProject.name, costSummary: (effProject as unknown as { costSummary?: Record<string, unknown> }).costSummary } : null,
+    // B4: teruskan SELURUH field konfigurasi biaya proyek — memotongnya
+    // ke {id,name,costSummary} menghilangkan overhead & flag PPN sehingga
+    // total chat menyimpang dari grand total dashboard/Rekap.
+    effProject
+      ? {
+          id: effProject.id,
+          name: effProject.name,
+          overheadPercent: (effProject as any).overheadPercent,
+          profitPercent: (effProject as any).profitPercent,
+          ppnPercent: (effProject as any).ppnPercent,
+          pphPercent: (effProject as any).pphPercent,
+          ppnEnabled: (effProject as any).ppnEnabled,
+          pphEnabled: (effProject as any).pphEnabled,
+          costSummary: (effProject as unknown as { costSummary?: Record<string, unknown> }).costSummary as never,
+        }
+      : null,
     projectRabItems as unknown as Array<Record<string, unknown>>,
   );
   // Conversation store is keyed by project; use a stable key when none is active.
@@ -1861,7 +1882,16 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         pendingRevisionConversationRef.current === convIdRef.current);
     const cap = authorizeRevisionActivation({
       previewAwaitingConfirmationHere,
-      writesEnabled: hasCapability('edit-estimate'),
+      // Peran efektif satu sumber (2026-12-03): pilihan try-out
+      // eksplisit menang; sesi PIN demo mengikuti kapabilitas PIN;
+      // Tamu demo/test tanpa sesi PIN & tanpa sesi nyata = Super
+      // Admin (Mode Tes owner).
+      writesEnabled: resolveChatWritesEnabled({
+        demoWritesEnabled: hasCapability('edit-estimate'),
+        explicitTryoutRole: readExplicitTryoutRole(),
+        hasPinDemoSession: activeRole !== null,
+        hasRealAuthSession: supabaseSession !== null,
+      }),
     });
     if (!cap.ok) {
       return { message: cap.message };
@@ -2616,6 +2646,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
    * sini, lewat mutator kanonis ProjectContext yang sama dengan spreadsheet,
    * setelah pengguna menekan tombol Konfirmasi pada kartu pratinjau. */
   const { activeRole, hasCapability } = useRole();
+  // Sesi auth nyata (Supabase) — masukan resolusi peran efektif:
+  // identitas demo/test "Tamu" hanya terselesaikan sebagai Super
+  // Admin bila TIDAK ada sesi PIN demo DAN tidak ada sesi nyata.
+  const { session: supabaseSession } = useAuth();
   const [, setPlanTick] = useState(0);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
   const projectRef = useRef<typeof effProject>(null);
@@ -2626,19 +2660,53 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
   saveStatusRef.current = saveStatus;
 
   useEffect(() => {
-    setAssistantOperationContext({
-      actor: activeRole?.name ?? 'Peran demo',
-      writesEnabled: hasCapability('edit-estimate'),
-    });
-    return () => setAssistantOperationContext(null);
-  }, [activeRole, hasCapability]);
+    const publishContext = () => {
+      setAssistantOperationContext({
+        actor: activeRole?.name ?? 'Peran demo',
+        // Peran efektif satu sumber (2026-12-03) — sama dengan
+        // gerbang mutasi di bawah dan tampilan pemilih peran:
+        // Tamu demo/test tanpa sesi PIN & tanpa sesi nyata = Super
+        // Admin (Mode Tes owner).
+        writesEnabled: resolveChatWritesEnabled({
+          demoWritesEnabled: hasCapability('edit-estimate'),
+          explicitTryoutRole: readExplicitTryoutRole(),
+          hasPinDemoSession: activeRole !== null,
+          hasRealAuthSession: supabaseSession !== null,
+        }),
+      });
+    };
+    publishContext();
+    // Ganti peran try-out di menu pengguna harus memperbarui konteks
+    // operasi tanpa reload (event dari storeTryoutRole + storage
+    // untuk tab lain).
+    window.addEventListener(TRYOUT_ROLE_CHANGED_EVENT, publishContext);
+    window.addEventListener('storage', publishContext);
+    return () => {
+      window.removeEventListener(TRYOUT_ROLE_CHANGED_EVENT, publishContext);
+      window.removeEventListener('storage', publishContext);
+      setAssistantOperationContext(null);
+    };
+  }, [activeRole, hasCapability, supabaseSession]);
 
   const buildOperationHost = useCallback((): OperationHost => ({
     projectId: projectRef.current?.id ?? '',
     readItems: () => {
       const p = projectRef.current;
       const snapNow = buildProjectSnapshot(
-        p ? { id: p.id, name: p.name, costSummary: (p as unknown as { costSummary?: Record<string, unknown> }).costSummary } : null,
+        // B4: field konfigurasi biaya diteruskan utuh (lihat snapshot utama).
+        p
+          ? {
+              id: p.id,
+              name: p.name,
+              overheadPercent: (p as any).overheadPercent,
+              profitPercent: (p as any).profitPercent,
+              ppnPercent: (p as any).ppnPercent,
+              pphPercent: (p as any).pphPercent,
+              ppnEnabled: (p as any).ppnEnabled,
+              pphEnabled: (p as any).pphEnabled,
+              costSummary: (p as unknown as { costSummary?: Record<string, unknown> }).costSummary as never,
+            }
+          : null,
         (rawItemsRef.current ?? []) as unknown as Array<Record<string, unknown>>,
       );
       return snapNow ? snapshotAllItems(snapNow) : [];
@@ -4006,8 +4074,11 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           // gerbang yang sama dengan DedAiInputView / DocAnalyzer.
           dedAiAvailable: planAllowsAiFeature(balance.plan, 'ded-ai'),
           dedAiLockedMessage: aiFeatureLockedMessage(balance.plan, 'ded-ai'),
-          docAiAvailable: planAllowsAiFeature(balance.plan, 'ai-document'),
-          docAiLockedMessage: aiFeatureLockedMessage(balance.plan, 'ai-document'),
+          // A1 (2026-12-03): AI Document mengikuti gerbang efektif —
+          // aktif di mode demo showcase (kredit simulasi), akun nyata
+          // tetap mengikuti matriks paket.
+          docAiAvailable: resolveAiFeatureGate(balance.plan, 'ai-document', source).allowed,
+          docAiLockedMessage: resolveAiFeatureGate(balance.plan, 'ai-document', source).lockedMessage ?? '',
           requestDocSummary: (docId, fileName) => {
             // Ringkasan headless (async): handler sudah menjawab
             // "memproses…", hasil diposting sebagai pesan chat di sini.
@@ -4024,7 +4095,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
               const post = (text: string) => {
                 void postLocalAssistantPaced(text, { scope: scopeAtRequest, kind: 'local' });
               };
-              if (!planAllowsAiFeature(balance.plan, 'ai-document')) { post(aiFeatureLockedMessage(balance.plan, 'ai-document')); return; }
+              if (!resolveAiFeatureGate(balance.plan, 'ai-document', source).allowed) { post(aiFeatureLockedMessage(balance.plan, 'ai-document')); return; }
               const doc = getDocFromLibrary(docId);
               if (!doc) { post(`Dokumen "${fileName}" sudah tidak ada di library AI Document.`); return; }
               try {
@@ -5423,7 +5494,17 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
    * yang sebenarnya menunggu peran server.
    */
   const authorizePushMutation = (key: string): { ok: true } | { ok: false; message: string } => {
-    const auth = authorizeChatAiMutation(key, hasCapability('edit-estimate'));
+    // Peran efektif satu sumber (2026-12-03): pilihan try-out
+    // eksplisit menang; sesi PIN demo mengikuti kapabilitas PIN;
+    // Tamu demo/test tanpa sesi PIN & tanpa sesi nyata = Super
+    // Admin (Mode Tes owner). Resolusi non-Super-Admin tetap
+    // ditolak di sini (push ke Spreadsheet tetap Admin).
+    const auth = authorizeChatAiMutation(key, resolveChatWritesEnabled({
+      demoWritesEnabled: hasCapability('edit-estimate'),
+      explicitTryoutRole: readExplicitTryoutRole(),
+      hasPinDemoSession: activeRole !== null,
+      hasRealAuthSession: supabaseSession !== null,
+    }));
     return auth.ok ? { ok: true } : { ok: false, message: auth.message };
   };
 

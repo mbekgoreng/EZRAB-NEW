@@ -77,7 +77,10 @@ async function main(): Promise<void> {
   check('mode instruksi-pertama ada', creatorSrc.includes('<Sparkles size={14} /> Instruksi'));
   /* Re-baseline 2026-11-19 (v3): label modeline dipendekkan "Template". */
   check('mode form-pertama ada', creatorSrc.includes('<LayoutTemplate size={14} /> Template'));
-  check('jenis dokumen opsional di jalur AI', creatorSrc.includes('Otomatis — AI menentukan dari instruksi'));
+  /* Re-pin 2026-12-03: label pindah ke i18n (ai.doc.create.type_auto) —
+     pin membuktikan kunci dipakai komponen + literal Indonesia ada. */
+  const dictSrc = read('../i18n/dictionaries.ts');
+  check('jenis dokumen opsional di jalur AI', creatorSrc.includes("t('ai.doc.create.type_auto')") && dictSrc.includes('Otomatis — AI menentukan dari instruksi'));
   check('ekspor PDF/DOCX lama tetap ada', creatorSrc.includes('exportPaperPdf') && creatorSrc.includes('exportPaperDocx'));
 
   console.log('\n[3] Panel konteks & panel periksa:');

@@ -111,6 +111,46 @@ export function computeManualPriceEdit(
   };
 }
 
+export type CellEditValidation = { ok: true } | { ok: false; message: string };
+
+/**
+ * Lane C (C4, bukti live 2026-12-03): validasi commit edit sel SEBELUM
+ * diterapkan, agar ketikan yang tidak terbaca tidak lagi membatalkan
+ * edit diam-diam. Pemanggil menampilkan `message` (toast + penanda di
+ * sel) dan membiarkan editor tetap terbuka; nilai lama tidak berubah.
+ * - volume kosong → tidak sah (ketik "0" eksplisit bila memang nol);
+ * - volume/harga tak terbaca (mis. "abc") → tidak sah;
+ * - harga kosong → sah (mengosongkan harga adalah tindakan eksplisit
+ *   yang sudah berlabel PRICE_UNRESOLVED, bukan pembatalan diam-diam);
+ * - kolom lain selalu sah di gerbang ini (aturan lamanya di
+ *   buildRabCellUpdates tidak berubah).
+ */
+export function validateCellEdit(column: string, editValue: string): CellEditValidation {
+  if (column === 'volume') {
+    if (editValue.trim() === '') {
+      return {
+        ok: false,
+        message: 'Volume kosong — nilai lama dipertahankan. Ketik 0 bila volume memang nol.',
+      };
+    }
+    if (parseIndonesianNumber(editValue) == null) {
+      return {
+        ok: false,
+        message: `Volume "${editValue.trim()}" tidak terbaca — nilai lama dipertahankan.`,
+      };
+    }
+  }
+  if (column === 'unitPrice') {
+    if (editValue.trim() !== '' && parseIndonesianNumber(editValue) == null) {
+      return {
+        ok: false,
+        message: `Harga "${editValue.trim()}" tidak terbaca — nilai lama dipertahankan.`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 /**
  * Bangun object updates untuk commit edit satu sel, termasuk hitung ulang
  * amount/totalPrice. Harga null → amount null (tidak pernah 0).

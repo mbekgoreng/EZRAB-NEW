@@ -37,6 +37,16 @@
  * AUTH_REQUIRED/MODEL_PROVIDER_404 tidak pernah membelah.
  * Skenario F–J mem-pin jalur baru ini.
  *
+ * Fix round 7 (2026-12-03, bukti live Push #24): anggaran Mendalam
+ * ronde 6 (6.500) diteruskan sebagai anggaran request TOTAL padahal
+ * request kosong Mendalam 8.156 karakter — seluruh segmen berteks
+ * ter-eksklusi sebelum panggilan AI pertama dan run berakhir
+ * "sukses" Rp0. Skenario N kini memakai pengukur prompt ASLI
+ * (anggaran teks 6.500 di atas overhead terukur + lantai efektif),
+ * P mem-pin subdivisi halaman >19.500 karakter, Q mem-pin hasil
+ * jujur run tanpa hasil (NO_EXTRACTABLE_TEXT, nol panggilan;
+ * regresi Mendalam berteks; gagal-parse total bukan sukses Rp0).
+ *
  * Suite ini skrip asersi tsx polos (pola dedEmptyPlanRetry.src.ts):
  * PDF sintetis minimal dibangun di dalam tes, aiToolsProviderClient
  * di-stub per skenario — TANPA panggilan AI berbayar, tanpa jaringan.
@@ -48,10 +58,13 @@ import {
   isFullAiTransportFailure,
   isFullAiProviderFailure,
   planFullAiDocument,
+  fullAiAdvancedRequestBudget,
   FULL_AI_TRANSPORT_RETRY_DELAY_MS,
   FULL_AI_PROVIDER_SPLIT_BUDGET,
   FULL_AI_ADVANCED_GROUP_BUDGET_CHARS,
 } from '../ai-tools/ded-full-ai/service';
+import { buildFullAiPrompt } from '../ai-tools/ded-full-ai/prompts';
+import { renderDedPageBlocks } from '../ai-tools/ded-ai-estimate/pageSegments';
 import {
   aiToolsProviderClient,
   mapGatewayHttpError,
@@ -500,31 +513,64 @@ async function main() {
       JSON.stringify(counterPairs));
 
     // =======================================================================
-    // N. Fix round 6 — kelompok awal Mendalam jauh lebih kecil: anggaran
-    //    request ADVANCED menghasilkan lebih banyak kelompok, masing-
-    //    masing muat dalam anggaran Mendalam.
+    // N. Fix round 6+7 — kelompok awal Mendalam jauh lebih kecil, diukur
+    //    dengan pengukur prompt ASLI. Tes ronde 6 memakai pengukur stub
+    //    ber-overhead 2.000 sehingga cacat live Push #24 (anggaran total
+    //    6.500 di bawah overhead asli 8.156 → seluruh segmen
+    //    ter-eksklusi) tidak terlihat. Anggaran Mendalam kini anggaran
+    //    TEKS ±6.500 di atas overhead terukur.
     // =======================================================================
-    console.log('== N. Anggaran kelompok Mendalam lebih kecil ==');
-    check('N1 anggaran Mendalam = 6500 karakter', FULL_AI_ADVANCED_GROUP_BUDGET_CHARS === 6500,
+    console.log('== N. Anggaran kelompok Mendalam (pengukur asli) ==');
+    check('N1 anggaran teks Mendalam = 6500 karakter', FULL_AI_ADVANCED_GROUP_BUDGET_CHARS === 6500,
       `budget=${FULL_AI_ADVANCED_GROUP_BUDGET_CHARS}`);
+    const measureRealAdv = (segs: any[]) => {
+      const b = buildFullAiPrompt({
+        projectType: 'Rumah Tinggal',
+        documentText: renderDedPageBlocks(segs),
+        pageCount: 12,
+        mode: 'ADVANCED',
+        pricingPolicy: 'FULL_AI',
+      });
+      return b.system.length + b.prompt.length;
+    };
+    const emptyAdv = measureRealAdv([]);
+    const advBudget = fullAiAdvancedRequestBudget(emptyAdv);
+    check('N2 anggaran total Mendalam = overhead + 6500 + margin 200',
+      advBudget === emptyAdv + 6500 + 200, `empty=${emptyAdv} budget=${advBudget}`);
     const pagesN = Array.from({ length: 12 }, (_, i) => ({
       page: i + 1,
       title: `Halaman ${i + 1}`,
       text: `Pekerjaan halaman ${i + 1} `.repeat(120),
       pageType: 'HALAMAN',
     }));
-    const measureN = (segs: any[]) => 2000 + segs.reduce((acc, s) => acc + String(s.text || '').length, 0);
-    const planFast = planFullAiDocument(pagesN, measureN);
-    const planAdv = planFullAiDocument(pagesN, measureN, FULL_AI_ADVANCED_GROUP_BUDGET_CHARS);
-    check('N2 kelompok Mendalam lebih banyak dari Cepat',
+    const planFast = planFullAiDocument(pagesN, measureRealAdv);
+    const planAdv = planFullAiDocument(pagesN, measureRealAdv, advBudget);
+    check('N3 kelompok Mendalam lebih banyak dari Cepat',
       planAdv.groups.length > planFast.groups.length,
       `adv=${planAdv.groups.length} fast=${planFast.groups.length}`);
-    check('N3 setiap kelompok Mendalam muat anggaran 6500',
-      planAdv.groups.every((g) => g.requestChars <= FULL_AI_ADVANCED_GROUP_BUDGET_CHARS),
+    check('N4 setiap kelompok Mendalam muat anggaran totalnya',
+      planAdv.groups.every((g) => g.requestChars <= advBudget),
       JSON.stringify(planAdv.groups.map((g) => g.requestChars)));
-    check('N4 semua halaman tetap terkirim (tanpa yang dilewat)',
+    check('N5 teks per kelompok Mendalam ≤ ±6500 (+ header blok)',
+      planAdv.groups.every(
+        (g) => g.pages.reduce((acc, s) => acc + s.text.length, 0) <= FULL_AI_ADVANCED_GROUP_BUDGET_CHARS + 650,
+      ),
+      JSON.stringify(planAdv.groups.map((g) => g.pages.reduce((acc, s) => acc + s.text.length, 0))));
+    check('N6 semua halaman tetap terkirim (tanpa yang dilewat)',
       planAdv.includedPages.length === 12 && planAdv.skippedSegments.length === 0,
       `included=${planAdv.includedPages.length} skipped=${planAdv.skippedSegments.length}`);
+    // Regresi live Push #24: anggaran total DI BAWAH overhead (6500 <
+    // 8156) tidak boleh lagi meng-eksklusi seluruh dokumen — lantai
+    // efektif + subdivisi terverifikasi menjamin kelompok tetap
+    // terbentuk dan tidak ada segmen berteks yang dilewat.
+    const planBrokenBudget = planFullAiDocument(pagesN, measureRealAdv, FULL_AI_ADVANCED_GROUP_BUDGET_CHARS);
+    check('N7 anggaran di bawah overhead tetap membentuk kelompok (regresi Push #24)',
+      planBrokenBudget.groups.length > 0 && planBrokenBudget.skippedSegments.length === 0
+        && planBrokenBudget.includedPages.length === 12,
+      `groups=${planBrokenBudget.groups.length} skipped=${planBrokenBudget.skippedSegments.length} included=${planBrokenBudget.includedPages.length}`);
+    check('N8 budgetUsed melaporkan anggaran efektif yang sebenarnya',
+      planBrokenBudget.budgetUsed === emptyAdv + 1000 + 200 && planAdv.budgetUsed === advBudget,
+      `broken=${planBrokenBudget.budgetUsed} adv=${planAdv.budgetUsed}`);
 
     // =======================================================================
     // O. Fix round 6 — klasifikasi timeout jujur dari gateway: rantai
@@ -546,6 +592,79 @@ async function main() {
     );
     check('O5 stream timeout -> MODEL_TIMEOUT', (streamTimeout as any).errorCode === 'MODEL_TIMEOUT' || (streamTimeout as any).code === 'MODEL_TIMEOUT',
       JSON.stringify(streamTimeout));
+
+    // =======================================================================
+    // P. Fix round 7 — halaman tunggal raksasa (>19.500 karakter)
+    //    di-subdivisi menjadi potongan terkirim, tidak pernah
+    //    di-eksklusi utuh; partisi teks eksak (tanpa pemotongan).
+    // =======================================================================
+    console.log('== P. Halaman >19.500 karakter di-subdivisi ==');
+    const bigText = 'Pekerjaan struktur beton bertulang mutu K-250 '.repeat(600);
+    const bigPages = [{ page: 1, title: 'Halaman 1', text: bigText, pageType: 'HALAMAN' }];
+    const planBigAdv = planFullAiDocument(bigPages, measureRealAdv, advBudget);
+    check('P1 halaman raksasa membentuk ≥2 kelompok Mendalam',
+      planBigAdv.groups.length >= 2, `groups=${planBigAdv.groups.length}`);
+    check('P2 tidak ada segmen ter-eksklusi, halaman tercakup',
+      planBigAdv.skippedSegments.length === 0 && planBigAdv.includedPages.length === 1,
+      `skipped=${planBigAdv.skippedSegments.length} included=${planBigAdv.includedPages.length}`);
+    const joinedBig = planBigAdv.groups
+      .flatMap((g) => g.pages)
+      .sort((a, b) => (a.partIndex ?? 0) - (b.partIndex ?? 0))
+      .map((s) => s.text)
+      .join('');
+    check('P3 partisi eksak: gabungan potongan = teks halaman asli',
+      joinedBig === bigText, `joined=${joinedBig.length} asli=${bigText.length}`);
+    check('P4 potongan membawa penanda bagian i dari j',
+      planBigAdv.groups.flatMap((g) => g.pages).every(
+        (s) => typeof s.partIndex === 'number' && typeof s.partCount === 'number' && s.partCount > 1,
+      ));
+    check('P5 setiap kelompok muat anggaran Mendalam',
+      planBigAdv.groups.every((g) => g.requestChars <= advBudget),
+      JSON.stringify(planBigAdv.groups.map((g) => g.requestChars)));
+
+    // =======================================================================
+    // Q. Fix round 7 — hasil jujur untuk run tanpa hasil: nol panggilan
+    //    AI / nol item TIDAK berakhir sebagai sukses Rp0.
+    // =======================================================================
+    console.log('== Q. Run tanpa hasil berakhir jujur ==');
+    // Q1: dokumen tanpa teks terekstrak -> NO_EXTRACTABLE_TEXT, 0 panggilan.
+    resetMock(() => ({ items: [itemPondasi] }));
+    const pdfQ1 = buildPdf(['']);
+    const progressQ1: string[] = [];
+    const outQ1: any = await runDedMode(pdfQ1, 'q1-tanpa-teks.pdf', 'ADVANCED', progressQ1);
+    check('Q1 tanpa teks -> error NO_EXTRACTABLE_TEXT (bukan sukses Rp0)',
+      outQ1.success === false && outQ1.error?.code === 'NO_EXTRACTABLE_TEXT',
+      `success=${outQ1.success} code=${outQ1.error?.code}`);
+    check('Q2 nol panggilan AI dilakukan', callCount === 0, `calls=${callCount}`);
+    check('Q3 total tidak disajikan sebagai angka (grandTotal null)',
+      outQ1.grandTotal === null, `grandTotal=${outQ1.grandTotal}`);
+    check('Q4 pesan menyebut sebab sebenarnya (teks/OCR)',
+      String(outQ1.error?.message || '').includes('tidak ada teks') && String(outQ1.error?.message || '').includes('OCR'),
+      `message=${outQ1.error?.message}`);
+
+    // Q5: regresi live Push #24 end-to-end — Mendalam pada halaman
+    // berteks sedang HARUS memanggil AI dan menghasilkan item.
+    resetMock(() => ({ items: [itemPondasi], projectInfo: { scopeSummary: 'pondasi' } }));
+    const pageTextQ = `${M1} Denah lantai dimensi 4000 x 150 x 200 mm kolom balok sloof pondasi batu kali. `.repeat(9);
+    const pdfQ5 = buildPdf([pageTextQ, pageTextQ, pageTextQ]);
+    const progressQ5: string[] = [];
+    const outQ5: any = await runDedMode(pdfQ5, 'q5-mendalam-texte.pdf', 'ADVANCED', progressQ5);
+    check('Q5 Mendalam halaman berteks -> AI dipanggil, sukses beritem',
+      outQ5.success === true && outQ5.items.length >= 1 && callCount >= 1,
+      `success=${outQ5.success} items=${outQ5.items?.length} calls=${callCount} code=${outQ5.error?.code}`);
+    check('Q6 tidak ada peringatan eksklusi segmen',
+      !hasWarning(outQ5, 'tidak dapat dikirim ke AI'),
+      JSON.stringify(outQ5.warnings));
+
+    // Q7: seluruh kelompok gagal parse (JSON invalid sampai belahan
+    // habis) -> error jujur, bukan sukses 0 item Rp0.
+    resetMock(() => 'ini bukan json sama sekali');
+    const pdfQ7 = buildPdf([`${M1} Pekerjaan pondasi.`, `${M2} Pekerjaan dinding.`]);
+    const progressQ7: string[] = [];
+    const outQ7: any = await runDedMode(pdfQ7, 'q7-json-invalid.pdf', 'FAST', progressQ7);
+    check('Q7 semua kelompok gagal parse -> error (bukan sukses Rp0)',
+      outQ7.success === false && outQ7.items.length === 0 && outQ7.grandTotal === null,
+      `success=${outQ7.success} items=${outQ7.items?.length} grandTotal=${outQ7.grandTotal} code=${outQ7.error?.code}`);
   } finally {
     // Pulihkan client asli — jangan biarkan stub bocor ke proses lain.
     (aiToolsProviderClient as any).execute = origExecute;

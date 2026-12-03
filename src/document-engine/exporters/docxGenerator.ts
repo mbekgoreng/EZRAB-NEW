@@ -127,7 +127,7 @@ export const generateDocx = async (
               new Paragraph({
                 children: [
                   new TextRun({
-                    text: `${data.company.name || 'EZRAB CONSTRUCTION'} · ${definition.name}`,
+                    text: `${data.company.name || '[ISI: Nama Perusahaan]'} · ${definition.name}`,
                     bold: true,
                     color: '2563EB',
                   }),
@@ -199,6 +199,17 @@ export const generateDocx = async (
             heading: HeadingLevel.HEADING_2,
           }),
           fieldsTable,
+          // A7: badan surat ter-resolusi (tanpa placeholder mentah).
+          ...(rendered.bodyText && rendered.bodyText.trim()
+            ? [
+                new Paragraph({ text: '' }),
+                new Paragraph({ text: 'ISI DOKUMEN', heading: HeadingLevel.HEADING_2 }),
+                ...rendered.bodyText
+                  .split(/\n{2,}/)
+                  .filter((p) => p.trim())
+                  .map((p) => new Paragraph({ children: [new TextRun({ text: p.replace(/\n/g, ' ') })] })),
+              ]
+            : []),
           ...dataTableChildren,
           ...(dataTable ? [dataTable] : []),
           new Paragraph({ text: '' }),

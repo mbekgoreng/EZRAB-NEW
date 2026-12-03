@@ -65,7 +65,10 @@ async function main(): Promise<void> {
   const klien = ctx.find((f) => f.fieldName === 'namaKlien');
   check('clientName kosong → missing (bukan demo)', !!klien && klien.verificationStatus === 'missing' && klien.value === '');
   const rab = ctx.find((f) => f.fieldName === 'totalNilaiRab');
-  check('totalNilaiRab dari costSummary.grandTotal', !!rab && rab.value === '850000000' && rab.sourceType === 'rab');
+  // Pin A7 (2026-12-03): nilai kini terformat Rp (panel menampilkan
+  // "1089879733" mentah adalah cacat live) — sumbernya tetap
+  // costSummary.grandTotal.
+  check('totalNilaiRab dari costSummary.grandTotal (terformat Rp)', !!rab && rab.value === 'Rp850.000.000' && rab.sourceType === 'rab');
   const comp = ctx.find((f) => f.fieldName === 'namaPerusahaan');
   check('namaPerusahaan dari profil, sourceType company', !!comp && comp.value === 'PT Contoh Konstruksi' && comp.sourceType === 'company');
   const ctxNoProject = collectProjectContext(project, company, { sources: { project: false, company: true } });

@@ -80,17 +80,41 @@ export function collectProjectContext(
     add('tahunAnggaran', project.budgetYear);
     add('tanggalMulai', project.startDate, 'schedule');
     add('tanggalTargetSelesai', project.targetDate, 'schedule');
-    // Nilai RAB total hanya dari ringkasan biaya tersimpan; 0/belum ada = missing.
+    // Nilai RAB total dari ringkasan biaya kanonis tersimpan (mesin
+    // yang sama dengan dashboard/Rekap — A5); 0/belum ada = missing.
+    // A7: nilai terformat "Rp1.089.879.733" (bukan "1089879733") dan
+    // basisnya dinyatakan eksplisit agar dokumen/AI tidak mencampur
+    // Biaya Langsung dengan Grand Total.
     const grand = project.costSummary?.grandTotal;
     const rabTotal = typeof grand === 'number' && grand > 0 ? grand : project.totalRab;
+    const hasRabTotal = typeof rabTotal === 'number' && rabTotal > 0;
     out.push({
       fieldName: 'totalNilaiRab',
-      value: typeof rabTotal === 'number' && rabTotal > 0 ? String(rabTotal) : '',
+      value: hasRabTotal ? `Rp${Math.round(rabTotal as number).toLocaleString('id-ID')}` : '',
       sourceType: 'rab',
       sourceId: sid,
       retrievedAt,
-      verificationStatus: typeof rabTotal === 'number' && rabTotal > 0 ? 'verified' : 'missing',
+      verificationStatus: hasRabTotal ? 'verified' : 'missing',
     });
+    if (hasRabTotal) {
+      const cs = project.costSummary as unknown as Record<string, unknown> | undefined;
+      const pct = (k: string) => (typeof cs?.[k] === 'number' ? (cs[k] as number) : 0);
+      const parts: string[] = [];
+      if (pct('overheadPercent') > 0) parts.push(`overhead ${pct('overheadPercent')}%`);
+      if (pct('profitPercent') > 0) parts.push(`profit ${pct('profitPercent')}%`);
+      if (pct('taxPercent') > 0) parts.push(`PPN ${pct('taxPercent')}%`);
+      if (pct('pphPercent') > 0) parts.push(`PPh ${pct('pphPercent')}%`);
+      out.push({
+        fieldName: 'basisTotalRab',
+        value: parts.length > 0
+          ? `Grand Total (Biaya Langsung + ${parts.join(' + ')})`
+          : 'Grand Total (= Biaya Langsung; overhead, profit, dan pajak 0% sesuai konfigurasi proyek)',
+        sourceType: 'rab',
+        sourceId: sid,
+        retrievedAt,
+        verificationStatus: 'verified',
+      });
+    }
   }
 
   if (opts.sources.company && companyProfile) {

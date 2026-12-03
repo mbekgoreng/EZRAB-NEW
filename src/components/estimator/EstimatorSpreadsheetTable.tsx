@@ -16,6 +16,7 @@ import {
   BookOpen,
   PenTool,
   LayoutTemplate,
+  Pencil,
 } from 'lucide-react';
 import { RabItem, VolumeSourceType } from '../../types';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
@@ -44,6 +45,9 @@ interface EstimatorSpreadsheetTableProps {
   activeCell: { itemId: string; column: string } | null;
   onCellClick: (itemId: string, column: string) => void;
   editingCell: { itemId: string; column: string } | null;
+  /** Lane C (C4): pesan edit tidak sah untuk sel yang sedang diedit —
+      ditampilkan di sel (border merah + teks), nilai lama dipertahankan. */
+  editError?: { itemId: string; column: string; message: string } | null;
   editValue: string;
   onEditValueChange: (val: string) => void;
   onStartEditing: (itemId: string, column: string, val: any) => void;
@@ -76,6 +80,7 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
   activeCell,
   onCellClick,
   editingCell,
+  editError = null,
   editValue,
   onEditValueChange,
   onStartEditing,
@@ -759,8 +764,13 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                             {/* 5. Volume */}
                             {visibleColumns.volume !== false && (
                               <td
-                                onClick={() => onCellClick(item.id, 'volume')}
-                                onDoubleClick={() => onStartEditing(item.id, 'volume', item.volume)}
+                                // Lane C (C4): satu klik langsung masuk mode
+                                // edit (fokus + teks terpilih) — klik-lalu-
+                                // ketik tidak lagi hilang diam-diam seperti
+                                // pola klik-aktif + klik-ganda-edit lama.
+                                onClick={() => { if (!(editingCell?.itemId === item.id && editingCell?.column === 'volume')) onStartEditing(item.id, 'volume', item.volume); }}
+                                onDoubleClick={() => { if (!(editingCell?.itemId === item.id && editingCell?.column === 'volume')) onStartEditing(item.id, 'volume', item.volume); }}
+                                title="Klik untuk mengedit volume — ketik angka baru, Enter untuk menyimpan, Esc untuk membatalkan"
                                 style={{
                                   padding: '9px 12px',
                                   textAlign: 'right',
@@ -771,10 +781,13 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                                 }}
                               >
                                 {editingCell?.itemId === item.id && editingCell?.column === 'volume' ? (
+                                  <>
                                   <input
                                     ref={inputRef}
                                     type="text"
                                     inputMode="decimal"
+                                    aria-invalid={editError?.itemId === item.id && editError?.column === 'volume'}
+                                    title={editError?.itemId === item.id && editError?.column === 'volume' ? editError.message : undefined}
                                     value={editValue}
                                     onChange={(e) => onEditValueChange(e.target.value)}
                                     onKeyDown={(e) => onEditKeyDown(e, item.id, 'volume', item.volume)}
@@ -784,13 +797,22 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                                       padding: '2px 4px',
                                       textAlign: 'right',
                                       fontSize: '12px',
-                                      border: '1px solid #2563EB',
+                                      border: editError?.itemId === item.id && editError?.column === 'volume' ? '1px solid #DC2626' : '1px solid #2563EB',
                                       borderRadius: '4px',
                                       outline: 'none',
                                     }}
                                   />
+                                  {editError?.itemId === item.id && editError?.column === 'volume' && (
+                                    <div role="alert" style={{ fontSize: '10px', color: '#DC2626', fontWeight: 600, marginTop: '3px', maxWidth: '150px', marginLeft: 'auto', lineHeight: 1.3 }}>
+                                      {editError.message}
+                                    </div>
+                                  )}
+                                  </>
                                 ) : (
-                                  <span>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    {/* B4: penanda edit halus — sel volume bisa
+                                        diklik lalu diketik langsung. */}
+                                    <Pencil size={11} style={{ color: '#94A3B8', flexShrink: 0 }} aria-hidden />
                                     {/* W1 RAB: item warisan tersimpan bisa
                                         membawa volume null/undefined (loader
                                         tidak memvalidasi bentuk per item) —
@@ -846,8 +868,10 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                             {visibleColumns.unitPrice !== false && (
                               <td
                                 className="tablet-up"
-                                onClick={() => onCellClick(item.id, 'unitPrice')}
-                                onDoubleClick={() => onStartEditing(item.id, 'unitPrice', item.unitPrice)}
+                                // Lane C (C4): sel numerik harga memakai pola
+                                // klik-langsung-edit yang sama dengan volume.
+                                onClick={() => { if (!(editingCell?.itemId === item.id && editingCell?.column === 'unitPrice')) onStartEditing(item.id, 'unitPrice', item.unitPrice); }}
+                                onDoubleClick={() => { if (!(editingCell?.itemId === item.id && editingCell?.column === 'unitPrice')) onStartEditing(item.id, 'unitPrice', item.unitPrice); }}
                                 style={{
                                   padding: '9px 12px',
                                   textAlign: 'right',
@@ -858,10 +882,13 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                                 }}
                               >
                                 {editingCell?.itemId === item.id && editingCell?.column === 'unitPrice' ? (
+                                  <>
                                   <input
                                     ref={inputRef}
                                     type="text"
                                     inputMode="numeric"
+                                    aria-invalid={editError?.itemId === item.id && editError?.column === 'unitPrice'}
+                                    title={editError?.itemId === item.id && editError?.column === 'unitPrice' ? editError.message : undefined}
                                     value={editValue}
                                     onChange={(e) => onEditValueChange(e.target.value)}
                                     onKeyDown={(e) => onEditKeyDown(e, item.id, 'unitPrice', item.unitPrice)}
@@ -871,11 +898,17 @@ export const EstimatorSpreadsheetTable: React.FC<EstimatorSpreadsheetTableProps>
                                       padding: '2px 4px',
                                       textAlign: 'right',
                                       fontSize: '12px',
-                                      border: '1px solid #2563EB',
+                                      border: editError?.itemId === item.id && editError?.column === 'unitPrice' ? '1px solid #DC2626' : '1px solid #2563EB',
                                       borderRadius: '4px',
                                       outline: 'none',
                                     }}
                                   />
+                                  {editError?.itemId === item.id && editError?.column === 'unitPrice' && (
+                                    <div role="alert" style={{ fontSize: '10px', color: '#DC2626', fontWeight: 600, marginTop: '3px', maxWidth: '170px', marginLeft: 'auto', lineHeight: 1.3 }}>
+                                      {editError.message}
+                                    </div>
+                                  )}
+                                  </>
                                 ) : (
                                   <span>{formatCurrencyIDR(item.unitPrice)}</span>
                                 )}

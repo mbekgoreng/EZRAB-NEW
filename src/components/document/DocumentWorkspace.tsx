@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Download,
@@ -48,7 +48,9 @@ import {
   resolveTemplateVariables,
   classifyDocumentFields,
   formatRupiah,
+  applyFormalOpeningPreset,
 } from '../../document-engine/templateEngine';
+import type { ProjectCostConfigInput } from '../../engine/projectCostConfig';
 import {
   CompanyHeaderRepository,
   type CompanyHeaderAsset,
@@ -79,6 +81,8 @@ import { DocxImportModal } from './DocxImportModal';
 interface DocumentWorkspaceProps {
   definition: DocumentDefinition;
   master: ProjectMasterData;
+  /** Konfigurasi biaya proyek aktif — grand total dokumen dari resolver kanonis (B4). */
+  costConfig?: ProjectCostConfigInput | null;
   onBack: () => void;
   rabItems?: Array<RABItem | RabItem>;
   scheduleTasks?: ScheduleTask[];
@@ -102,6 +106,7 @@ interface DocumentWorkspaceProps {
 export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   definition,
   master,
+  costConfig,
   onBack,
   rabItems = [],
   scheduleTasks = [],
@@ -216,11 +221,22 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
 
   // Canonical Document state
   const [canonicalDoc, setCanonicalDoc] = useState<CanonicalDocument>(() => {
+    // A4 (2026-12-03): data dokumen diteruskan agar blok kop kanonis
+    // memakai identitas perusahaan nyata (kop terpilih/master), bukan
+    // fallback generik — editor dan pratinjau satu sumber.
+    const initUserFields = activeRecord.userFieldValues || activeRecord.values || {};
     return createCanonicalDocument({
       projectId: projId,
       definition,
       templateId: selectedTemplateId,
-      userFields: activeRecord.userFieldValues || activeRecord.values || {},
+      userFields: initUserFields,
+      data: buildDocumentData(definition, {
+        master,
+        costConfig: costConfig ?? null,
+        rabItems,
+        scheduleTasks,
+        userFieldValues: initUserFields,
+      }),
     });
   });
 
@@ -259,6 +275,13 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
 
   // Export progress notification
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  // A6 (2026-12-03): kandidat preset "Draft Pembuka Formal" — ditampilkan
+  // dulu untuk diterapkan/dibatalkan pengguna; preset tidak lagi
+  // mengklaim sukses tanpa perubahan nyata.
+  const [openingCandidate, setOpeningCandidate] = useState<{
+    values: Record<string, any>;
+    changed: Array<{ key: string; label: string; example: boolean }>;
+  } | null>(null);
 
   // Export history list
   const [exportHistory, setExportHistory] = useState<ExportHistoryRecord[]>([]);
@@ -311,10 +334,32 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
     return routeToFix('field');
   };
 
+  // Kop perusahaan terpilih = identitas perusahaan yang dimasukkan
+  // pengguna (B3e): nama/alamat/telepon/email kop mengalir ke variabel
+  // company.* badan surat, bukan hanya tampil di blok kop pratinjau.
+  const activeHeaderAsset = useMemo(
+    () => headers.find((h) => h.id === selectedHeaderId) || headerRepo.getPrimary(),
+    [headers, selectedHeaderId, headerRepo]
+  );
+  const effectiveUserValues = useMemo(() => {
+    const merged: Record<string, any> = { ...userValues };
+    const put = (key: string, v?: string) => {
+      if (v && String(v).trim() && !String(merged[key] ?? '').trim()) merged[key] = v;
+    };
+    if (activeHeaderAsset && activeHeaderAsset.type !== 'IMAGE') {
+      put('company.name', activeHeaderAsset.companyName);
+      put('company.address', activeHeaderAsset.companyAddress);
+      put('company.phone', activeHeaderAsset.companyPhone);
+      put('company.email', activeHeaderAsset.companyEmail);
+    }
+    return merged;
+  }, [userValues, activeHeaderAsset]);
+
   // Context aggregator
   const sourceContext: DocumentSourceContext = useMemo(
     () => ({
       master,
+      costConfig: costConfig ?? null,
       rabItems,
       scheduleTasks,
       kurvaSData,
@@ -329,11 +374,12 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
       projectRkk: activeRkk,
       projectAhspItems: activeAhsp,
       revision: selectedRevision,
-      userFieldValues: userValues,
+      userFieldValues: effectiveUserValues,
       companyHeaderId: selectedHeaderId,
     }),
     [
       master,
+      costConfig,
       rabItems,
       scheduleTasks,
       kurvaSData,
@@ -348,20 +394,64 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
       activeRkk,
       activeAhsp,
       selectedRevision,
-      userValues,
+      effectiveUserValues,
       selectedHeaderId,
     ]
   );
 
   const templateContext = useMemo(
-    () => buildTemplateContext(sourceContext, userValues),
-    [sourceContext, userValues]
+    () => buildTemplateContext(sourceContext, effectiveUserValues),
+    [sourceContext, effectiveUserValues]
   );
 
   const resolvedTemplateBody = useMemo(() => {
     if (!definition.templateBody) return null;
     return resolveTemplateVariables(definition.templateBody, templateContext);
   }, [definition.templateBody, templateContext]);
+
+  // A4 (2026-12-03): blok kop kanonis di editor mengikuti identitas
+  // perusahaan terkini (kop terpilih/field company.*) — editor tidak
+  // lagi menampilkan kop generik sementara pratinjau menampilkan kop
+  // pengguna. Hanya field yang masih penanda/kosong/nilai sinkron
+  // sebelumnya yang diperbarui; suntingan manual pengguna di blok kop
+  // tidak ditimpa.
+  const lastSyncedKopRef = useRef<{ name?: string; address?: string; phone?: string; email?: string }>({});
+  useEffect(() => {
+    const c = templateContext.company;
+    if (!c) return;
+    const next = {
+      name: c.name || '[ISI: Nama Perusahaan]',
+      address: c.address || undefined,
+      phone: c.phone || undefined,
+      email: c.email || undefined,
+    };
+    const prev = lastSyncedKopRef.current;
+    if (prev.name === next.name && prev.address === next.address && prev.phone === next.phone && prev.email === next.email) return;
+    lastSyncedKopRef.current = next;
+    setCanonicalDoc((doc) => {
+      const idx = doc.blocks.findIndex((b) => b.type === 'header');
+      if (idx < 0) return doc;
+      const hdr: any = doc.blocks[idx];
+      const syncField = (cur: any, prevVal: any, nextVal: any) =>
+        !cur || String(cur).startsWith('[ISI:') || cur === prevVal ? nextVal : cur;
+      const updated = {
+        ...hdr,
+        companyName: syncField(hdr.companyName, prev.name, next.name),
+        address: syncField(hdr.address, prev.address, next.address),
+        phone: syncField(hdr.phone, prev.phone, next.phone),
+        email: syncField(hdr.email, prev.email, next.email),
+      };
+      if (
+        updated.companyName === hdr.companyName &&
+        updated.address === hdr.address &&
+        updated.phone === hdr.phone &&
+        updated.email === hdr.email
+      ) return doc;
+      const blocks = [...doc.blocks];
+      blocks[idx] = updated;
+      return { ...doc, blocks };
+    });
+  }, [templateContext.company]);
 
   const fieldClassification = useMemo(() => {
     return classifyDocumentFields(definition);
@@ -417,7 +507,8 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
           templateBody: tpl.body || definition.templateBody,
         },
         templateId: tplId,
-        userFields: userValues,
+        userFields: effectiveUserValues,
+        data: documentData,
       }).blocks;
 
       setCanonicalDoc((prev) => ({
@@ -1030,17 +1121,20 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             onClick={() => {
-              if (definition.id === 'offer-letter') {
-                setUserValues(prev => ({
-                  ...prev,
-                  'letter.number': prev['letter.number'] || '012/SPH/AKM/IV/2026',
-                  'recipient.name': prev['recipient.name'] || 'Pokja Pemilihan / PPK Konstruksi',
-                  'signatory.position': prev['signatory.position'] || 'Direktur Utama',
-                }));
-                setExportNotice('✨ AI berhasil melengkapi format pembuka formal standar penawaran.');
-              } else {
-                setExportNotice('✨ AI memeriksa format dokumen sesuai standar konstruksi.');
+              // A6: preset menyusun KANDIDAT pembuka formal deterministik
+              // (bukan hasil AI generatif) — pengguna menerapkannya
+              // secara eksplisit; tidak ada klaim sukses untuk no-op.
+              if (definition.id !== 'offer-letter') {
+                setExportNotice('Preset pembuka formal hanya untuk Surat Penawaran — tidak ada perubahan pada dokumen ini.');
+                return;
               }
+              const candidate = applyFormalOpeningPreset(userValues);
+              if (candidate.changed.length === 0) {
+                setOpeningCandidate(null);
+                setExportNotice('Tidak ada perubahan — pembuka formal sudah terisi lengkap.');
+                return;
+              }
+              setOpeningCandidate(candidate);
             }}
             style={{
               padding: '6px 12px',
@@ -1061,11 +1155,29 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
 
           <button
             onClick={() => {
-              const rabTotal = templateContext.rab?.grandTotal;
-              if (rabTotal) {
-                setExportNotice(`✓ Nilai terverifikasi sinkron dengan RAB Proyek: ${rabTotal}`);
+              // A6: cocokkan nilai surat dengan total kanonis proyek —
+              // bandingkan angka terhitung (mesin kanonis, sama dengan
+              // dashboard) terhadap nilai kontrak tersimpan proyek dan
+              // laporkan keduanya + basisnya; ketidakcocokan dinyatakan
+              // apa adanya, bukan diklaim "terverifikasi".
+              const canonicalTotal = templateContext.rab?.grandTotalNumeric ?? 0;
+              const storedRaw = typeof master.contractValue === 'number'
+                ? master.contractValue
+                : parseFloat(String(master.contractValue ?? '').replace(/[^0-9.-]/g, ''));
+              const storedTotal = Number.isFinite(storedRaw) ? storedRaw : 0;
+              if (canonicalTotal > 0 && storedTotal > 0) {
+                const diff = Math.abs(canonicalTotal - storedTotal);
+                if (diff <= 1) {
+                  setExportNotice(`✓ Nilai surat cocok dengan RAB proyek: ${templateContext.rab.grandTotal} — ${templateContext.rab.totalLabel}.`);
+                } else {
+                  setExportNotice(
+                    `⚠️ Nilai surat ${templateContext.rab.grandTotal} (${templateContext.rab.totalLabel}) berbeda dari nilai kontrak tersimpan proyek ${formatRupiah(storedTotal)} (selisih ${formatRupiah(diff)}). Surat memakai total kanonis terhitung — periksa konfigurasi biaya proyek bila selisih ini tidak diharapkan.`,
+                  );
+                }
+              } else if (canonicalTotal > 0) {
+                setExportNotice(`✓ Nilai surat memakai total kanonis proyek: ${templateContext.rab.grandTotal} — ${templateContext.rab.totalLabel}. Nilai kontrak tersimpan belum ada untuk dibandingkan.`);
               } else {
-                setExportNotice('⚠️ Nilai RAB belum tersedia di modul kalkulator.');
+                setExportNotice('⚠️ Nilai RAB belum tersedia — proyek belum memiliki item RAB berharga untuk dihitung.');
               }
             }}
             style={{
@@ -1106,6 +1218,79 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
         </div>
       </div>
 
+      {/* A6: kandidat pembuka formal — terapkan/batalkan secara eksplisit */}
+      {openingCandidate && (
+        <div
+          role="group"
+          aria-label="Kandidat pembuka formal"
+          style={{
+            marginTop: 10,
+            padding: '12px 14px',
+            borderRadius: 8,
+            border: '1px solid var(--ez-hue-blue-border)',
+            background: 'var(--ez-hue-blue-bg)',
+            fontSize: 12.5,
+            color: 'var(--ez-color-text-primary)',
+          }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>
+            Kandidat pembuka formal (teks standar deterministik, bukan hasil AI generatif)
+          </div>
+          <ul style={{ margin: '0 0 10px', paddingLeft: 18, lineHeight: 1.6 }}>
+            {openingCandidate.changed.map((c) => (
+              <li key={c.key}>
+                {c.label}: <strong>{String(openingCandidate.values[c.key] ?? '')}</strong>
+                {c.example ? ' — contoh, ganti dengan data resmi Anda' : ''}
+              </li>
+            ))}
+          </ul>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => {
+                setUserValues(openingCandidate.values);
+                const labels = openingCandidate.changed
+                  .map((c) => (c.example ? `${c.label} (contoh — ganti dengan data resmi Anda)` : c.label))
+                  .join(', ');
+                setOpeningCandidate(null);
+                setExportNotice(`✨ Pembuka formal diterapkan: ${labels}.`);
+              }}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 6,
+                background: 'var(--ez-color-primary)',
+                border: 'none',
+                color: '#FFFFFF',
+                fontSize: 12,
+                fontWeight: 650,
+                cursor: 'pointer',
+              }}
+            >
+              Terapkan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpeningCandidate(null);
+                setExportNotice('Kandidat pembuka formal dibatalkan — tidak ada perubahan.');
+              }}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 6,
+                background: 'var(--ez-color-surface)',
+                border: '1px solid var(--ez-hue-slate-border)',
+                color: 'var(--ez-color-text-primary)',
+                fontSize: 12,
+                fontWeight: 650,
+                cursor: 'pointer',
+              }}
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* VIEW 2: TEMPLATE SELECTION (Phase 6C) */}
       {workspaceTab === 'template' && (
         <TemplateSelectorPanel
@@ -1145,18 +1330,23 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
           }}
           onInsertVariable={handleInsertVariableIntoBlock}
           isReadOnly={isViewingReadOnly}
-          contextValues={{
-            'project.name': templateContext.project.name,
-            'project.location': templateContext.project.location,
-            'project.duration': templateContext.project.duration,
-            'rab.grandTotal': templateContext.rab.grandTotal,
-            'rab.grandTotalInWords': templateContext.rab.grandTotalInWords,
-            'company.name': templateContext.company.name,
-            'signatory.name': userValues['signatory.name'] || templateContext.signatory.name,
-            'signatory.position': userValues['signatory.position'] || templateContext.signatory.position,
-            'letter.number': userValues['letter.number'] || '',
-            'recipient.name': userValues['recipient.name'] || '',
-          }}
+          contextValues={(() => {
+            // A7: seluruh konteks template diratakan (semua seksi) +
+            // isian pengguna — editor mengganti variabel apa pun yang
+            // dikenal mesin, bukan hanya 10 kunci lama.
+            const flat: Record<string, string> = {};
+            for (const [section, values] of Object.entries(templateContext)) {
+              if (values && typeof values === 'object') {
+                for (const [k, v] of Object.entries(values as Record<string, unknown>)) {
+                  if (v !== undefined && v !== null) flat[`${section}.${k}`] = String(v);
+                }
+              }
+            }
+            for (const [k, v] of Object.entries(effectiveUserValues)) {
+              if (v !== undefined && v !== null && String(v).trim() !== '') flat[k] = String(v);
+            }
+            return flat;
+          })()}
         />
       )}
 
@@ -1193,28 +1383,44 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
                       </div>
                     );
                   }
+                  // A4 (2026-12-03): kop pratinjau dari SATU sumber yang
+                  // sama dengan badan surat (templateContext.company —
+                  // kop terpilih → isian pengguna → master). Nilai
+                  // karangan lama ("PT KONSTRUKSI TAMA", alamat/telepon
+                  // contoh) dihapus: yang belum diisi tampil sebagai
+                  // penanda [ISI: …] atau barisnya tidak ditampilkan.
+                  const kopName = templateContext.company?.name || activeHeader.companyName || '';
+                  const kopAddress = templateContext.company?.address || activeHeader.companyAddress || '';
+                  const kopPhone = templateContext.company?.phone || activeHeader.companyPhone || '';
+                  const kopEmail = templateContext.company?.email || activeHeader.companyEmail || '';
                   return (
                     <div style={{ textAlign: 'center', borderBottom: '2px double #0F172A', paddingBottom: 10, marginBottom: 18 }}>
                       <div style={{ fontSize: 16, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                        {activeHeader.companyName || master.companyName || 'PT KONSTRUKSI TAMA'}
+                        {kopName || '[ISI: Nama Perusahaan]'}
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--ez-color-text-slate)', marginTop: 2 }}>
-                        {activeHeader.companyAddress || master.companyAddress || 'Jl. Raya Konstruksi No. 10'}
-                      </div>
-                      <div style={{ fontSize: 10.5, color: 'var(--ez-color-text-muted)', marginTop: 1 }}>
-                        Telp: {activeHeader.companyPhone || master.companyPhone || '021-5551234'} | Email: {activeHeader.companyEmail || master.companyEmail || 'info@konstruksi.id'}
-                      </div>
+                      {kopAddress && (
+                        <div style={{ fontSize: 11, color: 'var(--ez-color-text-slate)', marginTop: 2 }}>
+                          {kopAddress}
+                        </div>
+                      )}
+                      {(kopPhone || kopEmail) && (
+                        <div style={{ fontSize: 10.5, color: 'var(--ez-color-text-muted)', marginTop: 1 }}>
+                          {[kopPhone ? `Telp: ${kopPhone}` : '', kopEmail ? `Email: ${kopEmail}` : ''].filter(Boolean).join(' | ')}
+                        </div>
+                      )}
                     </div>
                   );
                 }
                 return (
                   <div style={{ textAlign: 'center', borderBottom: '2px double #0F172A', paddingBottom: 10, marginBottom: 18 }}>
                     <div style={{ fontSize: 16, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                      {master.companyName || 'PT EZRAB KONSTRUKSI TAMA'}
+                      {templateContext.company?.name || '[ISI: Nama Perusahaan]'}
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--ez-color-text-slate)', marginTop: 2 }}>
-                      {master.companyAddress || 'Surabaya, Jawa Timur'}
-                    </div>
+                    {templateContext.company?.address && (
+                      <div style={{ fontSize: 11, color: 'var(--ez-color-text-slate)', marginTop: 2 }}>
+                        {templateContext.company.address}
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -1222,30 +1428,11 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
               {/* TEMPLATE BODY (WHEN TEMPLATE IS DEFINED, e.g. Surat Penawaran) */}
               {resolvedTemplateBody ? (
                 <div style={{ marginBottom: 20 }}>
-                  {/* Formal Letter Header (if applicable) */}
-                  {(userValues['letter.number'] || userValues['recipient.name'] || definition.id === 'offer-letter') && (
-                    <div style={{ marginBottom: 16, fontSize: 11.5, lineHeight: 1.5 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
-                        <div>
-                          <div><strong>Nomor:</strong> {userValues['letter.number'] || '001/PNH-EZRAB/2026'}</div>
-                          <div><strong>Lampiran:</strong> {userValues['letter.attachment'] || '1 (satu) Berkas'}</div>
-                          <div><strong>Perihal:</strong> {userValues['letter.subject'] || 'Penawaran Pekerjaan'}</div>
-                        </div>
-                        <div style={{ textAlign: 'right' }}>
-                          <div>{master.location || 'Surabaya'}, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
-                        </div>
-                      </div>
-
-                      <div style={{ marginTop: 8 }}>
-                        <div>Kepada Yth.</div>
-                        <div style={{ fontWeight: 700 }}>{userValues['recipient.name'] || 'Pejabat Pembuat Komitmen (PPK)'}</div>
-                        <div>{userValues['recipient.position'] || 'Pimpinan Proyek'}</div>
-                        <div>{userValues['recipient.organization'] || master.owner || 'Instansi Terkait'}</div>
-                        {userValues['recipient.address'] && <div>{userValues['recipient.address']}</div>}
-                        <div style={{ marginTop: 2 }}>di Tempat</div>
-                      </div>
-                    </div>
-                  )}
+                  {/* B3d: kepala surat (Nomor/Lampiran/Perihal/Kepada Yth.)
+                      TIDAK dirender terpisah di sini — badan template sudah
+                      memuatnya, sehingga blok terpisah lama menggandakan kop
+                      surat di pratinjau (dan mengarang nilai fallback seperti
+                      nomor surat/PPK). Satu sumber: badan template. */}
 
                   {/* Rendered Template Text */}
                   <div
