@@ -434,5 +434,22 @@ test('W1R-14: baseline virtual ProjectContext = baseline persisten (satu definis
   ok(!ctx.includes('exportItemAmount(i as any)'), 'rumus virtual lama (exportItemAmount) sudah diganti');
 });
 
+test('W1R-14 ratifikasi: label biaya langsung tampil di UI perbandingan versi', () => {
+  // Keputusan owner 2026-12-03: basis perbandingan versi = biaya
+  // langsung, dan labelnya WAJIB tampil agar total versi tidak
+  // disangka grand total. Total skenario (grandTotal) berlabel
+  // sebaliknya agar dua basis tidak tertukar.
+  const modal = fs.readFileSync(
+    path.join(process.cwd(), 'src/components/versioning/EstimateVersionAndScenarioModal.tsx'), 'utf8');
+  ok(modal.includes('Nilai Total RAB (Biaya Langsung)'), 'label total versi = biaya langsung');
+  ok(modal.includes('NILAI VERSI DASAR (BIAYA LANGSUNG)'), 'label versi dasar = biaya langsung');
+  ok(modal.includes('NILAI VERSI TARGET (BIAYA LANGSUNG)'), 'label versi target = biaya langsung');
+  ok(modal.includes('>Grand Total</div>'), 'label total skenario = Grand Total');
+  const chatCompare = fs.readFileSync(
+    path.join(process.cwd(), 'src/ai-tools/ezrab-ai/draftRevision.ts'), 'utf8');
+  ok(chatCompare.includes('Total estimasi (biaya langsung):'), 'perbandingan versi chat berlabel biaya langsung');
+  ok(chatCompare.includes('Total versi di atas adalah biaya langsung'), 'riwayat versi chat menyatakan basis biaya langsung');
+});
+
 console.log(failures === 0 ? `\nALL D-43 ESTIMATE VERSIONING TESTS PASSED (${passes}/${passes + failures})` : `\n${failures} TEST(S) FAILED (${passes} passed)`);
 process.exit(failures === 0 ? 0 : 1);

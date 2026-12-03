@@ -135,6 +135,46 @@ export function isFullAiTransportFailure(result: {
 }
 
 /**
+ * Keputusan owner 2026-12-03 (Opsi A brief lima keputusan): split-retry
+ * terbatas untuk kegagalan PROVIDER/MODEL pada loop kelompok Full AI.
+ * Kelompok halaman yang gagal karena provider/timeout dipecah dua dan
+ * dijalankan ulang — keluaran per panggilan lebih kecil sehingga jauh
+ * lebih kecil peluang menabrak timeout per percobaan gateway (55 dtk)
+ * maupun plafon token. Anggaran: maks +2 panggilan tambahan per
+ * garis keturunan kelompok akar (satu belahan = dua anak), kedalaman
+ * belah ≤2 seperti jalur JSON. Setiap belahan dinyatakan terbuka di
+ * warnings hasil run — tidak ada panggilan tambahan diam-diam.
+ * Penagihan kredit TIDAK berubah: kredit ditagih per estimasi run di
+ * lapisan pemanggil, bukan per panggilan kelompok (service ini tidak
+ * memuat kode penagihan sama sekali).
+ */
+export const FULL_AI_PROVIDER_SPLIT_BUDGET = 2;
+
+/**
+ * Klasifikasi kegagalan provider/model yang layak split-retry:
+ * MODEL_TIMEOUT (model lambat / timeout percobaan — keluaran lebih
+ * kecil adalah penawarnya), MODEL_ERROR (provider 5xx/429 — percobaan
+ * ulang lebih kecil masuk akal), MALFORMED_JSON (body gateway tidak
+ * terbaca sesudah json-retry providerClient — penawar yang sama:
+ * keluaran lebih kecil). SENGAJA TIDAK termasuk: NETWORK_ERROR
+ * (jalur transport O-07 memilikinya; membelah tidak memperbaiki
+ * konektivitas dan O-07 membatasi tepat 2 upaya), AUTH_REQUIRED
+ * (membelah tidak memperbaiki auth), MODEL_PROVIDER_404 (model tidak
+ * ada — failover gateway yang menanganinya, bukan belahan).
+ */
+export function isFullAiProviderFailure(result: {
+  success: boolean;
+  errorCode?: string | null;
+}): boolean {
+  if (result.success) return false;
+  return (
+    result.errorCode === 'MODEL_TIMEOUT' ||
+    result.errorCode === 'MODEL_ERROR' ||
+    result.errorCode === 'MALFORMED_JSON'
+  );
+}
+
+/**
  * F4 (3.7): normalisasi peringatan dari model. Model kadang mengembalikan
  * `warnings` sebagai SATU string — menyebarnya dengan spread akan memecah
  * string menjadi peringatan per karakter. String utuh menjadi satu
@@ -587,14 +627,19 @@ export class FullAiDedService {
       // plafon token, sama seperti mesin standar). O-07: kegagalan
       // TRANSPORT (NETWORK_ERROR) dicoba SATU kali lagi (kelompok yang
       // sama, tanpa pecah, jeda tetap 1 detik); bila percobaan kedua
-      // juga gagal transport, kelompok dicatat gagal. Kegagalan provider
-      // pada satu kelompok TIDAK menggugurkan kelompok lain: kelompok
-      // itu dicatat gagal dan hasilnya menjadi parsial berlabel.
+      // juga gagal transport, kelompok dicatat gagal. Keputusan owner
+      // 2026-12-03: kegagalan PROVIDER/MODEL (MODEL_TIMEOUT/MODEL_ERROR/
+      // MALFORMED_JSON) kini juga dipecah dua dan dicoba ulang dengan
+      // anggaran maks +2 panggilan per garis keturunan kelompok akar
+      // (FULL_AI_PROVIDER_SPLIT_BUDGET) — dinyatakan terbuka di
+      // warnings. Kegagalan provider pada satu kelompok TIDAK
+      // menggugurkan kelompok lain: kelompok itu dicatat gagal dan
+      // hasilnya menjadi parsial berlabel.
       // Dokumen tanpa teks sama sekali (0 kelompok) tidak memanggil AI.
       const productId = mode === 'FAST' ? 'DED_AI_FAST' : 'DED_AI_DETAIL';
       const MAX_GROUP_SPLIT_DEPTH = 2;
-      const groupQueue: Array<{ group: FullAiPageGroup; depth: number }> =
-        docPlan.groups.map((group) => ({ group, depth: 0 }));
+      const groupQueue: Array<{ group: FullAiPageGroup; depth: number; providerSplitBudget: number }> =
+        docPlan.groups.map((group) => ({ group, depth: 0, providerSplitBudget: FULL_AI_PROVIDER_SPLIT_BUDGET }));
       const mergedRawItems: any[] = [];
       const mergedWarnings: string[] = [];
       const mergedProjectInfo: Record<string, any> = {};
@@ -639,7 +684,7 @@ export class FullAiDedService {
       };
 
       while (groupQueue.length > 0) {
-        const { group, depth } = groupQueue.shift()!;
+        const { group, depth, providerSplitBudget } = groupQueue.shift()!;
         const groupPages = [...new Set(group.pages.map((s) => s.page))].sort((a, b) => a - b);
         const built = buildGroupPrompt(group.pages, executedGroups, totalGroupsPlanned);
         notify(
@@ -683,6 +728,39 @@ export class FullAiDedService {
           executedGroups++;
         }
         if (!groupAiResult.success) {
+          // Keputusan owner 2026-12-03: kegagalan provider/model pada
+          // kelompok yang masih bisa dipecah → belah dua dan jalankan
+          // ulang (keluaran per panggilan lebih kecil), selama anggaran
+          // +2 panggilan garis keturunan ini belum habis dan kedalaman
+          // belah < 2. Belahan dinyatakan terbuka di warnings. Anak yang
+          // gagal provider lagi tidak membelah lagi (anggaran habis) dan
+          // masuk failedGroups dengan kode aslinya — kegagalan jujur,
+          // bukan panggilan tak terbatas. NETWORK_ERROR tidak masuk
+          // jalur ini (O-07 di atas sudah menanganinya: tepat 2 upaya).
+          if (
+            isFullAiProviderFailure(groupAiResult) &&
+            depth < MAX_GROUP_SPLIT_DEPTH &&
+            group.pages.length > 1 &&
+            providerSplitBudget >= 2
+          ) {
+            const mid = Math.ceil(group.pages.length / 2);
+            const halves = [group.pages.slice(0, mid), group.pages.slice(mid)];
+            for (const half of halves) {
+              groupQueue.push({
+                group: { pages: half, requestChars: measureFullAiRequest(half) },
+                depth: depth + 1,
+                providerSplitBudget: providerSplitBudget - 2,
+              });
+            }
+            totalGroupsPlanned += 1; // 1 induk → 2 anak = +1 bersih
+            warnings.push(
+              `Kelompok halaman ${formatPageRanges(groupPages)} gagal diproses layanan AI ` +
+              `(${groupAiResult.errorCode || 'AI_ERROR'}: ${groupAiResult.message || 'AI gagal memproses'}); ` +
+              `kelompok dipecah dua dan dijalankan ulang dengan keluaran per panggilan lebih kecil ` +
+              `(retry provider terbatas — maks +2 panggilan per kelompok gagal).`,
+            );
+            continue;
+          }
           failedGroups.push({
             pages: groupPages,
             code: groupAiResult.errorCode || 'AI_ERROR',
@@ -717,6 +795,7 @@ export class FullAiDedService {
               groupQueue.push({
                 group: { pages: half, requestChars: measureFullAiRequest(half) },
                 depth: depth + 1,
+                providerSplitBudget,
               });
             }
             totalGroupsPlanned += 1; // 1 induk → 2 anak = +1 bersih
@@ -764,6 +843,7 @@ export class FullAiDedService {
               groupQueue.push({
                 group: { pages: half, requestChars: measureFullAiRequest(half) },
                 depth: depth + 1,
+                providerSplitBudget,
               });
             }
             totalGroupsPlanned += 1; // 1 induk → 2 anak = +1 bersih

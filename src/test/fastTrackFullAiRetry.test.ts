@@ -25,6 +25,18 @@
  * murni. Membedakannya butuh perubahan providerClient (di luar cakupan
  * O-07 — didokumentasikan, tidak diperbaiki).
  *
+ * Keputusan owner 2026-12-03 (Opsi A brief lima keputusan) menambah
+ * jalur terpisah di atas O-07: kegagalan PROVIDER/MODEL
+ * (MODEL_TIMEOUT/MODEL_ERROR/MALFORMED_JSON) pada kelompok yang masih
+ * bisa dipecah kini dipecah dua dan dijalankan ulang, anggaran maks
+ * +2 panggilan per garis keturunan kelompok akar
+ * (FULL_AI_PROVIDER_SPLIT_BUDGET), kedalaman belah ≤2, dinyatakan
+ * terbuka di warnings. Skenario C/C2 tetap berlaku sebagai pin
+ * "kelompok 1 halaman tidak bisa dipecah → tepat 1 panggilan".
+ * NETWORK_ERROR tetap milik O-07 (tepat 2 upaya, tanpa belah);
+ * AUTH_REQUIRED/MODEL_PROVIDER_404 tidak pernah membelah.
+ * Skenario F–J mem-pin jalur baru ini.
+ *
  * Suite ini skrip asersi tsx polos (pola dedEmptyPlanRetry.src.ts):
  * PDF sintetis minimal dibangun di dalam tes, aiToolsProviderClient
  * di-stub per skenario — TANPA panggilan AI berbayar, tanpa jaringan.
@@ -34,7 +46,9 @@
 import {
   fullAiDedService,
   isFullAiTransportFailure,
+  isFullAiProviderFailure,
   FULL_AI_TRANSPORT_RETRY_DELAY_MS,
+  FULL_AI_PROVIDER_SPLIT_BUDGET,
 } from '../ai-tools/ded-full-ai/service';
 import { aiToolsProviderClient } from '../ai-tools/providerClient';
 
@@ -281,6 +295,122 @@ async function main() {
       FULL_AI_TRANSPORT_RETRY_DELAY_MS > 0 &&
       FULL_AI_TRANSPORT_RETRY_DELAY_MS <= 5000,
       `delay=${FULL_AI_TRANSPORT_RETRY_DELAY_MS}`);
+
+    // =======================================================================
+    // F. MODEL_TIMEOUT pada kelompok 2 halaman -> dipecah dua, anak-anak
+    //    sukses. (Keputusan owner 2026-12-03)
+    // =======================================================================
+    console.log('== F. MODEL_TIMEOUT kelompok 2 halaman -> split-retry provider ==');
+    resetMock((prompt) => {
+      const has1 = prompt.includes(M1);
+      const has2 = prompt.includes(M2);
+      if (has1 && has2) return { __fail: 'MODEL_TIMEOUT' };
+      if (has1) return { items: [itemPondasi], projectInfo: { scopeSummary: 'pondasi' } };
+      if (has2) return { items: [itemDinding], projectInfo: { scopeSummary: 'dinding' } };
+      return { items: [] };
+    });
+    const pdfF = buildPdf([
+      `${M1} Pekerjaan pondasi batu kali galian tanah.`,
+      `${M2} Pekerjaan dinding bata merah plesteran.`,
+    ]);
+    const outF: any = await runDed(pdfF, 'f-provider-timeout-split.pdf');
+    check('F1 sukses dengan 2 item anak-anak', outF.success === true && outF.items.length === 2,
+      `success=${outF.success} items=${outF.items.length}`);
+    check('F2 execute dipanggil 3x (1 induk gagal + 2 anak)', callCount === 3, `calls=${callCount}`);
+    check('F3 belahan dinyatakan terbuka (kode + retry provider terbatas)',
+      hasWarning(outF, 'MODEL_TIMEOUT') && hasWarning(outF, 'dipecah dua') && hasWarning(outF, 'retry provider terbatas'),
+      JSON.stringify(outF.warnings));
+    check('F4 TANPA warning retry transport', !hasWarning(outF, 'mencoba sekali lagi'),
+      JSON.stringify(outF.warnings));
+    check('F5 TIDAK ada warning failedGroups MODEL_TIMEOUT',
+      !hasWarning(outF, 'gagal diproses (MODEL_TIMEOUT'),
+      JSON.stringify(outF.warnings));
+
+    // =======================================================================
+    // G. MODEL_TIMEOUT persisten pada kelompok 4 halaman -> anggaran +2
+    //    habis di belahan pertama; anak-anak TIDAK membelah lagi.
+    //    Tepat 3 panggilan, kegagalan jujur berkode MODEL_TIMEOUT.
+    // =======================================================================
+    console.log('== G. MODEL_TIMEOUT persisten 4 halaman -> tepat 3 panggilan ==');
+    resetMock(() => ({ __fail: 'MODEL_TIMEOUT' }));
+    const pdfG = buildPdf([
+      `${M1} Pekerjaan pondasi batu kali galian tanah.`,
+      `${M2} Pekerjaan dinding bata merah plesteran.`,
+      `MARKER-HALAMAN-TIGA Pekerjaan lantai keramik.`,
+      `MARKER-HALAMAN-EMPAT Pekerjaan atap genteng.`,
+    ]);
+    const outG: any = await runDed(pdfG, 'g-provider-timeout-persisten.pdf');
+    check('G1 execute tepat 3x (1 + maks 2 tambahan, tidak lebih)', callCount === 3, `calls=${callCount}`);
+    check('G2 hasil error (semua kelompok gagal)', outG.success === false, `success=${outG.success}`);
+    check('G3 kode error MODEL_TIMEOUT (jujur, bukan diganti)', outG.error?.code === 'MODEL_TIMEOUT',
+      `code=${outG.error?.code}`);
+    check('G4 error retryable (retry manual tetap tersedia)', outG.error?.retryable === true,
+      `retryable=${outG.error?.retryable}`);
+    check('G5 0 item', outG.items.length === 0, `items=${outG.items.length}`);
+
+    // =======================================================================
+    // H. MODEL_ERROR: satu anak sukses, satu anak gagal lagi -> hasil
+    //    parsial berlabel; anak yang gagal masuk failedGroups.
+    // =======================================================================
+    console.log('== H. MODEL_ERROR parsial -> satu anak sukses, satu gagal ==');
+    resetMock((prompt) => {
+      const has1 = prompt.includes(M1);
+      const has2 = prompt.includes(M2);
+      if (has1 && has2) return { __fail: 'MODEL_ERROR' };
+      if (has1) return { items: [itemPondasi], projectInfo: { scopeSummary: 'pondasi' } };
+      return { __fail: 'MODEL_ERROR' };
+    });
+    const pdfH = buildPdf([
+      `${M1} Pekerjaan pondasi batu kali galian tanah.`,
+      `${M2} Pekerjaan dinding bata merah plesteran.`,
+    ]);
+    const outH: any = await runDed(pdfH, 'h-provider-parsial.pdf');
+    check('H1 sukses parsial dengan 1 item', outH.success === true && outH.items.length === 1,
+      `success=${outH.success} items=${outH.items.length}`);
+    check('H2 execute tepat 3x', callCount === 3, `calls=${callCount}`);
+    check('H3 belahan dinyatakan terbuka', hasWarning(outH, 'retry provider terbatas'),
+      JSON.stringify(outH.warnings));
+    check('H4 anak gagal tercatat jujur di warning failedGroups',
+      hasWarning(outH, 'gagal diproses (MODEL_ERROR'),
+      JSON.stringify(outH.warnings));
+
+    // =======================================================================
+    // I. AUTH_REQUIRED pada kelompok 2 halaman -> TIDAK membelah
+    //    (membelah tidak memperbaiki auth). Tepat 1 panggilan.
+    // =======================================================================
+    console.log('== I. AUTH_REQUIRED -> tanpa belah ==');
+    resetMock(() => ({ __fail: 'AUTH_REQUIRED' }));
+    const pdfI = buildPdf([
+      `${M1} Pekerjaan pondasi batu kali galian tanah.`,
+      `${M2} Pekerjaan dinding bata merah plesteran.`,
+    ]);
+    const outI: any = await runDed(pdfI, 'i-auth-required.pdf');
+    check('I1 execute tepat 1x (tanpa belah)', callCount === 1, `calls=${callCount}`);
+    check('I2 hasil error kode AUTH_REQUIRED', outI.success === false && outI.error?.code === 'AUTH_REQUIRED',
+      `success=${outI.success} code=${outI.error?.code}`);
+    check('I3 tanpa warning belah provider', !hasWarning(outI, 'retry provider terbatas'),
+      JSON.stringify(outI.warnings));
+
+    // =======================================================================
+    // J. Pin murni klasifikasi provider + anggaran.
+    // =======================================================================
+    console.log('== J. Pin klasifikasi provider + anggaran ==');
+    check('J1 MODEL_TIMEOUT = kegagalan provider',
+      isFullAiProviderFailure({ success: false, errorCode: 'MODEL_TIMEOUT' }) === true);
+    check('J2 MODEL_ERROR = kegagalan provider',
+      isFullAiProviderFailure({ success: false, errorCode: 'MODEL_ERROR' }) === true);
+    check('J3 MALFORMED_JSON = kegagalan provider',
+      isFullAiProviderFailure({ success: false, errorCode: 'MALFORMED_JSON' }) === true);
+    check('J4 NETWORK_ERROR bukan provider (milik O-07)',
+      isFullAiProviderFailure({ success: false, errorCode: 'NETWORK_ERROR' }) === false);
+    check('J5 AUTH_REQUIRED bukan provider',
+      isFullAiProviderFailure({ success: false, errorCode: 'AUTH_REQUIRED' }) === false);
+    check('J6 MODEL_PROVIDER_404 bukan provider',
+      isFullAiProviderFailure({ success: false, errorCode: 'MODEL_PROVIDER_404' }) === false);
+    check('J7 sukses bukan kegagalan provider',
+      isFullAiProviderFailure({ success: true, errorCode: null }) === false);
+    check('J8 anggaran belah provider = 2 panggilan',
+      FULL_AI_PROVIDER_SPLIT_BUDGET === 2, `budget=${FULL_AI_PROVIDER_SPLIT_BUDGET}`);
   } finally {
     // Pulihkan client asli — jangan biarkan stub bocor ke proses lain.
     (aiToolsProviderClient as any).execute = origExecute;

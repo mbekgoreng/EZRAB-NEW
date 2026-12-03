@@ -26,6 +26,7 @@ import { getLastDirectRab } from './directRab';
 import type { UniversalDraft } from './universalRab';
 import { getLastUniversalDraft } from './universalRab';
 import type { RabNeeds } from './rabNeeds';
+import { loadVersioned } from '../../engine/storage/hardenedStorage';
 
 export type ConversationDraftEntry =
   | { kind: 'direct'; draft: DirectRabResult; projectId: string | null; seq: number }
@@ -76,11 +77,25 @@ export function clearConversationDraft(conversationId: string): void {
   registry.delete(conversationId);
 }
 
-/** Untuk tes: kosongkan registry. */
+/** Untuk tes: kosongkan registry (termasuk record persisten basis
+ *  repeat agar basis tidak bangkit lagi antar-tes). */
 export function resetConversationDraftRegistryForTest(): void {
   registry.clear();
   repeatBasisRegistry.clear();
   seqCounter = 0;
+  const storage = repeatBasisStorage();
+  if (storage) {
+    try {
+      const keys: string[] = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key && key.startsWith(REPEAT_BASIS_STORAGE_PREFIX)) keys.push(key);
+      }
+      for (const key of keys) storage.removeItem(key);
+    } catch {
+      // abaikan — pembersihan tes best-effort
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -128,6 +143,240 @@ export interface ConversationRepeatBasis {
 
 const repeatBasisRegistry = new Map<string, ConversationRepeatBasis>();
 
+/* ------------------------------------------------------------------ */
+/* Persistensi basis repeat sesudah reload (keputusan owner           */
+/* 2026-12-03). Basis disimpan per percakapan ke localStorage agar    */
+/* "ulang" tetap bekerja sesudah halaman dimuat ulang. Aturan:        */
+/* - kunci per conversationId; record membawa projectId pemilik dan   */
+/*   isolasi proyek STRICT yang sama ditegakkan saat baca;            */
+/* - validasi ulang saat baca: bentuk record utuh, proyek pemilik     */
+/*   masih ada (daftar proyek kanonis ezrab_prod_projects), dan basis */
+/*   masih bisa dibangun/disajikan ulang (needs utuh untuk jalur      */
+/*   template/spec; draft universal utuh untuk jalur universal);     */
+/* - kedaluwarsa 7 hari sejak dicatat;                                */
+/* - data korup/asing/validasi gagal → berperilaku persis seperti     */
+/*   hari ini (jujur "tidak ada basis"), tidak pernah crash.          */
+/* Persistensi bersifat best-effort: kegagalan tulis (kuota dsb.)     */
+/* tidak mengubah perilaku memori sesi berjalan.                      */
+/* ------------------------------------------------------------------ */
+
+export const REPEAT_BASIS_STORAGE_PREFIX = 'ezrab_repeat_basis_v1:';
+export const REPEAT_BASIS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface StoredRepeatBasis {
+  v: 1;
+  savedAt: number;
+  basis: Omit<ConversationRepeatBasis, 'seq'>;
+}
+
+function repeatBasisStorage(): Storage | null {
+  try {
+    return typeof globalThis !== 'undefined' && globalThis.localStorage
+      ? globalThis.localStorage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistRepeatBasis(conversationId: string, basis: ConversationRepeatBasis): void {
+  const storage = repeatBasisStorage();
+  if (!storage) return;
+  try {
+    const record: StoredRepeatBasis = {
+      v: 1,
+      savedAt: Date.now(),
+      basis: {
+        needs: basis.needs,
+        route: basis.route,
+        raw: basis.raw,
+        budgetIdr: basis.budgetIdr,
+        projectId: basis.projectId,
+        universalDraftId: basis.universalDraftId,
+        universalDraft: basis.universalDraft,
+      },
+    };
+    storage.setItem(REPEAT_BASIS_STORAGE_PREFIX + conversationId, JSON.stringify(record));
+  } catch {
+    // Best-effort: kuota penuh / serialisasi gagal → basis tetap hidup
+    // di memori untuk sesi ini; reload berikutnya jujur tanpa basis.
+  }
+}
+
+function removePersistedRepeatBasis(conversationId: string): void {
+  const storage = repeatBasisStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(REPEAT_BASIS_STORAGE_PREFIX + conversationId);
+  } catch {
+    // abaikan — pembersihan best-effort
+  }
+}
+
+const RAB_NEEDS_NUMBER_FIELDS = [
+  'buildingLength', 'buildingWidth', 'footprintM2', 'landAreaM2', 'lengthM',
+  'floors', 'buildingArea', 'landLength', 'landWidth', 'bedrooms', 'bathrooms',
+] as const;
+const RAB_NEEDS_STRING_FIELDS = [
+  'kind', 'kindLabel', 'functionId', 'functionLabel', 'subtypeId',
+  'subtypeLabel', 'location', 'roofMaterial',
+] as const;
+const RAB_NEEDS_BOOLEAN_FIELDS = ['footprintFromDims', 'floorsMentioned', 'carport'] as const;
+
+/** needs hasil parse masih bisa dibangun ulang? RabNeeds seluruhnya
+ *  field primitif (rabNeeds.ts) — setiap field yang hadir wajib
+ *  null atau primitif dengan jenis yang benar; field inti wajib ada
+ *  sebagai kunci (emptyRabNeeds selalu menerbitkan semuanya). */
+function isRebuildableNeeds(value: unknown): value is RabNeeds {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const needs = value as Record<string, unknown>;
+  for (const field of [...RAB_NEEDS_NUMBER_FIELDS, ...RAB_NEEDS_STRING_FIELDS, ...RAB_NEEDS_BOOLEAN_FIELDS]) {
+    if (!(field in needs)) return false;
+  }
+  for (const field of RAB_NEEDS_NUMBER_FIELDS) {
+    const v = needs[field];
+    if (v !== null && (typeof v !== 'number' || !Number.isFinite(v))) return false;
+  }
+  for (const field of RAB_NEEDS_STRING_FIELDS) {
+    const v = needs[field];
+    if (v !== null && typeof v !== 'string') return false;
+  }
+  for (const field of RAB_NEEDS_BOOLEAN_FIELDS) {
+    const v = needs[field];
+    if (v !== null && typeof v !== 'boolean') return false;
+  }
+  return true;
+}
+
+/** Draft universal hasil parse masih bisa disajikan ulang? Bentuk
+ *  minimal UniversalDraft: id cocok dengan universalDraftId, judul
+ *  string, parts array, version angka berhingga. */
+function isRebuildableUniversalDraft(value: unknown, expectedId: string | null): value is UniversalDraft {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const draft = value as Record<string, unknown>;
+  if (typeof draft.id !== 'string' || !draft.id) return false;
+  if (expectedId != null && draft.id !== expectedId) return false;
+  if (typeof draft.title !== 'string') return false;
+  if (!Array.isArray(draft.parts)) return false;
+  if (typeof draft.version !== 'number' || !Number.isFinite(draft.version)) return false;
+  return true;
+}
+
+/** Proyek pemilik basis masih ada? Daftar proyek kanonis yang sama
+ *  dengan yang dimuat ProjectContext. null = tidak dapat diverifikasi
+ *  (storage proyek korup) → pemanggil fail-safe ke tanpa-basis tanpa
+ *  menghapus record. */
+function repeatBasisProjectExists(projectId: string): boolean | null {
+  try {
+    const loaded = loadVersioned<Array<{ id?: unknown }>>('ezrab_prod_projects');
+    if (!loaded.ok) return loaded.error === 'NOT_FOUND' ? false : null;
+    if (!Array.isArray(loaded.data)) return null;
+    return loaded.data.some((p) => p && typeof p === 'object' && p.id === projectId);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Baca + validasi basis persisten percakapan ini. Mengembalikan basis
+ * terhidrasi (sudah masuk registry memori) atau null. Record yang
+ * kedaluwarsa/korup/proyeknya hilang dihapus; record yang tidak dapat
+ * diverifikasi (storage proyek korup) dibiarkan tetapi tidak dipakai.
+ */
+function loadPersistedRepeatBasis(conversationId: string): ConversationRepeatBasis | null {
+  const storage = repeatBasisStorage();
+  if (!storage) return null;
+  let rawText: string | null = null;
+  try {
+    rawText = storage.getItem(REPEAT_BASIS_STORAGE_PREFIX + conversationId);
+  } catch {
+    return null;
+  }
+  if (!rawText) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  const record = parsed as Partial<StoredRepeatBasis> | null;
+  const basis = record?.basis as Partial<ConversationRepeatBasis> | undefined;
+  const savedAt = record?.savedAt;
+  if (
+    !record || record.v !== 1 ||
+    typeof savedAt !== 'number' || !Number.isFinite(savedAt) ||
+    !basis || typeof basis !== 'object'
+  ) {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  const now = Date.now();
+  // Kedaluwarsa 7 hari; savedAt jauh di masa depan = record tidak
+  // dapat dipercaya (jam berubah/record asing) → perlakukan korup.
+  if (now - savedAt > REPEAT_BASIS_TTL_MS || savedAt - now > 5 * 60 * 1000) {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  const route = basis.route;
+  if (route !== 'template' && route !== 'spec' && route !== 'universal') {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  if (typeof basis.raw !== 'string') {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  if (basis.budgetIdr !== null && (typeof basis.budgetIdr !== 'number' || !Number.isFinite(basis.budgetIdr))) {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  if (basis.projectId !== null && typeof basis.projectId !== 'string') {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  if (route === 'universal') {
+    if (typeof basis.universalDraftId !== 'string' || !basis.universalDraftId) {
+      removePersistedRepeatBasis(conversationId);
+      return null;
+    }
+    if (!isRebuildableUniversalDraft(basis.universalDraft, basis.universalDraftId)) {
+      removePersistedRepeatBasis(conversationId);
+      return null;
+    }
+  } else if (!isRebuildableNeeds(basis.needs)) {
+    removePersistedRepeatBasis(conversationId);
+    return null;
+  }
+  if (typeof basis.projectId === 'string') {
+    const exists = repeatBasisProjectExists(basis.projectId);
+    if (exists === false) {
+      removePersistedRepeatBasis(conversationId);
+      return null;
+    }
+    if (exists === null) return null; // tidak terverifikasi → fail-safe, record dibiarkan
+  }
+  seqCounter += 1;
+  const hydrated: ConversationRepeatBasis = {
+    needs: route === 'universal' ? (basis.needs ?? null) : (basis.needs as RabNeeds),
+    route,
+    raw: basis.raw,
+    budgetIdr: basis.budgetIdr ?? null,
+    projectId: basis.projectId ?? null,
+    universalDraftId: basis.universalDraftId ?? null,
+    universalDraft: route === 'universal' ? (basis.universalDraft as UniversalDraft) : (basis.universalDraft ?? null),
+    seq: seqCounter,
+  };
+  repeatBasisRegistry.set(conversationId, hydrated);
+  return hydrated;
+}
+
+/** Untuk tes: kosongkan HANYA memori basis repeat (simulasi reload —
+ *  record persisten tetap ada untuk dihidrasi ulang saat baca). */
+export function dropRepeatBasisMemoryForTest(): void {
+  repeatBasisRegistry.clear();
+}
+
 /** Catat basis repeat sebagai milik percakapan (menimpa basis lama
  *  percakapan itu saja — basis percakapan lain tidak tersentuh). */
 export function recordConversationRepeatBasis(
@@ -136,11 +385,15 @@ export function recordConversationRepeatBasis(
 ): void {
   if (!conversationId) return;
   seqCounter += 1;
-  repeatBasisRegistry.set(conversationId, {
+  const stored: ConversationRepeatBasis = {
     ...basis,
     needs: basis.needs ? { ...basis.needs } : null,
     seq: seqCounter,
-  });
+  };
+  repeatBasisRegistry.set(conversationId, stored);
+  // Persistensi reload (keputusan owner 2026-12-03) — best-effort,
+  // tidak mengubah perilaku memori di atas.
+  persistRepeatBasis(conversationId, stored);
 }
 
 /**
@@ -157,7 +410,11 @@ export function getConversationRepeatBasis(
   projectId?: string | null,
 ): ConversationRepeatBasis | null {
   if (!conversationId) return null;
-  const basis = repeatBasisRegistry.get(conversationId);
+  // Memori dulu; sesudah reload registry kosong → hidrasi dari record
+  // persisten yang tervalidasi (keputusan owner 2026-12-03). Filter
+  // isolasi proyek di bawah berlaku sama untuk basis terhidrasi:
+  // mismatch proyek = tidak terlihat TANPA menghapus record.
+  const basis = repeatBasisRegistry.get(conversationId) ?? loadPersistedRepeatBasis(conversationId);
   if (!basis) return null;
   if (projectId === undefined) return basis;
   const stored = basis.projectId;
@@ -167,9 +424,10 @@ export function getConversationRepeatBasis(
   return basis;
 }
 
-/** Hapus basis repeat percakapan ini saja. */
+/** Hapus basis repeat percakapan ini saja (memori + record persisten). */
 export function clearConversationRepeatBasis(conversationId: string): void {
   repeatBasisRegistry.delete(conversationId);
+  removePersistedRepeatBasis(conversationId);
 }
 
 /* ------------------------------------------------------------------ */

@@ -332,7 +332,17 @@ const round2 = (v: number): number => Math.round(v * 100) / 100;
  * luas cat eksterior / total dinding. Tanpa dasar data itu,
  * asumsi 50/50 dinyatakan terbuka. Proporsi TIDAK PERNAH
  * diam-diam: teks basis selalu menyertai pembelahan.
+ *
+ * Ratifikasi owner 2026-12-03: proporsi dari data dipertahankan,
+ * dengan clamp kewajaran 10–90% — data draft ekstrem (mis. cat
+ * eksterior 99% luas dinding) tidak boleh menghasilkan belahan
+ * absurd 99/1. Bila clamp berlaku, teks basis menyatakan proporsi
+ * hasil clamp DAN angka mentahnya. Σ volume tetap utuh
+ * (splitWallVolumes: baris kedua = sisa persis).
  */
+const WALL_SPLIT_MIN_SHARE = 0.1;
+const WALL_SPLIT_MAX_SHARE = 0.9;
+
 function wallSplitProportion(
   items: Array<{ name: string; volume: number; unit: string }>,
   wallVolume: number,
@@ -346,14 +356,22 @@ function wallSplitProportion(
         it.volume > 0,
     );
     if (ext && ext.volume < wallVolume) {
-      const share = ext.volume / wallVolume;
+      const rawShare = ext.volume / wallVolume;
+      const share = Math.min(WALL_SPLIT_MAX_SHARE, Math.max(WALL_SPLIT_MIN_SHARE, rawShare));
+      const clamped = share !== rawShare;
       const pctOut = Math.round(share * 1000) / 10;
       const pctIn = Math.round((1 - share) * 1000) / 10;
+      const rawPctOut = Math.round(rawShare * 1000) / 10;
+      const rawPctIn = Math.round((1 - rawShare) * 1000) / 10;
       return {
         firstShare: share,
         basis:
           `proporsi dari data draft: luas pengecatan eksterior ${fmtQty(ext.volume, false)} m² dari total dinding ${fmtQty(wallVolume, false)} m² ` +
-          `(dinding luar ${fmtQty(pctOut, false)}%, partisi dalam ${fmtQty(pctIn, false)}%) — asumsi terlabel, dapat diubah lewat revisi`,
+          `(dinding luar ${fmtQty(pctOut, false)}%, partisi dalam ${fmtQty(pctIn, false)}%)` +
+          (clamped
+            ? ` — dibatasi kewajaran 10–90% dari data mentah ${fmtQty(rawPctOut, false)}% / ${fmtQty(rawPctIn, false)}%`
+            : '') +
+          ` — asumsi terlabel, dapat diubah lewat revisi`,
       };
     }
   }

@@ -850,6 +850,7 @@ export function formatVersionHistoryMessage(projectId: string): string {
     );
   }
   lines.push('');
+  lines.push('Total versi di atas adalah biaya langsung (tanpa overhead/profit/PPN).');
   lines.push('Bandingkan dua versi dengan perintah "bandingkan versi X dan Y".');
   return lines.join('\n');
 }
@@ -861,7 +862,11 @@ export function compareDraftVersions(a: UniversalDraft, b: UniversalDraft): stri
   const diff = diffDrafts(a, b);
   const lines: string[] = [];
   lines.push(`**Perbandingan versi ${a.version} vs ${b.version}**`);
-  lines.push(`• Total estimasi: ${formatRupiah(ta.estimatedTotal)} → ${formatRupiah(tb.estimatedTotal)} (${fmtDelta(ta.estimatedTotal, tb.estimatedTotal)})`);
+  // W1R-14 (ratifikasi owner 2026-12-03): total perbandingan versi
+  // adalah BIAYA LANGSUNG (isi RAB itu sendiri), bukan grand total —
+  // labelnya dinyatakan agar tidak disangka total sesudah
+  // overhead/profit/PPN.
+  lines.push(`• Total estimasi (biaya langsung): ${formatRupiah(ta.estimatedTotal)} → ${formatRupiah(tb.estimatedTotal)} (${fmtDelta(ta.estimatedTotal, tb.estimatedTotal)})`);
   lines.push(`• Jumlah item: ${ta.itemCount} → ${tb.itemCount}`);
   lines.push(`• Item belum berharga: ${ta.unpricedCount} → ${tb.unpricedCount}`);
   lines.push('');

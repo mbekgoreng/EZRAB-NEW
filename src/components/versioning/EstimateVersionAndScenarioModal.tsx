@@ -607,7 +607,7 @@ export const EstimateVersionAndScenarioModal: React.FC<EstimateVersionAndScenari
                         {/* Right: Cost & Restore Action */}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexShrink: 0 }}>
                           <div style={{ textAlign: 'right' }}>
-                            <div style={{ fontSize: '10px', color: 'var(--ez-color-text-muted)', textTransform: 'uppercase' }}>Nilai Total RAB</div>
+                            <div style={{ fontSize: '10px', color: 'var(--ez-color-text-muted)', textTransform: 'uppercase' }}>Nilai Total RAB (Biaya Langsung)</div>
                             <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--ez-color-text-primary)', fontVariantNumeric: 'tabular-nums' }}>
                               {formatCurrencyIDR(ver.costAfter || 0)}
                             </div>
@@ -756,14 +756,14 @@ export const EstimateVersionAndScenarioModal: React.FC<EstimateVersionAndScenari
                   }}
                 >
                   <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'var(--ez-color-surface-secondary)', border: '1px solid var(--ez-color-border-line)' }}>
-                    <div style={{ fontSize: '10.5px', color: 'var(--ez-color-text-muted)', fontWeight: 700 }}>NILAI VERSI DASAR</div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--ez-color-text-muted)', fontWeight: 700 }}>NILAI VERSI DASAR (BIAYA LANGSUNG)</div>
                     <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--ez-color-text-primary)', marginTop: '2px' }}>
                       {formatCurrencyIDR(comparisonResult.baseTotal)}
                     </div>
                   </div>
 
                   <div style={{ padding: '10px 14px', borderRadius: '8px', background: 'var(--ez-hue-blue-bg)', border: '1px solid var(--ez-hue-blue-border)' }}>
-                    <div style={{ fontSize: '10.5px', color: 'var(--ez-hue-blue-text-deep)', fontWeight: 700 }}>NILAI VERSI TARGET</div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--ez-hue-blue-text-deep)', fontWeight: 700 }}>NILAI VERSI TARGET (BIAYA LANGSUNG)</div>
                     <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--ez-color-primary)', marginTop: '2px' }}>
                       {formatCurrencyIDR(comparisonResult.targetTotal)}
                     </div>
@@ -1022,6 +1022,11 @@ export const EstimateVersionAndScenarioModal: React.FC<EstimateVersionAndScenari
                       </div>
 
                       <div style={{ marginTop: 'auto', paddingTop: '4px' }}>
+                        {/* W1R-14: total skenario adalah GRAND TOTAL (sesudah
+                            overhead/profit/PPN) — berbeda basis dari total
+                            versi (biaya langsung) di tab Versi; labelnya
+                            dinyatakan agar keduanya tidak tertukar. */}
+                        <div style={{ fontSize: '9.5px', color: 'var(--ez-color-text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Grand Total</div>
                         <div style={{ fontSize: '13px', fontWeight: 850, color: 'var(--ez-color-text-primary)' }}>
                           {formatCurrencyIDR(scen.totalRab)}
                         </div>

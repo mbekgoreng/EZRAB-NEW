@@ -1021,6 +1021,55 @@ if (liveVillaDraft) {
   };
   const s2d = applyUniversalDraftRevisionPlan(liveVillaDraft, notedPlan, { rawText: 'dinding pakai batako' });
   check('S2: catatan tak-terpetakan tampil sebagai Tidak diterapkan', s2d.changesSummary.some((s) => s.startsWith('Tidak diterapkan: Marmer Italia')));
+
+  // Ratifikasi owner 2026-12-03: proporsi belah dari data di-clamp
+  // kewajaran 10–90%. Data ekstrem tidak menghasilkan belahan
+  // absurd; Σ volume tetap utuh; basis menyebut clamp + angka mentah.
+  const cloneWithPaintVolume = (paintVolume: number) => {
+    const clone = JSON.parse(JSON.stringify(liveVillaDraft));
+    for (const part of clone.parts ?? []) {
+      for (const it of part.generation?.items ?? []) {
+        if (/pengecatan.*eksterior|cat.*eksterior/i.test(it.description ?? '')) it.volume = paintVolume;
+      }
+    }
+    return clone;
+  };
+  const clampPlan: DraftRevisionPlan = {
+    changes: [
+      { item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm', action: 'setSpec', newSpec: 'batako', newName: 'Pasangan Dinding Batako t=10 cm' },
+      { item: wallItem?.description ?? 'Pasangan Dinding Bata Ringan t=10 cm', action: 'setSpec', newSpec: 'gypsum', newName: 'Partisi Gypsum t=10 cm' },
+    ],
+    notes: [],
+  };
+  // Cat eksterior 1.089 dari dinding 1.100 (99%) → clamp 90/10.
+  const hiOut = applyUniversalDraftRevisionPlan(cloneWithPaintVolume(1089), clampPlan, { rawText: 'dinding pakai batako dan gypsum' });
+  const hiItems = effectiveItems(hiOut.candidate);
+  const hiBatako = hiItems.find((it) => it.description === 'Pasangan Dinding Batako t=10 cm');
+  const hiGypsum = hiItems.find((it) => it.description === 'Partisi Gypsum t=10 cm');
+  check('CLAMP: data 99% dibelah 990 + 110 (90/10), bukan 99/1',
+    hiBatako?.volume === 990 && hiGypsum?.volume === 110,
+    `batako=${hiBatako?.volume} gypsum=${hiGypsum?.volume}`);
+  check('CLAMP: Σ volume tetap 1.100 m²',
+    (hiBatako?.volume ?? 0) + (hiGypsum?.volume ?? 0) === 1100);
+  check('CLAMP: basis menyebut clamp 10–90% + data mentah 99%',
+    hiOut.changesSummary.some((s) => s.includes('dibatasi kewajaran 10–90%') && s.includes('99')),
+    JSON.stringify(hiOut.changesSummary));
+  // Cat eksterior 22 dari dinding 1.100 (2%) → clamp 10/90.
+  const loOut = applyUniversalDraftRevisionPlan(cloneWithPaintVolume(22), clampPlan, { rawText: 'dinding pakai batako dan gypsum' });
+  const loItems = effectiveItems(loOut.candidate);
+  const loBatako = loItems.find((it) => it.description === 'Pasangan Dinding Batako t=10 cm');
+  const loGypsum = loItems.find((it) => it.description === 'Partisi Gypsum t=10 cm');
+  check('CLAMP: data 2% dibelah 110 + 990 (10/90)',
+    loBatako?.volume === 110 && loGypsum?.volume === 990,
+    `batako=${loBatako?.volume} gypsum=${loGypsum?.volume}`);
+  check('CLAMP: Σ volume tetap 1.100 m² (bawah)',
+    (loBatako?.volume ?? 0) + (loGypsum?.volume ?? 0) === 1100);
+  check('CLAMP: basis bawah menyebut clamp + data mentah 2%',
+    loOut.changesSummary.some((s) => s.includes('dibatasi kewajaran 10–90%') && s.includes('2%')),
+    JSON.stringify(loOut.changesSummary));
+  // Data normal 72,7% TIDAK di-clamp (S2 di atas: 800 + 300).
+  check('CLAMP: data normal 72,7% tanpa teks clamp',
+    !s2.changesSummary.some((s) => s.includes('dibatasi kewajaran')));
 }
 if (t36) {
   // Jalur direct: dinding T36 114 m² dibelah 78 + 36 (cat eksterior).
