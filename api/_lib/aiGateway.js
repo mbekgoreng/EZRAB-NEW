@@ -2000,17 +2000,45 @@ export async function handleAiRequest(req, res, opts = {}) {
     }
     return res.status(400).json({ success: false, errorCode: r.errorCode, error: r.error, message: r.error, requestId, durationMs });
   }
+  // Fix round 6 (2026-12-03): klasifikasi kegagalan rantai yang jujur.
+  // Bila SEMUA attempt yang gagal adalah timeout percobaan 55 dtk
+  // (errorClass 'timeout'), sebabnya adalah model tidak merespons
+  // dalam batas percobaan — BUKAN "gangguan layanan" generik. Kelas
+  // ini diteruskan ke klien (failureClass) agar pesan ke pengguna
+  // menyebut timeout apa adanya. Attempt 'aborted' (klien pergi)
+  // tidak dihitung; entri budget rantai (tanpa errorClass) tidak
+  // mengubah klasifikasi.
+  const failedAttempts = (Array.isArray(r.attempts) ? r.attempts : []).filter(
+    (a) => a && a.ok === false && a.errorClass && a.errorClass !== 'aborted',
+  );
+  const chainFailureClass =
+    failedAttempts.length > 0 && failedAttempts.every((a) => a.errorClass === 'timeout')
+      ? 'timeout'
+      : null;
+  const chainFailureMessage =
+    chainFailureClass === 'timeout'
+      ? 'Model AI tidak merespons dalam batas waktu percobaan (timeout).'
+      : 'AI sedang tidak tersedia.';
   if (streamingActive) {
     stopSseHeartbeat();
     sseWriter.sendEvent('stream_error', {
       messageId: sseMessageId,
       errorCode: 'AI_UNAVAILABLE',
-      message: 'AI sedang tidak tersedia.',
+      ...(chainFailureClass ? { failureClass: chainFailureClass } : {}),
+      message: chainFailureMessage,
       retryable: true,
     });
     sseWriter.end();
     detachDisconnectListener();
     return;
   }
-  return res.status(502).json({ success: false, error: 'AI sedang tidak tersedia.', requestId, durationMs });
+  return res.status(502).json({
+    success: false,
+    errorCode: 'AI_UNAVAILABLE',
+    ...(chainFailureClass ? { failureClass: chainFailureClass } : {}),
+    error: chainFailureMessage,
+    message: chainFailureMessage,
+    requestId,
+    durationMs,
+  });
 }

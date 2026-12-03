@@ -109,6 +109,8 @@ export interface StreamMessageCompleteEvent extends StreamEventBase {
 export interface StreamErrorEvent extends StreamEventBase {
   type: 'stream_error';
   errorCode: string;
+  /** Kelas kegagalan rantai dari gateway (mis. 'timeout' — semua attempt timeout). */
+  failureClass?: string;
   /** Pesan user-safe dari gateway (bukan teks error mentah provider). */
   message: string;
   retryable: boolean;

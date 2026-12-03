@@ -404,9 +404,18 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
 
         if (!out.success) {
           markUpTo('identify', 'failed');
+          // Fix round 6: deklarasi belahan split-retry dari warnings
+          // output error ikut ditampilkan di pesan kegagalan — pengguna
+          // melihat bahwa retry terbatas sudah dicoba, bukan hanya
+          // kode error mentah.
+          const baseMessage =
+            out.error?.message || (t('ai.ded.view.fullai_fail_file_a') + f.file.name + t('ai.ded.view.fullai_fail_file_b'));
+          const splitDeclarations = (out.warnings || []).filter(
+            (w) => w.includes('dipecah') && !baseMessage.includes(w),
+          );
           writeRun({
             error: {
-              message: out.error?.message || (t('ai.ded.view.fullai_fail_file_a') + f.file.name + t('ai.ded.view.fullai_fail_file_b')),
+              message: splitDeclarations.length > 0 ? `${baseMessage} ${splitDeclarations.join(' ')}` : baseMessage,
               errorCode: out.error?.code,
               retryable: out.error?.retryable,
             },

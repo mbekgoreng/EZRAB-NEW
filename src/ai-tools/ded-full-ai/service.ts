@@ -151,6 +151,25 @@ export function isFullAiTransportFailure(result: {
 export const FULL_AI_PROVIDER_SPLIT_BUDGET = 2;
 
 /**
+ * Fix round 6 (2026-12-03, bukti live Push #23): anggaran request per
+ * kelompok untuk mode Mendalam (ADVANCED) jauh lebih kecil daripada
+ * mode Cepat. Sebabnya aritmetika timeout: gateway non-streaming
+ * membatasi SATU attempt 55 detik total, sedangkan keluaran Mendalam
+ * per kelompok (~21 halaman pada anggaran 19.500 karakter) menuntut
+ * belasan ribu token JSON terperinci — tidak mungkin selesai dalam
+ * 55 detik di kaki Atmo, sehingga attempt timeout, model dilewati,
+ * dan rantai habis (MODEL_ERROR generik). Membelah dua pun tidak
+ * menolong: anak ~10 halaman masih menuntut keluaran >55 detik.
+ * Anggaran 6.500 karakter membuat kelompok awal Mendalam ±3x lebih
+ * kecil (±7 halaman pada dokumen uji) sehingga keluaran per
+ * panggilan realistis selesai dalam satu attempt; split-retry
+ * provider (+2 per akar) tetap menjadi jaring pengaman untuk
+ * kelompok yang masih gagal. Mode Cepat tidak berubah (terbukti
+ * lolos live pada anggaran 19.500).
+ */
+export const FULL_AI_ADVANCED_GROUP_BUDGET_CHARS = 6500;
+
+/**
  * Klasifikasi kegagalan provider/model yang layak split-retry:
  * MODEL_TIMEOUT (model lambat / timeout percobaan — keluaran lebih
  * kecil adalah penawarnya), MODEL_ERROR (provider 5xx/429 — percobaan
@@ -574,6 +593,9 @@ export class FullAiDedService {
       const docPlan = planFullAiDocument(
         pages.map((p: any) => ({ page: p.page, title: p.title, text: p.text || '', pageType: p.pageType })),
         measureFullAiRequest,
+        // Fix round 6: kelompok awal Mendalam jauh lebih kecil agar
+        // keluaran per panggilan muat dalam timeout attempt 55 dtk.
+        mode === 'ADVANCED' ? FULL_AI_ADVANCED_GROUP_BUDGET_CHARS : DED_PASS_REQUEST_BUDGET_CHARS,
       );
       const totalChars = docPlan.totalChars;
       const groupCount = docPlan.groups.length;
@@ -652,6 +674,15 @@ export class FullAiDedService {
       let totalCachedTokens = 0;
       let executedGroups = 0;
       let totalGroupsPlanned = groupQueue.length;
+      // Fix round 6: progres dihitung dari kelompok DAUN yang mencapai
+      // keadaan akhir (sukses ter-merge / gagal final), bukan dari
+      // jumlah panggilan. Induk yang dipecah bukan keadaan akhir —
+      // menghitung panggilan membuat penyebut terlampaui (live: 9/6).
+      let leafDone = 0;
+      let providerSplitCount = 0;
+      let totalSplitCount = 0;
+      const analyzePercent = () =>
+        40 + Math.round((leafDone / Math.max(1, totalGroupsPlanned)) * 25);
 
       const mergeProjectInfoFrom = (info: any) => {
         if (!info || typeof info !== 'object') return;
@@ -689,9 +720,9 @@ export class FullAiDedService {
         const built = buildGroupPrompt(group.pages, executedGroups, totalGroupsPlanned);
         notify(
           'ANALYZE',
-          40 + Math.round((executedGroups / Math.max(1, totalGroupsPlanned)) * 25),
+          analyzePercent(),
           totalGroupsPlanned > 1
-            ? `Menganalisis DED dengan AI (${mode}) — kelompok ${executedGroups + 1}/${totalGroupsPlanned}…`
+            ? `Menganalisis DED dengan AI (${mode}) — kelompok ${Math.min(leafDone + 1, totalGroupsPlanned)}/${totalGroupsPlanned}…`
             : `Menganalisis DED dengan AI (${mode})...`,
         );
         // O-07: pemanggilan kelompok difaktorkan agar percobaan ulang
@@ -753,14 +784,26 @@ export class FullAiDedService {
               });
             }
             totalGroupsPlanned += 1; // 1 induk → 2 anak = +1 bersih
-            warnings.push(
+            providerSplitCount++;
+            totalSplitCount++;
+            const splitDeclaration =
               `Kelompok halaman ${formatPageRanges(groupPages)} gagal diproses layanan AI ` +
               `(${groupAiResult.errorCode || 'AI_ERROR'}: ${groupAiResult.message || 'AI gagal memproses'}); ` +
               `kelompok dipecah dua dan dijalankan ulang dengan keluaran per panggilan lebih kecil ` +
-              `(retry provider terbatas — maks +2 panggilan per kelompok gagal).`,
+              `(retry provider terbatas — maks +2 panggilan per kelompok gagal).`;
+            warnings.push(splitDeclaration);
+            // Fix round 6: deklarasi belahan tampil LANGSUNG di permukaan
+            // progres, bukan hanya di warnings akhir run (live Push #23:
+            // hanya penghitung kelompok yang berubah, tanpa kata-kata).
+            notify(
+              'ANALYZE',
+              analyzePercent(),
+              `Kelompok halaman ${formatPageRanges(groupPages)} gagal (${groupAiResult.errorCode || 'AI_ERROR'}) — ` +
+                `dipecah lebih kecil dan dicoba lagi (retry provider terbatas).`,
             );
             continue;
           }
+          leafDone++;
           failedGroups.push({
             pages: groupPages,
             code: groupAiResult.errorCode || 'AI_ERROR',
@@ -799,6 +842,7 @@ export class FullAiDedService {
               });
             }
             totalGroupsPlanned += 1; // 1 induk → 2 anak = +1 bersih
+            totalSplitCount++;
             warnings.push(
               groupTruncated
                 ? `Kelompok halaman ${formatPageRanges(groupPages)} mengembalikan keluaran terpotong batas token; ` +
@@ -806,8 +850,16 @@ export class FullAiDedService {
                 : `Kelompok halaman ${formatPageRanges(groupPages)} mengembalikan keluaran bukan JSON valid; ` +
                   `kelompok dipecah dua dan dijalankan ulang.`,
             );
+            notify(
+              'ANALYZE',
+              analyzePercent(),
+              groupTruncated
+                ? `Kelompok halaman ${formatPageRanges(groupPages)} keluarannya terpotong — dipecah lebih kecil dan dicoba lagi.`
+                : `Kelompok halaman ${formatPageRanges(groupPages)} keluarannya tidak valid — dipecah lebih kecil dan dicoba lagi.`,
+            );
             continue;
           }
+          leafDone++;
           failedGroups.push({
             pages: groupPages,
             code: groupTruncated ? 'TRUNCATED_RESPONSE' : 'INVALID_JSON',
@@ -847,12 +899,19 @@ export class FullAiDedService {
               });
             }
             totalGroupsPlanned += 1; // 1 induk → 2 anak = +1 bersih
+            totalSplitCount++;
             warnings.push(
               `Kelompok halaman ${formatPageRanges(groupPages)} mengembalikan rencana tanpa item pekerjaan; ` +
               `kelompok dipecah dua dan dijalankan ulang.`,
             );
+            notify(
+              'ANALYZE',
+              analyzePercent(),
+              `Kelompok halaman ${formatPageRanges(groupPages)} tanpa item — dipecah lebih kecil dan dicoba lagi.`,
+            );
             continue;
           }
+          leafDone++;
           failedGroups.push({
             pages: groupPages,
             code: 'EMPTY_PLAN',
@@ -861,6 +920,7 @@ export class FullAiDedService {
           lastGroupError = { code: 'EMPTY_PLAN', message: 'Respons AI tidak menghasilkan item pekerjaan' };
           continue;
         }
+        leafDone++;
         mergedRawItems.push(...groupItems);
         mergedWarnings.push(...normalizeAiWarnings(parsedGroup.warnings));
         mergeProjectInfoFrom(parsedGroup.projectInfo);
@@ -873,13 +933,36 @@ export class FullAiDedService {
         }
       }
 
+      // Fix round 6: ringkasan deklarasi belahan provider — satu baris
+      // yang tidak mungkin terlewat di warnings hasil (parsial maupun
+      // gagal total), di samping deklarasi per belahan di atas.
+      if (providerSplitCount > 0) {
+        warnings.push(
+          `Selama analisis ini, ${providerSplitCount} kelompok halaman dipecah dan dicoba ulang ` +
+          `karena kegagalan provider/timeout (retry provider terbatas — maks +2 panggilan per kelompok gagal).`,
+        );
+      }
+
       if (mergedRawItems.length === 0 && failedGroups.length > 0 && lastAiResult == null) {
         // Semua kelompok gagal — perilaku lama dipertahankan (error, bukan hasil kosong).
-        return this.errorOutput(mode, policy, {
-          code: lastGroupError?.code || 'AI_ERROR',
-          message: lastGroupError?.message || 'AI gagal memproses',
-          retryable: true,
-        });
+        // Fix round 6: deklarasi belahan TIDAK lagi hilang — warnings run
+        // diteruskan ke output error dan pesan kegagalan menyebut belahan
+        // yang sudah dicoba (live Push #23: pengguna hanya melihat
+        // "MODEL_ERROR" tanpa jejak retry).
+        const splitNote =
+          totalSplitCount > 0
+            ? ` ${totalSplitCount} kelompok sempat dipecah dan dicoba ulang (retry terbatas) tetapi tetap gagal.`
+            : '';
+        return this.errorOutput(
+          mode,
+          policy,
+          {
+            code: lastGroupError?.code || 'AI_ERROR',
+            message: `${lastGroupError?.message || 'AI gagal memproses'}${splitNote}`,
+            retryable: true,
+          },
+          warnings,
+        );
       }
       for (const fg of failedGroups) {
         warnings.push(
@@ -1407,7 +1490,11 @@ export class FullAiDedService {
   private errorOutput(
     mode: 'FAST' | 'ADVANCED',
     policy: DedEstimationPolicy,
-    error: { code: string; message: string; retryable: boolean }
+    error: { code: string; message: string; retryable: boolean },
+    // Fix round 6: warnings run (termasuk deklarasi belahan split-retry)
+    // diteruskan ke output error — kegagalan total tidak lagi menelan
+    // jejak retry yang sudah dilakukan.
+    runWarnings: string[] = [],
   ): FullAiOutput {
     return {
       success: false,
@@ -1429,7 +1516,7 @@ export class FullAiDedService {
         itemsUnresolved: 0,
         excludedFromTotal: 0,
       },
-      warnings: [],
+      warnings: [...runWarnings],
       error,
       provenance: {
         provider: null,

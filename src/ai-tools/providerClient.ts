@@ -224,7 +224,20 @@ const MAX_TIMEOUT_MS = 300_000;
 export function mapGatewayHttpError(
   status: number,
   serverErrorCode: string,
+  failureClass?: string,
 ): { code: AIToolsErrorCode; message: string; retryable: boolean } {
+  // Fix round 6 (2026-12-03): rantai gateway yang seluruh attempt-nya
+  // timeout percobaan 55 dtk adalah MODEL_TIMEOUT, bukan gangguan
+  // generik — pesan menyebut timeout apa adanya agar pengguna (dan
+  // jalur split-retry) tahu sebab sebenarnya.
+  if (serverErrorCode === 'AI_UNAVAILABLE' && failureClass === 'timeout') {
+    return {
+      code: 'MODEL_TIMEOUT',
+      message:
+        'Model AI tidak merespons dalam batas waktu percobaan (timeout). Coba lagi; untuk dokumen besar, mode Cepat atau cakupan halaman lebih kecil biasanya lolos.',
+      retryable: true,
+    };
+  }
   if (status === 401 || serverErrorCode === 'AUTH_REQUIRED') {
     return {
       code: 'AUTH_REQUIRED',
@@ -520,6 +533,13 @@ export function mapStreamError(
       retryable = true;
       break;
     default:
+      // Fix round 6: rantai yang seluruh attempt-nya timeout adalah
+      // MODEL_TIMEOUT (sebab sebenarnya), bukan gangguan generik.
+      if (serverCode === 'AI_UNAVAILABLE' && event.failureClass === 'timeout') {
+        code = 'MODEL_TIMEOUT';
+        retryable = true;
+        break;
+      }
       // AI_UNAVAILABLE + kode tak dikenal = gangguan layanan (transien).
       code = 'MODEL_ERROR';
       retryable = event.retryable === true;
@@ -715,13 +735,15 @@ export class AiToolsProviderClient {
          * dari penolakan origin (403) — ketiganya tadinya melebur jadi satu
          * pesan generik sehingga penyebab asli tak terlihat oleh pengguna. */
         let serverErrorCode = '';
+        let serverFailureClass = '';
         try {
           const errJson = await resp.json();
           serverErrorCode = String(errJson?.errorCode || '');
+          serverFailureClass = String(errJson?.failureClass || '');
         } catch {
           /* body bukan JSON — lanjutkan dengan pemetaan status */
         }
-        const mapped = mapGatewayHttpError(resp.status, serverErrorCode);
+        const mapped = mapGatewayHttpError(resp.status, serverErrorCode, serverFailureClass);
         return aiToolsError(mapped.code, `${stage}:http`, mapped.message, {
           retryable: mapped.retryable,
         });
@@ -904,13 +926,15 @@ export class AiToolsProviderClient {
 
       if (!resp.ok) {
         let serverErrorCode = '';
+        let serverFailureClass = '';
         try {
           const errJson = await resp.json();
           serverErrorCode = String(errJson?.errorCode || '');
+          serverFailureClass = String(errJson?.failureClass || '');
         } catch {
           /* body bukan JSON — lanjutkan dengan pemetaan status */
         }
-        const mapped = mapGatewayHttpError(resp.status, serverErrorCode);
+        const mapped = mapGatewayHttpError(resp.status, serverErrorCode, serverFailureClass);
         return aiToolsError(mapped.code, `${stage}:stream`, mapped.message, {
           retryable: mapped.retryable,
         });

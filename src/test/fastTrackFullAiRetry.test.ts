@@ -47,10 +47,16 @@ import {
   fullAiDedService,
   isFullAiTransportFailure,
   isFullAiProviderFailure,
+  planFullAiDocument,
   FULL_AI_TRANSPORT_RETRY_DELAY_MS,
   FULL_AI_PROVIDER_SPLIT_BUDGET,
+  FULL_AI_ADVANCED_GROUP_BUDGET_CHARS,
 } from '../ai-tools/ded-full-ai/service';
-import { aiToolsProviderClient } from '../ai-tools/providerClient';
+import {
+  aiToolsProviderClient,
+  mapGatewayHttpError,
+  mapStreamError,
+} from '../ai-tools/providerClient';
 
 let pass = 0, fail = 0;
 function check(name: string, cond: boolean, detail = '') {
@@ -171,6 +177,27 @@ async function runDed(buffer: Buffer, fileName: string): Promise<any> {
     policy: 'FULL_AI',
     rabMode: 'FULL_AI',
   });
+}
+
+// Fix round 6: varian dengan penangkapan progres + mode, untuk mem-pin
+// deklarasi belahan di permukaan progres dan kelompok awal Mendalam.
+async function runDedMode(
+  buffer: Buffer,
+  fileName: string,
+  mode: 'FAST' | 'ADVANCED',
+  progressMessages: string[],
+): Promise<any> {
+  return fullAiDedService.execute({
+    fileName,
+    buffer,
+    projectType: 'Rumah Tinggal',
+    mode,
+    policy: 'FULL_AI',
+    rabMode: 'FULL_AI',
+    onProgress: (_stage: string, _pct: number, msg: string) => {
+      progressMessages.push(String(msg || ''));
+    },
+  } as any);
 }
 
 const hasWarning = (out: any, needle: string) =>
@@ -411,6 +438,114 @@ async function main() {
       isFullAiProviderFailure({ success: true, errorCode: null }) === false);
     check('J8 anggaran belah provider = 2 panggilan',
       FULL_AI_PROVIDER_SPLIT_BUDGET === 2, `budget=${FULL_AI_PROVIDER_SPLIT_BUDGET}`);
+
+    // =======================================================================
+    // K. Fix round 6 — deklarasi belahan tampil di PROGRES (bukan hanya
+    //    warnings akhir) + ringkasan belahan di warnings hasil.
+    // =======================================================================
+    console.log('== K. Deklarasi belahan di progres + ringkasan warnings ==');
+    resetMock((prompt) => {
+      const has1 = prompt.includes(M1);
+      const has2 = prompt.includes(M2);
+      if (has1 && has2) return { __fail: 'MODEL_TIMEOUT' };
+      if (has1) return { items: [itemPondasi], projectInfo: { scopeSummary: 'pondasi' } };
+      if (has2) return { items: [itemDinding], projectInfo: { scopeSummary: 'dinding' } };
+      return { items: [] };
+    });
+    const progressK: string[] = [];
+    const outK: any = await runDedMode(pdfF, 'k-deklarasi-progres.pdf', 'FAST', progressK);
+    check('K1 sukses 2 item', outK.success === true && outK.items.length === 2,
+      `success=${outK.success} items=${outK.items.length}`);
+    check('K2 progres memuat deklarasi belahan (dipecah + dicoba lagi)',
+      progressK.some((m) => m.includes('dipecah') && m.includes('dicoba lagi')),
+      JSON.stringify(progressK));
+    check('K3 ringkasan belahan provider di warnings hasil',
+      hasWarning(outK, 'kelompok halaman dipecah dan dicoba ulang') && hasWarning(outK, 'kegagalan provider/timeout'),
+      JSON.stringify(outK.warnings));
+
+    // =======================================================================
+    // L. Fix round 6 — kegagalan TOTAL sesudah belahan: deklarasi tidak
+    //    hilang. Output error membawa warnings + pesan menyebut belahan.
+    // =======================================================================
+    console.log('== L. Gagal total sesudah belah -> deklarasi tetap tampil ==');
+    resetMock(() => ({ __fail: 'MODEL_TIMEOUT' }));
+    const progressL: string[] = [];
+    const outL: any = await runDedMode(pdfG, 'l-gagal-total-deklarasi.pdf', 'FAST', progressL);
+    check('L1 hasil error MODEL_TIMEOUT', outL.success === false && outL.error?.code === 'MODEL_TIMEOUT',
+      `success=${outL.success} code=${outL.error?.code}`);
+    check('L2 tepat 3 panggilan (anggaran +2 tidak dilampaui)', callCount === 3, `calls=${callCount}`);
+    check('L3 warnings output error memuat deklarasi belahan',
+      hasWarning(outL, 'dipecah dua') && hasWarning(outL, 'retry provider terbatas'),
+      JSON.stringify(outL.warnings));
+    check('L4 pesan error menyebut belahan yang sudah dicoba',
+      String(outL.error?.message || '').includes('dipecah dan dicoba ulang'),
+      `message=${outL.error?.message}`);
+    check('L5 progres memuat deklarasi belahan',
+      progressL.some((m) => m.includes('dipecah') && m.includes('dicoba lagi')),
+      JSON.stringify(progressL));
+
+    // =======================================================================
+    // M. Fix round 6 — penghitung progres tidak pernah melampaui total
+    //    (live Push #23: 7/6, 8/6, 9/6).
+    // =======================================================================
+    console.log('== M. Penghitung progres x/y selalu x <= y ==');
+    const counterPairs = [...progressK, ...progressL]
+      .map((m) => m.match(/kelompok (\d+)\/(\d+)/))
+      .filter(Boolean)
+      .map((m) => [Number(m![1]), Number(m![2])] as const);
+    check('M1 ada pasangan penghitung untuk diperiksa', counterPairs.length > 0,
+      `pairs=${counterPairs.length}`);
+    check('M2 semua penghitung x <= y',
+      counterPairs.every(([x, y]) => x <= y),
+      JSON.stringify(counterPairs));
+
+    // =======================================================================
+    // N. Fix round 6 — kelompok awal Mendalam jauh lebih kecil: anggaran
+    //    request ADVANCED menghasilkan lebih banyak kelompok, masing-
+    //    masing muat dalam anggaran Mendalam.
+    // =======================================================================
+    console.log('== N. Anggaran kelompok Mendalam lebih kecil ==');
+    check('N1 anggaran Mendalam = 6500 karakter', FULL_AI_ADVANCED_GROUP_BUDGET_CHARS === 6500,
+      `budget=${FULL_AI_ADVANCED_GROUP_BUDGET_CHARS}`);
+    const pagesN = Array.from({ length: 12 }, (_, i) => ({
+      page: i + 1,
+      title: `Halaman ${i + 1}`,
+      text: `Pekerjaan halaman ${i + 1} `.repeat(120),
+      pageType: 'HALAMAN',
+    }));
+    const measureN = (segs: any[]) => 2000 + segs.reduce((acc, s) => acc + String(s.text || '').length, 0);
+    const planFast = planFullAiDocument(pagesN, measureN);
+    const planAdv = planFullAiDocument(pagesN, measureN, FULL_AI_ADVANCED_GROUP_BUDGET_CHARS);
+    check('N2 kelompok Mendalam lebih banyak dari Cepat',
+      planAdv.groups.length > planFast.groups.length,
+      `adv=${planAdv.groups.length} fast=${planFast.groups.length}`);
+    check('N3 setiap kelompok Mendalam muat anggaran 6500',
+      planAdv.groups.every((g) => g.requestChars <= FULL_AI_ADVANCED_GROUP_BUDGET_CHARS),
+      JSON.stringify(planAdv.groups.map((g) => g.requestChars)));
+    check('N4 semua halaman tetap terkirim (tanpa yang dilewat)',
+      planAdv.includedPages.length === 12 && planAdv.skippedSegments.length === 0,
+      `included=${planAdv.includedPages.length} skipped=${planAdv.skippedSegments.length}`);
+
+    // =======================================================================
+    // O. Fix round 6 — klasifikasi timeout jujur dari gateway: rantai
+    //    yang seluruh attempt-nya timeout = MODEL_TIMEOUT, bukan
+    //    MODEL_ERROR generik.
+    // =======================================================================
+    console.log('== O. AI_UNAVAILABLE+timeout -> MODEL_TIMEOUT ==');
+    const mapTimeout = mapGatewayHttpError(502, 'AI_UNAVAILABLE', 'timeout');
+    check('O1 kode MODEL_TIMEOUT', mapTimeout.code === 'MODEL_TIMEOUT', `code=${mapTimeout.code}`);
+    check('O2 pesan menyebut timeout', mapTimeout.message.includes('timeout'),
+      `message=${mapTimeout.message}`);
+    check('O3 retryable', mapTimeout.retryable === true);
+    const mapGeneric = mapGatewayHttpError(502, 'AI_UNAVAILABLE');
+    check('O4 tanpa failureClass tetap MODEL_ERROR', mapGeneric.code === 'MODEL_ERROR',
+      `code=${mapGeneric.code}`);
+    const streamTimeout = mapStreamError(
+      { type: 'stream_error', errorCode: 'AI_UNAVAILABLE', failureClass: 'timeout', message: 'Model AI tidak merespons dalam batas waktu percobaan (timeout).', retryable: true } as any,
+      'test',
+    );
+    check('O5 stream timeout -> MODEL_TIMEOUT', (streamTimeout as any).errorCode === 'MODEL_TIMEOUT' || (streamTimeout as any).code === 'MODEL_TIMEOUT',
+      JSON.stringify(streamTimeout));
   } finally {
     // Pulihkan client asli — jangan biarkan stub bocor ke proses lain.
     (aiToolsProviderClient as any).execute = origExecute;
