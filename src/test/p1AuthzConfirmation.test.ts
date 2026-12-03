@@ -80,7 +80,7 @@ import {
   effectiveItems,
   type UniversalDraft,
 } from '../ai-tools/ezrab-ai/universalRab';
-import { buildDirectRab, setLastDirectRab } from '../ai-tools/ezrab-ai/directRab';
+import { buildDirectRab, getLastDirectRab, setLastDirectRab } from '../ai-tools/ezrab-ai/directRab';
 import type { ChatRabCompletionDeps } from '../ai-tools/ezrab-ai/fullAiRabCompletion';
 
 let pass = 0;
@@ -583,7 +583,10 @@ async function main(): Promise<void> {
     asEstimator();
     const draft = buildGudangDraft('800 juta');
     const nulled = nullPricesWhere(draft, (it) => it.unit === 'm2');
-    check('H12-01 2 item m2 dikosongkan harganya', nulled === 2, `dapat ${nulled}`);
+    // Nightly 2026-12-03: template gudang kini 8 item m2 berharga
+    // (kelengkapan template Push #15); probe-direct-accept.log:
+    // nulled 8 → pending ESTIMATED 8 → live ESTIMATED 8.
+    check('H12-01 8 item m2 dikosongkan harganya', nulled === 8, `dapat ${nulled}`);
     const beforeJson = JSON.stringify(draft);
     const stub = makeStub();
     const res = await executeBudgetFullAiRab('', MIN_CTX, { deps: stub.deps, target: 'universal' });
@@ -594,12 +597,12 @@ async function main(): Promise<void> {
     check('H12-06 belum ada snapshot sesudah completion (snapshot diambil saat terima)', __hasFullAiCompletionSnapshotForTests() === false && __hasPendingFullAiCompletionForTests('universal') === true);
     check('H12-07 draft live TIDAK BERUBAH sesudah completion', JSON.stringify(draft) === beforeJson);
     const pending = __getPendingUniversalCompletionForTests();
-    check('H12-07b klon tertunda membawa 2 item terisi', pending !== null && effectiveItems(pending).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 2);
+    check('H12-07b klon tertunda membawa 8 item terisi', pending !== null && effectiveItems(pending).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 8);
     const accept = acceptFullAiCompletion('universal');
     check('H12-08 terima lengkapan berhasil', accept.ok === true, accept.message.slice(0, 80));
     check('H12-08b snapshot pra-terima tersimpan sesudah terima', __hasFullAiCompletionSnapshotForTests() === true && __hasPendingFullAiCompletionForTests('universal') === false);
     const acceptedDraft = getLastUniversalDraft();
-    check('H12-08c draft live terisi sesudah terima (2 item)', acceptedDraft !== null && effectiveItems(acceptedDraft).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 2);
+    check('H12-08c draft live terisi sesudah terima (8 item)', acceptedDraft !== null && effectiveItems(acceptedDraft).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 8);
     check('H12-08d pesan terima memuat pemberitahuan + tombol undo', accept.message.includes(FULL_AI_COMPLETION_NOTICE) && (accept.actions ?? []).some((a) => a.action.kind === 'budget-full-ai-undo'));
     const undo = undoFullAiCompletion('universal');
     check('H12-09 undo berhasil', undo.ok === true, undo.message.slice(0, 80));
@@ -632,9 +635,12 @@ async function main(): Promise<void> {
     check('H12-18 completion direct ok', resD.ok === true);
     check('H12-19 completion direct memuat pemberitahuan pratinjau', resD.message.includes(FULL_AI_COMPLETION_PREVIEW_NOTICE));
     check('H12-20 tombol Terima + Buang direct disertakan', (resD.actions ?? []).some((a) => a.action.kind === 'budget-full-ai-accept') && (resD.actions ?? []).some((a) => a.action.kind === 'budget-full-ai-discard'));
-    check('H12-21 fullAiCompletion BELUM terset sesudah completion', !direct.fullAiCompletion && __getPendingDirectCompletionForTests() !== null);
+    check('H12-21 fullAiCompletion BELUM terset sesudah completion', !getLastDirectRab()?.fullAiCompletion && __getPendingDirectCompletionForTests() !== null);
     const acceptD = acceptFullAiCompletion('direct');
-    check('H12-22 terima direct berhasil + fullAiCompletion terset', acceptD.ok === true && !!direct.fullAiCompletion);
+    // Nightly 2026-12-03: jalur budget membangun ulang draf direct dan
+    // memasangnya sebagai draf live; pending terikat ke draf LIVE
+    // (probe-direct-identity.log). Objek `direct` awal tergantikan.
+    check('H12-22 terima direct berhasil + fullAiCompletion terset', acceptD.ok === true && !!getLastDirectRab()?.fullAiCompletion);
     check('H12-23 pesan terima direct memuat pemberitahuan', acceptD.message.includes(FULL_AI_COMPLETION_NOTICE));
     const undoD = undoFullAiCompletion('direct');
     check('H12-24 undo direct berhasil', undoD.ok === true);

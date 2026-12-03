@@ -2047,8 +2047,12 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       const rec = getExecution(requestId);
       if (rec?.status !== 'cancelled') return;
       const text = 'Permintaan dibatalkan.';
-      if (!scope || isScopeDisplayed(scope)) setMessages((prev) => [...prev, { role: 'assistant', content: text, ts: Date.now() }]);
-      persistMessageScoped('assistant', text, scope);
+      // Scope di-resolve ulang (pola postAssistant): migrasi B5-3
+      // selama pacing memindahkan percakapan — catatan batal milik
+      // percakapan tujuan migrasi, bukan scope tangkapan pra-migrasi.
+      const cancelScope = scope ? resolveSendScope(scope) : null;
+      if (!cancelScope || isScopeDisplayed(cancelScope)) setMessages((prev) => [...prev, { role: 'assistant', content: text, ts: Date.now() }]);
+      persistMessageScoped('assistant', text, cancelScope);
     };
     try {
       const sequence = stageSequenceForReply(kind);
@@ -2073,7 +2077,19 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       finishLocalExec('failed');
       return false;
     }
-    const replyDisplayed = !scope || isScopeDisplayed(scope);
+    // Scope di-resolve ULANG sesudah pacing (pola postAssistant yang
+    // me-resolve sesudah gateWait): selama minimum-display, efek
+    // migrasi B5-3 bisa memindahkan percakapan ke proyek yang baru
+    // dibuat aksi ini sendiri — cacat live Push #21 skenario 3:
+    // aktivasi revisi tanpa proyek aktif membuat proyek + migrasi,
+    // lalu bubble aktivasi (termasuk kalimat "proyek dibuat untuk
+    // draft ini") hilang karena scope tangkapan pra-migrasi tidak
+    // lagi tampil dan persist mendarat di percakapan asal. Balasan
+    // pasca-await milik percakapan TUJUAN migrasi; switch manual ke
+    // percakapan lain tidak punya pemetaan migrasi sehingga tetap
+    // pulang ke asal (semantik S3-C utuh).
+    const finalScope = scope ? resolveSendScope(scope) : null;
+    const replyDisplayed = !finalScope || isScopeDisplayed(finalScope);
     // Reveal per kata (owner 2026-11-28): balasan lokal juga tampil
     // kata per kata lewat beginStreamingReveal — bukan ditempel
     // sekaligus. Urutan tetap gate → reveal: minimum-display di atas
@@ -2081,10 +2097,11 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     // jawaban kosong/reduced-motion tetap tampil-sekaligus lewat
     // fallback di dalam helpernya.
     if (replyDisplayed) beginStreamingReveal({ role: 'assistant', content, ts: Date.now(), actions: opts?.actions, questionnaire: opts?.questionnaire, quickActionResponse: opts?.quickActionResponse, followUpSuggestions: opts?.followUpSuggestions, isError: opts?.isError });
-    persistMessageScoped('assistant', content, scope);
+    persistMessageScoped('assistant', content, finalScope);
     // Cacat A1: pesan ini mungkin tampilan draft baru (mis. tombol
-    // "Susun draft RAB") — catat kepemilikannya untuk percakapan ini.
-    captureConversationDraft(content, conversationId, projectId);
+    // "Susun draft RAB") — catat kepemilikannya untuk percakapan ini
+    // (tujuan migrasi bila percakapan berpindah selama pacing).
+    captureConversationDraft(content, finalScope?.conversationId ?? conversationId, finalScope?.projectId ?? projectId);
     finishLocalExec();
     return true;
   };

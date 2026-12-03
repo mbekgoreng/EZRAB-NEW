@@ -872,7 +872,11 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
           </main>
         ) : activeMenu === 'ded-ai' ? (
           <main className="pf-main-locked" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', background: 'var(--ez-color-background)' }}>
-            <DedAiEstimateView onNavigateToTab={(tab) => setActiveMenu(tab)} />
+            {/* Ronde 5 (2026-12-03): teruskan projectId tujuan ke
+                route — tanpa itu route ditulis proyek ambient dan
+                efek sinkronisasi route di atas membatalkan target
+                finalisasi DED (cacat live Push #21). */}
+            <DedAiEstimateView onNavigateToTab={(tab, projId) => setActiveMenu(tab, projId)} />
           </main>
         ) : activeMenu === 'dokumen-ai' ? (
           <main className="pf-main-locked" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', background: 'var(--ez-color-background)' }}>

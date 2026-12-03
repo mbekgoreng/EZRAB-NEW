@@ -65,7 +65,12 @@ import { FeaturePageShell } from '../../components/feature-shell/FeaturePageShel
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
 
 interface Props {
-  onNavigateToTab?: (tab: string) => void;
+  // Ronde 5 (2026-12-03, cacat live Push #21): navigasi membawa
+  // projectId tujuan eksplisit. URL adalah otoritas konteks proyek
+  // (WorkspaceView) — tanpa argumen ini, route ditulis dengan proyek
+  // ambient dan efek sinkronisasi route membatalkan
+  // setCurrentProjectId(target) sesudah finalisasi.
+  onNavigateToTab?: (tab: string, projectId?: string | null) => void;
 }
 
 type Screen = 'input' | 'progress' | 'result';
@@ -1186,8 +1191,38 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       finalizeTargetProjectId: finalizeTargetProjectIdRef.current,
       sessionTargetProjectId: session.targetProjectId,
     });
+    // Ronde 5 (2026-12-03, cacat live Push #21): resolusi saja tidak
+    // cukup — navigasi HARUS membawa target ke route. URL adalah
+    // otoritas konteks proyek: setCurrentProjectId(target) tanpa
+    // argumen navigasi dibatalkan efek sinkronisasi route
+    // WorkspaceView, yang menulis ulang proyek ambient dari route
+    // DED (/app/projects/<ambient>/ded-ai). Bukti live: merge benar
+    // ke "Gambar_Kerja", tombol membuka spreadsheet proyek ambient
+    // kosong.
+    if (targetProjectId && !projects.some((p) => p.id === targetProjectId)) {
+      // Target tercatat tetapi proyeknya tidak ditemukan (mis.
+      // terhapus) — katakan jujur, jangan diam-diam membuka
+      // spreadsheet proyek lain.
+      notificationBus.publish({
+        type: 'error',
+        title: t('ai.ded.view.nav_target_title'),
+        message: t('ai.ded.view.nav_target_missing'),
+      });
+      return;
+    }
+    if (!targetProjectId && finalized) {
+      // Finalisasi sudah terjadi di sesi ini tetapi proyek tujuannya
+      // tidak dapat ditentukan — membuka proyek ambient akan
+      // menyamar sebagai hasil finalisasi. Nyatakan terbuka.
+      notificationBus.publish({
+        type: 'error',
+        title: t('ai.ded.view.nav_target_title'),
+        message: t('ai.ded.view.nav_target_unknown'),
+      });
+      return;
+    }
     if (targetProjectId) setCurrentProjectId(targetProjectId);
-    if (onNavigateToTab) onNavigateToTab('rab-estimasi');
+    if (onNavigateToTab) onNavigateToTab('rab-estimasi', targetProjectId ?? undefined);
   };
 
   // TIDAK ADA cleanup unmount yang membatalkan lari di sini — unmount

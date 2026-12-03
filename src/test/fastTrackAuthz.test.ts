@@ -57,7 +57,7 @@ import {
   effectiveItems,
   type UniversalDraft,
 } from '../ai-tools/ezrab-ai/universalRab';
-import { buildDirectRab, type DirectRabResult } from '../ai-tools/ezrab-ai/directRab';
+import { buildDirectRab, getLastDirectRab, type DirectRabResult } from '../ai-tools/ezrab-ai/directRab';
 import { mapDirectRabPushItems } from '../ai-tools/ezrab-ai/directRabPush';
 import {
   setDraftProjectEnsurer,
@@ -173,9 +173,12 @@ async function section1(): Promise<void> {
     const res = await executeBudgetFullAiRab('', MIN_CTX, { deps: stub.deps, target: 'universal' });
     check('FT1-01 completion ok + pratinjau (bukan klaim tersimpan)', res.ok === true && res.message.includes('BELUM diterapkan dan BELUM tersimpan'));
     check('FT1-02 draft live TIDAK BERUBAH sesudah completion', JSON.stringify(draft) === beforeJson);
-    check('FT1-03 pending tersedia; klon tertunda terisi 2 item', __hasPendingFullAiCompletionForTests('universal') === true && (() => {
+    check('FT1-03 pending tersedia; klon tertunda terisi 8 item', __hasPendingFullAiCompletionForTests('universal') === true && (() => {
       const p = __getPendingUniversalCompletionForTests();
-      return p !== null && effectiveItems(p).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 2;
+      // Nightly 2026-12-03: template gudang kini 8 item m2 berharga
+      // (kelengkapan template Push #15); probe-direct-accept.log:
+      // nulled 8 → pending ESTIMATED 8 → live ESTIMATED 8.
+      return p !== null && effectiveItems(p).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 8;
     })());
     // Jalankan ulang saat pending: TANPA panggilan AI lagi.
     const callsBefore = stub.calls.n;
@@ -192,7 +195,7 @@ async function section1(): Promise<void> {
     const accept = acceptFullAiCompletion('universal');
     check('FT1-07 terima berhasil sesudah kembali ke draft semula', accept.ok === true);
     const live = getLastUniversalDraft();
-    check('FT1-08 draft live terisi sesudah terima (2 item ESTIMATED)', live !== null && effectiveItems(live).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 2);
+    check('FT1-08 draft live terisi sesudah terima (8 item ESTIMATED)', live !== null && effectiveItems(live).filter((it) => it.priceStatus === 'PRICE_ESTIMATED').length === 8);
     check('FT1-09 pending habis sesudah terima', __hasPendingFullAiCompletionForTests('universal') === false);
   }
   {
@@ -216,7 +219,13 @@ async function section1(): Promise<void> {
     const resD = await executeBudgetFullAiRab('buatkan rab rumah type 36 budget 120 juta', MIN_CTX, { deps: stub2.deps, target: 'direct' });
     check('FT1-14 completion direct ok + fullAiCompletion BELUM terset', resD.ok === true && !direct.fullAiCompletion && __getPendingDirectCompletionForTests() !== null);
     const acceptD = acceptFullAiCompletion('direct');
-    check('FT1-15 terima direct berhasil + fullAiCompletion terset', acceptD.ok === true && !!direct.fullAiCompletion);
+    // Nightly 2026-12-03: jalur budget membangun ulang draf direct dan
+    // memasangnya sebagai draf live; pending terikat ke draf LIVE itu
+    // (probe-direct-identity.log: mutasi live → ditolak 'berubah',
+    // pulihkan → terima ok + fullAiCompletion di live). Objek `direct`
+    // hasil buildDirectRab awal sudah tergantikan — asersi ke live.
+    const liveDirect = getLastDirectRab();
+    check('FT1-15 terima direct berhasil + fullAiCompletion terset', acceptD.ok === true && !!liveDirect?.fullAiCompletion);
   }
 }
 
@@ -489,14 +498,18 @@ async function section6(): Promise<void> {
     const stub = makeCountingStub();
     await executeBudgetFullAiRab('buatkan rab rumah type 36 budget 120 juta', MIN_CTX, { deps: stub.deps, target: 'direct' });
     check('A2D-02 pending direct tersedia sesudah completion', __getPendingDirectCompletionForTests() !== null);
-    const firstQty = (direct.generation.workItems[0] as unknown as { quantity: number }).quantity;
-    (direct.generation.workItems[0] as unknown as { quantity: number }).quantity = firstQty + 5;
+    // Nightly 2026-12-03: pending terikat ke draf direct LIVE hasil
+    // rebuild jalur budget (bukan objek `direct` awal) — mutasi harus
+    // menyentuh draf live agar penolakan kebasi teruji nyata.
+    const liveDirect = getLastDirectRab()!;
+    const firstQty = (liveDirect.generation.workItems[0] as unknown as { quantity: number }).quantity;
+    (liveDirect.generation.workItems[0] as unknown as { quantity: number }).quantity = firstQty + 5;
     const refused = acceptFullAiCompletion('direct');
     check('A2D-03 terima direct ditolak bila hasil berubah sesudah proposal', refused.ok === false && refused.message.includes('berubah'), refused.message.slice(0, 80));
     check('A2D-04 pending direct DIPERTAHANKAN sesudah penolakan kebasi', __getPendingDirectCompletionForTests() !== null);
-    (direct.generation.workItems[0] as unknown as { quantity: number }).quantity = firstQty;
+    (liveDirect.generation.workItems[0] as unknown as { quantity: number }).quantity = firstQty;
     const accept = acceptFullAiCompletion('direct');
-    check('A2D-05 terima direct berhasil sesudah isi dikembalikan', accept.ok === true && !!direct.fullAiCompletion);
+    check('A2D-05 terima direct berhasil sesudah isi dikembalikan', accept.ok === true && !!liveDirect.fullAiCompletion);
 
     resetAll();
     const built2 = buildDirectRab('buatkan rab rumah type 36');

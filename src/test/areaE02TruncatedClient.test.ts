@@ -141,7 +141,17 @@ async function main(): Promise<void> {
   console.log('§6 View meneruskan res.truncated ke kedua gerbang (pin sumber)');
   const viewSrc = readFileSync('src/ai-tools/ezrab-ai/view.tsx', 'utf8');
   check('6.1 gerbang tersusun menerima res.truncated', viewSrc.includes('composedReplyPassesGate(replyText, composedPending.figures, res.truncated)'));
-  check('6.2 gerbang revisi menerima res.truncated', viewSrc.includes('revisionReplyPassesGate(replyText, plan, res.truncated)'));
+  check('6.2 gerbang revisi menerima res.truncated', (() => {
+    // Nightly 2026-12-03: panggilan gerbang revisi pindah ke
+    // chatDraftRevision (applyDirectRevisionFromReply dkk); view
+    // meneruskan `truncated: res.truncated === true` di kedua situs
+    // panggilan dan gerbang menerima opts.truncated.
+    const revSrc = readFileSync('src/ai-tools/ezrab-ai/chatDraftRevision.ts', 'utf8');
+    const passCount = (viewSrc.match(/truncated: res\.truncated === true/g) ?? []).length;
+    return passCount >= 2
+      && revSrc.includes('revisionReplyPassesGate(replyText, detailed.plan, opts.truncated)')
+      && revSrc.includes('if (truncated === true) return false;');
+  })());
   check('6.3 jalur umum menambahkan catatan terpotong', viewSrc.includes('appendTruncationNote(res.reply'));
 
   console.log(`\nareaE02TruncatedClient: ${passed} PASS, ${failed} FAIL`);

@@ -91,9 +91,11 @@ check('1.3 handleOpenSpreadsheet menuju tab yang sama dengan jalur standar', () 
   const oIdx = view.indexOf('const handleOpenSpreadsheet');
   assert.ok(oIdx >= 0, 'handleOpenSpreadsheet ditemukan');
   // Sisa 4a (2026-12-03): handler menyelesaikan proyek tujuan
-  // finalisasi sebelum berpindah tab yang sama.
-  const seg = view.slice(oIdx, oIdx + 1200);
-  assert.ok(seg.includes("onNavigateToTab('rab-estimasi')"), "tujuan = tab 'rab-estimasi'");
+  // finalisasi sebelum berpindah tab yang sama. Ronde 5: navigasi
+  // membawa target ke route (tanpa itu route-sync membatalkan
+  // target — cacat live Push #21).
+  const seg = view.slice(oIdx, oIdx + 3200);
+  assert.ok(seg.includes("onNavigateToTab('rab-estimasi', targetProjectId ?? undefined)"), "tujuan = tab 'rab-estimasi' + proyek tujuan");
   assert.ok(seg.includes('resolveFinalizeSpreadsheetTarget({'), 'target proyek tujuan diselesaikan eksplisit');
   // Jalur standar memakai handler yang sama (bukan tujuan berbeda).
   const stdIdx = stdView.indexOf('onOpenSpreadsheet');
@@ -255,9 +257,9 @@ check('3.1 DedAiResultView: tombol Buka RAB tetap di footer aksi (kini membawa p
 check('3.2 view.tsx: handler handleOpenSpreadsheet tetap menuju tab rab-estimasi', () => {
   const oIdx = view.indexOf('const handleOpenSpreadsheet = (projectId?: string) => {');
   assert.ok(oIdx >= 0, 'handler ditemukan');
-  const seg = view.slice(oIdx, oIdx + 1200);
-  assert.ok(seg.includes("if (onNavigateToTab) onNavigateToTab('rab-estimasi');"),
-    'isi handler tetap: navigasi tab rab-estimasi');
+  const seg = view.slice(oIdx, oIdx + 3200);
+  assert.ok(seg.includes("if (onNavigateToTab) onNavigateToTab('rab-estimasi', targetProjectId ?? undefined);"),
+    'isi handler tetap: navigasi tab rab-estimasi membawa proyek tujuan (ronde 5)');
 });
 
 console.log(`\nd05FullAiFinalizeNav: ${passed} passed, ${failed} failed`);

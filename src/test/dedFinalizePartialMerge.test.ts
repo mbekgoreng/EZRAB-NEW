@@ -459,14 +459,77 @@ check('S4-NAV-03 wiring: result view meneruskan projectId, induk menjadikan targ
   const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
   assert.ok(dedView.includes('resolveFinalizeSpreadsheetTarget({'), 'handler induk menyelesaikan target eksplisit');
   const navIdx = dedView.indexOf('const handleOpenSpreadsheet');
-  const navSeg = dedView.slice(navIdx, navIdx + 1200);
+  const navSeg = dedView.slice(navIdx, navIdx + 3200);
   assert.ok(navSeg.includes('setCurrentProjectId(targetProjectId)'), 'proyek tujuan dijadikan aktif');
   assert.ok(
-    navSeg.indexOf('setCurrentProjectId(targetProjectId)') < navSeg.indexOf("onNavigateToTab('rab-estimasi')"),
+    navSeg.indexOf('setCurrentProjectId(targetProjectId)') < navSeg.indexOf("onNavigateToTab('rab-estimasi', targetProjectId"),
     'set aktif SEBELUM berpindah menu',
   );
   assert.equal((dedView.match(/finalizeTargetProjectIdRef\.current = projectId/g) ?? []).length, 2, 'kedua handler finalisasi mencatat target');
   assert.ok(dedView.includes('return { ok: true, message: dupMessage, projectId, projectName }'), 'jalur duplikat mengembalikan proyek tujuan');
+});
+
+/* ================= Ronde 5: navigasi membawa target ke route =================
+ * Cacat live Push #21 (2026-12-03): resolver ronde 4 benar, tetapi
+ * navigasi tidak membawa target ke route. URL otoritas konteks proyek
+ * (WorkspaceView): onNavigateToTab DED membuang argumen proyek,
+ * setActiveMenu menulis route proyek ambient, lalu efek sinkronisasi
+ * route membatalkan setCurrentProjectId(target). Merge benar ke
+ * "Gambar_Kerja" (PRJ-202612-C3WJ), tombol membuka spreadsheet
+ * proyek ambient kosong (PRJ-202612-73NV). */
+
+check('S5-NAV-04 target finalisasi (proyek baru dibuat finalisasi) menang atas ambient sesi', () => {
+  assert.equal(
+    resolveFinalizeSpreadsheetTarget({ explicitProjectId: 'PRJ-202612-C3WJ', finalizeTargetProjectId: null, sessionTargetProjectId: 'PRJ-202612-73NV' }),
+    'PRJ-202612-C3WJ',
+    'target eksplisit hasil finalisasi (proyek baru) menang atas ambient',
+  );
+  assert.equal(
+    resolveFinalizeSpreadsheetTarget({ explicitProjectId: undefined, finalizeTargetProjectId: 'PRJ-202612-C3WJ', sessionTargetProjectId: 'PRJ-202612-73NV' }),
+    'PRJ-202612-C3WJ',
+    'target ref finalisasi menang atas ambient sesi',
+  );
+});
+
+check('S5-NAV-05 wiring route: navigasi DED membawa projectId tujuan sampai setActiveMenu', () => {
+  const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
+  assert.ok(
+    dedView.includes('onNavigateToTab?: (tab: string, projectId?: string | null) => void'),
+    'kontrak onNavigateToTab membawa projectId',
+  );
+  assert.ok(
+    dedView.includes("onNavigateToTab('rab-estimasi', targetProjectId ?? undefined)"),
+    'handler navigasi meneruskan target teresolusi ke route',
+  );
+  const workspace = srcOf('../components/dashboard/WorkspaceView.tsx');
+  const mountIdx = workspace.indexOf('<DedAiEstimateView');
+  assert.ok(mountIdx >= 0, 'mount DedAiEstimateView ditemukan');
+  const mountSeg = workspace.slice(mountIdx, mountIdx + 200);
+  assert.ok(
+    mountSeg.includes('onNavigateToTab={(tab, projId) => setActiveMenu(tab, projId)}'),
+    'WorkspaceView meneruskan projId DED ke setActiveMenu (route ditulis proyek tujuan)',
+  );
+  assert.ok(
+    !mountSeg.includes('onNavigateToTab={(tab) => setActiveMenu(tab)}'),
+    'mount DED tidak lagi membuang argumen proyek (akar cacat live Push #21)',
+  );
+});
+
+check('S5-NAV-06 target tak teresolusi sesudah finalisasi → jujur, bukan spreadsheet ambient', () => {
+  const dedView = srcOf('../ai-tools/ded-ai-estimate/view.tsx');
+  const navIdx = dedView.indexOf('const handleOpenSpreadsheet');
+  const navSeg = dedView.slice(navIdx, navIdx + 3200);
+  assert.ok(navSeg.includes("t('ai.ded.view.nav_target_missing')"), 'target tercatat tapi proyek hilang → pesan jujur');
+  assert.ok(navSeg.includes('!projects.some((p) => p.id === targetProjectId)'), 'keberadaan proyek tujuan diperiksa');
+  assert.ok(navSeg.includes('!targetProjectId && finalized'), 'finalisasi tanpa target teresolusi dikenali');
+  assert.ok(navSeg.includes("t('ai.ded.view.nav_target_unknown')"), 'target tak diketahui → pesan jujur');
+  const navCallIdx = navSeg.indexOf("onNavigateToTab('rab-estimasi', targetProjectId");
+  assert.ok(navSeg.indexOf('nav_target_missing') < navCallIdx, 'guard proyek-hilang sebelum navigasi');
+  assert.ok(navSeg.indexOf('nav_target_unknown') < navCallIdx, 'guard target-tak-diketahui sebelum navigasi');
+  const dict = srcOf('../i18n/dictionaries.ts');
+  assert.equal((dict.match(/nav_target_title:/g) ?? []).length, 4, 'kunci nav_target_title ada di 4 locale');
+  assert.equal((dict.match(/nav_target_missing:/g) ?? []).length, 4, 'kunci nav_target_missing ada di 4 locale');
+  assert.equal((dict.match(/nav_target_unknown:/g) ?? []).length, 4, 'kunci nav_target_unknown ada di 4 locale');
 });
 
 /* ================= Sisa 4b: retry provider transient + klasifikasi gerbang ================= */

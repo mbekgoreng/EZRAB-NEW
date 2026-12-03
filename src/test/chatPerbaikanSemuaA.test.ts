@@ -201,10 +201,14 @@ async function main() {
   });
 
   await check('E-02 keempat string voice-input tetap ada sebagai teks polos setara', () => {
-    assert(view.includes('Browser ini tidak mendukung voice input. Coba buka di Chrome Android/desktop ya.'), 'pesan browser-tak-dukung harus tetap ada tanpa emoji');
-    assert(view.includes('Izin mikrofon ditolak. Izinkan akses mic di pengaturan browser ya.'), 'pesan izin-ditolak harus tetap ada tanpa emoji');
-    assert(view.includes('Voice input gagal. Coba ketik manual ya.'), 'pesan voice-gagal harus tetap ada tanpa emoji');
-    assert(view.includes('Mendengarkan… bicara sekarang'), 'indikator mendengarkan harus tetap ada tanpa emoji');
+    // Nightly 2026-12-03: string pindah ke kamus i18n (view memakai
+    // t('ai.chat.*')); pin kunci di view + nilai id persis di kamus,
+    // tetap tanpa emoji.
+    const dict = read('src/i18n/dictionaries.ts');
+    assert(view.includes("t('ai.chat.err_voice_unsupported')") && dict.includes("'Browser ini tidak mendukung voice input. Coba buka di Chrome Android/desktop ya.'"), 'pesan browser-tak-dukung harus tetap ada tanpa emoji');
+    assert(view.includes("t('ai.chat.err_mic_denied')") && dict.includes("'Izin mikrofon ditolak. Izinkan akses mic di pengaturan browser ya.'"), 'pesan izin-ditolak harus tetap ada tanpa emoji');
+    assert(view.includes("t('ai.chat.err_voice_failed')") && dict.includes("'Voice input gagal. Coba ketik manual ya.'"), 'pesan voice-gagal harus tetap ada tanpa emoji');
+    assert(view.includes("t('ai.chat.listening')") && dict.includes("'Mendengarkan… bicara sekarang'"), 'indikator mendengarkan harus tetap ada tanpa emoji');
   });
 
   await check('E-03 tidak ada emoji baru yang diselipkan pada wajah kegagalan (🥺 hilang)', () => {
