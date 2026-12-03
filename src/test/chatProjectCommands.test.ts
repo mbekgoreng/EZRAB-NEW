@@ -14,6 +14,7 @@ import {
   PROJECT_COMMAND_INTENTS,
   matchProjectCommand,
   cleanProjectTarget,
+  cleanCreateProjectName,
   resolveProjectTarget,
   buildDeleteConfirmActions,
   handleProjectCommand,
@@ -425,6 +426,79 @@ function makeCtx(over: Partial<ProjectCommandContext> = {}): {
   assert(handleProjectCommand('QUERY_PROJECT_TOTAL', undefined, ctx) === null, 'J2: QUERY_PROJECT_TOTAL → null');
   assert(handleProjectCommand('UNKNOWN', undefined, ctx) === null, 'J3: UNKNOWN → null');
   assert(handleProjectCommand('DELETE_PROJECT_CONFIRM', 'p1', ctx) !== null, 'J4: DELETE_PROJECT_CONFIRM ditangani (bukan null)');
+}
+
+/* --- K. Parser nama CREATE_PROJECT: pengantar nama (bukti live
+ * 2026-12-04: "buatkan proyek baru namanya Rumah Uji Push25" membuat
+ * proyek bernama "namanya Rumah Uji Push25"). Pembersihan hidup di
+ * cleanCreateProjectName — helper bersama handler + gerbang
+ * konfirmasi (kesinkronan gerbang diuji di p1AuthzConfirmation §10).
+ * Pola router TIDAK diubah: param tetap membawa pengantar, helper
+ * yang membuangnya. --- */
+
+{
+  assert(cleanCreateProjectName('namanya Rumah Uji Push25') === 'Rumah Uji Push25', 'K1: "namanya X" → X');
+  assert(cleanCreateProjectName('bernama Villa Teduh') === 'Villa Teduh', 'K2: "bernama X" → X');
+  assert(cleanCreateProjectName('dengan nama Griya Asri') === 'Griya Asri', 'K3: "dengan nama X" → X');
+  assert(cleanCreateProjectName('"Namanya House"') === 'Namanya House', 'K4: nama berkutip utuh (pengantar di dalam kutip tidak dibuang)');
+  assert(cleanCreateProjectName('namanya "Namanya House"') === 'Namanya House', 'K5: pengantar + kutip → isi kutip utuh');
+  assert(cleanCreateProjectName('“Namanya House”') === 'Namanya House', 'K6: kutip lengkung utuh');
+  assert(cleanCreateProjectName('Rumah Impian') === 'Rumah Impian', 'K7: nama polos utuh (perilaku lama)');
+  assert(cleanCreateProjectName('namanya') === '', 'K8: pengantar saja → kosong (jalur klarifikasi)');
+  assert(cleanCreateProjectName('nama proyeknya: Taman Melati') === 'Taman Melati', 'K9: "nama proyeknya:" → nama sesudah titik dua');
+  assert(cleanCreateProjectName('Nama: Griya Asri') === 'Griya Asri', 'K10: "Nama:" case-insensitive → nama');
+  assert(cleanCreateProjectName('baru') === 'baru', 'K11: "baru" diteruskan apa adanya (penjaga baru di handler tetap berlaku)');
+  assert(cleanCreateProjectName('Rumah Impian.') === 'Rumah Impian', 'K12: tanda baca akhir kalimat tetap dipangkas');
+  assert(cleanCreateProjectName('Rumah namanya Asri') === 'Rumah namanya Asri', 'K13: kata pengantar di TENGAH nama tidak disentuh');
+  assert(cleanCreateProjectName('Namanya House') === 'House', 'K14: trade-off terdokumentasi — nama tanpa kutip berawalan pengantar kehilangan kata pertama (konfirmasi mengutip hasil; berkutip selalu utuh)');
+  assert(cleanCreateProjectName(undefined) === '', 'K15: param undefined → kosong');
+}
+
+function createViaMatch(text: string): { matched: boolean; created: string[]; nav: string[]; message: string } {
+  const m = matchProjectCommand(text);
+  const { ctx, calls } = makeCtx();
+  const res = m ? handleProjectCommand(m.intent, m.param, ctx) : null;
+  return { matched: m?.intent === 'CREATE_PROJECT', created: calls.create, nav: calls.nav, message: res?.message ?? '' };
+}
+
+{
+  const r = createViaMatch('buatkan proyek baru namanya Rumah Uji Push25');
+  assert(r.matched && r.created.length === 1 && r.created[0] === 'Rumah Uji Push25', 'K16: bukti live — "buatkan proyek baru namanya Rumah Uji Push25" → proyek "Rumah Uji Push25"');
+}
+{
+  const r = createViaMatch('buat proyek bernama Villa Teduh');
+  assert(r.matched && r.created.length === 1 && r.created[0] === 'Villa Teduh', 'K17: "buat proyek bernama Villa Teduh" → "Villa Teduh"');
+}
+{
+  const r = createViaMatch('buat proyek dengan nama Griya Asri');
+  assert(r.matched && r.created.length === 1 && r.created[0] === 'Griya Asri', 'K18: "buat proyek dengan nama Griya Asri" → "Griya Asri"');
+}
+{
+  const r = createViaMatch('buat proyek "Namanya House"');
+  assert(r.matched && r.created.length === 1 && r.created[0] === 'Namanya House', 'K19: \'buat proyek "Namanya House"\' → berkutip utuh');
+}
+{
+  const r = createViaMatch('buat proyek namanya "Namanya House"');
+  assert(r.matched && r.created.length === 1 && r.created[0] === 'Namanya House', 'K20: \'buat proyek namanya "Namanya House"\' → isi kutip utuh');
+}
+{
+  const r = createViaMatch('buat proyek Rumah Impian');
+  assert(r.matched && r.created.length === 1 && r.created[0] === 'Rumah Impian', 'K21: "buat proyek Rumah Impian" → perilaku lama utuh');
+}
+{
+  const r = createViaMatch('buat proyek namanya');
+  assert(r.matched && r.created.length === 0 && r.message.includes('nama apa'), 'K22: "buat proyek namanya" → klarifikasi nama, bukan proyek bernama "namanya"');
+}
+{
+  const r = createViaMatch('buat proyek namanya baru');
+  assert(r.matched && r.created.length === 0 && r.nav.length === 1 && r.nav[0] === 'proyek', 'K23: "namanya baru" → penjaga baru sesudah pembersihan: navigasi, bukan proyek bernama "baru"');
+}
+{
+  // "buat proyek baru" tidak pernah membuat proyek bernama "baru":
+  // pola CREATE_PROJECT memblokirnya (A4) sehingga perintah jatuh ke
+  // jalur non-CREATE_PROJECT; bila param "baru" mencapai handler,
+  // penjaga E5–E7 menavigasi (perilaku OPEN_PROJECT_CREATE).
+  assert(matchProjectCommand('buat proyek baru') === null, 'K24: "buat proyek baru" → bukan CREATE_PROJECT (tidak ada proyek bernama "baru")');
 }
 
 console.log(`chatProjectCommands: ${passed} passed, ${failed} failed`);

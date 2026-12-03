@@ -1006,6 +1006,45 @@ async function main(): Promise<void> {
     check('A2E-05 spek dasar hilang → BASE_MISSING', missing.ok === false && !missing.ok && missing.reason === 'BASE_MISSING');
   }
 
+  /* ================================================================
+   * §10. Parser nama CREATE_PROJECT — gerbang & handler SATU nama
+   * ternormalisasi (helper bersama cleanCreateProjectName): masukan
+   * "namanya X" ditanya, diklaim, dibuat, dan diaudit sebagai "X"
+   * (bukti live 2026-12-04: proyek tercipta bernama
+   * "namanya Rumah Uji Push25").
+   * ================================================================ */
+  console.log('== §10. Nama CREATE_PROJECT gerbang==handler ==');
+  {
+    resetRegistry();
+    asEstimator();
+    const ctx = makeCtx();
+    const ask = executeIntent('CREATE_PROJECT', 'namanya Rumah Uji Push25', ctx);
+    check('PN-01 gerbang mengutip nama bersih "Rumah Uji Push25"', ask.ok === true && ask.message.includes('Buat proyek baru "Rumah Uji Push25"?'), ask.message.slice(0, 80));
+    check('PN-02 gerbang belum membuat proyek', createdProjectNames.length === 0);
+    const btn = (ask.actions ?? [])[0];
+    check(
+      'PN-03 tombol konfirmasi membawa param nama bersih',
+      !!btn && btn.action.kind === 'intent' && (btn.action as { param?: string }).param === 'Rumah Uji Push25',
+    );
+    // Klaim dengan param MENTAH ("namanya …"): sidik gerbang dihitung
+    // dari nama ternormalisasi yang sama dengan handler → cocok.
+    const exec = executeDirectConfirmation('CREATE_PROJECT', 'namanya Rumah Uji Push25', ctx);
+    check('PN-04 klaim param mentah cocok sidik → proyek dibuat', exec.ok === true && createdProjectNames.length === 1, exec.message.slice(0, 80));
+    check('PN-05 handler membuat nama bersih yang sama', createdProjectNames[0] === 'Rumah Uji Push25');
+    const createRec = listMutationAuditRecords().find((r) => r.operation === 'CREATE_PROJECT');
+    check(
+      'PN-06 record audit memakai nama bersih yang sama',
+      !!createRec && JSON.stringify(createRec.after).includes('Rumah Uji Push25') && !JSON.stringify(createRec.after).includes('namanya'),
+    );
+    // Pengantar saja → klarifikasi handler, tanpa tombol & tanpa buat.
+    const clarify = executeIntent('CREATE_PROJECT', 'namanya', ctx);
+    check(
+      'PN-07 "namanya" saja → klarifikasi nama, tanpa buat',
+      clarify.ok === true && clarify.message.includes('nama apa') && createdProjectNames.length === 1 && (clarify.actions ?? []).length === 0,
+      clarify.message.slice(0, 80),
+    );
+  }
+
   console.log(`\np1AuthzConfirmation: ${pass} passed, ${fail} failed`);
   process.exit(fail > 0 ? 1 : 0);
 }

@@ -80,6 +80,11 @@ export const PROJECT_PATTERNS: ProjectPattern[] = [
   // TRADE-OFF yang disengaja: nama proyek yang diawali kata "Baru"
   // ("Baru Jaya") ikut terpotong menjadi "Jaya" — pesan konfirmasi
   // mengutip nama yang dibuat sehingga pengguna bisa mengoreksi.
+  // Kata pengantar nama sesudah "proyek" ("namanya Rumah Impian",
+  // "bernama Villa Teduh") ikut tertangkap grup ini apa adanya —
+  // pembersihannya hidup di cleanCreateProjectName (dipakai handler
+  // + gerbang konfirmasi), BUKAN di pola ini, agar kedua sisi tetap
+  // sinkron dan pola lain tidak terpengaruh.
   // PENJAGA ANTI-"rab" (Phase 2, 2026-11-23 — regresi c96881c,
   // P5A-01/03/06/24): segmen antara kata kerja dan "proyek" memakai
   // tempered token `(?:(?!\brab\b).)*` sebagai ganti `.*`, sehingga
@@ -198,6 +203,58 @@ export function cleanProjectTarget(raw: string): string {
   return s.replace(/\s+/g, ' ');
 }
 
+/**
+ * Bersihkan nama proyek dari param CREATE_PROJECT — SATU sumber
+ * kebenaran untuk handler (handleCreateProject) DAN gerbang
+ * konfirmasi (gateProjectCommandConfirmation di actionRegistry):
+ * sidik konfirmasi dihitung dari nama ternormalisasi ini, jadi kedua
+ * sisi WAJIB memakai helper yang sama agar klaim tombol tidak
+ * pernah meleset dari nama yang benar-benar dibuat.
+ *
+ * Aturan:
+ * - Param diawali tanda kutip ("..." / “...”): isi kutip diambil
+ *   apa adanya (kutip dibuang, kata pengantar di DALAM kutip tidak
+ *   disentuh) — nama berkutip selalu utuh.
+ * - Selain itu satu lapis pengantar nama di AWAL param dibuang
+ *   (case-insensitive): "namanya", "bernama", "dengan nama",
+ *   "nama proyeknya", "nama proyek", "nama" — masing-masing boleh
+ *   diikuti titik dua ("namanya: Rumah Impian"). Sesudah pengantar
+ *   dibuang, nama berkutip tetap dihormati apa adanya
+ *   ('namanya "Namanya House"' → 'Namanya House').
+ * - Tanda baca akhir kalimat dipangkas ("Rumah Impian." →
+ *   "Rumah Impian") dan spasi dinormalisasi.
+ * - Param yang hanya berisi pengantar ("namanya") → '' (handler
+ *   menjawab klarifikasi nama).
+ *
+ * TRADE-OFF yang disengaja (sejenis trade-off "Baru Jaya" pada pola
+ * router): nama TANPA kutip yang diawali kata pengantar ("Namanya
+ * House") kehilangan kata pertamanya. Pesan konfirmasi mengutip
+ * nama hasil pembersihan sehingga pengguna bisa mengoreksi; nama
+ * berkutip tidak pernah terpotong.
+ */
+const CREATE_PROJECT_NAME_INTRODUCER_RE =
+  /^(?:nama\s+proyeknya|nama\s+proyek|dengan\s+nama|namanya|bernama|nama)\b\s*:?\s*/i;
+
+/** Isi kutip di awal string (kutip lurus/lengkung), atau null bila tidak berkutip. */
+function quotedCreateProjectName(s: string): string | null {
+  const m = s.match(/^["“]([^"”]*)["”]/);
+  if (m) return m[1];
+  // Kutip pembuka tanpa penutup: sisa sesudah kutip adalah isinya.
+  if (s.startsWith('"') || s.startsWith('“')) return s.slice(1);
+  return null;
+}
+
+export function cleanCreateProjectName(param: string | undefined): string {
+  const raw = (param ?? '').trim();
+  if (!raw) return '';
+  const quoted = quotedCreateProjectName(raw);
+  if (quoted !== null) return quoted.trim().replace(/\s+/g, ' ');
+  const rest = raw.replace(CREATE_PROJECT_NAME_INTRODUCER_RE, '').trim();
+  const quotedRest = quotedCreateProjectName(rest);
+  if (quotedRest !== null) return quotedRest.trim().replace(/\s+/g, ' ');
+  return rest.replace(/[?.!…]+$/u, '').trim().replace(/\s+/g, ' ');
+}
+
 const BULK_WORD_RE = /\b(semua|seluruh|setiap)\b/i;
 
 /**
@@ -292,10 +349,12 @@ export function buildDeleteConfirmActions(projectId: string): ChatActionButton[]
 /* ------------------------------------------------------------------ */
 
 function handleCreateProject(param: string | undefined, ctx: ProjectCommandContext): ActionResult {
-  // Param berjalan sampai akhir pesan sehingga tanda baca akhir kalimat
-  // (".", "?") hampir pasti pungtuasi, bukan nama — dipangkas di sini
-  // (beda dari rename yang verbatim karena dibatasi kata "menjadi").
-  const name = (param ?? '').trim().replace(/[?.!…]+$/u, '').trim();
+  // Nama dibersihkan helper bersama cleanCreateProjectName (pengantar
+  // "namanya/bernama/…" dibuang, nama berkutip utuh, tanda baca akhir
+  // kalimat dipangkas) — helper yang sama dipakai gerbang konfirmasi
+  // di actionRegistry agar sidik konfirmasi selalu cocok dengan nama
+  // yang dibuat di sini.
+  const name = cleanCreateProjectName(param);
   if (!name) {
     return { ok: true, message: 'Buat proyek dengan nama apa? Contoh: "buat proyek Rumah Impian".' };
   }

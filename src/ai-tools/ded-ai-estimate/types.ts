@@ -769,6 +769,16 @@ export interface DedPassTraceEntry {
   /** Sprint 3 (B1): alasan eksplisit bila pass dilewati (SKIPPED_*). */
   reason?: string;
   /**
+   * Perbaikan item 3 (2026-12-04, cacat live Push #25): pass ini gagal
+   * (provider/MALFORMED) lalu DIPECAH dua dan dijalankan ulang — jejaknya
+   * TETAP ada di daftar passes untuk audit, tetapi cakupannya diteruskan
+   * ke pass pecahannya sehingga ia TIDAK dihitung sebagai kegagalan dalam
+   * ringkasan parsial (summarizePassOutcomes) maupun keputusan error
+   * nol-item. Anak-anaknyalah yang menentukan hasil akhir cakupan itu.
+   * `reason` menjelaskan belahan + kelas error pemicunya.
+   */
+  supersededBySplit?: boolean;
+  /**
    * Sprint 3.1: jumlah percobaan ulang yang dilakukan untuk pass ini
    * (maksimum 1, hanya untuk outcome MALFORMED — lihat
    * executeDedPassAttempt di service.ts). 0/undefined = tanpa retry.

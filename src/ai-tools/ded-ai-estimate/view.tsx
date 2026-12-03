@@ -27,6 +27,7 @@ import { buildFullAiAttachmentOutput, resolveDedAiMode } from './dedModeUi';
 import { loadPersistedDedMode } from './dedModePersistence';
 import { probeDedPdf, resolvePageScope } from './parser';
 import { DedAiInputView, DedAiSession } from './DedAiInputView';
+import { mapDedServiceProgress } from './dedProgressMapping';
 import { DedAiProgressView, DedAiStage, applyStageMark, getStageDefs, mapProgressStageKey, ProgressSummary } from './DedAiProgressView';
 import {
   cancelDedRun,
@@ -606,23 +607,20 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
           projectName: sess.projectName,
           onProgress: (e) => {
             if (runCancelled()) return;
-            // Petakan progress service (10/30/50) ke 6 tahap, dibagi per file.
-            const base = (fi / sess.files.length) * 100;
-            const span = 100 / sess.files.length;
-            if (e.stage === 'PARSE') {
-              markUpTo('reading', 'active');
-              writeRun({ statusLine: e.message });
-              writeRun({ percent: base + span * 0.1 });
-            } else if (e.stage === 'PICK_MODE') {
-              markUpTo('reading', 'done');
-              markUpTo('extract', 'done');
-              markUpTo('identify', 'active');
-              writeRun({ statusLine: e.message });
-              writeRun({ percent: base + span * 0.3 });
-            } else if (e.stage === 'ANALYZE') {
-              writeRun({ statusLine: `${t('ai.ded.analyzing_a')} ${f.file.name}${t('ai.ded.analyzing_b')}` });
-              writeRun({ percent: base + span * 0.55 });
-            }
+            // Perbaikan item 2 (2026-12-04): pemetaan hidup lewat fungsi
+            // murni mapDedServiceProgress — ANALYZE kini memakai
+            // e.message + percent service apa adanya (hitungan kelompok
+            // halaman bergerak, bukan teks tetap 55%), dan VISION
+            // mendapat cabangnya sendiri. Lihat dedProgressMapping.ts.
+            const mapped = mapDedServiceProgress(e, {
+              fileIndex: fi,
+              fileCount: sess.files.length,
+              fileName: f.file.name,
+            });
+            if (!mapped) return;
+            for (const m of mapped.marks) markUpTo(m.key, m.status);
+            writeRun({ statusLine: mapped.statusLine });
+            writeRun({ percent: mapped.percent });
           },
         });
 

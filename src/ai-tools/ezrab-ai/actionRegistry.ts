@@ -26,7 +26,7 @@ import type { AnswerTransferPlan, ChatAnswerPushItem } from './chatAnswerTransfe
 // Handler perintah deterministik kelompok 1–5 (2026-11-17, gap P2–P8 +
 // P12 audit perintah): logika perintah hidup di ./commands/*, registry
 // hanya mendelegasikan (case di executeIntent, sesudah UNDO_LAST).
-import { handleProjectCommand, resolveProjectTarget, PROJECT_MAX_NAME_LENGTH } from './commands/projectCommands';
+import { handleProjectCommand, resolveProjectTarget, cleanCreateProjectName, PROJECT_MAX_NAME_LENGTH } from './commands/projectCommands';
 import { handleQtoCommand, parseCreateQtoTarget, parseSyncQtoTarget, resolveQtoItemByName, qtoHasTransferablePrice, formatQtoItemLabel, type QtoChatItem, type CreateQtoItemInput } from './commands/qtoCommands';
 import { handleDedDocCommand } from './commands/dedDocCommands';
 import {
@@ -5116,9 +5116,12 @@ function gateProjectCommandConfirmation(
   ctx: ChatActionContext,
 ): ActionResult | null {
   if (intent === 'CREATE_PROJECT') {
-    // Cermin pembersihan nama handleCreateProject (projectCommands.ts)
-    // — sidik dihitung dari nama TERNORMALISASI, bukan param mentah.
-    const name = (param ?? '').trim().replace(/[?.!…]+$/u, '').trim();
+    // Nama ternormalisasi dari helper bersama cleanCreateProjectName
+    // (projectCommands.ts) — sidik dihitung dari nama ini, dan
+    // handleCreateProject memakai helper yang sama sehingga klaim
+    // tombol selalu cocok dengan nama yang benar-benar dibuat
+    // (pengantar "namanya/bernama/…" tidak pernah ikut jadi nama).
+    const name = cleanCreateProjectName(param);
     if (!name || name.toLowerCase() === 'baru' || name.length > PROJECT_MAX_NAME_LENGTH || !ctx.createProject) {
       return null; // handler menjawab sendiri (klarifikasi/navigasi/tolak/fail-closed) — tanpa eksekusi
     }
@@ -5616,7 +5619,7 @@ export function executeIntent(
           projectName: project?.name ?? null,
           before: project ? { name: project.name } : null,
           after: intent === 'CREATE_PROJECT'
-            ? { name: (param ?? '').trim().replace(/[?.!…]+$/u, '').trim() }
+            ? { name: cleanCreateProjectName(param) }
             : intent === 'ARCHIVE_PROJECT' ? { archived: true } : { duplicated: true },
           confirmationRef,
           ok: res.ok,

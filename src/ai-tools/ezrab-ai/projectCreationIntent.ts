@@ -172,6 +172,12 @@ export function buildingTypeFor(def: SubcategoryDef | null): BuildingType | null
 function extractExplicitName(text: string): string | null {
   const patterns = [
     /nama\s+proyek(?:nya)?\s*[:=]?\s*["“]?([^"”\n,.;]{3,60})/i,
+    // "namanya X" — kelas cacat yang sama dengan parser nama
+    // CREATE_PROJECT (cleanCreateProjectName): tanpa pola ini nama
+    // eksplisit sesudah "namanya" hilang. Sesudah pola "nama proyek"
+    // yang lebih spesifik; kutip pembuka opsional dan kutip penutup
+    // dikecualikan dari tangkapan sehingga nama berkutip tetap utuh.
+    /\bnamanya\s+["“]?([^"”\n,.;]{3,60})/i,
     /(?:dengan|ber)?nama\s+["“]([^"”\n]{3,60})["”]/i,
     /\bbernama\s+["“]?([^"”\n,.;]{3,60})/i,
     /proyek\s+["“]([^"”\n]{3,60})["”]/i,

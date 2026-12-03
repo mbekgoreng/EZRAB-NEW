@@ -450,6 +450,55 @@ export const DED_PASS_MAX_MALFORMED_RETRIES = 1;
 export const DED_PASS_MAX_PROVIDER_RETRIES = 1;
 
 /**
+ * Perbaikan item 3 (2026-12-04, cacat live Push #25): anggaran belahan
+ * provider per garis keturunan pass akar — cermin
+ * FULL_AI_PROVIDER_SPLIT_BUDGET di ded-full-ai/service.ts. Satu belahan
+ * provider menghabiskan 2 (dua anak = maks +2 eksekusi pass per akar);
+ * anak mewarisi sisa 0 sehingga tidak ada belahan provider kedua dalam
+ * garis keturunan yang sama. Belahan MALFORMED tidak memakai anggaran
+ * ini (tetap dibatasi kedalaman saja, seperti sebelumnya).
+ */
+export const DED_PROVIDER_SPLIT_BUDGET = 2;
+
+/**
+ * Perbaikan item 3 (2026-12-04): klasifikasi kegagalan provider/model
+ * yang layak split-retry pada jalur standar — cermin
+ * isFullAiProviderFailure (ded-full-ai/service.ts): MODEL_TIMEOUT
+ * (keluaran per panggilan lebih kecil adalah penawarnya), MODEL_ERROR
+ * (provider 5xx/429 — percobaan ulang lebih kecil masuk akal),
+ * MALFORMED_JSON (body gateway tidak terbaca — penawar yang sama).
+ * SENGAJA TIDAK termasuk: NETWORK_ERROR (membelah tidak memperbaiki
+ * konektivitas), AUTH_REQUIRED (membelah tidak memperbaiki auth),
+ * MODEL_PROVIDER_404 dan kelas lain (bukan kegagalan ukuran keluaran).
+ */
+export function isSplittableDedProviderFailure(result: {
+  success: boolean;
+  errorCode?: string | null;
+}): boolean {
+  if (result.success) return false;
+  return (
+    result.errorCode === 'MODEL_TIMEOUT' ||
+    result.errorCode === 'MODEL_ERROR' ||
+    result.errorCode === 'MALFORMED_JSON'
+  );
+}
+
+/**
+ * Perbaikan item 3 (2026-12-04): status pass yang BENAR-BENAR menentukan
+ * keputusan akhir — pass induk yang tersisih oleh belahan
+ * (supersededBySplit) dikecualikan karena cakupannya diteruskan ke
+ * anak-anaknya. Dipakai di titik keputusan error nol-item
+ * (decideNoItemsError), jalur onlyBudgetSkips, dan gerbang item
+ * terhitung (decideCalculableGate) agar induk FAILED/MALFORMED yang
+ * sudah diselamatkan anaknya tidak menyalahkan provider/dokumen.
+ */
+export function effectiveDedPassStatuses(
+  passTraces: ReadonlyArray<DedPassTraceEntry>
+): string[] {
+  return passTraces.filter((t) => !t.supersededBySplit).map((t) => t.status);
+}
+
+/**
  * Sprint 3.1 — Eksekusi satu pass dengan retry TERBATAS untuk keluaran
  * MALFORMED (investigasi landscape Sprint 3: satu run gugur
  * MALFORMED_RESPONSE padahal pass yang sama bisa sah pada percobaan
@@ -811,6 +860,13 @@ export function planDedPasses(
  * Sprint 3 (B1) — Ringkasan status pass untuk envelope. Hasil bersifat
  * parsial bila ada pass yang gagal (FAILED/PARTIAL) atau dilewati
  * (SKIPPED_*) — parsial tidak pernah dilaporkan sebagai sukses penuh.
+ *
+ * Perbaikan item 3 (2026-12-04): pass induk yang tersisih oleh belahan
+ * (supersededBySplit) DIKECUALIKAN dari hitungan — cakupannya
+ * diteruskan ke anak-anaknya, jadi induk yang terbelah tidak lagi
+ * membuat hasil tetap "PARSIAL" padahal anak-anaknya menyelamatkan
+ * seluruh cakupan. Jejak induk tetap ada di daftar passes untuk audit;
+ * anak yang akhirnya gagal tetap terhitung gagal seperti biasa.
  */
 export function summarizePassOutcomes(
   passTraces: ReadonlyArray<DedPassTraceEntry>
@@ -818,7 +874,10 @@ export function summarizePassOutcomes(
   let succeeded = 0;
   let failed = 0;
   let skipped = 0;
+  let counted = 0;
   for (const t of passTraces) {
+    if (t.supersededBySplit) continue;
+    counted++;
     const s = t.passStatus ?? (
       t.status === 'OK' || t.status === 'EMPTY_RESPONSE'
         ? 'SUCCESS'
@@ -833,7 +892,7 @@ export function summarizePassOutcomes(
     else failed++;
   }
   return {
-    totalPasses: passTraces.length,
+    totalPasses: counted,
     succeededPasses: succeeded,
     failedPasses: failed,
     skippedPasses: skipped,
@@ -1350,7 +1409,22 @@ export class DedAiEstimateService {
     const productId = mode === 'FAST' ? 'DED_AI_FAST' : 'DED_AI_DETAIL';
     const rawItems: any[] = [];
     const passTraces: DedPassTraceEntry[] = [];
-    let lastAiError: any = null;
+    // Perbaikan item 3 (2026-12-04): error provider dicatat PER PASS agar
+    // keputusan akhir hanya memakai error dari pass yang tidak tersisih
+    // belahan — induk FAILED yang anak-anaknya menjawab sah kosong tidak
+    // boleh membuat error akhir menyalahkan provider (dan sebaliknya:
+    // anak yang gagal provider tetap menyalahkan provider).
+    const providerErrorByPassIndex = new Map<number, any>();
+    const effectiveLastAiError = (): any => {
+      for (let i = passTraces.length - 1; i >= 0; i--) {
+        const t = passTraces[i];
+        if (t.supersededBySplit) continue;
+        const err = providerErrorByPassIndex.get(t.passIndex);
+        if (err) return err;
+      }
+      return null;
+    };
+    let splitCount = 0;
 
     // Tanpa batas pemrosesan (2026-11-19): antrean pass, BUKAN loop indeks
     // tetap — pass yang keluarannya MALFORMED (sering berarti JSON
@@ -1360,14 +1434,44 @@ export class DedAiEstimateService {
     // maxTokens TIDAK dinaikkan: gateway menjepit permintaan ke 8.000
     // token (api/_lib/security.js) sehingga menaikkan angka di sini
     // sia-sia — pemecahan pass adalah satu-satunya penawar yang nyata.
+    // Perbaikan item 3 (2026-12-04, cacat live Push #25): kegagalan
+    // PROVIDER yang layak belah (MODEL_TIMEOUT/MODEL_ERROR/MALFORMED_JSON)
+    // kini juga dipecah dua dengan anggaran DED_PROVIDER_SPLIT_BUDGET per
+    // garis keturunan akar (cermin jalur Full AI) — sebelumnya pass 9
+    // halaman yang timeout langsung FAILED tanpa belah dan cakupannya
+    // hilang menjadi hasil parsial.
     const MAX_SPLIT_DEPTH = 2;
-    const passQueue: Array<{ entry: DedPassPlanEntry; depth: number }> =
-      passPlan.map((entry) => ({ entry, depth: 0 }));
-    let totalPassExecutions = passQueue.length;
-    let completedPassExecutions = 0;
+    const passQueue: Array<{ entry: DedPassPlanEntry; depth: number; providerSplitBudget: number }> =
+      passPlan.map((entry) => ({ entry, depth: 0, providerSplitBudget: DED_PROVIDER_SPLIT_BUDGET }));
+    // Perbaikan item 2 (2026-12-04): progres dihitung dari pass DAUN yang
+    // mencapai keadaan akhir, bukan dari jumlah eksekusi — induk yang
+    // terbelah bukan keadaan akhir, sehingga hitungan kelompok x/y tidak
+    // pernah melampaui penyebutnya (x ≤ y selalu: completed hanya naik
+    // per daun selesai; total naik saat belahan, sebelum anak jalan).
+    // Percent tetap formula 50 + completed/total × 25.
+    let totalLeafPasses = passQueue.length;
+    let completedLeafPasses = 0;
+    const analyzePercent = () =>
+      50 + Math.round((completedLeafPasses / Math.max(1, totalLeafPasses)) * 25);
+    const analyzeLabel = mode === 'FAST' ? 'Menganalisis DED' : 'Analisis mendalam';
+    const notifyAnalyze = (message: string) =>
+      notify('ANALYZE', analyzeLabel, analyzePercent(), message, {
+        pagesRead: parsed.pages.length,
+        totalPages: documentTotalPages,
+      });
+    const notifyLeafDone = (detail: string) =>
+      notifyAnalyze(
+        `Kelompok halaman ${completedLeafPasses}/${totalLeafPasses} selesai — ${detail}; ` +
+          `${rawItems.length} item terkumpul sejauh ini…`,
+      );
+    const notifySplit = (detail: string) =>
+      notifyAnalyze(
+        `${detail} — dipecah menjadi 2 pass dan dijalankan ulang ` +
+          `(kelompok kini ${completedLeafPasses + 1}/${totalLeafPasses})…`,
+      );
 
     while (passQueue.length > 0) {
-      const { entry: planEntry, depth } = passQueue.shift()!;
+      const { entry: planEntry, depth, providerSplitBudget } = passQueue.shift()!;
       const passIndex = passTraces.length;
       const passTrace: DedPassTraceEntry = {
         passIndex,
@@ -1386,6 +1490,30 @@ export class DedAiEstimateService {
         requestChars: planEntry.requestChars,
       };
 
+      // Antrekan dua anak belahan pass ini (mekanisme sama untuk belahan
+      // provider dan MALFORMED): label "(bagian 1/2)"/"(bagian 2/2)",
+      // tiap anak diukur ulang (pasti muat — lebih kecil dari induk yang
+      // sudah muat), total daun +1 bersih. Tautan ulang halaman ke pass
+      // anak (depth > 0) ditangani blok traceByPage di bawah.
+      const enqueueSplitChildren = (childProviderSplitBudget: number) => {
+        const mid = Math.ceil(planEntry.pages.length / 2);
+        const halves = [planEntry.pages.slice(0, mid), planEntry.pages.slice(mid)];
+        halves.forEach((half, hi) => {
+          passQueue.push({
+            entry: {
+              kind: 'SEND',
+              label: `${planEntry.label} (bagian ${hi + 1}/2)`,
+              pages: half,
+              requestChars: measureRequest(half),
+            },
+            depth: depth + 1,
+            providerSplitBudget: childProviderSplitBudget,
+          });
+        });
+        totalLeafPasses += 1; // 1 induk → 2 anak = +1 bersih
+        splitCount++;
+      };
+
       if (planEntry.kind === 'SKIPPED_BUDGET') {
         // Tidak dikirim — mengirimnya pasti gagal PAYLOAD_TOO_LARGE.
         // Tercatat eksplisit; hasil akhir menjadi parsial, bukan sukses.
@@ -1393,7 +1521,8 @@ export class DedAiEstimateService {
         passTrace.passStatus = 'SKIPPED_BUDGET';
         passTrace.reason = planEntry.reason;
         passTraces.push(passTrace);
-        completedPassExecutions++;
+        completedLeafPasses++;
+        notifyLeafDone(`pass "${planEntry.label}" dilewati anggaran request`);
         continue;
       }
 
@@ -1410,12 +1539,11 @@ export class DedAiEstimateService {
       // menerima policy sehingga selalu meminta harga AI apa pun modenya).
       const built = buildForPages(planEntry.pages);
 
-      notify('ANALYZE', mode === 'FAST' ? 'Menganalisis DED' : 'Analisis mendalam',
-        50 + Math.round((completedPassExecutions / totalPassExecutions) * 25),
-        totalPassExecutions > 1
-          ? `Mengirim kelompok halaman ${completedPassExecutions + 1}/${totalPassExecutions} ke model AI…`
-          : 'Mengirim prompt ke model AI untuk analisis…',
-        { pagesRead: parsed.pages.length, totalPages: documentTotalPages });
+      notifyAnalyze(
+        totalLeafPasses > 1
+          ? `Mengirim pass "${planEntry.label}" (kelompok ${completedLeafPasses + 1}/${totalLeafPasses}) ke model AI…`
+          : `Mengirim pass "${planEntry.label}" ke model AI untuk analisis…`,
+      );
 
       // Sprint 3.1: eksekusi + interpretasi + retry MALFORMED terbatas
       // dirangkum executeDedPassAttempt (item hanya dari outcome final).
@@ -1432,10 +1560,10 @@ export class DedAiEstimateService {
             timeoutMs: 300000, // 5 menit kedua mode (owner 2026-11-20 "coba 5 menit aja"; dulu FAST 120 dtk / DETAIL 180 dtk).
           }),
         () =>
-          notify('ANALYZE', mode === 'FAST' ? 'Menganalisis DED' : 'Analisis mendalam',
-            50 + Math.round((completedPassExecutions / totalPassExecutions) * 25),
-            'Pass gagal diproses provider AI — mencoba ulang sekali…',
-            { pagesRead: parsed.pages.length, totalPages: documentTotalPages }),
+          notifyAnalyze(
+            'Pass gagal diproses provider AI — mencoba ulang sekali… ' +
+              `(pass "${planEntry.label}", kelompok ${completedLeafPasses + 1}/${totalLeafPasses})`,
+          ),
       );
       passTrace.retryCount = execution.retries;
       // SPRINT 4: identitas aktual percobaan final (null bila provider error).
@@ -1446,12 +1574,40 @@ export class DedAiEstimateService {
       passTrace.usage = execution.usage;
 
       if (execution.kind === 'PROVIDER_ERROR') {
-        lastAiError = execution.aiError;
+        providerErrorByPassIndex.set(passIndex, execution.aiError);
         passTrace.status = 'FAILED';
         passTrace.passStatus = 'FAILED';
         passTrace.errorCode = execution.aiError.errorCode;
+        // Perbaikan item 3 (2026-12-04): kegagalan provider yang layak
+        // belah pada pass yang masih bisa dipecah → belah dua dan
+        // jalankan ulang (keluaran per panggilan lebih kecil), selama
+        // anggaran belahan provider garis keturunan ini belum habis
+        // (anak mewarisi budget − 2 = 0: maks +2 eksekusi per akar) dan
+        // kedalaman belah < 2. AUTH_REQUIRED/NETWORK_ERROR/kelas lain
+        // tidak dibelah (isSplittableDedProviderFailure). Induk ditandai
+        // supersededBySplit: jejaknya tetap ada untuk audit, tetapi
+        // cakupannya diteruskan ke anak-anaknya.
+        const canSplitProvider =
+          isSplittableDedProviderFailure(execution.aiError) &&
+          planEntry.pages.length > 1 &&
+          depth < MAX_SPLIT_DEPTH &&
+          providerSplitBudget >= 2;
+        if (canSplitProvider) {
+          enqueueSplitChildren(providerSplitBudget - 2);
+          passTrace.supersededBySplit = true;
+          passTrace.reason =
+            `Pass gagal diproses provider (${execution.aiError.errorCode})` +
+            `${execution.retries > 0 ? ` sesudah ${execution.retries}× percobaan ulang` : ''}; ` +
+            'pass dipecah dua dan dijalankan ulang sebagai dua pass terpisah ' +
+            `(retry provider terbatas — maks +2 panggilan per pass asal; kedalaman pecah ${depth + 1}/${MAX_SPLIT_DEPTH}) ` +
+            '— cakupannya diteruskan ke pass pecahannya.';
+          passTraces.push(passTrace);
+          notifySplit(`Pass "${planEntry.label}" gagal diproses (${execution.aiError.errorCode})`);
+          continue;
+        }
         passTraces.push(passTrace);
-        completedPassExecutions++;
+        completedLeafPasses++;
+        notifyLeafDone(`pass "${planEntry.label}" gagal diproses (${execution.aiError.errorCode})`);
         continue;
       }
 
@@ -1475,39 +1631,55 @@ export class DedAiEstimateService {
         // Output rusak sesudah 1 percobaan ulang prompt yang sama
         // (di dalam executeDedPassAttempt) — kemungkinan besar JSON
         // terpotong plafon token. Pecah pass menjadi dua dan antrekan
-        // ulang; tiap anak diukur ulang (pasti muat — lebih kecil dari
-        // induk yang sudah muat). Pass induk TETAP tercatat MALFORMED
-        // (PARTIAL) sebagai jejak; anak-anak yang menyelamatkan cakupan.
-        const mid = Math.ceil(planEntry.pages.length / 2);
-        const halves = [planEntry.pages.slice(0, mid), planEntry.pages.slice(mid)];
-        halves.forEach((half, hi) => {
-          passQueue.push({
-            entry: {
-              kind: 'SEND',
-              label: `${planEntry.label} (bagian ${hi + 1}/2)`,
-              pages: half,
-              requestChars: measureRequest(half),
-            },
-            depth: depth + 1,
-          });
-        });
-        totalPassExecutions += 1; // 1 induk → 2 anak = +1 bersih
+        // ulang. Belahan MALFORMED tetap dibatasi kedalaman saja dan
+        // TIDAK menghabiskan anggaran belahan provider (anak mewarisi
+        // providerSplitBudget apa adanya, cermin jalur Full AI). Pass
+        // induk TETAP tercatat MALFORMED (PARTIAL) sebagai jejak, kini
+        // ditandai supersededBySplit agar tidak dihitung gagal bila
+        // anak-anaknya menyelamatkan cakupan; belahan dinyatakan
+        // terbuka di progres (sebelumnya senyap).
+        enqueueSplitChildren(providerSplitBudget);
+        passTrace.supersededBySplit = true;
         passTrace.reason =
-          'Keluaran model tidak dapat diuraikan sesudah percobaan ulang; pass dipecah dua ' +
-          `dan dijalankan ulang sebagai dua pass terpisah (kedalaman pecah ${depth + 1}/${MAX_SPLIT_DEPTH}).`;
+          `Keluaran model tidak dapat diuraikan (${outcome.errorCode ?? 'MALFORMED_RESPONSE'}) sesudah percobaan ulang; pass dipecah dua ` +
+          `dan dijalankan ulang sebagai dua pass terpisah (kedalaman pecah ${depth + 1}/${MAX_SPLIT_DEPTH}) ` +
+          '— cakupannya diteruskan ke pass pecahannya.';
+        passTraces.push(passTrace);
+        notifySplit(
+          `Pass "${planEntry.label}" keluarannya tidak dapat diuraikan (${outcome.errorCode ?? 'MALFORMED_RESPONSE'})`,
+        );
+        continue;
       }
       passTraces.push(passTrace);
-      completedPassExecutions++;
+      completedLeafPasses++;
+      notifyLeafDone(
+        outcome.status === 'OK'
+          ? `pass "${planEntry.label}" menghasilkan ${outcome.items.length} item`
+          : outcome.status === 'EMPTY_RESPONSE'
+            ? `pass "${planEntry.label}" tidak menghasilkan item`
+            : `pass "${planEntry.label}" keluarannya tidak dapat diuraikan (${outcome.errorCode ?? 'MALFORMED_RESPONSE'})`,
+      );
     }
 
     if (rawItems.length === 0) {
       // Sprint 3 (B1): bila tidak ada item KARENA halaman dilewati
       // anggaran (dan tidak ada kegagalan lain), errornya harus menyebut
       // penyebab sebenarnya — bukan NO_DATA yang menyalahkan dokumen.
+      // Perbaikan item 3 (2026-12-04): keputusan memakai pass EFEKTIF
+      // (induk tersisih belahan dikecualikan) + error provider efektif —
+      // anak-anaklah yang menentukan: induk FAILED yang anaknya menjawab
+      // sah kosong menghasilkan NO_DATA, bukan error provider induk;
+      // anak yang gagal provider tetap menghasilkan error provider anak.
+      const effectiveStatuses = effectiveDedPassStatuses(passTraces);
+      const effectiveAiError = effectiveLastAiError();
       const onlyBudgetSkips =
-        !lastAiError &&
-        !passTraces.some((t) => t.status === 'MALFORMED_RESPONSE') &&
-        passTraces.some((t) => t.status === 'SKIPPED_BUDGET');
+        !effectiveAiError &&
+        !effectiveStatuses.includes('MALFORMED_RESPONSE') &&
+        effectiveStatuses.includes('SKIPPED_BUDGET');
+      const splitNote =
+        splitCount > 0
+          ? ` ${splitCount} pass sempat dipecah dan dicoba ulang (retry terbatas) tetapi tetap tidak menghasilkan item.`
+          : '';
       if (onlyBudgetSkips) {
         return {
           success: false,
@@ -1515,13 +1687,16 @@ export class DedAiEstimateService {
           stage: 'analyze',
           message:
             'Satu atau lebih halaman terlalu besar untuk dikirim ke model dalam anggaran request ' +
-            'yang aman (lihat analysisTrace: pass SKIPPED_BUDGET). Tidak ada item yang dihasilkan dari halaman tersebut.',
+            'yang aman (lihat analysisTrace: pass SKIPPED_BUDGET). Tidak ada item yang dihasilkan dari halaman tersebut.' +
+            splitNote,
           retryable: false,
         };
       }
+      const noItemsError = decideNoItemsError(effectiveStatuses, effectiveAiError);
       return {
         success: false,
-        ...decideNoItemsError(passTraces.map((t) => t.status), lastAiError),
+        ...noItemsError,
+        message: noItemsError.message + splitNote,
       };
     }
 
@@ -1644,7 +1819,18 @@ export class DedAiEstimateService {
     // jejak sebagai peringatan — bukan ditimpa diam-diam.
     if (output.totalDiscrepancyNote) traceWarnings.push(output.totalDiscrepancyNote);
     for (const pt of passTraces) {
-      if (pt.status === 'FAILED') {
+      // Perbaikan item 3 (2026-12-04): induk yang tersisih belahan
+      // mendapat deklarasi belahan, BUKAN peringatan "gagal diproses …
+      // mungkin tidak lengkap" — cakupannya diteruskan ke pass
+      // pecahannya, dan anak yang akhirnya gagal tetap diperingatkan
+      // sebagai kegagalan di bawah.
+      if (pt.supersededBySplit) {
+        traceWarnings.push(
+          pt.status === 'MALFORMED_RESPONSE'
+            ? `Pass "${pt.clusterLabel}" (hal. ${pt.pages.join(', ')}) mengembalikan format keluaran yang tidak sesuai${pt.errorCode ? ` (${pt.errorCode})` : ''} — dipecah menjadi 2 pass dan dijalankan ulang; cakupannya diteruskan ke pass pecahannya.`
+            : `Pass "${pt.clusterLabel}" (hal. ${pt.pages.join(', ')}) gagal diproses${pt.errorCode ? ` (${pt.errorCode})` : ''} — dipecah menjadi 2 pass dan dijalankan ulang; cakupannya diteruskan ke pass pecahannya.`
+        );
+      } else if (pt.status === 'FAILED') {
         traceWarnings.push(
           `Pass "${pt.clusterLabel}" (hal. ${pt.pages.join(', ')}) gagal diproses${pt.errorCode ? ` (${pt.errorCode})` : ''}${pt.retryCount ? ` — sudah dicoba ulang ${pt.retryCount}× dan tetap gagal` : ''} — item dari kelompok ini mungkin tidak lengkap.`
         );
@@ -1672,6 +1858,22 @@ export class DedAiEstimateService {
         `Analisis PARSIAL: ${passSummary.succeededPasses} dari ${passSummary.totalPasses} pass berhasil` +
         `${passSummary.failedPasses > 0 ? `, ${passSummary.failedPasses} gagal` : ''}` +
         `${passSummary.skippedPasses > 0 ? `, ${passSummary.skippedPasses} dilewati` : ''} — hasil tidak lengkap.`
+      );
+    }
+    // Perbaikan item 3 (2026-12-04): ringkasan belahan satu baris yang
+    // tidak mungkin terlewat di warnings hasil (cermin jalur Full AI),
+    // dengan hasil akhir yang jujur — belahan yang menyelamatkan seluruh
+    // cakupan dinyatakan berhasil; belahan yang anaknya tetap gagal
+    // tidak menyembunyikan status parsialnya.
+    if (splitCount > 0) {
+      traceWarnings.splice(
+        passSummary.partial ? 1 : 0,
+        0,
+        `Selama analisis ini, ${splitCount} pass dipecah dan dicoba ulang ` +
+          '(retry terbatas — maks +2 panggilan provider per pass asal); ' +
+          (passSummary.partial
+            ? 'hasil akhir tetap parsial karena masih ada pass yang gagal/dilewati (lihat peringatan per pass).'
+            : 'seluruh cakupan pass yang dipecah berhasil diproses oleh pass pecahannya.'),
       );
     }
     output.analysisTrace = {
@@ -1727,14 +1929,16 @@ export class DedAiEstimateService {
     // Sisa 4b (2026-12-03): gerbang "tidak ada item terhitung"
     // diklasifikasikan per penyebab (decideCalculableGate) —
     // kegagalan provider/format pass tidak lagi menyamar sebagai
-    // "kuantitas/harga kosong" NO_CALCULABLE_ITEMS.
+    // "kuantitas/harga kosong" NO_CALCULABLE_ITEMS. Perbaikan item 3:
+    // klasifikasi memakai pass + error provider EFEKTIF (induk tersisih
+    // belahan dikecualikan, sama seperti keputusan nol-item).
     const calculableGate = decideCalculableGate({
       totalItems: output.coverage.totalItems,
       itemsFullyResolved: output.coverage.itemsFullyResolved,
       itemsWithQuantity: output.coverage.itemsWithQuantity,
       itemsWithPrice: output.coverage.itemsWithPrice,
-      passStatuses: passTraces.map((t) => t.status),
-      lastAiError,
+      passStatuses: effectiveDedPassStatuses(passTraces),
+      lastAiError: effectiveLastAiError(),
       itemReasonSamples: output.items.slice(0, 3).map((i) => `${i.name}: ${i.provenance.join(' ')}`),
     });
     if (calculableGate) {

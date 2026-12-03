@@ -94,6 +94,18 @@ describe('Penamaan proyek Magic AI — contoh wajib direktif', () => {
     );
     expect(intent.explicitName).toBe('Taman Melati Indah');
   });
+  it('pengantar "namanya" dikenali sebagai nama eksplisit (kelas cacat parser nama proyek 2026-12-04)', () => {
+    const intent = extractProjectCreationIntent(
+      'Buatkan RAB rumah 90 m², namanya Rumah Uji Push25',
+    );
+    expect(intent.explicitName).toBe('Rumah Uji Push25');
+  });
+  it('nama berkutip sesudah "namanya" utuh', () => {
+    const intent = extractProjectCreationIntent(
+      'Buatkan RAB rumah 90 m² namanya "Namanya House"',
+    );
+    expect(intent.explicitName).toBe('Namanya House');
+  });
   it('field tak diketahui = null (tidak dikarang): tanpa lokasi/klien pada prompt polos', () => {
     const intent = extractProjectCreationIntent('Buatkan RAB landscape 400 m²');
     expect(intent.location).toBeNull();
