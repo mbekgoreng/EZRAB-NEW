@@ -146,6 +146,8 @@ import {
   cancelledLinearValues,
   findPowerMentions,
   isExcludedKeywordOccurrence,
+  subcategoryById,
+  coverageFor,
 } from './universalTaxonomy';
 import type { Classification } from './universalTaxonomy';
 /* Batch 1 (§4) — evaluator kesesuaian template (modul daun: hanya
@@ -2892,6 +2894,17 @@ let lastUniversalDraft: UniversalDraft | null = null;
  * Pemulihan persisten per-proyek tetap di draftPersistence.ts.
  */
 let lastUniversalDraftProjectId: string | null = null;
+/**
+ * Fix30-B2 (2026-12-04): cap percakapan pemilik draft slot. Slot
+ * global tidak mengenal percakapan — kelanjutan komposisi di
+ * percakapan baru merevisi draft percakapan lain (kegagalan live
+ * Push #30: "oke" di percakapan budget menampilkan draft Aselole).
+ * Cap ini dicatat saat draft DIBUAT (universalResultFor meneruskan
+ * conversationId pembuatnya); penulisan ulang draft yang sama
+ * (keputusan budget, pemulihan) mempertahankan cap. null = pemilik
+ * tidak diketahui (jalur lama/tes tanpa konteks percakapan).
+ */
+let lastUniversalDraftConversationId: string | null = null;
 
 export function getLastUniversalDraft(projectId?: string | null): UniversalDraft | null {
   if (projectId && lastUniversalDraftProjectId && lastUniversalDraftProjectId !== projectId) {
@@ -2902,10 +2915,15 @@ export function getLastUniversalDraft(projectId?: string | null): UniversalDraft
 export function getLastUniversalDraftProjectId(): string | null {
   return lastUniversalDraftProjectId;
 }
-export function setLastUniversalDraft(d: UniversalDraft | null, projectId?: string | null): void {
+export function getLastUniversalDraftConversationId(): string | null {
+  return lastUniversalDraftConversationId;
+}
+export function setLastUniversalDraft(d: UniversalDraft | null, projectId?: string | null, conversationId?: string | null): void {
+  const prevDraftId = lastUniversalDraft?.id ?? null;
   lastUniversalDraft = d;
   if (d === null) {
     lastUniversalDraftProjectId = null;
+    lastUniversalDraftConversationId = null;
     return;
   }
   // F-ISO-4 (2026-11-23): null EKSPLISIT menghapus ikatan — draft yang
@@ -2916,11 +2934,18 @@ export function setLastUniversalDraft(d: UniversalDraft | null, projectId?: stri
   // meneruskan bindProjectId eksplisit (projectId ?? ikatan saat ini).
   if (projectId === null) lastUniversalDraftProjectId = null;
   else if (projectId) lastUniversalDraftProjectId = projectId;
+  // Cap percakapan: eksplisit (termasuk null) menang; tidak diteruskan
+  // → draft yang SAMA mempertahankan cap pemiliknya (penulisan ulang
+  // keputusan budget/pemulihan bukan pergantian pemilik), draft BARU
+  // tanpa cap = pemilik tidak diketahui.
+  if (conversationId !== undefined) lastUniversalDraftConversationId = conversationId;
+  else if (d.id !== prevDraftId) lastUniversalDraftConversationId = null;
 }
 export function clearLastUniversalDraft(projectId?: string | null): void {
   if (!projectId || lastUniversalDraftProjectId === projectId) {
     lastUniversalDraft = null;
     lastUniversalDraftProjectId = null;
+    lastUniversalDraftConversationId = null;
   }
 }
 
@@ -3896,6 +3921,25 @@ export function buildUniversalDraft(rawText: string, forcedTemplateId?: string, 
     };
   }
   if (spec.scopes.length === 0) {
+    // Audit pra-push #31 — sektor katalog KOSONG (lift, playground):
+    // klasifikasi mengenali pekerjaannya, tetapi tidak ada template
+    // katalognya sehingga tidak ada cakupan yang terpetakan. Jawaban
+    // jujurnya adalah deklarasi belum-ada-template, BUKAN klarifikasi
+    // generik "belum bisa mengenali pekerjaan" / pertanyaan ukuran
+    // berputar (brief sudah menyatakan batas katalog; pesan generate
+    // harus konsisten dengannya).
+    const emptyPrimaryId = spec.classification?.primaryId ?? null;
+    const emptyPrimaryDef = emptyPrimaryId ? subcategoryById(emptyPrimaryId) : null;
+    if (emptyPrimaryDef && coverageFor(emptyPrimaryDef).support === 'tidak-ada') {
+      return {
+        kind: 'needs-spec',
+        reason:
+          `Katalog EZRAB belum punya template untuk ${emptyPrimaryDef.label} — tidak ada template katalog ` +
+          `untuk subkategori ini, jadi RAB-nya tidak saya karang. Susun manual lewat menu RAB & Estimasi ` +
+          `(item non-AHSP) atau sebutkan cakupan lain yang ingin dihitung.`,
+        missing: [],
+      };
+    }
     // Finalisasi §4 (2026-11-08): pesan dengan NIAT RAB yang jelas tapi
     // tanpa cakupan yang terpetakan mendapat KLARIFIKASI TERPANDU, bukan
     // penolakan generik 'unsupported'. Dua bentuk:
@@ -4612,6 +4656,36 @@ export function formatUniversalDraftMessage(draft: UniversalDraft, opts?: { full
     // input DED/QTO nyata (Gate 4).
   }
   lines.push(`• Template terpilih: ${draft.parts.map((p) => `[${p.scope.label}] "${p.template.name}"`).join('; ')}`);
+  // Audit pra-push #31 — deklarasi dukungan katalog SEBAGIAN pada
+  // pesan draft (brief sudah menyatakannya; draft yang tersusun
+  // langsung tanpa brief tidak boleh mengklaim kelengkapan tanpa
+  // kualifikasi, mis. jalan tol yang dihargai template jalan umum).
+  {
+    const declaredIds = [
+      ...(spec.classification?.primaryId ? [spec.classification.primaryId] : []),
+      ...(spec.classification?.secondaryIds ?? []),
+    ];
+    const seenPartial = new Set<string>();
+    for (const id of declaredIds) {
+      if (seenPartial.has(id)) continue;
+      seenPartial.add(id);
+      const def = subcategoryById(id);
+      if (!def) continue;
+      const cov = coverageFor(def);
+      if (cov.support === 'sebagian') {
+        lines.push(
+          `• ⚠ Dukungan katalog SEBAGIAN untuk ${def.label}: belum ada template khusus subkategori ini — ` +
+            `template terpilih di atas adalah template terdekat pada kategorinya. Cakupan khusus ${def.label} ` +
+            `di luar template itu belum termasuk; periksa item yang belum terwakili sebelum memakai total ini.`,
+        );
+      } else if (cov.support === 'tidak-ada') {
+        lines.push(
+          `• ⚠ Katalog belum punya template khusus untuk ${def.label} — bagian itu tidak dikarang di draft ini; ` +
+            `susun manual lewat RAB & Estimasi (item non-AHSP) bila dibutuhkan.`,
+        );
+      }
+    }
+  }
   // W3/W9 (G14) — subtotal per scope untuk draft multi-scope
   // single-building (pola yang sama dengan ringkasan per seksi
   // multi-gedung di atas: subtotal + catatan parsial + rekonsiliasi

@@ -63,6 +63,7 @@ import {
   extractUniversalContext, refreshUniversalFacts, selectNextQuestion,
   buildUniversalBriefLines, coverageFor, parseScopeRemoval, matchRemovable,
   subcategoryById, parseAnchoredLinear, parseDisciplineNegations, applyDisciplineNegations,
+  BUDGET_KIND_LABELS,
 } from './universalIntake';
 import { buildComposedHouseDraft } from './customComposition';
 import {
@@ -113,7 +114,7 @@ import { runRabIntentFlow, evaluateRabIntent, continueRabIntent, getLastRabInten
 import type { RabTemplateRecommendation } from './rabIntentFlow';
 import { extractRabIntentSpec, mergeRabIntentSpec } from './rabIntentSpec';
 import type { RabIntentSpec } from './rabIntentSpec';
-import { buildUniversalDraft, formatUniversalDraftMessage, extractUniversalSpec, getLastUniversalDraft, getLastUniversalDraftProjectId, setLastUniversalDraft, effectiveItems, isPriceValidForTotal, itemKey, computeTotals, overBudgetDecision, formatCostContributorLine, UNIVERSAL_DRAFT_PUSH_SENTENCE, looksLikeUniversalRevision, selectWithinBudgetScope, formatWithinBudgetProposal, snapshotVersion, rebuildWbsAttachment } from './universalRab';
+import { buildUniversalDraft, formatUniversalDraftMessage, extractUniversalSpec, getLastUniversalDraft, getLastUniversalDraftProjectId, getLastUniversalDraftConversationId, setLastUniversalDraft, effectiveItems, isPriceValidForTotal, itemKey, computeTotals, overBudgetDecision, formatCostContributorLine, UNIVERSAL_DRAFT_PUSH_SENTENCE, looksLikeUniversalRevision, selectWithinBudgetScope, formatWithinBudgetProposal, snapshotVersion, rebuildWbsAttachment } from './universalRab';
 import type { UniversalDraft, OverBudgetDecision, WithinBudgetProposal } from './universalRab';
 import { formatRupiah, assessBudgetFeasibility } from './budgetFeasibility';
 import {
@@ -141,6 +142,7 @@ import type { ChatLanguage } from './chatLanguage';
 import { buildComposedReplyPrompt, splitMessageAtFirstTable } from './composedReply';
 import {
   getConversationDraft,
+  isUniversalDraftOwnedByOtherConversation,
   recordConversationRepeatBasis,
   getConversationRepeatBasis,
   clearConversationRepeatBasis,
@@ -2052,12 +2054,39 @@ function consolidatedSpecQuestion(ctx: UniversalIntakeContext, ackChanges?: stri
  * draft aktif bukan komposisi kustom atau teks tidak membawa sinyal
  * spesifikasi rumah.
  */
+/**
+ * Fix30-B2 — resolusi draft universal milik percakapan ini: registry
+ * kepemilikan → slot global yang cap pembuatnya percakapan ini →
+ * slot global tak-bercap yang tidak terdaftar milik percakapan lain.
+ * Tanpa conversationId (pemanggil lama) slot global apa adanya.
+ * Draft milik percakapan lain TIDAK PERNAH dikembalikan.
+ */
+function resolveConversationUniversalDraft(
+  conversationId?: string | null,
+  projectId?: string | null,
+): UniversalDraft | null {
+  if (conversationId) {
+    const entry = getConversationDraft(conversationId, projectId ?? null);
+    if (entry?.kind === 'universal') return entry.draft;
+  }
+  const slot = getLastUniversalDraft(projectId ?? undefined);
+  if (!slot) return null;
+  if (!conversationId) return slot;
+  const owner = getLastUniversalDraftConversationId();
+  if (owner === conversationId) return slot;
+  if (owner == null && !isUniversalDraftOwnedByOtherConversation(slot.id, conversationId)) return slot;
+  return null;
+}
+
 function tryReviseComposedDraft(
   text: string,
   conversationId?: string | null,
   draftOverride?: UniversalDraft | null,
+  projectId?: string | null,
 ): ActionResult | null {
-  const draft = draftOverride ?? getLastUniversalDraft();
+  // Target revisi adalah draft milik PERCAKAPAN INI (resolusi
+  // ter-scope di atas); draftOverride dari view sudah ter-scope.
+  const draft = draftOverride ?? resolveConversationUniversalDraft(conversationId, projectId);
   if (!draft) return null;
   const part = draft.parts[0];
   if (!part || part.template.id !== 'CUSTOM-HOUSE-COMPOSITION') return null;
@@ -2173,9 +2202,8 @@ export function tryComposedDraftContinuation(
   conversationId?: string | null,
   draftOverride?: UniversalDraft | null,
 ): ActionResult | null {
-  void projectId;
   if (universalCtx) return null;
-  return tryReviseComposedDraft(text, conversationId, draftOverride);
+  return tryReviseComposedDraft(text, conversationId, draftOverride, projectId);
 }
 
 function universalNextStep(ctx: UniversalIntakeContext, ackChanges?: string[], conversationId?: string | null): ActionResult {
@@ -2376,7 +2404,7 @@ export function specRabHijackGuard(raw: string): boolean {
  * wizard generik tidak boleh tampil bila kategori sudah dikenal).
  * Mengembalikan null bila bukan urusannya.
  */
-export function universalIntakeGate(raw: string, fromClarify = false, projectId?: string | null): ActionResult | null {
+export function universalIntakeGate(raw: string, fromClarify = false, projectId?: string | null, conversationId?: string | null): ActionResult | null {
   const cls = classifyUniversal(raw);
   if (!cls.primary) return null;
   const t = (raw || '').toLowerCase();
@@ -2384,16 +2412,40 @@ export function universalIntakeGate(raw: string, fromClarify = false, projectId?
   if (/\b(ded|gambar kerja)\b/.test(t) && /\b(ini|unggah|upload|lampirkan|berikut)\b/.test(t)) return null;
 
   const ctx = extractUniversalContext(raw);
+  // Fix30-B2: cap percakapan pemilik intake — giliran percakapan lain
+  // tidak melanjutkan/mewarisi konteks ini (tryContinueUniversalContext
+  // menegakkannya).
+  if (conversationId !== undefined) ctx.conversationId = conversationId;
   const p = ctx.primary;
   if (!p) return null;
+  // Fix30-B2: konteks budget percakapan ini bertahan ke intake —
+  // budget yang dinyatakan pada giliran advisory sebelumnya tidak
+  // hilang ("Budget belum disebutkan" tidak boleh muncul sesudah
+  // budget disebut di percakapan yang sama). Hanya dari konteks
+  // advisory milik percakapan ini; budget pada teks intake sendiri
+  // (sudah terparse) tetap menang.
+  if (ctx.budget == null && conversationId) {
+    const advCtx = getLastBudgetAdvisoryContext(projectId ?? null, conversationId);
+    if (advCtx && advCtx.budgetIdr > 0) {
+      ctx.budget = {
+        amount: advCtx.budgetIdr,
+        kind: 'UNSPECIFIED',
+        original: `budget ${advCtx.budgetIdr}`,
+        coverage: null,
+      };
+      ctx.budgetText = `Rp${advCtx.budgetIdr.toLocaleString('id-ID')} — ${BUDGET_KIND_LABELS.UNSPECIFIED}`;
+    }
+  }
   // ASELOLE B (2026-12-04): koreksi sesudah draft tersusun ("ini
   // sekolah bukan hotel") membuka intake baru karena konteks lama
   // sudah dibersihkan — fakta yang sudah terkonfirmasi di draft
   // (luas, lantai, lahan, dimensi) TIDAK boleh ditanyakan lagi.
   // Bila draft aktif seprimer dengan intake ini, fakta spek draft
   // mengisi field yang masih kosong (nilai giliran ini tetap menang).
+  // Fix30-B2: draft sumber seeding adalah draft milik PERCAKAPAN INI
+  // — spek draft percakapan lain tidak diwarisi intake baru.
   {
-    const lastDraft = getLastUniversalDraft();
+    const lastDraft = resolveConversationUniversalDraft(conversationId, projectId);
     if (lastDraft && lastDraft.spec.classification?.primaryId === p.id) {
       const ds = lastDraft.spec;
       if (ctx.buildingAreaM2 == null && ds.areaM2 != null) ctx.buildingAreaM2 = ds.areaM2;
@@ -2541,8 +2593,14 @@ export function tryContinueUniversalContext(
     // adalah REVISI draft itu — bukan intake baru dan bukan ringkasan
     // kebutuhan kosong. Tanpa ini, konteks yang sudah dibersihkan
     // membuat "6 x 13,5" jatuh ke jalur lain dan draft lama basi.
-    return tryReviseComposedDraft(text, conversationId);
+    return tryReviseComposedDraft(text, conversationId, undefined, projectId);
   }
+  // Fix30-B2: konteks intake milik percakapan LAIN bukan lanjutan di
+  // sini — return null TANPA merge dan TANPA drop (intake pemiliknya
+  // tetap hidup untuk percakapannya; pesan ini diproses sebagai
+  // intake/routing baru). Konteks tanpa cap percakapan (lama) tetap
+  // dilanjutkan seperti sebelumnya.
+  if (ctx.conversationId != null && conversationId != null && ctx.conversationId !== conversationId) return null;
   // STRICT PROJECT CONTEXT ISOLATION (B-gap-3, 2026-11-26, patch A yang
   // di-ACC): konteks universal tanpa cap (global) BUKAN lanjutan di
   // dalam proyek, dan konteks tercap proyek BUKAN lanjutan di global /
@@ -3257,6 +3315,7 @@ export function continueRabFinalize(
   // builder spek).
   const finalizeBudget = getLastRabIntentSpec()?.budgetIdr ?? null;
   let built: DirectRabResult | null = null;
+  let advisoryBuildText: string | null = null;
   const basis = scopedRepeatBasis(projectId, conversationId);
   const repeatRaw = rabBasisRawFor(projectId, conversationId);
   if (basis?.route === 'template' && repeatRaw) {
@@ -3276,7 +3335,8 @@ export function continueRabFinalize(
         const advFloors = advCtx.floors ?? needs.floors ?? 1;
         // areaM2 opsi advisory = luas total; tipe template = per lantai.
         const typeArea = Math.round(adv.primary.areaM2 / Math.max(1, advFloors));
-        built = buildDirectRab(`rumah type ${typeArea} ${advFloors} lantai`, needs, advCtx.budgetIdr);
+        advisoryBuildText = `rumah type ${typeArea} ${advFloors} lantai`;
+        built = buildDirectRab(advisoryBuildText, needs, advCtx.budgetIdr);
       }
     }
   }
@@ -3323,8 +3383,18 @@ export function continueRabFinalize(
   // Draft finalisasi adalah RAB sukses terakhir percakapan ini —
   // basis repeat mengikutinya agar "ulang" meregenerasi draft ini,
   // bukan RAB sebelum finalisasi. Raw basis = teks asal penghasil
-  // RAB (bukan fragmen refinement terakhir).
-  saveRabRepeatBasis(needs, repeatRaw, built.sourceKind, built.budgetIdr ?? null, projectId, conversationId);
+  // RAB (bukan fragmen refinement terakhir). Audit pra-push #31:
+  // finalisasi dari advisory tidak membawa luas di needs dan teks
+  // asalnya adalah pernyataan budget (tanpa tipe) — basis disimpan
+  // dari hasil bangunnya (luas total + lantai terbangun + teks
+  // bangun advisory) agar "ulang" benar-benar bisa meregenerasi.
+  const basisNeeds: RabNeeds = {
+    ...needs,
+    buildingArea: needs.buildingArea ?? built.totalArea,
+    floors: built.floors,
+    floorsMentioned: true,
+  };
+  saveRabRepeatBasis(basisNeeds, advisoryBuildText ?? repeatRaw, built.sourceKind, built.budgetIdr ?? null, projectId, conversationId);
 
   const num = (v: number) => v.toLocaleString('id-ID', { maximumFractionDigits: 1 });
   const facts: string[] = [`${built.floors} lantai`, `luas bangunan ${num(built.totalArea)} m²`];
@@ -3866,6 +3936,11 @@ export function universalResultFor(raw: string, forcedTemplateId?: string, mater
     captureFeedback('missing-knowledge', raw, { reason: res.reason });
   }
   if (res.kind === 'draft') {
+    // Fix30-B2: cap kepemilikan percakapan pada draft slot — draft
+    // yang dibuat percakapan ini tidak boleh menjadi target revisi
+    // percakapan lain lewat fallback slot global. projectId undefined
+    // mempertahankan ikatan proyek yang sudah dipasang builder.
+    setLastUniversalDraft(res.draft, undefined, opts?.conversationId ?? undefined);
     // Ganti-topik membersihkan sesi kebutuhan rumah (audit ekstrem
     // 2026-11-08, Kategori F): draft universal adalah HASIL AKHIR topik
     // non-rumah — bila state rumah dari topik sebelumnya dibiarkan,
@@ -6336,7 +6411,7 @@ export function executeIntent(
       // gerbang mengambil alih di sini bila klasifikasinya jelas dan
       // bukan alur terlindungi; "buatkan rab" tanpa objek mengembalikan
       // null dari gerbang dan menu di bawah tetap tampil (skenario B).
-      const uniClarify = universalIntakeGate(rawClarify, true, ctx.activeProject?.id ?? null);
+      const uniClarify = universalIntakeGate(rawClarify, true, ctx.activeProject?.id ?? null, ctx.conversationId ?? null);
       if (uniClarify) return uniClarify;
       // B5-4 (2026-11-23): cabang "di luar cakupan" yang jujur — PEMETAAN
       // dari klasifikasi builder, bukan logika baru. Bila builder tidak
@@ -6485,7 +6560,15 @@ export function executeIntent(
     }
 
     case 'CREATE_RAB_DIRECT': {
-      const raw = ctx.rawText ?? param ?? '';
+      // Audit pra-push #31: param hasil sintesis router (mis. ganti
+      // tipe di percakapan advisory → "buatkan rab rumah type 45 2
+      // lantai budget …") adalah perintah susun lengkap; teks mentah
+      // pengguna ("ganti type 45") adalah fragmennya. Param perintah
+      // lengkap yang berbeda dari teks mentah menang — tanpa ini
+      // fragmen terparse sebagai kebutuhan kosong.
+      const raw = param && param !== ctx.rawText && /^\s*(buatkan|buat|susun|bikin)\b/i.test(param)
+        ? param
+        : (ctx.rawText ?? param ?? '');
       // INTENT-FIRST (2026-11-20): spek diekstrak DULU, template dievaluasi
       // TERHADAP spek — bukan sebaliknya. runRabIntentFlow mengeksekusi
       // urutan itu: ekstraksi spek → pemeriksaan DED → evaluasi template
@@ -6633,7 +6716,12 @@ export function executeIntent(
       // 2026-11-28 15:00/15:01).
       const rawAdv = ctx.rawText ?? param ?? '';
       const projectId = ctx.activeProject?.id ?? null;
-      const det = detectBudgetAdvisoryIntent(rawAdv);
+      // Fix30-B2: pernyataan budget+rumah polos ("budget 300jt rumah 2
+      // lantai") diterima sebagai permintaan advisory yang sama dengan
+      // bentuk ber-frasa-saran — validasi hanya dengan
+      // detectBudgetAdvisoryIntent menolaknya dan jatuh ke ringkasan
+      // kebutuhan yang menanyakan luas (kegagalan live Push #30).
+      const det = detectBudgetAdvisoryIntent(rawAdv) ?? detectBudgetHouseStatement(rawAdv);
       const followUp = !det
         ? detectBudgetAdvisoryFollowUp(rawAdv, getLastBudgetAdvisoryContext(projectId, ctx.conversationId ?? null))
         : null;
@@ -6663,6 +6751,37 @@ export function executeIntent(
       setLastRabNeeds(storedNeeds, projectId, { conversationId: ctx.conversationId });
       if (rawAdv) setRabRaw(rawAdv, ctx.conversationId);
       const comp = computeBudgetAdvisory(budgetIdr, userNeeds, floorsOverride);
+      // Audit pra-push #31 — follow-up "terlalu mahal": hitung ulang
+      // dengan batas tepat di bawah total primer rekomendasi
+      // sebelumnya (cap konteks membuat langkah berikutnya turun satu
+      // tangga lagi). Budget asal tetap yang dinyatakan; yang berubah
+      // hanya rekomendasi. Tanpa opsi lebih murah, pesan jujur —
+      // bukan angka karangan.
+      let displayComp = comp;
+      let cheaperHeader = '';
+      let cheaperCapIdr: number | null = null;
+      let prevPrimaryTotal: number | null = null;
+      if (followUp?.cheaper) {
+        const cap = followUp.cheaperCapIdr ?? budgetIdr;
+        const prevComp = computeBudgetAdvisory(cap, userNeeds, floorsOverride);
+        const lang = detectChatLanguage(rawAdv);
+        if (prevComp.primary) {
+          prevPrimaryTotal = prevComp.primary.totalRabCost;
+          cheaperCapIdr = prevComp.primary.totalRabCost - 1;
+          const cheaperComp = computeBudgetAdvisory(cheaperCapIdr, userNeeds, floorsOverride);
+          if (cheaperComp.primary) {
+            displayComp = { ...cheaperComp, budgetIdr };
+            cheaperHeader = lang === 'en'
+              ? `Here are cheaper options than the previous recommendation (${formatRupiah(prevPrimaryTotal)}):\n\n`
+              : `Berikut opsi yang lebih murah dari rekomendasi sebelumnya (${formatRupiah(prevPrimaryTotal)}):\n\n`;
+          } else {
+            displayComp = { ...prevComp, budgetIdr };
+            cheaperHeader = lang === 'en'
+              ? `The previous recommendation (${formatRupiah(prevPrimaryTotal)}) is already the smallest option the engine can compute for this spec — below that, the template floor plan no longer makes sense.\n\n`
+              : `Rekomendasi sebelumnya (${formatRupiah(prevPrimaryTotal)}) sudah yang paling kecil yang bisa dihitung engine untuk spek ini — di bawah itu denah template tidak lagi bermakna.\n\n`;
+          }
+        }
+      }
       // Konteks advisory untuk follow-up berikutnya (budget + parameter
       // hasil gabungan dibawa; proyek dicap agar tidak bocor lintas
       // proyek — cermin setLastRabNeeds ber-scope).
@@ -6673,25 +6792,26 @@ export function executeIntent(
         floors: comp.floors,
         needs: userNeeds,
         at: Date.now(),
+        cheaperCapIdr,
       });
       return {
         ok: true,
         // Fallback deterministik (dipakai view bila Full AI gagal /
         // jawabannya tidak memuat total utama) — BUKAN jawaban utama.
         // Bahasa mengikuti pesan pengguna (RESPONSE_LANGUAGE_RULE).
-        message: formatBudgetAdvisoryMessage(comp, detectChatLanguage(rawAdv)),
-        fullAiPrompt: buildBudgetAdvisoryFullAiPrompt(comp, rawAdv, detectChatLanguage(rawAdv)),
-        actions: buildBudgetAdvisoryActions(comp),
+        message: cheaperHeader + formatBudgetAdvisoryMessage(displayComp, detectChatLanguage(rawAdv)),
+        fullAiPrompt: buildBudgetAdvisoryFullAiPrompt(displayComp, rawAdv, detectChatLanguage(rawAdv)),
+        actions: buildBudgetAdvisoryActions(displayComp),
         // Gerbang angka (2026-11-29): jawaban tersusun WAJIB memuat
         // budget + total utama (kalimat pembuka wajib memuat keduanya)
         // digit-per-digit; kasus tanpa rekomendasi yang muat menambah
         // total termurah + selisihnya (keduanya ada di data prompt).
-        groundingFigures: comp.primary
-          ? [comp.budgetIdr, comp.primary.totalRabCost]
-          : comp.cheapest
-            ? [comp.budgetIdr, comp.cheapest.totalRabCost, comp.cheapest.totalRabCost - comp.budgetIdr]
-            : [comp.budgetIdr],
-        budgetAdvisory: { primaryTotal: comp.primary?.totalRabCost ?? null, budgetIdr: comp.budgetIdr },
+        groundingFigures: displayComp.primary
+          ? [budgetIdr, displayComp.primary.totalRabCost, ...(prevPrimaryTotal != null ? [prevPrimaryTotal] : [])]
+          : displayComp.cheapest
+            ? [budgetIdr, displayComp.cheapest.totalRabCost, displayComp.cheapest.totalRabCost - budgetIdr]
+            : [budgetIdr],
+        budgetAdvisory: { primaryTotal: displayComp.primary?.totalRabCost ?? null, budgetIdr },
       };
     }
 
@@ -6716,7 +6836,7 @@ export function executeIntent(
       // + taman + pagar + drainase) dan kategori non-landscape yang
       // fakta kritisnya hilang. Untuk landscape murni & alur
       // terlindungi gerbang ini mengembalikan null.
-      const uniRes = universalIntakeGate(rawSummary, false, ctx.activeProject?.id ?? null);
+      const uniRes = universalIntakeGate(rawSummary, false, ctx.activeProject?.id ?? null, ctx.conversationId ?? null);
       if (uniRes) return uniRes;
       // S3-B: teruskan proyek aktif agar konteks landscape dicap pemiliknya
       // (null eksplisit = global — konteks tanpa cap, bukan tanpa info).

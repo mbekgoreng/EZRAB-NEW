@@ -612,8 +612,11 @@ export function parseBudgetMentions(text: string): BudgetMention[] {
     spans.push([start, end]);
   };
   // Cabang 1 — kata kunci budget + angka (+ satuan opsional).
+  // Audit pra-push #31: bentuk posesif "-nya" ("budgetnya 300 juta",
+  // "anggarannya 250jt") adalah cara alami menyebut budget — tanpa
+  // toleransi sufiks ini penyebutan itu tidak terparse sama sekali.
   const kwRe = new RegExp(
-    `(?:${BUDGET_KEYWORD_SRC})\\s*${BUDGET_FILLER_SRC}\\s*(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|million|billion|m)?\\b`,
+    `(?:${BUDGET_KEYWORD_SRC})(?:nya)?\\s*${BUDGET_FILLER_SRC}\\s*(${BUDGET_NUM_TOKEN})\\s*(miliar|milyar|jt|juta|rb|ribu|k|million|billion|m)?\\b`,
     'g',
   );
   for (const m of t.matchAll(kwRe)) {

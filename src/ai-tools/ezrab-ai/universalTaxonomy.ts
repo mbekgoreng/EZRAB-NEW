@@ -384,6 +384,24 @@ function classifyUniversalText(text: string): Classification {
       .sort((a, b) => idxOf(a) - idxOf(b) || (PRIMARY_PRIORITY[a.id] ?? 9) - (PRIMARY_PRIORITY[b.id] ?? 9))[0];
     if (landscapeFirst && idxOf(landscapeFirst) < idxOf(primary)) primary = landscapeFirst;
   }
+  // Audit pra-push #31 — objek-pertama komponen specialized, cermin
+  // aturan MEP/landscape di atas: komponen pekerjaan yang disebut
+  // SEBAGAI objek RAB sebelum bangunannya ("buatkan rab pintu dan
+  // jendela aluminium rumah", "rab pemeliharaan gedung kantor",
+  // "rab pondasi rumah") adalah primer — bangunannya konteks.
+  // Bangunan disebut lebih dulu ("rumah dengan pintu aluminium",
+  // "rumah pondasi sampai atap") tetap primer bangunan. Renovasi
+  // dikecualikan (sudah ditangani prioritas + pengecualian isMulti).
+  if (primary.family === 'building' && !/\bpondasi\s+sampai\s+atap\b|\bdari\s+pondasi\b/.test(t)) {
+    const idxOf = (d: SubcategoryDef): number => {
+      const i = t.search(d.detect);
+      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    };
+    const specializedFirst = matches
+      .filter((d) => d.family === 'specialized' && d.id !== 'kandang' && d.id !== 'renovasi')
+      .sort((a, b) => idxOf(a) - idxOf(b) || (PRIMARY_PRIORITY[a.id] ?? 9) - (PRIMARY_PRIORITY[b.id] ?? 9))[0];
+    if (specializedFirst && idxOf(specializedFirst) < idxOf(primary)) primary = specializedFirst;
+  }
   const secondary = sorted.filter((d) => d.id !== primary.id && disciplineOf(d) !== disciplineOf(primary));
   return { primary, secondary, matches, isMulti };
 }

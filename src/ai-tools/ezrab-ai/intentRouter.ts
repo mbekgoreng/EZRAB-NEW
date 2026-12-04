@@ -24,7 +24,10 @@ import { hasNavNegation } from './navRegistry';
 // Cast `as unknown as Pattern[]` karena modul mengetikkan intent sebagai
 // string; nama intent diverifikasi runtime oleh chatCommandWiring.
 import { QTO_PATTERNS, CREATE_QTO_CLARIFICATION, SYNC_QTO_CLARIFICATION } from './commands/qtoCommands';
-import { detectBudgetAdvisoryIntent, detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext } from './budgetAdvisory';
+import { detectBudgetAdvisoryIntent, detectBudgetHouseStatement, detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext } from './budgetAdvisory';
+import type { BudgetAdvisoryContext } from './budgetAdvisory';
+import { parseBudgetMentions } from './rabNeeds';
+import { classifyUniversal } from './universalTaxonomy';
 import { EXPORT_CREDIT_PATTERNS } from './commands/exportCreditCommands';
 import { PROJECT_SETTINGS_PATTERNS, UPDATE_PROJECT_SETTINGS_CLARIFICATION } from './commands/projectSettingsCommands';
 import { DED_DOC_PATTERNS } from './commands/dedDocCommands';
@@ -556,7 +559,7 @@ const PATTERNS: Pattern[] = [
   { intent: 'QUERY_PROJECT_LIST', re: /\b(apa saja|mana saja)\b.*\bproyek\b/ },
 ];
 
-export function routeIntent(rawInput: string): IntentResult {
+export function routeIntent(rawInput: string, advisoryContext?: BudgetAdvisoryContext | null): IntentResult {
   const input = norm(rawInput);
   if (!input) {
     return { intent: 'UNKNOWN', confidence: 0, needsClarification: true, clarificationPrompt: 'Pesan kosong. Ketik /help untuk daftar perintah.', localOnly: true };
@@ -646,20 +649,85 @@ export function routeIntent(rawInput: string): IntentResult {
   // pola CREATE_RAB_*); "full ai" dan DED tidak diambil alih (dijaga
   // di dalam detektor).
   if (!fictionFramed) {
-    const advisory = detectBudgetAdvisoryIntent(rawInput);
+    // Audit pra-push #31 — ganti tipe di dalam percakapan advisory
+    // ("ganti type 45", "type 45 aja"): tipe eksplisit adalah perintah
+    // susun (echo-first), bukan pertanyaan saran — bangun tipe itu
+    // dengan lantai + budget konteks advisory.
+    const advCtxForSwitch =
+      advisoryContext !== undefined ? advisoryContext : getLastBudgetAdvisoryContext(null);
+    if (advCtxForSwitch) {
+      const typeSwitch = input.match(
+        /\b(?:ganti|pakai|gunakan|ambil|pilih)\b[^.\n]{0,24}?\btype\s*(\d{2,3})\b|\btype\s*(\d{2,3})\s+(?:aja|saja)\b/,
+      );
+      const typeNum = typeSwitch?.[1] ?? typeSwitch?.[2];
+      if (typeNum) {
+        return {
+          intent: 'CREATE_RAB_DIRECT', confidence: 0.95, needsClarification: false,
+          param: `buatkan rab rumah type ${typeNum} ${advCtxForSwitch.floors} lantai budget ${advCtxForSwitch.budgetIdr}`,
+          localOnly: true,
+        };
+      }
+    }
+    // Fix30-B2: pernyataan budget+rumah polos ("budget 300jt rumah 2
+    // lantai", tanpa frasa saran) adalah permintaan advisory yang sama
+    // — ukuran/tipe didelegasikan ke AI. Tanpa detektor pernyataan ini
+    // ia jatuh UNKNOWN → LLM bertanya luas dengan kisaran kasar
+    // (kegagalan live Push #30). Penjaga perintah buat-RAB/revisi ada
+    // di dalam detektor pernyataan.
+    const advisory = detectBudgetAdvisoryIntent(rawInput) ?? detectBudgetHouseStatement(rawInput);
     if (advisory) {
       return { intent: 'RAB_BUDGET_ADVISORY', confidence: 0.95, needsClarification: false, param: rawInput, localOnly: true };
     }
     // Follow-up advisory (Option B, 2026-11-28): revisi budget/lantai
     // di dalam percakapan advisory ("jika saya ada 200jt?", "jika 2
-    // lantai?") merute ke intent yang sama. routeIntent tidak membawa
-    // konteks proyek — di sini hanya konteks global (projectId null)
-    // yang diperiksa; konteks ber-proyek ditangkap gate view sebelum
-    // blok refinement (lihat view.tsx). Detektor sendiri menolak bila
-    // tidak ada konteks aktif, jadi panggilan dingin tetap UNKNOWN.
-    const advisoryFollowUp = detectBudgetAdvisoryFollowUp(rawInput, getLastBudgetAdvisoryContext(null));
+    // lantai?") merute ke intent yang sama. Konteks advisory ber-proyek
+    // diteruskan pemanggil (view) lewat parameter — routeIntent tidak
+    // membawa konteks proyek sendiri; tanpa parameter, konteks global
+    // (projectId null) yang diperiksa seperti sebelumnya. Detektor
+    // sendiri menolak bila tidak ada konteks aktif, jadi panggilan
+    // dingin tetap UNKNOWN.
+    const advisoryFollowUp = detectBudgetAdvisoryFollowUp(
+      rawInput,
+      advisoryContext !== undefined ? advisoryContext : getLastBudgetAdvisoryContext(null),
+    );
     if (advisoryFollowUp) {
       return { intent: 'RAB_BUDGET_ADVISORY', confidence: 0.95, needsClarification: false, param: rawInput, localOnly: true };
+    }
+    // Audit pra-push #31 — pernyataan budget sektor non-rumah
+    // ("budget 500jt buat jalan aspal 1 km", "budget 2 miliar untuk
+    // gedung kantor"): budget-first tanpa verba buat tidak tertangkap
+    // pola CREATE_RAB_* dan jatuh UNKNOWN ke LLM. Rute ke ringkasan
+    // agar gerbang intake universal yang memutuskan (budget ikut
+    // tercatat di konteks intake). Budget telanjang tanpa objek
+    // ("budget 150jt") → klarifikasi deterministik, bukan asumsi
+    // rumah. Budget+rumah dengan spek eksplisit (tipe/luas) tetap
+    // echo-first lewat pola di bawah.
+    const budgetMentions = parseBudgetMentions(rawInput);
+    if (budgetMentions.length > 0) {
+      const cls = classifyUniversal(rawInput);
+      const hasRenovation = cls.matches.some((d) => d.id === 'renovasi');
+      if ((cls.primary && cls.primary.id !== 'rumah') || hasRenovation) {
+        return { intent: 'CREATE_RAB_SUMMARY', confidence: 0.9, needsClarification: false, param: rawInput, localOnly: true };
+      }
+      if (!cls.primary) {
+        return { intent: 'CREATE_RAB_CLARIFY', confidence: 0.85, needsClarification: false, param: rawInput, localOnly: true };
+      }
+    }
+    // Audit pra-push #31 — imperatif template + pertanyaan biaya tipe
+    // eksplisit ("pakai template rumah type 70", "berapa biaya bangun
+    // rumah type 36?"): bangun RAB tipenya dari engine (totalnya
+    // adalah jawabannya), bukan prosa LLM yang bisa mengarang harga
+    // tipe. Pertanyaan informasi ("template type 70 itu apa?") tidak
+    // diambil alih.
+    const typeNumMatch = input.match(/\btype\s*\d{2,3}\b/);
+    const infoQuestion = /\b(apa|apakah|bagaimana|kenapa|mengapa|gimana)\b/.test(input);
+    if (typeNumMatch && !infoQuestion) {
+      const templateImperative =
+        /\b(pakai|gunakan)\b/.test(input) || /\btemplate\b[^.\n]{0,30}?\btype\s*\d/.test(input);
+      const costQuestion = /\b(berapa|brp)\b/.test(input) && /\b(biaya|harga|total|rab)\b/.test(input);
+      if (templateImperative || costQuestion) {
+        return { intent: 'CREATE_RAB_DIRECT', confidence: 0.9, needsClarification: false, param: rawInput, localOnly: true };
+      }
     }
   }
   for (const p of PATTERNS) {

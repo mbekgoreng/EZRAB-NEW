@@ -87,6 +87,7 @@ import {
   buildBudgetAdvisoryActions,
   buildBudgetAdvisoryFullAiPrompt,
   replyContainsFigure,
+  advisoryGateFigures,
 } from '../ai-tools/ezrab-ai/budgetAdvisory';
 import { extractRabNeeds, stripLandPhrases } from '../ai-tools/ezrab-ai/rabNeeds';
 import { buildDirectRab, getLastDirectRab } from '../ai-tools/ezrab-ai/directRab';
@@ -207,9 +208,15 @@ console.log('== 3 — Echo-first tidak berubah ==');
     '3.2 deteksi null bila tipe disebut',
     detectBudgetAdvisoryIntent('buatkan rab rumah type 36 budget 100jt') === null,
   );
+  // Fix30-B2 (2026-12-04): pernyataan budget+rumah polos tanpa frasa
+  // saran kini merute ke advisory — ukuran/tipe didelegasikan ke AI
+  // persis seperti bentuk ber-frasa-saran (kegagalan live Push #30:
+  // "budget 300jt rumah 2 lantai" jatuh ke tanya-luas LLM). Pin lama
+  // "tetap SUMMARY" diganti; echo-first untuk spek yang DISEBUT
+  // (3.1/3.2/3.5–3.7) tidak berubah.
   check(
-    '3.3 "budget 100jt ingin membuat rumah" (tanpa frasa saran) tetap SUMMARY',
-    routeIntent('saya ada budget 100jt ingin membuat rumah').intent === 'CREATE_RAB_SUMMARY',
+    '3.3 "budget 100jt ingin membuat rumah" (tanpa frasa saran) → ADVISORY',
+    routeIntent('saya ada budget 100jt ingin membuat rumah').intent === 'RAB_BUDGET_ADVISORY',
   );
   check(
     '3.4 deteksi null tanpa frasa saran',
@@ -441,7 +448,17 @@ Dihitung dari template parametrik EZRAB (Rumah Tinggal Menengah Tipe 60 (1 Lanta
 Asumsi yang saya pakai (koreksi bila berbeda): 1 lantai (asumsi — tidak disebutkan; koreksi bila berbeda); kamar tidur 3 dan kamar mandi 2 mengikuti default template; biaya pembelian tanah tidak termasuk dalam RAB ini.
 
 Mau lanjut dengan yang mana? Pilih di bawah — saya susun RAB lengkapnya.`;
-  const gateEv = buildQualityGateEvidence({ draft: null, intake: null, snapshot: null, toolResults: [], projectId: null });
+  // Audit pra-push #31: bukti dibangun seperti jalur kirim view
+  // (Fix29-B1: requestText + angka advisory engine sebagai
+  // extraKnownFigures). Tanpa keduanya, angka per-m² engine adalah
+  // angka berjangkar tanpa data di bukti — gerbang yang diperkeras
+  // audit ini benar menahannya; dengan bukti produksi jawaban
+  // tersusun lolos persis seperti di aplikasi.
+  const gateEv = buildQualityGateEvidence({
+    draft: null, intake: null, snapshot: null, toolResults: [], projectId: null,
+    requestText: 'budget 200jt, sebaiknya rumah tipe berapa yang bisa saya bangun?',
+    extraKnownFigures: advisoryGateFigures('budget 200jt, sebaiknya rumah tipe berapa yang bisa saya bangun?'),
+  });
   const gateVerdict = checkResponseQuality(composed200, gateEv);
   check('9.9 jawaban tersusun representatif lolos quality gate', gateVerdict.passed === true, JSON.stringify(gateVerdict.violations));
 

@@ -3271,7 +3271,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     // dari pesan + intent deterministik; rencana dipersist per proyek/
     // percakapan. Gagal rencana ≠ gagal kirim.
     let objectiveSectionForSend: string | undefined;
-    const preRouted = routeIntent(msg);
+    const preRouted = routeIntent(msg, getLastBudgetAdvisoryContext(effProject?.id ?? null, convIdRef.current));
     try {
       if (msg && effProject) {
         const objective = deriveObjective(msg, preRouted.intent);
@@ -3629,7 +3629,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * meminta luas tanah.) Gate ini murni boolean; eksekusinya tetap
      * lewat routeIntent → RAB_BUDGET_ADVISORY di bawah. */
     const isAdvisoryFollowUp = !forcedAi &&
-      detectBudgetAdvisoryFollowUp(msg, getLastBudgetAdvisoryContext(effProject?.id ?? null)) != null;
+      detectBudgetAdvisoryFollowUp(msg, getLastBudgetAdvisoryContext(effProject?.id ?? null, convIdRef.current)) != null;
     /* ---- Repeat deterministik "ulang" (2026-12-02, keputusan owner) ----
      * Pengulangan murni ("ulang", "iya generate lagi", "repeat") adalah
      * perintah regenerasi, BUKAN revisi dan BUKAN jawaban kebutuhan:
@@ -3788,7 +3788,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * (intent lokal selain UNKNOWN dan CLARIFY_TOPIC) menggugurkan mode
      * klarifikasi dan diproses normal di bawah. */
     if (!forcedAi && awaitingClarify) {
-      const routedClarify = routeIntent(msg);
+      const routedClarify = routeIntent(msg, getLastBudgetAdvisoryContext(effProject?.id ?? null, convIdRef.current));
       // Perintah navigasi asli (Command Router) juga menggugurkan mode
       // klarifikasi — kalau tidak, perintah target baru ditelan sebagai
       // CLARIFY_QUERY karena routeIntent mengembalikan UNKNOWN untuknya.
@@ -4014,7 +4014,11 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       }
     }
     /* ---- Phase 1: local intent router runs BEFORE any AI provider call ---- */
-    const routed = routeIntent(msg);
+    // Fix30-B2: konteks advisory milik (proyek, percakapan) ini
+    // diteruskan agar follow-up advisory di chat proyek merute ke
+    // RAB_BUDGET_ADVISORY — routeIntent tanpa konteks hanya melihat
+    // konteks global dan follow-up ber-proyek jatuh ke LLM.
+    const routed = routeIntent(msg, getLastBudgetAdvisoryContext(effProject?.id ?? null, convIdRef.current));
     if (!forcedAi && routed.localOnly && routed.intent !== 'UNKNOWN') {
       try {
         const ctx: ChatActionContext = {
@@ -4604,7 +4608,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
             // draft aktif yang tak berhubungan; angka advisory
             // engine untuk permintaan ini adalah angka sah.
             requestText: msg,
-            extraKnownFigures: advisoryGateFigures(msg),
+            // Audit pra-push #31: konteks percakapan diteruskan agar
+            // follow-up advisory ("terlalu mahal") ikut memasok angka
+            // engine yang sah.
+            extraKnownFigures: advisoryGateFigures(msg, effProject?.id ?? null, convIdRef.current),
           });
           const verdict = checkResponseQuality(res.reply ?? '', gateEvidence);
           try {

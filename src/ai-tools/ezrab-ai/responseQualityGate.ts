@@ -460,7 +460,8 @@ export type SpecField =
   | 'volume'
   | 'budget'
   | 'bedrooms'
-  | 'capacity';
+  | 'capacity'
+  | 'units';
 
 export const SPEC_FIELD_LABELS: Record<SpecField, string> = {
   floors: 'jumlah lantai',
@@ -475,6 +476,7 @@ export const SPEC_FIELD_LABELS: Record<SpecField, string> = {
   budget: 'budget',
   bedrooms: 'jumlah kamar tidur',
   capacity: 'kapasitas kandang',
+  units: 'jumlah unit',
 };
 
 /** Satuan yang benar per field (null = tanpa satuan / hitungan). */
@@ -491,6 +493,7 @@ export const SPEC_FIELD_UNITS: Record<SpecField, 'm2' | 'm' | 'm3' | 'Rp' | null
   budget: 'Rp',
   bedrooms: null,
   capacity: null,
+  units: null,
 };
 
 export interface SpecClaim {
@@ -638,6 +641,16 @@ export function extractSpecClaims(text: string): SpecClaim[] {
     {
       field: 'capacity',
       re: /(\d+(?:[.,]\d+)?)\s*ekor/gi,
+      unitFrom: () => null,
+      valueFrom: (m) => parseIdNumber(m[1]),
+    },
+    {
+      // Audit pra-push #31 — jumlah unit klaster ("10 unit identik"):
+      // klaim unit yang berbeda dari permintaan/klaster adalah
+      // perubahan spek diam-diam (D1). "per unit" tanpa angka tidak
+      // tertangkap pola ini.
+      field: 'units',
+      re: /(\d+(?:[.,]\d+)?)\s*unit\b/gi,
       unitFrom: () => null,
       valueFrom: (m) => parseIdNumber(m[1]),
     },
@@ -985,8 +998,9 @@ export function expectedSpecValue(ev: QualityGateEvidence, field: SpecField): nu
     case 'volume': return ev.dimensions.volumeM3;
     case 'budget': return ev.budgetCap;
     case 'bedrooms':
-    case 'capacity': {
-      const unit = field === 'bedrooms' ? 'kamar tidur' : 'ekor';
+    case 'capacity':
+    case 'units': {
+      const unit = field === 'bedrooms' ? 'kamar tidur' : field === 'capacity' ? 'ekor' : 'unit';
       const spec = ev.specs.find(
         (s) => s.kind === 'count' && s.status === 'CONFIRMED' && s.unit === unit && typeof s.value === 'number',
       );
@@ -1074,6 +1088,15 @@ function confirmedMaterialTokens(ev: QualityGateEvidence, aspect: 'roof' | 'foun
 /* Cek A + B — harga item & angka proyek                               */
 /* ------------------------------------------------------------------ */
 
+/** Kalimat berjangkar harga/proyek: angka Rupiah di dalamnya adalah
+ *  klaim harga yang wajib berdasar data EZRAB (A2). Dipakai bersama
+ *  oleh A2 dan penentuan keberlakuan aturan A. */
+function isPriceAnchoredSentence(sentence: string): boolean {
+  if (/\b(draft|rab|proyek|anggaran)\b/i.test(sentence) &&
+    /\b(biaya|harga|overhead|profit|pajak|ppn|sisa|selisih|dibutuhkan|diperlukan|anggaran|total)\b/i.test(sentence)) return true;
+  return /\b(biaya|harga)\b/i.test(sentence) && /\b(rumah|bangun|m²|m2|satuan|per\s*m)/i.test(sentence);
+}
+
 function checkPriceRules(
   ev: QualityGateEvidence,
   figures: RupiahFigure[],
@@ -1100,9 +1123,6 @@ function checkPriceRules(
     arr.push(c.value);
     budgetValuesBySentence.set(c.sentence, arr);
   }
-  const projectFigureRe = /\b(draft|rab|proyek|anggaran)\b/i;
-  const costWordRe = /\b(biaya|harga|overhead|profit|pajak|ppn|sisa|selisih|dibutuhkan|diperlukan|anggaran|total)\b/i;
-
   for (const fig of figures) {
     const sentence = fig.sentence;
     if ((totalValuesBySentence.get(sentence) ?? []).some((v) => figuresEqual(v, fig.value))) continue;
@@ -1134,7 +1154,13 @@ function checkPriceRules(
       continue;
     }
     // A2: angka yang dikaitkan eksplisit ke proyek/draft.
-    if (projectFigureRe.test(sentence) && costWordRe.test(sentence)) {
+    // Audit pra-push #31: jangkar diperluas ke klaim harga/biaya
+    // berkonteks satuan/bangun ("harga satuan … per m²", "biaya
+    // bangun rumah per m² Rp5jt") — sebelumnya angka harga karangan
+    // tanpa kata draft/rab/proyek lolos tanpa pemeriksaan. Angka
+    // hasil tool masuk bukti (buildQualityGateEvidence), jadi harga
+    // katalog yang benar tetap lolos.
+    if (isPriceAnchoredSentence(sentence)) {
       if (matchesKnown(fig.value, known)) continue;
       if (roundedOfKnown(fig.value, known)) {
         if (!fig.labeled) {
@@ -1246,7 +1272,7 @@ function checkCompletenessClaim(reply: string, ev: QualityGateEvidence, violatio
  * tetap tertangkap D1.
  */
 const OPTION_FRAMING_RE =
-  /\b(sebaiknya|disarankan|saran|rekomendasi|rekomendasikan|idealnya|cocok|alternatif|opsi|pilihan|contoh|contohnya|misal|misalnya|mending|enaknya|bagusnya|recommend|recommendation|suggest|suggestion|option|alternative|example)\b|\bmis\./i;
+  /\b(sebaiknya|disarankan|saran(?:nya)?|rekomendasi(?:nya)?|rekomendasikan|idealnya|cocok|alternatif(?:nya)?|opsi(?:nya)?|pilihan(?:nya)?|contoh(?:nya)?|misal(?:nya)?|mending|enaknya|bagusnya|recommend|recommendation|suggest|suggestion|option|alternative|example)\b|\bmis\./i;
 
 function isTemplateNameMention(reply: string, claim: SpecClaim): boolean {
   const before = reply.slice(Math.max(0, claim.index - 48), claim.index);
@@ -1501,6 +1527,7 @@ function checkTotals(
   totalClaims: TotalClaim[],
   tableChecks: TableSumCheck[],
   explicitSums: Array<{ sum: number; result: number; raw: string; labeled: boolean }>,
+  explicitProducts: Array<{ product: number; result: number; raw: string; labeled: boolean }>,
   violations: QualityGateViolation[],
 ): void {
   // G1: konsistensi internal tabel/jumlah eksplisit.
@@ -1522,10 +1549,23 @@ function checkTotals(
       detail: `Jumlah "${s.raw.trim()}" salah hitung: hasilnya ${formatGateRupiah(s.sum)}, bukan ${formatGateRupiah(s.result)}.`,
     });
   }
+  for (const p of explicitProducts) {
+    const tolerance = Math.max(Math.abs(p.product) * 0.01, 0.005);
+    if (Math.abs(p.result - p.product) <= tolerance) continue;
+    if (p.labeled && isRoundedForm(p.result, p.product)) continue;
+    violations.push({
+      rule: 'G',
+      check: 'G1',
+      detail: `Perkalian "${p.raw.trim()}" salah hitung: hasilnya ${p.product.toLocaleString('id-ID', { maximumFractionDigits: 4 })}, bukan ${p.result.toLocaleString('id-ID', { maximumFractionDigits: 4 })}.`,
+    });
+  }
   // G2: klaim total vs total yang diketahui (subtotal tidak diperiksa —
   // pemetaan seksi tidak tersedia di bukti).
   const known = knownFigures(ev).filter((k) => /total|biaya langsung|sisa budget|selisih/.test(k.label));
-  const hasKnownTotals = ev.totals != null || ev.projectTotals != null;
+  // Audit pra-push #31: angka engine untuk permintaan ini (advisory)
+  // adalah total yang diketahui juga — tanpa ini total advisory
+  // karangan lolos di percakapan tanpa draft (G2 tidak pernah jalan).
+  const hasKnownTotals = ev.totals != null || ev.projectTotals != null || known.length > 0;
   if (!hasKnownTotals) return;
   for (const tc of totalClaims) {
     if (tc.kind === 'subtotal') continue;
@@ -1575,6 +1615,51 @@ export function extractExplicitSums(text: string): Array<{ sum: number; result: 
     out.push({
       sum: values.reduce((a, b) => a + b, 0),
       result: resultBase * rupiahMultiplier(rm[2]),
+      raw: line,
+      labeled: hasLabel(line),
+    });
+  }
+  return out;
+}
+
+/**
+ * Perkalian eksplisit "A × B × C = D" (audit pra-push #31, G1):
+ * klaim hasil kali pada jawaban (volume, luas, persen dari total)
+ * diverifikasi aritmetikanya — sebelumnya hanya penjumlahan ber-Rp
+ * yang diperiksa, sehingga "0,3 × 0,3 × 3,5 × 12 = 4,20 m³" lolos
+ * padahal hasil benarnya 3,78. Hanya baris ber-"=" yang dinilai;
+ * dimensi tanpa klaim hasil ("6 × 13,5 m") tidak disentuh.
+ * Toleransi 1% relatif (pembulatan tampilan yang wajar).
+ */
+export function extractExplicitProducts(text: string): Array<{ product: number; result: number; raw: string; labeled: boolean }> {
+  const out: Array<{ product: number; result: number; raw: string; labeled: boolean }> = [];
+  for (const line of text.split('\n')) {
+    if (!line.includes('=') || !/[×x*]/.test(line)) continue;
+    // "=" TERAKHIR: baris "Volume = 0,3 × 0,3 × 3,5 × 12 = 3,78"
+    // memuat "=" penanda definisi di depan hasil kalinya.
+    const eq = line.lastIndexOf('=');
+    const left = line.slice(0, eq);
+    const right = line.slice(eq + 1);
+    const operands = left.split(/[×x*]/);
+    if (operands.length < 2) continue;
+    const values: number[] = [];
+    let ok = true;
+    for (const op of operands) {
+      const m = op.match(/([\d.,]+)\s*(%|miliar|milyar|juta|jt|ribu|rb)?/);
+      if (!m) { ok = false; break; }
+      const v = parseIdNumber(m[1]);
+      if (v == null) { ok = false; break; }
+      values.push(m[2] === '%' ? v / 100 : v * rupiahMultiplier(m[2]));
+    }
+    if (!ok) continue;
+    const rm = right.match(/([\d.,]+)\s*(%|miliar|milyar|juta|jt|ribu|rb)?/);
+    if (!rm) continue;
+    const resultBase = parseIdNumber(rm[1]);
+    if (resultBase == null) continue;
+    const result = rm[2] === '%' ? resultBase / 100 : resultBase * rupiahMultiplier(rm[2]);
+    out.push({
+      product: values.reduce((a, b) => a * b, 1),
+      result,
       raw: line,
       labeled: hasLabel(line),
     });
@@ -1828,13 +1913,21 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
   const totalClaims = extractTotalClaims(text);
   const tableChecks = extractTableSumChecks(text);
   const explicitSums = extractExplicitSums(text);
+  const explicitProducts = extractExplicitProducts(text);
   const conversions = extractConversionClaims(text);
   const materialAssertions = extractMaterialAssertions(text);
 
   const hasKnownFigures = knownFigures(ev).length > 0;
   const specTruth = hasSpecTruth(ev);
 
-  if (hasKnownFigures) {
+  // Audit pra-push #31: aturan harga berjalan juga saat bukti angka
+  // kosong tetapi jawaban memuat angka Rupiah BERJANGKAR harga/
+  // proyek — angka berjangkar tanpa data EZRAB apa pun adalah
+  // karangan (aturan owner: jawaban dari data EZRAB, bukan
+  // pengetahuan model). Angka tak berjangkar tanpa bukti tetap
+  // "tidak berlaku" (pin F7-A6), bukan lolos diam-diam.
+  const priceApplicable = hasKnownFigures || figures.some((f) => isPriceAnchoredSentence(f.sentence));
+  if (priceApplicable) {
     checkPriceRules(ev, figures, specClaims, totalClaims, violations);
   }
   if (ev.hasDraft) {
@@ -1850,7 +1943,7 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
     checkConflicts(text, ev, specClaims, materialAssertions, totalClaims, violations);
   }
   checkUnits(specClaims, conversions, violations);
-  checkTotals(ev, totalClaims, tableChecks, explicitSums, violations);
+  checkTotals(ev, totalClaims, tableChecks, explicitSums, explicitProducts, violations);
   checkActionClaims(text, ev, violations);
 
   // Dedup: klaim yang sama disebut dua kali = satu pelanggaran.
@@ -1868,7 +1961,7 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
     if (applicable) checked.push(rule);
     else notApplicable.push(rule);
   };
-  mark('A', hasKnownFigures);
+  mark('A', priceApplicable);
   mark('B', hasKnownFigures);
   mark('C', ev.hasDraft);
   mark('D', specTruth);
@@ -2007,6 +2100,15 @@ export function buildQualityGateEvidence(input: QualityGateStateInput): QualityG
   ev.specs = rawSpecs
     .map(toQualitySpec)
     .filter((s): s is QualityGateSpec => s !== null);
+  // Audit pra-push #31 — jumlah unit klaster intake adalah spek
+  // hitungan terkonfirmasi (klaim unit lain = D1). Permintaan saat
+  // ini tetap menang lewat replaceCount di bawah.
+  if (intake?.cluster?.unitCount != null) {
+    ev.specs.push({
+      key: 'cluster-units', label: 'Jumlah unit', kind: 'count',
+      value: intake.cluster.unitCount, unit: 'unit', status: 'CONFIRMED',
+    });
+  }
 
   // Dimensi: intake dulu, draft.spec sebagai fallback per-field.
   const spec = draft?.spec;
@@ -2050,8 +2152,21 @@ export function buildQualityGateEvidence(input: QualityGateStateInput): QualityG
     };
     if (lastByField.has('bedrooms')) replaceCount('building-bedrooms', 'Kamar tidur', 'kamar tidur', lastByField.get('bedrooms')!);
     if (lastByField.has('capacity')) replaceCount('kandang-capacity', 'Kapasitas kandang', 'ekor', lastByField.get('capacity')!);
+    if (lastByField.has('units')) replaceCount('cluster-units', 'Jumlah unit', 'unit', lastByField.get('units')!);
   }
   ev.extraFigures = (input.extraKnownFigures ?? []).filter((f) => Number.isFinite(f.value));
+  // Audit pra-push #31 — angka Rupiah yang BENAR-BENAR dikembalikan
+  // tool pada respons ini adalah data EZRAB yang sah (harga katalog
+  // dari search_ahsp dsb.). Tanpa ini, jangkar harga A2 menahan
+  // jawaban katalog yang benar dan membiarkan harga karangan lolos
+  // bila tidak ada draft. Hanya tool yang ok; angka diparse dari
+  // output tool apa adanya.
+  for (const r of input.toolResults ?? []) {
+    if (!r.ok || !r.output) continue;
+    for (const f of extractRupiahFigures(r.output)) {
+      ev.extraFigures.push({ value: f.value, label: `angka hasil tool ${r.toolName}` });
+    }
+  }
 
   // Konflik teknis deterministik (aturan E) — dihitung di sini karena
   // jalur kirim tidak menyimpannya; tanpa scope memori (tanpa tulis).

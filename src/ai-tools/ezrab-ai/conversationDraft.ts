@@ -77,6 +77,24 @@ export function clearConversationDraft(conversationId: string): void {
   registry.delete(conversationId);
 }
 
+/**
+ * Fix30-B2: apakah draft universal ini terdaftar sebagai milik
+ * percakapan LAIN? Dipakai resolusi target revisi komposisi: draft
+ * slot global yang pemilik terdaftarnya percakapan lain tidak boleh
+ * direvisi dari percakapan ini (kebocoran lintas percakapan live
+ * Push #30), walau cap pembuatnya tidak tercatat.
+ */
+export function isUniversalDraftOwnedByOtherConversation(
+  draftId: string,
+  conversationId: string,
+): boolean {
+  for (const [ownerId, entry] of registry) {
+    if (ownerId === conversationId) continue;
+    if (entry.kind === 'universal' && entry.draft.id === draftId) return true;
+  }
+  return false;
+}
+
 /** Untuk tes: kosongkan registry (termasuk record persisten basis
  *  repeat agar basis tidak bangkit lagi antar-tes). */
 export function resetConversationDraftRegistryForTest(): void {

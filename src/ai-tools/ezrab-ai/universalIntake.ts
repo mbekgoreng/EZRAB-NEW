@@ -430,6 +430,14 @@ export interface UniversalIntakeContext {
    * rehydrate. null = konteks belum terikat proyek (jalur lama).
    */
   projectId?: string | null;
+  /**
+   * Fix30-B2 — percakapan pemilik konteks intake ini. Konteks intake
+   * adalah singleton sesi; tanpa cap ini, giliran di percakapan lain
+   * pada proyek yang sama melanjutkan (dan mewarisi spek) intake
+   * percakapan sebelumnya. null/absen = konteks lama tanpa cap
+   * (perilaku lama dipertahankan untuk pemanggil tanpa scope).
+   */
+  conversationId?: string | null;
   primary: SubcategoryDef | null;
   secondary: SubcategoryDef[];
   isMulti: boolean;
@@ -561,6 +569,7 @@ export interface UniversalIntakeContext {
 export const emptyUniversalIntake = (): UniversalIntakeContext => ({
   intent: 'CREATE_RAB',
   projectId: null,
+  conversationId: null,
   primary: null,
   secondary: [],
   isMulti: false,

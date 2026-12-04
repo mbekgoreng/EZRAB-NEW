@@ -454,10 +454,13 @@ const SCENARIOS: Scenario[] = [
     allowedCategories: ['RUMAH_TINGGAL'], expectDraft: true,
   },
   {
-    sector: 'Rumah tinggal', method: 'b1b. budget telanjang (satu data inti ditanyakan jujur)',
+    // Fix30-B2 (2026-12-04): pernyataan budget telanjang kini dijawab
+    // advisory (tipe ditentukan engine) — pin lama "satu data inti
+    // ditanyakan" adalah kegagalan live Push #30 yang diperbaiki.
+    sector: 'Rumah tinggal', method: 'b1b. budget telanjang (advisory menentukan tipe)',
     turns: ['budget 300 juta untuk rumah 2 lantai', 'langsung susun'],
-    allowedCategories: ['RUMAH_TINGGAL'], expectDraft: false,
-    expectFinal: /luas bangunan atau ukuran/,
+    allowedCategories: ['RUMAH_TINGGAL'], expectDraft: true,
+    expectFinal: /243\.115\.744/,
   },
   {
     sector: 'Rumah tinggal', method: 'b3. revisi sesudah draft (klaster)',

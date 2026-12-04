@@ -109,6 +109,11 @@ export const DED_DOC_PATTERNS: DedDocPattern[] = [
   { intent: 'RUN_DED_ANALYSIS', re: /\b(?:analisis|analisa|estimasi)\b.*\b(?:pdf|dokumen|gambar|file)\b.*\bded\b/ },
   // "ded-nya jalankan" (objek dulu, verba kemudian).
   { intent: 'RUN_DED_ANALYSIS', re: /\bded\b.*\b(?:jalankan|jalankanlah|mulai|mulailah|proses|eksekusi)\b/ },
+  // "analisis ded rumah 2 lantai" (audit pra-push #31): verba analisis
+  // + ded tanpa rujukan dokumen — handler fail-closed jujur (minta
+  // dokumen/menu DED), bukan prosa LLM. Pertanyaan informasi
+  // ("analisis ded itu apa?") tidak diambil alih.
+  { intent: 'RUN_DED_ANALYSIS', re: /^(?!.*\b(?:apa|bagaimana|kenapa|mengapa|gimana)\b).*\b(?:analisis|analisa|estimasi)\b.*\bded\b/ },
   // "ulangi analisis ded" / "analisis ulang ded".
   { intent: 'RUN_DED_ANALYSIS', re: /\b(?:ulangi|ulang|analisis ulang|analisa ulang)\b.*\bded\b/ },
 

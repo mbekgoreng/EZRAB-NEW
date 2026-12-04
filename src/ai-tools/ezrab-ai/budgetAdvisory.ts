@@ -68,6 +68,10 @@ const DIM_RE = /\d+\s*[x×]\s*\d+/;
 /** Penjaga: DED dan "full ai" literal tidak diambil alih cabang ini. */
 const DED_RE = /\b(ded|gambar\s+kerja)\b/i;
 const FULL_AI_RE = /\bfull\s*ai\b/i;
+/** Renovasi adalah pekerjaan atas bangunan eksisting — advisory rumah
+ *  baru (tipe katalog) bukan jawabannya; jalur intake renovasi yang
+ *  memilikinya (audit pra-push #31). */
+const RENOVATION_RE = /\b(renovasi|rehab|rehabilitasi|renovation)\b/i;
 
 export function detectBudgetAdvisoryIntent(rawText: string): BudgetAdvisoryDetection | null {
   const raw = rawText ?? '';
@@ -76,6 +80,7 @@ export function detectBudgetAdvisoryIntent(rawText: string): BudgetAdvisoryDetec
   if (FULL_AI_RE.test(raw)) return null;
   // Permintaan DED tetap jalur DED.
   if (DED_RE.test(raw)) return null;
+  if (RENOVATION_RE.test(raw)) return null;
   const mentions = parseBudgetMentions(raw);
   if (mentions.length === 0) return null;
   // Last-match, selaras semantik budgetCap (kemunculan TERAKHIR menang).
@@ -120,18 +125,30 @@ export function detectBudgetHouseStatement(rawText: string): BudgetAdvisoryDetec
   if (!raw.trim()) return null;
   if (FULL_AI_RE.test(raw)) return null;
   if (DED_RE.test(raw)) return null;
+  if (RENOVATION_RE.test(raw)) return null;
   if (CREATE_RAB_VERB_RE.test(raw)) return null;
   if (REVISE_DRAFT_VERB_RE.test(raw)) return null;
-  const mentions = parseBudgetMentions(raw);
-  if (mentions.length === 0) return null;
-  const budgetIdr = mentions[mentions.length - 1].amount;
-  if (!Number.isFinite(budgetIdr) || budgetIdr <= 0) return null;
   const stripped = stripLandPhrases(raw);
-  if (!HOUSE_RE.test(stripped)) return null;
+  const houseWord = HOUSE_RE.test(stripped);
+  const mentions = parseBudgetMentions(raw);
+  let budgetIdr = mentions.length > 0 ? mentions[mentions.length - 1].amount : null;
+  // Audit pra-push #31 — nominal telanjang ber-satuan ("300 juta buat
+  // rumah 2 lantai", "saya ada 300 juta, mau bangun rumah") tidak
+  // diparse parseBudgetMentions (butuh kata kunci/Rp). Kata rumah
+  // adalah disambiguatornya di sini — pola yang sama dengan budget
+  // telanjang pada follow-up advisory.
+  if (budgetIdr == null && houseWord) budgetIdr = parseBareBudgetMention(stripped);
+  if (budgetIdr == null || !Number.isFinite(budgetIdr) || budgetIdr <= 0) return null;
   if (TYPE_NUM_RE.test(stripped)) return null;
   if (AREA_NUM_RE.test(stripped)) return null;
   if (DIM_RE.test(stripped)) return null;
   const needs = extractRabNeeds(stripped);
+  // Audit pra-push #31 — "budget 200jt 1 lantai" (lantai disebut, kata
+  // rumah tidak): lantai adalah sinyal bangunan hunian selama tidak
+  // ada jenis pekerjaan lain yang disebut ("budget 200jt gedung 1
+  // lantai" tetap bukan advisory rumah).
+  const floorsSignal = needs.floors != null && !NEW_KIND_RE.test(stripped);
+  if (!houseWord && !floorsSignal) return null;
   return { budgetIdr, floors: needs.floors ?? null, floorsMentioned: needs.floors != null };
 }
 
@@ -159,6 +176,10 @@ export interface BudgetAdvisoryContext {
   floors: number;
   needs: RabNeeds;
   at: number;
+  /** Audit pra-push #31 — batas atas hasil langkah "terlalu mahal"
+   *  terakhir: rekomendasi berikutnya harus di bawah total primer
+   *  sebelumnya. Absen/null = belum ada langkah lebih-murah. */
+  cheaperCapIdr?: number | null;
 }
 
 let lastBudgetAdvisoryContext: BudgetAdvisoryContext | null = null;
@@ -216,7 +237,17 @@ export interface BudgetAdvisoryFollowUp {
   floorsMentioned: boolean;
   /** Needs hasil gabungan (konteks lama + revisi baru). */
   needs: RabNeeds;
+  /** Audit pra-push #31 — pengguna meminta opsi lebih murah dari
+   *  rekomendasi sebelumnya ("terlalu mahal"). Handler menghitung
+   *  ulang dengan batas di bawah total primer sebelumnya. */
+  cheaper?: boolean;
+  /** Batas lebih-murah yang sedang berlaku di konteks (null = belum ada). */
+  cheaperCapIdr?: number | null;
 }
+
+/** Permintaan opsi lebih murah atas rekomendasi advisory aktif. */
+const CHEAPER_RE =
+  /\b(terlalu mahal|kemahalan|lebih murah|yang murah|murahan|lebih hemat|hematkan|turunkan harganya|kurangi harganya|too expensive|cheaper)\b/i;
 
 /** Jenis pekerjaan BARU — follow-up yang mengganti jenis bukan lagi
  *  advisory rumah (mis. "200jt untuk gudang?"). */
@@ -242,7 +273,8 @@ export function detectBudgetAdvisoryFollowUp(
   const needs = extractRabNeeds(stripped);
   const paramRevision =
     needs.floors != null || needs.bedrooms != null || needs.bathrooms != null || needs.location != null;
-  if (bareBudget == null && !paramRevision) return null;
+  const cheaper = CHEAPER_RE.test(raw);
+  if (bareBudget == null && !paramRevision && !cheaper) return null;
   // Gabung: budget baru menang, bila tidak ada pakai konteks; parameter
   // baru menimpa konteks, sisanya dipertahankan (lantai dibawa saat
   // hanya budget berubah, budget dibawa saat hanya lantai berubah).
@@ -259,6 +291,8 @@ export function detectBudgetAdvisoryFollowUp(
     floors: merged.floors ?? null,
     floorsMentioned: merged.floorsMentioned,
     needs: merged,
+    cheaper,
+    cheaperCapIdr: context.cheaperCapIdr ?? null,
   };
 }
 
@@ -937,11 +971,32 @@ function detectForGate(requestText: string): BudgetAdvisoryDetection | null {
   return detectBudgetAdvisoryIntent(requestText) ?? detectBudgetHouseStatement(requestText);
 }
 
-function computeForRequest(requestText: string): BudgetAdvisoryComputation | null {
+function computeForRequest(
+  requestText: string,
+  projectId: string | null = null,
+  conversationId: string | null = null,
+): BudgetAdvisoryComputation | null {
   const det = detectForGate(requestText);
-  if (!det) return null;
-  const needs = extractRabNeeds(stripLandPhrases(requestText));
-  return computeBudgetAdvisory(det.budgetIdr, needs, det.floors);
+  if (det) {
+    const needs = extractRabNeeds(stripLandPhrases(requestText));
+    return computeBudgetAdvisory(det.budgetIdr, needs, det.floors);
+  }
+  // Audit pra-push #31 — follow-up advisory (termasuk "terlalu mahal")
+  // tidak membawa budget di teksnya; tanpa konteks, angka gerbang +
+  // fallback deterministik hilang dan jawaban LLM yang benar ikut
+  // ditahan / jawaban karangan lolos. Konteks percakapan memasok
+  // budget + spek hasil gabungan.
+  const ctx = getLastBudgetAdvisoryContext(projectId, conversationId);
+  const fu = detectBudgetAdvisoryFollowUp(requestText, ctx);
+  if (!fu) return null;
+  if (fu.cheaper) {
+    const cap = fu.cheaperCapIdr ?? fu.budgetIdr;
+    const prev = computeBudgetAdvisory(cap, fu.needs, fu.floors);
+    if (!prev.primary) return { ...prev, budgetIdr: fu.budgetIdr };
+    const cheaperComp = computeBudgetAdvisory(prev.primary.totalRabCost - 1, fu.needs, fu.floors);
+    return { ...cheaperComp, budgetIdr: fu.budgetIdr };
+  }
+  return computeBudgetAdvisory(fu.budgetIdr, fu.needs, fu.floors);
 }
 
 /**
@@ -953,8 +1008,10 @@ function computeForRequest(requestText: string): BudgetAdvisoryComputation | nul
  */
 export function advisoryGateFigures(
   requestText: string,
+  projectId: string | null = null,
+  conversationId: string | null = null,
 ): Array<{ value: number; label: string }> {
-  const comp = computeForRequest(requestText);
+  const comp = computeForRequest(requestText, projectId, conversationId);
   if (!comp) return [];
   const out: Array<{ value: number; label: string }> = [
     { value: comp.budgetIdr, label: 'budget' },
@@ -963,6 +1020,10 @@ export function advisoryGateFigures(
     if (!o) return;
     out.push({ value: o.totalRabCost, label });
     out.push({ value: o.totalDirectCost, label: 'biaya langsung rekomendasi advisory engine' });
+    // Audit pra-push #31: biaya per m² adalah angka turunan engine
+    // yang dicetak pesan advisory — tanpa ini jangkar harga A2
+    // menahan jawaban advisory engine sendiri.
+    if (o.costPerM2 != null) out.push({ value: o.costPerM2, label: 'biaya per m² advisory engine' });
     const sisa = comp.budgetIdr - o.totalRabCost;
     if (sisa >= 0) out.push({ value: sisa, label: 'sisa budget' });
   };
@@ -999,7 +1060,7 @@ export function buildGateFallbackReply(
   if (verdict.passed) return null;
   const figureViolation = verdict.violations.some((v) => v.rule === 'A' || v.rule === 'G' || v.rule === 'D');
   if (!figureViolation) return null;
-  const comp = computeForRequest(requestText);
+  const comp = computeForRequest(requestText, projectId, conversationId);
   if (!comp) return null;
   const det = detectForGate(requestText);
   const needs = extractRabNeeds(stripLandPhrases(requestText));
