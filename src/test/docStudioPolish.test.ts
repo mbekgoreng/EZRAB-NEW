@@ -265,9 +265,9 @@ async function main(): Promise<void> {
   check('derive: draf bersih → Draf', deriveDisplayStatus(baseDraft, 0) === 'Draf');
 
   console.log('\n[11] Kategori template:');
-  check('6 kategori katalog', TEMPLATE_CATEGORIES.length === 6);
-  check('label kategori sesuai 6 grup', TEMPLATE_CATEGORIES.map((c) => c.label).join('|') ===
-    'Surat dan Administrasi|Berita Acara dan Serah Terima|Laporan Pelaksanaan|QC, Inspeksi, dan K3|Rapat dan Koordinasi|Penawaran dan Tender');
+  check('7 kategori katalog (RISET-2: + Pembayaran dan Termin)', TEMPLATE_CATEGORIES.length === 7);
+  check('label kategori sesuai 7 grup', TEMPLATE_CATEGORIES.map((c) => c.label).join('|') ===
+    'Surat dan Administrasi|Berita Acara dan Serah Terima|Laporan Pelaksanaan|QC, Inspeksi, dan K3|Rapat dan Koordinasi|Penawaran dan Tender|Pembayaran dan Termin');
   const unmapped = [...Object.keys(TEMPLATE_META), ...EXTRA_BUILTIN_TEMPLATES.map((t) => t.id)]
     .filter((id) => !(id in TEMPLATE_CATEGORY_BY_ID));
   check('semua id template dikenal UI terpetakan kategori', unmapped.length === 0, unmapped.join(','));

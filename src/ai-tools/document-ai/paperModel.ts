@@ -10,7 +10,22 @@
  * Keterbatasan yang disadari: sel tabel diratakan menjadi teks (format
  * inline di dalam sel tidak dipertahankan); gambar hanya diteruskan bila
  * src berupa data URL / URL yang dapat diambil generator.
+ *
+ * Tipografi: model ini TIDAK menyimpan konstanta ukuran/font sendiri.
+ * Satu sumber standar RISET-2 §1 ada di paperTypography.ts — pratinjau
+ * kertas (editor/DocCreator) dan ekspor (paperExport.ts) sama-sama
+ * membaca konstanta dari sana (re-ekspor di bawah) agar pratinjau =
+ * ekspor. Struktur PaperBlock tidak berubah demi kompatibilitas editor.
  */
+
+export {
+  PAPER_TYPOGRAPHY,
+  previewMetrics,
+  resolveTypography,
+  type PaperPresetId,
+  type PaperPreviewMetrics,
+  type PaperTypography,
+} from './paperTypography';
 
 export interface PaperRun {
   text: string;

@@ -164,9 +164,36 @@ async function main(): Promise<void> {
   check('scanIsiMarkers menemukan semua penanda', scanIsiMarkers('a [ISI: satu] b [ISI: dua]').length === 2);
   const fField = reviewDocument('<h1>Dokumen</h1><p>isi tanpa label wajib</p>', metaBA);
   check('(b) field wajib tak muncul → temuan medium', fField.some((f) => f.id.startsWith('rv_field_') && f.severity === 'medium'));
+  // Dokumen "lengkap" dibangun dari kata kunci scaffold ter-resolusi itu
+  // sendiri (dua kata signifikan pertama tiap segmen — aturan yang sama
+  // dengan review.ts) agar pin ini menguji mesin review, bukan daftar
+  // kata kunci yang membusuk setiap scaffold template diperkaya.
+  const scaffoldWords = (() => {
+    const stop = new Set(['dan', 'yang', 'di', 'ke', 'dari', 'untuk', 'dengan', 'atau', 'pada', 'judul']);
+    // Replikasi scaffoldSegments review.ts: koma hanya memisah di luar
+    // kurung; isi kurung & awalan label dibuang; segmen kondisional dilewati.
+    const parts: string[] = [];
+    let depth = 0;
+    let cur = '';
+    for (const ch of metaBA.scaffold || '') {
+      if (ch === '(') depth++;
+      if (ch === ')') depth = Math.max(0, depth - 1);
+      if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
+    }
+    if (cur.trim()) parts.push(cur);
+    const words = new Set<string>();
+    for (const seg of parts
+      .map((p) => p.replace(/^[^:]{0,40}:\s*/, '').replace(/\([^)]*\)/g, '').trim())
+      .filter((p) => p.length >= 4)
+      .filter((p) => !/bila (relevan|ada|perlu|diberikan)/i.test(p))) {
+      const sig = seg.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length >= 4 && !stop.has(w));
+      sig.slice(0, 2).forEach((w) => words.add(w));
+    }
+    return [...words].join(' ');
+  })();
   const full = [
     '<h1>BERITA ACARA</h1>', '<p>Nomor Dokumen: 001</p>', '<p>Tanggal Dokumen: 22 Oktober 2026</p>',
-    '<p>judul berita acara nomor tanggal pembuka identitas pihak pertama pihak kedua dasar pelaksanaan maksud tujuan uraian hasil tabel hasil catatan tindak lanjut pernyataan penutup blok tanda tangan keterangan lampiran</p>',
+    `<p>${scaffoldWords}</p>`,
     '<table><tr><td>x</td></tr></table>',
   ].join('\n');
   const fFull = reviewDocument(full, metaBA);

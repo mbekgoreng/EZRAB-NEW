@@ -32,6 +32,9 @@ import {
 } from '../docTemplates';
 import { htmlToPaperBlocks } from '../paperModel';
 import { exportPaperPdf, exportPaperDocx } from '../paperExport';
+import { PAPER_TYPOGRAPHY, type PaperPresetId } from '../paperTypography';
+import { validateFormalText, normalizeFormalText } from '../formalValidator';
+import { formatDocumentNumber } from '../docNumbering';
 import { CompanyIdentityPanel, MyTemplatesPanel, SavedDocsPanel } from './DocPanels';
 import { DocContextPanel, CONTEXT_FIELD_LABELS } from './DocContextPanel';
 import {
@@ -84,6 +87,57 @@ const DocEditor = lazy(() => import('./DocEditor'));
 
 /** Kunci localStorage yang sama dengan view.tsx (penyimpanan draf saat ini). */
 const LS_DRAFTS_KEY = 'ezrab_docai_drafts_v1';
+
+/* RISET-2: label preset gaya dokumen (paperTypography.ts) untuk pemilih
+ * gaya ekspor — kunci dibaca dari PAPER_TYPOGRAPHY agar tidak drift. */
+const PAPER_PRESET_LABELS: Record<PaperPresetId, string> = {
+  standar: 'Standar (Arial 11)',
+  'tata-naskah-dinas': 'Tata Naskah Dinas (Arial 12)',
+  klasik: 'Klasik (Times New Roman 12)',
+};
+
+/** Penanda meterai informatif (RISET-2 §3) — bukan pemblokir, dan tidak
+ * mengklaim meterai sebagai syarat sah perjanjian. */
+function meteraiNoticeText(meterai: string | undefined): string | null {
+  if (meterai === 'wajib') {
+    return 'Dokumen ini wajib bermeterai Rp10.000 — tanda tangan melintasi meterai + tanggal (atau e-Meterai berdampingan).';
+  }
+  if (meterai === 'tergantung-nilai') {
+    return 'Dokumen ini wajib bermeterai Rp10.000 bila nilainya di atas Rp5.000.000 — tanda tangan melintasi meterai + tanggal (atau e-Meterai berdampingan).';
+  }
+  return null;
+}
+
+/** Satu temuan validator formal menjadi teks tampil (string atau objek
+ * ber-`message` — dibaca defensif agar UI tidak bergantung bentuk persis). */
+function formalIssueText(issue: unknown): string {
+  if (typeof issue === 'string') return issue;
+  if (issue && typeof issue === 'object') {
+    const rec = issue as Record<string, unknown>;
+    const msg = rec.message ?? rec.text ?? rec.detail ?? rec.rule;
+    if (typeof msg === 'string' && msg.trim()) return msg;
+  }
+  return String(issue ?? '');
+}
+
+/** Hasil validateFormalText dinormalkan menjadi daftar teks errors/warnings. */
+function parseFormalResult(raw: unknown): { errors: string[]; warnings: string[] } {
+  const rec = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const toList = (v: unknown): string[] =>
+    Array.isArray(v) ? v.map(formalIssueText).filter((s) => s.trim()) : [];
+  return { errors: toList(rec.errors), warnings: toList(rec.warnings) };
+}
+
+/** Jalankan validator formal dengan aman — kegagalan validator tidak
+ * boleh memblokir penyuntingan/ekspor draf pengguna. */
+function runFormalValidator(htmlText: string): { errors: string[]; warnings: string[] } {
+  if (!htmlText.trim()) return { errors: [], warnings: [] };
+  try {
+    return parseFormalResult(validateFormalText(htmlText));
+  } catch {
+    return { errors: [], warnings: [] };
+  }
+}
 
 const getTemplates = (
   t: (key: string) => string,
@@ -191,8 +245,15 @@ export const DocCreator: React.FC<{
   const [userTplVersion, setUserTplVersion] = useState(0);
   const [profileVersion, setProfileVersion] = useState(0);
   const [exporting, setExporting] = useState<'pdf' | 'docx' | null>(null);
-  /** Konfirmasi ekspor draf belum lengkap ([ISI: ...] masih ada) — audit W2. */
-  const [exportPending, setExportPending] = useState<{ kind: 'pdf' | 'docx'; isiCount: number } | null>(null);
+  /** Konfirmasi ekspor draf belum lengkap ([ISI: ...] masih ada) — audit W2.
+   * formalErrorCount: kesalahan bahasa baku (validator formal RISET-2) —
+   * ekspor draf tetap boleh sesudah konfirmasi ini; ekspor FINAL diblokir. */
+  const [exportPending, setExportPending] = useState<{ kind: 'pdf' | 'docx'; isiCount: number; formalErrorCount: number } | null>(null);
+  /** Preset gaya tipografi ekspor (RISET-2 §1) — diteruskan ke PaperExportInput. */
+  const [paperPreset, setPaperPreset] = useState<PaperPresetId>('standar');
+  /** Hasil "Rapikan bahasa baku" yang menunggu persetujuan pengguna —
+   * teks pengguna tidak pernah diubah diam-diam. */
+  const [formalNormalized, setFormalNormalized] = useState<string | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const userTemplates = useMemo(() => listUserTemplates(false), [userTplVersion]);
   const ALL_TEMPLATES = [
@@ -406,6 +467,102 @@ export const DocCreator: React.FC<{
     return base ? resolveTemplate(base) : undefined;
   }, [draft]);
 
+  /* RISET-2: meta efektif draf aktif termasuk subjenisnya (subjenis
+   * dikenali dari label pada templateName draf) — sumber penanda meterai,
+   * peringatan rantai, dan kode penomoran di editor. */
+  const draftMeta = useMemo(() => {
+    if (!draft) return undefined;
+    const base = TEMPLATE_META[draft.templateId];
+    if (!base) return undefined;
+    const sub = base.subtypes?.find((s) => draft.templateName.includes(s.label));
+    return resolveTemplate(base, sub?.id);
+  }, [draft]);
+
+  /* Validator formal atas isi editor berjalan (RISET-2 §2): errors
+   * memblokir finalisasi/ekspor FINAL, warnings adalah saran. */
+  const formalResult = useMemo(() => runFormalValidator(html), [html]);
+
+  /* Nomor dokumen saran (RISET-2 §5): kode jenis dari meta + kode proyek
+   * dari konteks terverifikasi + urut = jumlah dokumen template sama pada
+   * proyek ini + 1. Saran terisi — pengguna tetap dapat mengubahnya. */
+  const suggestedDocNumber = (
+    meta: { documentCode?: string } | undefined,
+    forTemplateId: string,
+    dateStr?: string,
+  ): string => {
+    const code = meta?.documentCode;
+    if (!code) return '';
+    const kodeProyek =
+      contextFields.find((f) => f.fieldName === 'kodeProyek' && f.verificationStatus !== 'missing')?.value ||
+      project?.projectNumber ||
+      project?.id ||
+      '';
+    const seq =
+      drafts.filter(
+        (d) => d.templateId === forTemplateId && (!project?.id || d.projectId === project.id),
+      ).length + 1;
+    try {
+      // Tanggal kosong → hari ini (bulan/tahun nomor mengikuti tanggal dokumen).
+      return formatDocumentNumber({ code, projectCode: kodeProyek, seq, date: dateStr || new Date() });
+    } catch {
+      return '';
+    }
+  };
+
+  /* Label tampil satu rujukan pendahulu rantai ('templateId' atau
+   * 'templateId:subtypeId') dari katalog. */
+  const chainPredecessorLabel = (ref: string): string => {
+    const [tid, subId] = ref.split(':');
+    const base = TEMPLATE_META[tid];
+    if (base && subId) {
+      const sub = base.subtypes?.find((s) => s.id === subId);
+      if (sub) return sub.label;
+    }
+    return (
+      EXTRA_BUILTIN_TEMPLATES.find((x) => x.id === tid)?.name ??
+      ALL_TEMPLATES.find((x) => x.id === tid)?.name ??
+      tid
+    );
+  };
+
+  /* Peringatan rantai dokumen (RISET-2 §4): pendahulu yang belum ditemukan
+   * di antara draf proyek ini. Jujur & tidak memblokir — dokumen turunan
+   * (PHO, invoice termin) tetap bisa dibuat, pengguna diberi tahu. */
+  const chainWarningsFor = (
+    meta: { chainPredecessors?: string[] } | undefined,
+    docLabel: string,
+  ): string[] => {
+    const preds = meta?.chainPredecessors ?? [];
+    if (preds.length === 0) return [];
+    const scoped = drafts.filter((d) => !project?.id || d.projectId === project.id);
+    return preds
+      .filter((ref) => {
+        const [tid, subId] = ref.split(':');
+        const subLabel = subId
+          ? TEMPLATE_META[tid]?.subtypes?.find((s) => s.id === subId)?.label
+          : undefined;
+        return !scoped.some(
+          (d) => d.templateId === tid && (!subLabel || d.templateName.includes(subLabel)),
+        );
+      })
+      .map(
+        (ref) =>
+          `${docLabel} lazimnya didahului ${chainPredecessorLabel(ref)} — belum ditemukan pada proyek ini.`,
+      );
+  };
+
+  /* Isi nomor saran otomatis saat template/subjenis/proyek berubah dan
+   * field nomor masih kosong — pengguna yang mengosongkan field secara
+   * manual tidak diisi ulang (efek tidak bergantung fieldValues). */
+  useEffect(() => {
+    if (!effectiveMeta?.documentCode) return;
+    if ((fieldValues.nomorDokumen || '').trim()) return;
+    if (!effectiveMeta.fields.some((f) => f.key === 'nomorDokumen')) return;
+    const suggestion = suggestedDocNumber(effectiveMeta, templateId, fieldValues.tanggalDokumen);
+    if (suggestion) setFieldValues((v) => (v.nomorDokumen?.trim() ? v : { ...v, nomorDokumen: suggestion }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateId, subtypeId, projectId, effectiveMeta?.documentCode]);
+
   const outline = useMemo<OutlineItem[]>(() => {
     if (!html) return [];
     try {
@@ -487,6 +644,7 @@ export const DocCreator: React.FC<{
     setApproveOpen(false);
     setTranslateOpen(false);
     setTranslateInfo(null);
+    setFormalNormalized(null);
   };
 
   const openDraft = (target: DraftRecord) => {
@@ -678,7 +836,13 @@ export const DocCreator: React.FC<{
     const tmplName = ALL_TEMPLATES.find((x) => x.id === req.choice.templateId)?.name ?? req.choice.label;
     const subLabel = req.choice.subtypeId ? subtypeLabel(baseMeta, req.choice.subtypeId) : '';
     const docName = subLabel ? `${tmplName} — ${subLabel}` : tmplName;
-    const funnelFieldValues = { tanggalDokumen: req.date };
+    // Nomor dokumen saran (RISET-2 §5) ikut sebagai data dokumen funnel —
+    // pengguna dapat mengubahnya di editor/form sesudah draf dibuat.
+    const funnelNomor = suggestedDocNumber(meta, req.choice.templateId, req.date);
+    const funnelFieldValues: Record<string, string> = {
+      tanggalDokumen: req.date,
+      ...(funnelNomor ? { nomorDokumen: funnelNomor } : {}),
+    };
     const funnelContext = collectProjectContext(project ?? null, defaultProfile, {
       templateMeta: meta,
       sources: { project: true, company: true },
@@ -1076,7 +1240,11 @@ export const DocCreator: React.FC<{
     const tmplName = ALL_TEMPLATES.find((x) => x.id === req.choice.templateId)?.name ?? req.choice.label;
     const subLabel = req.choice.subtypeId ? subtypeLabel(baseMeta, req.choice.subtypeId) : '';
     const docName = subLabel ? `${tmplName} — ${subLabel}` : tmplName;
-    const funnelFieldValues = { tanggalDokumen: req.date };
+    const funnelNomor = suggestedDocNumber(meta, req.choice.templateId, req.date);
+    const funnelFieldValues: Record<string, string> = {
+      tanggalDokumen: req.date,
+      ...(funnelNomor ? { nomorDokumen: funnelNomor } : {}),
+    };
     const merged = applyUserDataToSampleHtml(meta.sampleHtml, meta, funnelFieldValues, sampleMergeContext());
     const funnelContext = collectProjectContext(project ?? null, defaultProfile, {
       templateMeta: meta,
@@ -1121,15 +1289,40 @@ export const DocCreator: React.FC<{
     // pengguna mengonfirmasi dulu bahwa berkasnya draf belum lengkap
     // (footer ekspornya pun ditandai DRAF selama belum final).
     const isiCount = scanIsiMarkers(html).length;
-    if (isiCount > 0 && !force) {
-      setExportPending({ kind, isiCount });
+    // Gerbang validator formal (RISET-2 §2): errors bahasa baku MEMBLOKIR
+    // ekspor dokumen FINAL; ekspor draf tetap jalan sesudah konfirmasi
+    // terlihat (peringatan di kotak ekspor draf + panel validator).
+    const formal = runFormalValidator(html);
+    if (formal.errors.length > 0 && draft.status === 'final') {
+      setExportPending(null);
+      setError(
+        `Ekspor final diblokir: dokumen masih memuat ${formal.errors.length} kesalahan bahasa baku (mis. ${formal.errors[0]}). Perbaiki pada panel Pemeriksaan Bahasa Baku sebelum mengekspor dokumen final.`,
+      );
+      return;
+    }
+    if ((isiCount > 0 || formal.errors.length > 0) && !force) {
+      setExportPending({ kind, isiCount, formalErrorCount: formal.errors.length });
       return;
     }
     setExportPending(null);
     setExporting(kind);
     setError(null);
     try {
-      const input = { title: draft.title, blocks: htmlToPaperBlocks(html), profile: effectiveProfile, draftMark: draft.status !== 'final' };
+      // Nomor dokumen untuk footer ekspor: field nomor bila terisi,
+      // selain itu nomor yang tertulis pada dokumen itu sendiri.
+      const documentNumber =
+        (fieldValues.nomorDokumen || '').trim() ||
+        /Nomor\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9/.-]*)/.exec(toPlainText(html, 'html'))?.[1] ||
+        undefined;
+      const input = {
+        title: draft.title,
+        blocks: htmlToPaperBlocks(html),
+        profile: effectiveProfile,
+        draftMark: draft.status !== 'final',
+        preset: paperPreset,
+        documentNumber,
+        parafPages: draft.templateId === 'kontrak' || draft.templateId === 'spk',
+      };
       if (kind === 'pdf') await exportPaperPdf(input);
       else await exportPaperDocx(input);
     } catch (e) {
@@ -1142,7 +1335,13 @@ export const DocCreator: React.FC<{
   /** Kotak konfirmasi ekspor draf belum lengkap (dipakai editor & funnel). */
   const exportPendingBox = exportPending && (
     <div className="docai-warn" role="alert" style={{ marginTop: 8 }}>
-      <AlertTriangle size={14} /> Dokumen ini masih memuat {exportPending.isiCount} penanda [ISI: ...] yang belum dilengkapi.
+      <AlertTriangle size={14} />{' '}
+      {exportPending.isiCount > 0 && (
+        <>Dokumen ini masih memuat {exportPending.isiCount} penanda [ISI: ...] yang belum dilengkapi. </>
+      )}
+      {exportPending.formalErrorCount > 0 && (
+        <>Dokumen ini masih memuat {exportPending.formalErrorCount} kesalahan bahasa baku yang harus diperbaiki sebelum dokumen difinalkan. </>
+      )}
       Berkas {exportPending.kind.toUpperCase()} yang diunduh adalah DRAF belum lengkap — lengkapi penandanya di editor sebelum dokumen dipakai secara resmi.
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
         <button type="button" className="docai-btn-primary" onClick={() => void doExport(exportPending.kind, true)}>
@@ -1194,6 +1393,16 @@ export const DocCreator: React.FC<{
   /** Persetujuan sah (polish §4): satu-satunya jalan status menjadi final. */
   const approveCurrentDraft = async () => {
     if (!draft) return;
+    // Gerbang validator formal (RISET-2 §2): kesalahan bahasa baku
+    // memblokir finalisasi — perbaiki dulu (panel Pemeriksaan Bahasa
+    // Baku), ekspor draf tetap tersedia selama belum final.
+    const formal = runFormalValidator(html);
+    if (formal.errors.length > 0) {
+      setError(
+        `Dokumen belum dapat difinalkan: masih ada ${formal.errors.length} kesalahan bahasa baku (mis. ${formal.errors[0]}). Perbaiki pada panel Pemeriksaan Bahasa Baku terlebih dahulu.`,
+      );
+      return;
+    }
     const res = approveDraft(
       buildRecord({ content: html, contentFormat: 'html' }),
       approverName,
@@ -1345,6 +1554,36 @@ export const DocCreator: React.FC<{
             </label>
           ))}
         </div>
+        {/* RISET-2: saran nomor dokumen, penanda meterai, peringatan
+            rantai — informatif, tidak memblokir pembuatan draf. */}
+        {effectiveMeta?.documentCode &&
+          effectiveMeta.fields.some((f) => f.key === 'nomorDokumen') &&
+          !(fieldValues.nomorDokumen || '').trim() &&
+          (() => {
+            const suggestion = suggestedDocNumber(effectiveMeta, templateId, fieldValues.tanggalDokumen);
+            return suggestion ? (
+              <p className="docai-hint" style={{ textAlign: 'left', marginTop: 6 }}>
+                Nomor dokumen saran: <strong>{suggestion}</strong>{' '}
+                <button
+                  type="button"
+                  className="docai-btn-ghost docai-mini"
+                  onClick={() => setFieldValues((v) => ({ ...v, nomorDokumen: suggestion }))}
+                >
+                  Pakai nomor saran
+                </button>
+              </p>
+            ) : null;
+          })()}
+        {meteraiNoticeText(effectiveMeta?.meterai) && (
+          <div className="docai-warn" role="note" style={{ marginTop: 8 }}>
+            {meteraiNoticeText(effectiveMeta?.meterai)}
+          </div>
+        )}
+        {chainWarningsFor(effectiveMeta, activeSubtypeLabel || template.name).map((w) => (
+          <div key={w} className="docai-warn" role="note" style={{ marginTop: 8 }}>
+            <AlertTriangle size={14} /> {w}
+          </div>
+        ))}
       </>
     ) : null;
 
@@ -1958,6 +2197,22 @@ export const DocCreator: React.FC<{
                   Dokumen ini memakai kop profil terpilih (editor, cetak, PDF, DOCX).
                 </span>
               )}
+              {/* Preset gaya tipografi ekspor (RISET-2 §1) — diteruskan ke
+                  PaperExportInput.preset pada unduhan PDF/DOCX. */}
+              <label className="docai-kopselect">
+                <FileText size={13} /> Gaya dokumen
+                <select
+                  value={paperPreset}
+                  onChange={(e) => setPaperPreset(e.target.value as PaperPresetId)}
+                  aria-label="Preset gaya tipografi dokumen"
+                >
+                  {(Object.keys(PAPER_TYPOGRAPHY) as PaperPresetId[]).map((id) => (
+                    <option key={id} value={id}>
+                      {PAPER_PRESET_LABELS[id] ?? id}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           )}
         </div>
@@ -2236,6 +2491,8 @@ export const DocCreator: React.FC<{
               }}
               onChange={(next) => {
                 setHtml(next);
+                // Saran rapikan bahasa baku menjadi basi begitu teks berubah.
+                setFormalNormalized(null);
                 if (!loadingRef.current) setSaveState('dirty');
               }}
             />
@@ -2264,6 +2521,124 @@ export const DocCreator: React.FC<{
           <p className="docai-hint" style={{ marginTop: 6 }}>
             {t('ai.doc.create.gen_missing_p')}
           </p>
+        </div>
+      )}
+
+      {/* RISET-2: penanda meterai + peringatan rantai dokumen draf aktif
+          (informatif, tidak memblokir penyuntingan/ekspor draf). */}
+      {draft && meteraiNoticeText(draftMeta?.meterai) && (
+        <div className="docai-warn" role="note">
+          {meteraiNoticeText(draftMeta?.meterai)}
+        </div>
+      )}
+      {draft &&
+        chainWarningsFor(draftMeta, draft.templateName).map((w) => (
+          <div key={w} className="docai-warn" role="note">
+            <AlertTriangle size={14} /> {w}
+          </div>
+        ))}
+
+      {/* Pemeriksaan Bahasa Baku (RISET-2 §2): errors wajib diperbaiki
+          sebelum dokumen difinalkan/diekspor final; warnings adalah
+          saran. "Rapikan bahasa baku" hanya berjalan atas klik pengguna
+          dan hasilnya ditampilkan dulu sebagai saran — teks pengguna
+          tidak pernah diubah diam-diam. */}
+      {draft && (formalResult.errors.length > 0 || formalResult.warnings.length > 0) && (
+        <div className="docai-missingbox docai-formalbox">
+          <div className="docai-missingbox-t">
+            <ClipboardCheck size={14} /> Pemeriksaan Bahasa Baku
+          </div>
+          {formalResult.errors.length > 0 && (
+            <>
+              <p className="docai-hint" style={{ marginTop: 4 }}>
+                Kesalahan yang harus diperbaiki ({formalResult.errors.length}) — dokumen belum dapat
+                difinalkan atau diekspor sebagai final selama kesalahan ini ada; ekspor draf tetap tersedia.
+              </p>
+              <ul>
+                {formalResult.errors.map((e, i) => (
+                  <li key={`fe-${i}`}>{e}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {formalResult.warnings.length > 0 && (
+            <>
+              <p className="docai-hint" style={{ marginTop: 4 }}>
+                Saran perbaikan ({formalResult.warnings.length}):
+              </p>
+              <ul>
+                {formalResult.warnings.map((w, i) => (
+                  <li key={`fw-${i}`}>{w}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="docai-btn-ghost docai-mini"
+              onClick={() => {
+                try {
+                  setFormalNormalized(normalizeFormalText(html));
+                } catch {
+                  setError('Rapikan bahasa baku tidak tersedia saat ini — perbaiki temuan di atas secara manual.');
+                }
+              }}
+            >
+              Rapikan bahasa baku
+            </button>
+          </div>
+          {formalNormalized !== null &&
+            (formalNormalized === html ? (
+              <p className="docai-hint" style={{ marginTop: 6 }}>
+                Tidak ada perubahan otomatis yang disarankan untuk teks saat ini.
+              </p>
+            ) : (
+              <div style={{ marginTop: 8 }}>
+                <p className="docai-hint" style={{ marginTop: 0 }}>
+                  Saran hasil rapikan bahasa baku (belum diterapkan):
+                </p>
+                <div
+                  className="docai-samplepreview"
+                  dangerouslySetInnerHTML={{ __html: formalNormalized }}
+                />
+                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="docai-btn-primary docai-mini"
+                    onClick={() => {
+                      if (!draft) return;
+                      const next = formalNormalized;
+                      const withVersion = pushVersion(
+                        buildRecord({ content: html, contentFormat: 'html' }),
+                        'manual',
+                        'Sebelum rapikan bahasa baku',
+                      );
+                      loadingRef.current = true;
+                      setHtml(next);
+                      setEditorKey((k) => k + 1);
+                      setFormalNormalized(null);
+                      void persist({
+                        ...withVersion,
+                        content: next,
+                        contentFormat: 'html',
+                        status: draft.status,
+                        updatedAt: Date.now(),
+                      });
+                    }}
+                  >
+                    Terapkan saran ini
+                  </button>
+                  <button
+                    type="button"
+                    className="docai-btn-ghost docai-mini"
+                    onClick={() => setFormalNormalized(null)}
+                  >
+                    Batalkan
+                  </button>
+                </div>
+              </div>
+            ))}
         </div>
       )}
 

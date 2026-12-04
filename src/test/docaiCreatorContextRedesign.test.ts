@@ -80,6 +80,14 @@ const ALL_22 = [...PROJECT_FIELDS_16, ...COMPANY_FIELDS_6];
    Proyek tanpa total RAB tetap 22 field (basis tidak dikarang). */
 const ALL_23 = [...PROJECT_FIELDS_16, 'basisTotalRab', ...COMPANY_FIELDS_6];
 
+/* Re-pin RISET-2 (2026-12-04): 4 field konteks baru dari contextAdapter —
+   terbilangTotalRab (mesin, dari total yang sama), kodeProyek (nomor/id
+   proyek nyata), nomorKontrakProyek & nomorSpmkProyek (rujukan pendahulu;
+   missing bila tidak ada di data proyek). Total 27 field bila RAB ada,
+   26 tanpa basisTotalRab. Pengelompokan panel (DocContextPanel) tetap
+   23 field tergrup; field baru tampil di kelompok sisa panel. */
+const RISET2_FIELDS_4 = ['terbilangTotalRab', 'kodeProyek', 'nomorKontrakProyek', 'nomorSpmkProyek'] as const;
+
 async function main(): Promise<void> {
   const creatorSrc = read('../ai-tools/document-ai/components/DocCreator.tsx');
   const ctxSrc = read('../ai-tools/document-ai/components/DocContextPanel.tsx');
@@ -137,14 +145,26 @@ async function main(): Promise<void> {
   });
   const fullFields = collectProjectContext(fullProject, fullCompany, { sources: { project: true, company: true } });
   const fullNames = fullFields.map((f) => f.fieldName);
-  check('proyek lengkap + perusahaan lengkap = 23 field (termasuk basisTotalRab)', fullFields.length === 23, `dapat ${fullFields.length}`);
+  check('proyek lengkap + perusahaan lengkap = 27 field (termasuk basisTotalRab + 4 field RISET-2)', fullFields.length === 27, `dapat ${fullFields.length}`);
   for (const key of PROJECT_FIELDS_16) {
     check(`field proyek brief ada: ${key}`, fullNames.includes(key));
   }
   for (const key of COMPANY_FIELDS_6) {
     check(`field perusahaan tambahan ada: ${key}`, fullNames.includes(key));
   }
-  check('semua 23 field terverifikasi bila terisi', fullFields.every((f) => f.verificationStatus === 'verified'));
+  for (const key of RISET2_FIELDS_4) {
+    check(`field RISET-2 ada: ${key}`, fullNames.includes(key));
+  }
+  /* Re-pin RISET-2: nomor kontrak/SPMK tidak ada pada fixture → missing
+     jujur (tidak dikarang); field lain terverifikasi bila terisi. */
+  check('semua field terverifikasi bila terisi kecuali rujukan kontrak/SPMK yang memang absen',
+    fullFields.filter((f) => f.fieldName !== 'nomorKontrakProyek' && f.fieldName !== 'nomorSpmkProyek')
+      .every((f) => f.verificationStatus === 'verified') &&
+    fullFields.filter((f) => f.fieldName === 'nomorKontrakProyek' || f.fieldName === 'nomorSpmkProyek')
+      .every((f) => f.verificationStatus === 'missing' && f.value === ''));
+  check('terbilangTotalRab fixture = terbilang mesin Rp1.250.000.000',
+    fullFields.find((f) => f.fieldName === 'terbilangTotalRab')?.value === 'satu miliar dua ratus lima puluh juta rupiah');
+  check('kodeProyek fixture = nomor proyek', fullFields.find((f) => f.fieldName === 'kodeProyek')?.value === 'PRJ-2026-001');
   const rab = fullFields.find((f) => f.fieldName === 'totalNilaiRab');
   /* Re-pin B4: nilai terformat Rp + basis dinyatakan eksplisit. */
   check('totalNilaiRab = Grand Total terformat + sumber rab', rab?.value === 'Rp1.250.000.000' && rab?.sourceType === 'rab');
@@ -155,19 +175,24 @@ async function main(): Promise<void> {
   console.log('\n[3b] Field kosong = missing, TIDAK pernah dikarang:');
   const bareProject = { id: 'prj_bare', name: 'Proyek Tanpa Data' } as unknown as Project;
   const bareFields = collectProjectContext(bareProject, emptyProfile({}), { sources: { project: true, company: true } });
-  check('proyek minim tetap mengembalikan 22 field (tanpa total RAB → tanpa basisTotalRab)', bareFields.length === 22, `dapat ${bareFields.length}`);
-  const bareMissing = bareFields.filter((f) => f.fieldName !== 'namaProyek');
-  check('21 field kosong berstatus missing + nilai kosong', bareMissing.every((f) => f.verificationStatus === 'missing' && f.value === ''));
+  check('proyek minim tetap mengembalikan 26 field (tanpa total RAB → tanpa basisTotalRab)', bareFields.length === 26, `dapat ${bareFields.length}`);
+  /* Re-pin RISET-2: kodeProyek terisi dari id proyek nyata (prj_bare) —
+     field kosong lain tetap missing + nilai kosong, termasuk terbilang. */
+  const bareMissing = bareFields.filter((f) => f.fieldName !== 'namaProyek' && f.fieldName !== 'kodeProyek');
+  check('24 field kosong berstatus missing + nilai kosong', bareMissing.every((f) => f.verificationStatus === 'missing' && f.value === ''));
   check('namaProyek terisi tetap verified', bareFields.find((f) => f.fieldName === 'namaProyek')?.verificationStatus === 'verified');
+  check('kodeProyek proyek minim = id proyek nyata', bareFields.find((f) => f.fieldName === 'kodeProyek')?.value === 'prj_bare');
   check('tanpa proyek + tanpa profil = 0 field (bukan fallback)', collectProjectContext(null, null, { sources: { project: true, company: true } }).length === 0);
 
   console.log('\n[3c] Pengelompokan panel (§7) — ekspor CONTEXT_FIELD_GROUPS:');
   const groupedNames = CONTEXT_FIELD_GROUPS.flatMap((g) => g.fields);
   check('5 kelompok', CONTEXT_FIELD_GROUPS.length === 5, `dapat ${CONTEXT_FIELD_GROUPS.length}`);
   check('label kelompok sesuai brief + perusahaan', CONTEXT_FIELD_GROUPS.map((g) => g.label).join('|') === 'Identitas Proyek|Informasi Administratif|Pelaksana Proyek|Jadwal dan Anggaran|Profil Perusahaan');
-  check('ukuran kelompok 4/6/2/5/6', CONTEXT_FIELD_GROUPS.map((g) => g.fields.length).join(',') === '4,6,2,5,6');
-  check('kelompok mencakup semua 23 field tepat sekali', ALL_23.every((k) => groupedNames.filter((n) => n === k).length === 1) && groupedNames.length === 23);
-  check('semua 23 field punya label ramah', ALL_23.every((k) => typeof CONTEXT_FIELD_LABELS[k] === 'string' && CONTEXT_FIELD_LABELS[k].length > 0));
+  // RISET-2: 4 field konteks baru (terbilang/kode proyek/nomor kontrak/SPMK)
+  // masuk kelompok Jadwal dan Anggaran (5→9) dan tergrup tepat sekali.
+  check('ukuran kelompok 4/6/2/9/6', CONTEXT_FIELD_GROUPS.map((g) => g.fields.length).join(',') === '4,6,2,9,6');
+  check('kelompok mencakup semua 27 field tepat sekali', [...ALL_23, 'terbilangTotalRab', 'kodeProyek', 'nomorKontrakProyek', 'nomorSpmkProyek'].every((k) => groupedNames.filter((n) => n === k).length === 1) && groupedNames.length === 27);
+  check('semua 27 field punya label ramah', [...ALL_23, 'terbilangTotalRab', 'kodeProyek', 'nomorKontrakProyek', 'nomorSpmkProyek'].every((k) => typeof CONTEXT_FIELD_LABELS[k] === 'string' && CONTEXT_FIELD_LABELS[k].length > 0));
   check('panel merender kelompok + fallback Lainnya', ctxSrc.includes('groupsToRender') && ctxSrc.includes("'Lainnya'"));
   /* Re-baseline 2026-11-19 (v3, mockup di-ACC owner): SEMUA kelompok
      default tertutup, termasuk Identitas Proyek — pengecualian identitas
@@ -200,7 +225,7 @@ async function main(): Promise<void> {
   const noProject = collectProjectContext(fullProject, fullCompany, { sources: { project: false, company: true } });
   check('fungsional: proyek OFF membuang 16 field proyek', noProject.length === 6 && noProject.every((f) => f.sourceType === 'company'), `dapat ${noProject.length}`);
   const noCompany = collectProjectContext(fullProject, fullCompany, { sources: { project: true, company: false } });
-  check('fungsional: perusahaan OFF membuang 6 field perusahaan (23→17)', noCompany.length === 17 && noCompany.every((f) => f.sourceType !== 'company'), `dapat ${noCompany.length}`);
+  check('fungsional: perusahaan OFF membuang 6 field perusahaan (27→21)', noCompany.length === 21 && noCompany.every((f) => f.sourceType !== 'company'), `dapat ${noCompany.length}`);
   check('fungsional: kedua sumber OFF = 0 field', collectProjectContext(fullProject, fullCompany, { sources: { project: false, company: false } }).length === 0);
 
   console.log('\n[6] Pemberitahuan paket/demo (§9) — dinamis, restriksi + disclosure utuh:');

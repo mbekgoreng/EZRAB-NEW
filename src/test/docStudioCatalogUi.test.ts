@@ -47,7 +47,9 @@ const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.met
 
 function main(): void {
   console.log('\n[1] Katalog — pengelompokan kategori (6 grup resmi + Template Saya):');
-  check('TEMPLATE_CATEGORIES berisi 6 grup', TEMPLATE_CATEGORIES.length === 6);
+  // Re-pin RISET-2 (2026-12-04): kategori Pembayaran dan Termin ditambahkan
+  // untuk paket termin (BAPP/invoice/kuitansi) — 7 grup katalog.
+  check('TEMPLATE_CATEGORIES berisi 7 grup (RISET-2: + Pembayaran)', TEMPLATE_CATEGORIES.length === 7);
   const entries: CatalogTemplateEntry[] = [
     { id: 'surat-penawaran', name: 'Surat Penawaran', desc: 'Penawaran harga proyek.' },
     { id: 'berita-acara', name: 'Berita Acara', desc: 'Catatan kesepakatan para pihak.' },

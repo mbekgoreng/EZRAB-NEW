@@ -11,8 +11,13 @@
  * blok sendiri agar perilaku ekspor dokumen bebas dapat diprediksi & diuji.
  *
  * Fidelitas: PDF A4 dengan kop (halaman 1), footer + nomor halaman semua
- * halaman, tabel autotable, font Times. DOCX A4 dengan header kop Word,
- * footer bernomor halaman (field Word asli), heading & tabel Word asli.
+ * halaman, tabel autotable. DOCX A4 dengan header kop Word, footer
+ * bernomor halaman (field Word asli), heading & tabel Word asli.
+ * Tipografi mengikuti standar RISET-2 §1 (paperTypography.ts): Arial/
+ * Helvetica 11pt, spasi 1,15 + 6pt antarparagraf, margin asimetris
+ * (kiri 3,0 cm), kop 16pt garis ganda, header tabel netral terbaca
+ * hitam-putih. Preset 'tata-naskah-dinas' (Arial 12) & 'klasik'
+ * (Times New Roman 12) tersedia lewat PaperExportInput.preset.
  * Kop dua mode (polish §3): terstruktur (logo + identitas) atau gambar kop
  * penuh yang menggantikan seluruh blok terstruktur; rasio gambar asli
  * dipertahankan di kedua format (jsPDF getImageProperties untuk PDF,
@@ -27,14 +32,15 @@ import {
   Document,
   Footer,
   Header,
-  HeadingLevel,
   ImageRun,
+  LineRuleType,
   PageNumber,
   Packer,
   Paragraph,
   ShadingType,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   WidthType,
@@ -42,6 +48,21 @@ import {
 import fileSaver from 'file-saver';
 import type { PaperBlock, PaperRun } from './paperModel';
 import { kopContactLine, type CompanyProfile } from './companyProfile';
+import {
+  A4_MM,
+  A4_TWIPS,
+  bodyLineHeightMm,
+  kopNameSizeFor,
+  mmToTwips,
+  paragraphAfterMm,
+  ptToHalfPt,
+  ptToMm,
+  resolveTypography,
+  type PaperPresetId,
+  type PaperTypography,
+} from './paperTypography';
+
+export type { PaperPresetId } from './paperTypography';
 
 export interface PaperExportInput {
   title: string;
@@ -54,6 +75,22 @@ export interface PaperExportInput {
    * final (audit W2). Pemanggil memasangnya dari status draf.
    */
   draftMark?: boolean;
+  /**
+   * Preset gaya tipografi (RISET-2 §1). Default 'standar' (Arial 11).
+   * 'tata-naskah-dinas' = Arial 12 (PerANRI), 'klasik' = Times 12.
+   */
+  preset?: PaperPresetId;
+  /**
+   * Nomor dokumen resmi (mis. "012/SPK/XII/2026") — tampil di footer
+   * kiri bawah 8,5pt dan kop ringkas halaman lanjutan. Kosong → judul
+   * dokumen yang dipakai sebagai penanda footer (perilaku lama).
+   */
+  documentNumber?: string;
+  /**
+   * Kontrak/SPK multi-halaman: gambar dua kotak paraf (18×12mm) kanan
+   * bawah tiap halaman KECUALI terakhir, berlabel "Paraf" (RISET-2 §1).
+   */
+  parafPages?: boolean;
 }
 
 const DRAFT_FOOTER_MARK = 'DRAF — belum disetujui';
@@ -146,17 +183,8 @@ export function imageSizeFromBytes(bytes: Uint8Array): { width: number; height: 
 }
 
 /* ------------------------------------------------------------------ */
-/* PDF (jsPDF)                                                         */
+/* PDF (jsPDF) — standar RISET-2 §1 (paperTypography.ts)               */
 /* ------------------------------------------------------------------ */
-
-const MM = {
-  pageW: 210,
-  pageH: 297,
-  marginX: 20,
-  top: 16,
-  bottom: 18,
-};
-const LINE_H = 6.4;
 
 function fontStyleOf(r: PaperRun): string {
   if (r.bold && r.italic) return 'bolditalic';
@@ -178,21 +206,56 @@ function wordsOf(runs: PaperRun[]): StyledWord[] {
   return words;
 }
 
+/**
+ * Blok meta surat (Nomor/Lampiran/Perihal/Hal/Yth./Kepada) tetap rata
+ * kiri — hanya paragraf naratif yang di-justify (RISET-2 §1).
+ */
+function isMetaParagraph(runs: PaperRun[]): boolean {
+  const text = runs.map((r) => r.text).join('').trim();
+  return /^(nomor|lampiran|perihal|hal|sifat|yth\.|kepada)\b/i.test(text);
+}
+
+/**
+ * Tabel blok tanda tangan dikenali dari isinya (label pihak / "tanda
+ * tangan" / "Hormat kami") agar bloknya tidak terbelah antarhalaman
+ * (keep-together, RISET-2 §1). Tabel data biasa tidak terpengaruh.
+ */
+function isSignatureTable(b: Extract<PaperBlock, { type: 'table' }>): boolean {
+  const text = [...(b.header ?? []), ...b.rows.flat()].join(' ').toLowerCase();
+  return /tanda tangan|pihak pertama|pihak kedua|pihak kesatu|hormat kami|nama jelas|yang menyerahkan|yang menerima/.test(text);
+}
+
 export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
+  const t: PaperTypography = resolveTypography(input.preset);
   const landscape = input.orientation === 'landscape';
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: landscape ? 'landscape' : 'portrait' });
-  const pageW = landscape ? MM.pageH : MM.pageW;
-  const pageH = landscape ? MM.pageW : MM.pageH;
-  const contentW = pageW - MM.marginX * 2;
-  const bottomLimit = pageH - MM.bottom;
+  const pageW = landscape ? A4_MM.height : A4_MM.width;
+  const pageH = landscape ? A4_MM.width : A4_MM.height;
+  const m = landscape ? t.marginsLandscape : t.marginsPortrait;
+  const contentW = pageW - m.left - m.right;
+  const bottomLimit = pageH - m.bottom;
+  const contentTop = m.top; // halaman lanjutan: isi mulai di margin atas
+  const lineH = bodyLineHeightMm(t); // 11pt × 1,15 ≈ 4,47mm
+  const paraGap = paragraphAfterMm(t); // 6pt ≈ 2,12mm
   const p = input.profile;
-  let y = MM.top;
+  const docNumber = (input.documentNumber ?? '').trim();
+  let y = contentTop;
 
   const newPageIfNeeded = (needed: number) => {
     if (y + needed > bottomLimit) {
       doc.addPage();
-      y = MM.top;
+      y = contentTop;
     }
+  };
+
+  /** Garis ganda kop (2,25pt + 0,75pt) selebar area teks. */
+  const drawKopRule = (accent: [number, number, number]) => {
+    doc.setDrawColor(accent[0], accent[1], accent[2]);
+    doc.setLineWidth(ptToMm(t.kopRuleThickPt));
+    doc.line(m.left, y, pageW - m.right, y);
+    doc.setLineWidth(ptToMm(t.kopRuleThinPt));
+    doc.line(m.left, y + ptToMm(t.kopRuleThickPt) + 0.6, pageW - m.right, y + ptToMm(t.kopRuleThickPt) + 0.6);
+    y += ptToMm(t.kopRuleThickPt + t.kopRuleThinPt) + 0.6 + t.contentTopGapMm;
   };
 
   /* Kop surat gambar penuh — halaman pertama, MENGGANTIKAN kop terstruktur
@@ -207,13 +270,14 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
       const pct = Math.max(10, Math.min(100, p.fullKopWidthPct ?? 100));
       const kopW = (contentW * pct) / 100;
       const kopH = (kopW * props.height) / props.width;
-      doc.addImage(p.fullKopDataUrl, 'PNG', MM.marginX + (contentW - kopW) / 2, y, kopW, kopH);
-      y += kopH + Math.max(0, p.fullKopMarginMm ?? 0) + 6;
+      doc.addImage(p.fullKopDataUrl, 'PNG', m.left + (contentW - kopW) / 2, y, kopW, kopH);
+      y += kopH + Math.max(0, p.fullKopMarginMm ?? 0) + t.contentTopGapMm;
       fullKopDrawn = true;
     } catch { /* jatuh ke kop terstruktur */ }
   }
 
-  /* Kop surat terstruktur — halaman pertama */
+  /* Kop surat terstruktur — halaman pertama (RISET-2 §1: nama 16pt tebal
+     KAPITAL, kontak 9pt, garis ganda; kop penuh halaman 1 saja). */
   if (!fullKopDrawn && p && (p.name.trim() || p.logoDataUrl)) {
     const accent = hexToRgb(p.accentColor);
     let logoW = 0;
@@ -223,63 +287,67 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
         const props = doc.getImageProperties(p.logoDataUrl);
         logoW = Math.max(14, Math.min(70, p.logoWidthMm || 32));
         logoH = (logoW * props.height) / props.width;
-        if (logoH > 24) {
-          logoH = 24;
-          logoW = (24 * props.width) / props.height;
+        if (logoH > t.kopLogoHeightMm) {
+          logoH = t.kopLogoHeightMm;
+          logoW = (t.kopLogoHeightMm * props.width) / props.height;
         }
       } catch { logoW = 0; }
     }
     const contact = kopContactLine(p);
+    const nameSize = kopNameSizeFor(p.name, t);
+    const nameUpper = p.name.trim().toUpperCase();
+    doc.setTextColor(0, 0, 0);
     if (p.layout === 'center') {
       if (logoW > 0) doc.addImage(p.logoDataUrl!, 'PNG', (pageW - logoW) / 2, y, logoW, logoH);
       let ty = y + (logoW > 0 ? logoH + 3 : 0);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(15);
-      if (p.name.trim()) { doc.text(p.name, pageW / 2, ty + 5, { align: 'center' }); ty += 8; }
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9);
-      doc.setTextColor(100, 116, 139);
-      if (contact) { doc.text(contact, pageW / 2, ty + 3, { align: 'center', maxWidth: contentW }); ty += 6; }
-      doc.setTextColor(0, 0, 0);
-      y = ty + 2;
+      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFontSize(nameSize);
+      if (nameUpper) { doc.text(nameUpper, pageW / 2, ty + ptToMm(nameSize), { align: 'center' }); ty += ptToMm(nameSize) + 2; }
+      doc.setFont(t.pdfFontFamily, 'normal');
+      doc.setFontSize(t.kopMetaSize);
+      if (contact) { doc.text(contact, pageW / 2, ty + ptToMm(t.kopMetaSize), { align: 'center', maxWidth: contentW }); ty += ptToMm(t.kopMetaSize) + 1.5; }
+      y = ty + 1.5;
     } else if (p.layout === 'minimal') {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(13);
-      if (p.name.trim()) doc.text(p.name, MM.marginX, y + 5);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
-      doc.setTextColor(100, 116, 139);
-      if (contact) doc.text(contact, pageW - MM.marginX, y + 5, { align: 'right', maxWidth: contentW * 0.55 });
-      doc.setTextColor(0, 0, 0);
-      y += 9;
+      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFontSize(nameSize);
+      if (nameUpper) doc.text(nameUpper, m.left, y + ptToMm(nameSize));
+      doc.setFont(t.pdfFontFamily, 'normal');
+      doc.setFontSize(t.kopMetaSize);
+      if (contact) doc.text(contact, pageW - m.right, y + ptToMm(nameSize), { align: 'right', maxWidth: contentW * 0.55 });
+      y += ptToMm(nameSize) + 2;
     } else {
-      // left
-      let textX = MM.marginX;
+      // left: logo kiri (tinggi 2,2 cm), identitas kanan logo
+      let textX = m.left;
       if (logoW > 0) {
-        doc.addImage(p.logoDataUrl!, 'PNG', MM.marginX, y, logoW, logoH);
-        textX = MM.marginX + logoW + 6;
+        doc.addImage(p.logoDataUrl!, 'PNG', m.left, y, logoW, logoH);
+        textX = m.left + logoW + 6;
       }
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(15);
-      if (p.name.trim()) doc.text(p.name, textX, y + 5, { maxWidth: pageW - MM.marginX - textX });
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9);
-      doc.setTextColor(100, 116, 139);
-      if (contact) doc.text(contact, textX, y + 11, { maxWidth: pageW - MM.marginX - textX });
-      doc.setTextColor(0, 0, 0);
-      y += Math.max(logoH, 14) + 3;
+      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFontSize(nameSize);
+      if (nameUpper) doc.text(nameUpper, textX, y + ptToMm(nameSize), { maxWidth: pageW - m.right - textX });
+      doc.setFont(t.pdfFontFamily, 'normal');
+      doc.setFontSize(t.kopMetaSize);
+      if (contact) doc.text(contact, textX, y + ptToMm(nameSize) + ptToMm(t.kopMetaSize) + 2, { maxWidth: pageW - m.right - textX });
+      y += Math.max(logoH, ptToMm(nameSize + t.kopMetaSize) + 4) + 2;
     }
-    doc.setDrawColor(accent[0], accent[1], accent[2]);
-    doc.setLineWidth(0.9);
-    doc.line(MM.marginX, y, pageW - MM.marginX, y);
-    y += 8;
+    drawKopRule(accent);
   }
 
-  /** Gambar satu paragraf kaya (bold/italic per kata) dengan word-wrap manual. */
-  const drawRichParagraph = (runs: PaperRun[], opts?: { size?: number; align?: string; indent?: number }) => {
-    const size = opts?.size ?? 12;
+  /**
+   * Gambar satu paragraf kaya (bold/italic per kata) dengan word-wrap manual.
+   * Paragraf naratif rata kiri-kanan (justify): sisa lebar baris penuh
+   * didistribusikan merata ke spasi antarkata; baris terakhir rata kiri.
+   * Daftar & sel tabel tetap rata kiri (pemanggil memberi align 'left').
+   * align center/right dipertahankan seperti perilaku lama.
+   */
+  const drawRichParagraph = (
+    runs: PaperRun[],
+    opts?: { size?: number; align?: string; indent?: number; justify?: boolean },
+  ) => {
+    const size = opts?.size ?? t.bodySize;
     const indent = opts?.indent ?? 0;
     const maxW = contentW - indent;
+    const lh = ptToMm(size * t.lineSpacing);
     doc.setFontSize(size);
     const words = wordsOf(runs);
     if (words.length === 0) return;
@@ -288,7 +356,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
     let line: StyledWord[] = [];
     let lineW = 0;
     for (const w of words) {
-      doc.setFont('times', w.style);
+      doc.setFont(t.pdfFontFamily, w.style);
       const ww = doc.getTextWidth(w.text);
       const spaceW = line.length ? doc.getTextWidth(' ') : 0;
       if (line.length && lineW + spaceW + ww > maxW) {
@@ -301,73 +369,106 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
       }
     }
     if (line.length) lines.push(line);
-    for (const ln of lines) {
-      newPageIfNeeded(LINE_H);
+    const justify = opts?.justify === true && opts?.align !== 'center' && opts?.align !== 'right';
+    lines.forEach((ln, li) => {
+      newPageIfNeeded(lh);
       let totalW = 0;
       for (let i = 0; i < ln.length; i++) {
-        doc.setFont('times', ln[i].style);
+        doc.setFont(t.pdfFontFamily, ln[i].style);
         totalW += doc.getTextWidth(ln[i].text) + (i ? doc.getTextWidth(' ') : 0);
       }
-      let x = MM.marginX + indent;
-      if (opts?.align === 'center') x = MM.marginX + indent + (maxW - totalW) / 2;
-      else if (opts?.align === 'right') x = MM.marginX + indent + (maxW - totalW);
+      let x = m.left + indent;
+      if (opts?.align === 'center') x = m.left + indent + (maxW - totalW) / 2;
+      else if (opts?.align === 'right') x = m.left + indent + (maxW - totalW);
+      // Justify: hanya baris penuh (bukan baris terakhir, ≥2 kata).
+      const isLast = li === lines.length - 1;
+      const extraPerGap = justify && !isLast && ln.length > 1 ? (maxW - totalW) / (ln.length - 1) : 0;
+      const base = y + ptToMm(size) * 0.8;
       for (let i = 0; i < ln.length; i++) {
         const w = ln[i];
-        doc.setFont('times', w.style);
-        if (i) x += doc.getTextWidth(' ');
-        doc.text(w.text, x, y + 4.4);
+        doc.setFont(t.pdfFontFamily, w.style);
+        if (i) x += doc.getTextWidth(' ') + extraPerGap;
+        doc.text(w.text, x, base);
         const ww = doc.getTextWidth(w.text);
-        if (w.underline) doc.line(x, y + 5.4, x + ww, y + 5.4);
-        if (w.strike) doc.line(x, y + 2.6, x + ww, y + 2.6);
+        if (w.underline) doc.line(x, base + ptToMm(size) * 0.28, x + ww, base + ptToMm(size) * 0.28);
+        if (w.strike) doc.line(x, base - ptToMm(size) * 0.32, x + ww, base - ptToMm(size) * 0.32);
         x += ww;
       }
-      y += LINE_H;
-    }
-    y += 2.2;
+      y += lh;
+    });
+    y += paraGap;
   };
 
   for (const b of input.blocks) {
     if (b.type === 'heading') {
-      const size = b.level === 1 ? 16 : b.level === 2 ? 13.5 : 12;
-      newPageIfNeeded(LINE_H * 2.4);
-      y += b.level === 1 ? 2 : 4;
-      doc.setFont('times', 'bold');
+      // H1 = judul dokumen: 14pt tebal KAPITAL rata tengah (bila align
+      // tidak dinyatakan eksplisit); H2/H3 = 12/11pt tebal.
+      const size = b.level === 1 ? t.heading1Size : b.level === 2 ? t.heading2Size : t.heading3Size;
+      const align = b.align ?? (b.level === 1 ? 'center' : 'left');
+      const text = b.level === 1 ? b.text.toUpperCase() : b.text;
+      const lh = ptToMm(size * t.lineSpacing);
+      newPageIfNeeded(lh * 2);
+      y += b.level === 1 ? 2 : paraGap;
+      doc.setFont(t.pdfFontFamily, 'bold');
       doc.setFontSize(size);
-      const lines = doc.splitTextToSize(b.text, contentW) as string[];
+      const lines = doc.splitTextToSize(text, contentW) as string[];
       for (const ln of lines) {
-        newPageIfNeeded(LINE_H);
-        const align = b.align === 'center' ? 'center' : b.align === 'right' ? 'right' : 'left';
-        doc.text(ln, align === 'left' ? MM.marginX : align === 'center' ? pageW / 2 : pageW - MM.marginX, y + 4.4, { align });
-        y += LINE_H * (size / 12);
+        newPageIfNeeded(lh);
+        doc.text(ln, align === 'left' ? m.left : align === 'center' ? pageW / 2 : pageW - m.right, y + ptToMm(size) * 0.8, { align });
+        y += lh;
       }
-      y += 2;
+      y += paraGap;
     } else if (b.type === 'paragraph') {
-      drawRichParagraph(b.runs, { align: b.align });
+      // Naratif: justify kecuali align eksplisit center/right; blok meta
+      // (Nomor/Perihal/Yth.) tetap rata kiri.
+      const justify = b.align !== 'center' && b.align !== 'right' && !isMetaParagraph(b.runs);
+      drawRichParagraph(b.runs, { align: b.align, justify });
     } else if (b.type === 'list') {
       b.items.forEach((item, i) => {
         const marker: PaperRun[] = [{ text: b.ordered ? `${i + 1}.` : '•', bold: false }];
-        newPageIfNeeded(LINE_H);
-        drawRichParagraph([...marker, ...item.map((r, ix) => (ix === 0 ? { ...r, text: ` ${r.text}` } : r))], { indent: 4 });
+        newPageIfNeeded(lineH);
+        drawRichParagraph([...marker, ...item.map((r, ix) => (ix === 0 ? { ...r, text: ` ${r.text}` } : r))], { indent: 4, align: 'left', justify: false });
       });
       y += 1;
     } else if (b.type === 'table') {
-      newPageIfNeeded(14);
+      const sigTable = isSignatureTable(b);
+      if (sigTable) {
+        // Keep-together: perkirakan tinggi blok (ruang tanda tangan 2,8cm
+        // + baris label/nama); bila tidak muat di sisa halaman, pindah
+        // halaman agar blok tanda tangan tidak terbelah.
+        const estH = t.signatureSpaceMm + (b.rows.length + (b.header ? 1 : 0)) * ptToMm(t.tableSize * t.lineSpacing) + 12;
+        if (y + estH > bottomLimit && estH <= bottomLimit - contentTop) {
+          doc.addPage();
+          y = contentTop;
+        }
+      } else {
+        newPageIfNeeded(14);
+      }
       autoTable(doc, {
         startY: y,
         head: b.header ? [b.header] : undefined,
         body: b.rows,
         theme: 'grid',
-        styles: { font: 'times', fontSize: 10, cellPadding: 1.6, lineColor: [148, 163, 184], lineWidth: 0.2 },
-        headStyles: { fillColor: [29, 78, 216], textColor: 255, fontStyle: 'bold' },
-        margin: { left: MM.marginX, right: MM.marginX },
+        styles: {
+          font: t.pdfFontFamily,
+          fontSize: t.tableSize,
+          cellPadding: 1.6,
+          lineColor: [100, 116, 139],
+          lineWidth: ptToMm(t.tableGridPt),
+          textColor: [0, 0, 0],
+        },
+        // Header netral: latar abu muda + teks hitam — terbaca cetak B/W.
+        headStyles: { fillColor: [226, 232, 240], textColor: [0, 0, 0], fontStyle: 'bold', fontSize: t.tableHeaderSize },
+        margin: { left: m.left, right: m.right, top: contentTop, bottom: m.bottom },
+        rowPageBreak: 'avoid',
       });
       const last = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable;
-      y = (last?.finalY ?? y + 20) + 6;
+      y = (last?.finalY ?? y + 20) + paraGap + 2;
     } else if (b.type === 'hr') {
       newPageIfNeeded(6);
       doc.setDrawColor(148, 163, 184);
-      doc.setLineWidth(0.3);
-      doc.line(MM.marginX, y + 2, pageW - MM.marginX, y + 2);
+      doc.setLineWidth(ptToMm(0.75));
+      doc.line(m.left, y + 2, pageW - m.right, y + 2);
       y += 6;
     } else if (b.type === 'image') {
       try {
@@ -376,29 +477,71 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
           const w = Math.min(120, contentW);
           const h = (w * props.height) / props.width;
           newPageIfNeeded(h + 4);
-          doc.addImage(b.src, 'PNG', MM.marginX + (contentW - w) / 2, y, w, h);
+          doc.addImage(b.src, 'PNG', m.left + (contentW - w) / 2, y, w, h);
           y += h + 5;
         }
       } catch { /* gambar tidak dapat dirender — dilewati dengan sadar */ }
     } else if (b.type === 'pageBreak') {
       doc.addPage();
-      y = MM.top;
+      y = contentTop;
     }
   }
 
-  /* Footer + nomor halaman di semua halaman */
+  /* Footer, kop ringkas halaman lanjutan & kotak paraf — semua halaman */
   const total = doc.getNumberOfPages();
-  const footLeft = [p?.name?.trim(), input.title, input.draftMark ? DRAFT_FOOTER_MARK : undefined].filter(Boolean).join(' • ');
+  const footLeft = docNumber || [p?.name?.trim(), input.title].filter(Boolean).join(' • ');
   for (let i = 1; i <= total; i++) {
     doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
+    // Kop ringkas satu baris halaman 2+: nama perusahaan 9pt tebal kiri +
+    // nomor dokumen 9pt kanan (RISET-2 §1; kop penuh halaman 1 saja).
+    if (i > 1 && p && p.name.trim()) {
+      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFontSize(t.kopMetaSize);
+      doc.setTextColor(0, 0, 0);
+      doc.text(p.name.trim().toUpperCase(), m.left, m.top - 4, { maxWidth: contentW * 0.6 });
+      if (docNumber) {
+        doc.setFont(t.pdfFontFamily, 'normal');
+        doc.text(docNumber, pageW - m.right, m.top - 4, { align: 'right', maxWidth: contentW * 0.4 });
+      }
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(ptToMm(t.kopRuleThinPt));
+      doc.line(m.left, m.top - 2.5, pageW - m.right, m.top - 2.5);
+    }
+    // Footer: nomor dokumen kiri bawah 8,5pt; "Halaman X dari Y" tengah
+    // bawah 9pt; penanda DRAF tetap tampil (audit W2).
+    doc.setFont(t.pdfFontFamily, 'normal');
+    doc.setFontSize(t.footerSize);
     doc.setTextColor(100, 116, 139);
     doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.25);
-    doc.line(MM.marginX, pageH - 14, pageW - MM.marginX, pageH - 14);
-    if (footLeft) doc.text(footLeft, MM.marginX, pageH - 9, { maxWidth: contentW * 0.7 });
-    doc.text(`Halaman ${i} dari ${total}`, pageW - MM.marginX, pageH - 9, { align: 'right' });
+    doc.setLineWidth(ptToMm(t.kopRuleThinPt));
+    doc.line(m.left, pageH - m.footer - 3, pageW - m.right, pageH - m.footer - 3);
+    if (footLeft) {
+      doc.setFontSize(t.footerDocNumberSize);
+      doc.text(footLeft, m.left, pageH - m.footer + 2, { maxWidth: contentW * 0.55 });
+    }
+    doc.setFontSize(t.footerSize);
+    doc.text(`Halaman ${i} dari ${total}`, pageW / 2, pageH - m.footer + 2, { align: 'center' });
+    if (input.draftMark) {
+      doc.setFontSize(t.footerDocNumberSize);
+      doc.text(DRAFT_FOOTER_MARK, pageW - m.right, pageH - m.footer + 2, { align: 'right', maxWidth: contentW * 0.3 });
+    }
+    // Kotak paraf dua pihak (18×12mm) kanan bawah tiap halaman kecuali
+    // terakhir — hanya bila kontrak meminta parafPages.
+    if (input.parafPages && i < total) {
+      const bw = t.parafBoxMm.w;
+      const bh = t.parafBoxMm.h;
+      const by = pageH - m.bottom + 1;
+      doc.setDrawColor(100, 116, 139);
+      doc.setFillColor(255, 255, 255);
+      doc.setLineWidth(ptToMm(t.tableGridPt));
+      for (let k = 0; k < 2; k++) {
+        // Fill putih agar garis footer tidak menembus kotak paraf.
+        doc.rect(pageW - m.right - (2 - k) * bw, by, bw, bh, 'FD');
+      }
+      doc.setFontSize(7);
+      doc.setTextColor(100, 116, 139);
+      doc.text('Paraf', pageW - m.right - bw, by - 1.5, { align: 'center' });
+    }
     doc.setTextColor(0, 0, 0);
   }
 
@@ -409,7 +552,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
 /* DOCX (paket docx)                                                   */
 /* ------------------------------------------------------------------ */
 
-function runsToTextRuns(runs: PaperRun[], size = 24): TextRun[] {
+function runsToTextRuns(runs: PaperRun[], t: PaperTypography): TextRun[] {
   return runs.map(
     (r) =>
       new TextRun({
@@ -418,8 +561,9 @@ function runsToTextRuns(runs: PaperRun[], size = 24): TextRun[] {
         italics: r.italic,
         underline: r.underline ? {} : undefined,
         strike: r.strike,
-        size,
-        font: 'Times New Roman',
+        // Ukuran & font diwarisi gaya paragraf (Normal) — run hanya
+        // membawa format inline agar preset bisa diganti lewat gaya.
+        font: t.docxFontFamily,
       }),
   );
 }
@@ -431,17 +575,113 @@ function alignOf(a?: string): (typeof AlignmentType)[keyof typeof AlignmentType]
   return AlignmentType.LEFT;
 }
 
+/**
+ * Named styles DOCX (RISET-2 §1): Normal, Judul Dokumen, Pasal,
+ * Isi Tabel, Header Tabel, Terbilang, Footer — preset mengubah gaya
+ * Normal & turunannya, bukan format per paragraf.
+ */
+function paperDocxStyles(t: PaperTypography) {
+  const line = Math.round(t.lineSpacing * 240); // 1,15 → 276
+  const after = Math.round(t.paragraphAfterPt * 20); // 6pt → 120 twips
+  const font = t.docxFontFamily;
+  return {
+    default: {
+      document: {
+        run: { font, size: ptToHalfPt(t.bodySize) },
+        paragraph: { spacing: { line, lineRule: LineRuleType.AUTO, after } },
+      },
+    },
+    paragraphStyles: [
+      {
+        id: 'Normal',
+        name: 'Normal',
+        quickFormat: true,
+        run: { font, size: ptToHalfPt(t.bodySize) },
+        paragraph: { spacing: { line, lineRule: LineRuleType.AUTO, after } },
+      },
+      {
+        id: 'JudulDokumen',
+        name: 'Judul Dokumen',
+        basedOn: 'Normal',
+        next: 'Normal',
+        quickFormat: true,
+        run: { font, size: ptToHalfPt(t.titleSize), bold: true, allCaps: true },
+        paragraph: { alignment: AlignmentType.CENTER, spacing: { line: 240, lineRule: LineRuleType.AUTO, after }, keepNext: true },
+      },
+      {
+        id: 'Pasal',
+        name: 'Pasal',
+        basedOn: 'Normal',
+        next: 'Normal',
+        quickFormat: true,
+        run: { font, size: ptToHalfPt(t.heading3Size), bold: true, allCaps: true },
+        paragraph: { alignment: AlignmentType.CENTER, spacing: { line: 240, lineRule: LineRuleType.AUTO, after }, keepNext: true },
+      },
+      {
+        id: 'IsiTabel',
+        name: 'Isi Tabel',
+        basedOn: 'Normal',
+        next: 'IsiTabel',
+        run: { font, size: ptToHalfPt(t.tableSize) },
+        paragraph: { spacing: { line: 240, lineRule: LineRuleType.AUTO, after: 0 } },
+      },
+      {
+        id: 'HeaderTabel',
+        name: 'Header Tabel',
+        basedOn: 'IsiTabel',
+        next: 'IsiTabel',
+        run: { font, size: ptToHalfPt(t.tableHeaderSize), bold: true },
+        paragraph: { alignment: AlignmentType.CENTER, spacing: { line: 240, lineRule: LineRuleType.AUTO, after: 0 } },
+      },
+      {
+        id: 'Terbilang',
+        name: 'Terbilang',
+        basedOn: 'Normal',
+        next: 'Normal',
+        run: { font, size: ptToHalfPt(t.bodySize), italics: true },
+        paragraph: { spacing: { line, lineRule: LineRuleType.AUTO, after } },
+      },
+      {
+        id: 'Footer',
+        name: 'Footer',
+        basedOn: 'Normal',
+        run: { font, size: ptToHalfPt(t.footerSize), color: '64748B' },
+        paragraph: { alignment: AlignmentType.CENTER, spacing: { line: 240, lineRule: LineRuleType.AUTO, after: 0 } },
+      },
+    ],
+  };
+}
+
+/** Paragraf terbilang dikenali dari awalan "Terbilang" agar gaya miring terpakai. */
+function isTerbilangParagraph(runs: PaperRun[]): boolean {
+  const text = runs.map((r) => r.text).join('').trim().toLowerCase();
+  return text.startsWith('terbilang');
+}
+
+/** Heading "PASAL n" memakai gaya Pasal (11pt tebal kapital tengah). */
+function isPasalHeading(text: string): boolean {
+  return /^pasal\s+\d+/i.test(text.trim());
+}
+
 export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
+  const t = resolveTypography(input.preset);
   const p = input.profile;
   const landscape = input.orientation === 'landscape';
+  const m = landscape ? t.marginsLandscape : t.marginsPortrait;
+  const line = Math.round(t.lineSpacing * 240);
+  const after = Math.round(t.paragraphAfterPt * 20);
+  const docNumber = (input.documentNumber ?? '').trim();
 
-  /* Header kop Word */
+  /* Header kop Word — halaman pertama (titlePage) memakai kop penuh;
+     halaman lanjutan memakai kop ringkas satu baris (nama 9pt tebal
+     kiri + nomor dokumen 9pt kanan), sama seperti PDF. */
+  let firstHeader: Header | undefined;
   let header: Header | undefined;
   const fullKopDocx = p && p.kopMode === 'full' && p.fullKopDataUrl ? p.fullKopDataUrl : null;
   if (p && (p.name.trim() || p.logoDataUrl || fullKopDocx)) {
     const children: Paragraph[] = [];
-    // Lebar area konten DOCX (twips → px @96dpi): halaman dikurangi margin kiri/kanan 1134 twips.
-    const contentWidthPx = Math.round((((landscape ? 16838 : 11906) - 2268) / 1440) * 96);
+    // Lebar area konten DOCX (twips → px @96dpi) mengikuti margin standar.
+    const contentWidthPx = Math.round((((landscape ? A4_TWIPS.height : A4_TWIPS.width) - mmToTwips(m.left) - mmToTwips(m.right)) / 1440) * 96);
     if (fullKopDocx) {
       // Kop gambar penuh: SATU gambar di header, rasio asli dari byte gambar;
       // tanpa nama/kontak terstruktur agar tidak dobel dengan isi kop.
@@ -477,7 +717,7 @@ export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
       children.push(
         new Paragraph({
           alignment: p.layout === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT,
-          children: [new TextRun({ text: p.name, bold: true, size: 30, font: 'Calibri' })],
+          children: [new TextRun({ text: p.name.trim().toUpperCase(), bold: true, size: ptToHalfPt(kopNameSizeFor(p.name, t)), font: t.docxFontFamily })],
         }),
       );
     }
@@ -486,22 +726,42 @@ export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
       children.push(
         new Paragraph({
           alignment: p.layout === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT,
-          children: [new TextRun({ text: contact, size: 18, color: '64748B', font: 'Calibri' })],
+          children: [new TextRun({ text: contact, size: ptToHalfPt(t.kopMetaSize), font: t.docxFontFamily })],
         }),
       );
     }
-    header = new Header({ children });
+    // Garis ganda kop: dua paragraf bergaris bawah (tebal + tipis).
+    const accentHex = (p.accentColor || '#1d4ed8').replace('#', '').toUpperCase();
+    children.push(new Paragraph({ border: { bottom: { style: 'single' as never, size: 18, color: accentHex, space: 1 } }, spacing: { after: 0 } }));
+    children.push(new Paragraph({ border: { bottom: { style: 'single' as never, size: 6, color: accentHex, space: 1 } }, spacing: { after: 0 } }));
+    firstHeader = new Header({ children });
+    // Kop ringkas halaman lanjutan.
+    header = new Header({
+      children: [
+        new Paragraph({
+          children: [
+            new TextRun({ text: p.name.trim().toUpperCase(), bold: true, size: ptToHalfPt(t.kopMetaSize), font: t.docxFontFamily }),
+            ...(docNumber ? [new TextRun({ text: `\t${docNumber}`, size: ptToHalfPt(t.kopMetaSize), font: t.docxFontFamily })] : []),
+          ],
+          border: { bottom: { style: 'single' as never, size: 6, color: 'CBD5E1', space: 1 } },
+          spacing: { after: 0 },
+        }),
+      ],
+    });
   }
 
+  const footLeftText = docNumber || [p?.name?.trim(), input.title].filter(Boolean).join(' • ');
   const footer = new Footer({
     children: [
       new Paragraph({
-        alignment: AlignmentType.CENTER,
+        style: 'Footer',
         children: [
-          new TextRun({ text: `${p?.name?.trim() ? `${p.name} • ` : ''}${input.title}${input.draftMark ? ` • ${DRAFT_FOOTER_MARK}` : ''} — Halaman `, size: 17, color: '64748B', font: 'Calibri' }),
-          new TextRun({ children: [PageNumber.CURRENT], size: 17, color: '64748B', font: 'Calibri' }),
-          new TextRun({ text: ' dari ', size: 17, color: '64748B', font: 'Calibri' }),
-          new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 17, color: '64748B', font: 'Calibri' }),
+          ...(footLeftText ? [new TextRun({ text: `${footLeftText}\t`, size: ptToHalfPt(t.footerDocNumberSize), color: '64748B', font: t.docxFontFamily })] : []),
+          new TextRun({ text: 'Halaman ', size: ptToHalfPt(t.footerSize), color: '64748B', font: t.docxFontFamily }),
+          new TextRun({ children: [PageNumber.CURRENT], size: ptToHalfPt(t.footerSize), color: '64748B', font: t.docxFontFamily }),
+          new TextRun({ text: ' dari ', size: ptToHalfPt(t.footerSize), color: '64748B', font: t.docxFontFamily }),
+          new TextRun({ children: [PageNumber.TOTAL_PAGES], size: ptToHalfPt(t.footerSize), color: '64748B', font: t.docxFontFamily }),
+          ...(input.draftMark ? [new TextRun({ text: `\t${DRAFT_FOOTER_MARK}`, size: ptToHalfPt(t.footerDocNumberSize), color: '64748B', font: t.docxFontFamily })] : []),
         ],
       }),
     ],
@@ -510,47 +770,68 @@ export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
   const children: (Paragraph | Table)[] = [];
   for (const b of input.blocks) {
     if (b.type === 'heading') {
-      children.push(
-        new Paragraph({
-          text: b.text,
-          heading: b.level === 1 ? HeadingLevel.HEADING_1 : b.level === 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3,
-          alignment: alignOf(b.align),
-          keepNext: true,
-        }),
-      );
+      if (b.level === 1) {
+        children.push(new Paragraph({ style: 'JudulDokumen', children: [new TextRun({ text: b.text.toUpperCase(), bold: true, font: t.docxFontFamily })], alignment: alignOf(b.align ?? 'center'), keepNext: true }));
+      } else if (isPasalHeading(b.text)) {
+        children.push(new Paragraph({ style: 'Pasal', children: [new TextRun({ text: b.text.toUpperCase(), bold: true, font: t.docxFontFamily })], keepNext: true }));
+      } else {
+        const size = b.level === 2 ? t.heading2Size : t.heading3Size;
+        children.push(
+          new Paragraph({
+            children: [new TextRun({ text: b.text, bold: true, size: ptToHalfPt(size), font: t.docxFontFamily })],
+            alignment: alignOf(b.align),
+            spacing: { line, lineRule: LineRuleType.AUTO, after },
+            keepNext: true,
+          }),
+        );
+      }
     } else if (b.type === 'paragraph') {
-      children.push(new Paragraph({ children: runsToTextRuns(b.runs), alignment: alignOf(b.align), spacing: { after: 120, line: 360 } }));
+      if (isTerbilangParagraph(b.runs)) {
+        children.push(new Paragraph({ style: 'Terbilang', children: runsToTextRuns(b.runs, t), alignment: alignOf(b.align) }));
+      } else {
+        // Naratif rata kiri-kanan (justify) kecuali align eksplisit;
+        // blok meta (Nomor/Perihal/Yth.) tetap rata kiri.
+        const alignment = b.align ? alignOf(b.align) : isMetaParagraph(b.runs) ? AlignmentType.LEFT : AlignmentType.JUSTIFIED;
+        children.push(new Paragraph({ style: 'Normal', children: runsToTextRuns(b.runs, t), alignment }));
+      }
     } else if (b.type === 'list') {
       b.items.forEach((item, i) => {
         if (b.ordered) {
           children.push(
             new Paragraph({
-              children: [new TextRun({ text: `${i + 1}. `, size: 24, font: 'Times New Roman' }), ...runsToTextRuns(item)],
-              indent: { left: 360 },
-              spacing: { after: 60, line: 360 },
+              style: 'Normal',
+              children: [new TextRun({ text: `${i + 1}. `, font: t.docxFontFamily }), ...runsToTextRuns(item, t)],
+              indent: { left: 360, hanging: 360 },
+              alignment: AlignmentType.LEFT,
+              spacing: { after: Math.round(after / 2), line, lineRule: LineRuleType.AUTO },
             }),
           );
         } else {
           children.push(
             new Paragraph({
-              children: runsToTextRuns(item),
+              style: 'Normal',
+              children: runsToTextRuns(item, t),
               bullet: { level: 0 },
-              spacing: { after: 60, line: 360 },
+              alignment: AlignmentType.LEFT,
+              spacing: { after: Math.round(after / 2), line, lineRule: LineRuleType.AUTO },
             }),
           );
         }
       });
     } else if (b.type === 'table') {
+      const sigTable = isSignatureTable(b);
       const rows: TableRow[] = [];
       if (b.header) {
         rows.push(
           new TableRow({
             tableHeader: true,
+            cantSplit: true,
             children: b.header.map(
               (h) =>
                 new TableCell({
-                  shading: { type: ShadingType.CLEAR, fill: '1D4ED8' },
-                  children: [new Paragraph({ children: [new TextRun({ text: h, bold: true, color: 'FFFFFF', size: 20, font: 'Times New Roman' })] })],
+                  // Header netral abu muda — terbaca cetak hitam-putih.
+                  shading: { type: ShadingType.CLEAR, fill: 'E2E8F0' },
+                  children: [new Paragraph({ style: 'HeaderTabel', children: [new TextRun({ text: h, bold: true, font: t.docxFontFamily })] })],
                 }),
             ),
           }),
@@ -559,14 +840,24 @@ export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
       for (const row of b.rows) {
         rows.push(
           new TableRow({
+            cantSplit: true,
             children: row.map(
-              (c) => new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: c, size: 20, font: 'Times New Roman' })] })] }),
+              (c) => new TableCell({ children: [new Paragraph({ style: 'IsiTabel', children: [new TextRun({ text: c, font: t.docxFontFamily })] })] }),
             ),
           }),
         );
       }
-      children.push(new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }));
-      children.push(new Paragraph({ text: '' }));
+      children.push(
+        new Table({
+          rows,
+          // Fixed layout: lebar kolom tidak bergeser antarversi Word.
+          layout: TableLayoutType.FIXED,
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          // Blok tanda tangan tidak terbelah antarhalaman.
+          ...(sigTable ? { cantSplit: true } : {}),
+        } as never),
+      );
+      children.push(new Paragraph({ style: 'Normal', text: '' }));
     } else if (b.type === 'hr') {
       children.push(
         new Paragraph({
@@ -595,19 +886,28 @@ export async function exportPaperDocx(input: PaperExportInput): Promise<void> {
   }
 
   const docx = new Document({
+    styles: paperDocxStyles(t),
     sections: [
       {
         properties: {
+          titlePage: !!firstHeader,
           page: {
             size: {
-              width: landscape ? 16838 : 11906,
-              height: landscape ? 11906 : 16838,
+              width: landscape ? A4_TWIPS.height : A4_TWIPS.width,
+              height: landscape ? A4_TWIPS.width : A4_TWIPS.height,
               orientation: landscape ? ('landscape' as never) : ('portrait' as never),
             },
-            margin: { top: 907, bottom: 1020, left: 1134, right: 1134 },
+            margin: {
+              top: mmToTwips(m.top),
+              bottom: mmToTwips(m.bottom),
+              left: mmToTwips(m.left),
+              right: mmToTwips(m.right),
+              header: mmToTwips(8),
+              footer: mmToTwips(m.footer),
+            },
           },
         },
-        headers: header ? { default: header } : undefined,
+        headers: firstHeader ? { first: firstHeader, default: header ?? firstHeader } : undefined,
         footers: { default: footer },
         children,
       },

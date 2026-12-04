@@ -109,14 +109,20 @@ describe('subjenis & field dinamis', () => {
 });
 
 describe('contoh dokumen per kategori (§11)', () => {
-  it('opname: tabel 7 kolom persis & selisih konsisten dengan angka dummy', () => {
+  it('opname: tabel 11 kolom kumulatif persis & turunan konsisten dengan angka dummy (re-pin RISET-2 2026-12-04)', () => {
     const t = tablesOf(sampleOf('berita-acara', 'opname'))[0];
     expect(t.header).toEqual([
-      'No', 'Uraian Pekerjaan', 'Satuan', 'Volume Kontrak/Acuan',
-      'Volume Hasil Pengukuran', 'Selisih', 'Keterangan',
+      'No', 'Mata Bayar', 'Uraian', 'Satuan', 'Volume Kontrak',
+      'Kumulatif Lalu', 'Periode Ini', 'Total Kumulatif', 'Sisa',
+      'Bobot %', 'Bobot Tercapai %',
     ]);
     for (const row of t.rows) {
-      expect(num(row[4]) - num(row[3])).toBeCloseTo(num(row[5]), 2);
+      // Total Kumulatif = Kumulatif Lalu + Periode Ini
+      expect(num(row[5]) + num(row[6])).toBeCloseTo(num(row[7]), 2);
+      // Sisa = Volume Kontrak − Total Kumulatif
+      expect(num(row[4]) - num(row[7])).toBeCloseTo(num(row[8]), 2);
+      // Bobot Tercapai % = Bobot % × Total Kumulatif / Volume Kontrak
+      expect(num(row[9]) * (num(row[7]) / num(row[4]))).toBeCloseTo(num(row[10]), 1);
     }
   });
 

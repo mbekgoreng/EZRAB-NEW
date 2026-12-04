@@ -278,11 +278,13 @@
 .docai-ttable { margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--ez-color-border-soft); }
 
 .docai-canvas { background: var(--ez-color-background); padding: 28px 18px 40px; overflow-x: auto; }
-.docai-page { background: var(--ez-color-surface); max-width: 816px; margin: 0 auto; border-radius: 6px; box-shadow: 0 10px 34px rgba(15,35,80,.13), 0 2px 8px rgba(15,35,80,.08); padding: 60px 68px; min-height: 980px; box-sizing: border-box; }
+.docai-page { background: var(--ez-color-surface); max-width: 816px; margin: 0 auto; border-radius: 6px; box-shadow: 0 10px 34px rgba(15,35,80,.13), 0 2px 8px rgba(15,35,80,.08); padding: 12mm 20mm 25mm 30mm; min-height: 980px; box-sizing: border-box; }
 
-.docai-prose { font-family: 'Plus Jakarta Sans','Inter',system-ui,sans-serif; font-size: 14.5px; line-height: 1.75; color: var(--ez-color-text-primary); outline: none; min-height: 840px; overflow-wrap: break-word; }
+/* Tipografi lembar mengikuti standar RISET-2 §1 (sama dengan ekspor
+   PDF/DOCX): Arial 11pt, spasi 1,15 + 6pt antarparagraf, naratif justify. */
+.docai-prose { font-family: Arial, Helvetica, 'Liberation Sans', sans-serif; font-size: 11pt; line-height: 1.15; color: var(--ez-color-text-primary); outline: none; min-height: 840px; overflow-wrap: break-word; }
 .docai-prose:focus { outline: none; }
-.docai-prose p { margin: 0 0 10px; }
+.docai-prose p { margin: 0 0 6pt; text-align: justify; }
 .docai-prose h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; margin: 20px 0 10px; line-height: 1.3; }
 .docai-prose h2 { font-size: 18px; font-weight: 800; margin: 18px 0 8px; line-height: 1.35; }
 .docai-prose h3 { font-size: 15.5px; font-weight: 700; margin: 16px 0 6px; line-height: 1.4; }
@@ -323,24 +325,24 @@
 
 /* ================================================================== */
 /* PAPER SYSTEM (Fase B1) — lembar A4 formal untuk AI Document.       */
-/* Ukuran berbasis mm agar konsisten dengan ekspor PDF/DOCX:          */
-/* A4 210mm, margin isi 20mm, font isi serif formal 12pt.             */
+/* Standar RISET-2 §1: Arial 11pt, spasi 1,15 + 6pt, margin kiri     */
+/* 30mm / kanan 20mm / bawah 25mm — sama dengan ekspor PDF/DOCX.      */
 /* ================================================================== */
 .docai-page {
   max-width: 210mm;
-  padding: 16mm 20mm 20mm;
+  padding: 12mm 20mm 25mm 30mm;
   min-height: 297mm;
 }
 .docai-prose {
-  font-family: 'Liberation Serif', 'Times New Roman', 'Nimbus Roman', Times, serif;
-  font-size: 12pt;
-  line-height: 1.6;
+  font-family: Arial, Helvetica, 'Liberation Sans', sans-serif;
+  font-size: 11pt;
+  line-height: 1.15;
   min-height: 240mm;
 }
-.docai-prose h1 { font-family: inherit; font-size: 16pt; font-weight: 700; letter-spacing: 0; margin: 0 0 12px; line-height: 1.3; }
-.docai-prose h2 { font-family: inherit; font-size: 13.5pt; font-weight: 700; margin: 16px 0 8px; line-height: 1.35; }
-.docai-prose h3 { font-family: inherit; font-size: 12pt; font-weight: 700; margin: 14px 0 6px; }
-.docai-prose table { font-size: 11pt; }
+.docai-prose h1 { font-family: inherit; font-size: 14pt; font-weight: 700; text-transform: uppercase; text-align: center; letter-spacing: 0; margin: 0 0 12px; line-height: 1.15; }
+.docai-prose h2 { font-family: inherit; font-size: 12pt; font-weight: 700; margin: 16px 0 8px; line-height: 1.15; }
+.docai-prose h3 { font-family: inherit; font-size: 11pt; font-weight: 700; margin: 14px 0 6px; }
+.docai-prose table { font-size: 9pt; }
 .docai-prose th, .docai-prose td { padding: 4px 8px; }
 /* Blok tanda tangan & judul bagian tidak terpotong antar-halaman */
 .docai-prose h1, .docai-prose h2, .docai-prose h3 { break-after: avoid; }
@@ -350,9 +352,10 @@
 /* Zona kop surat di atas isi (dirender dari profil perusahaan) */
 .docai-kop { margin-bottom: 6mm; }
 .docai-kop-logo { display: block; max-height: 24mm; object-fit: contain; }
-.docai-kop-name { font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; font-size: 15pt; font-weight: 800; color: var(--ez-color-text-primary); line-height: 1.25; }
-.docai-kop-contact { font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; font-size: 9pt; color: var(--ez-color-text-muted); margin-top: 2px; line-height: 1.5; }
-.docai-kop-rule { border-bottom: 2.5px solid #1d4ed8; margin-top: 3mm; }
+.docai-kop-name { font-family: Arial, Helvetica, 'Liberation Sans', sans-serif; font-size: 16pt; font-weight: 700; text-transform: uppercase; color: var(--ez-color-text-primary); line-height: 1.15; }
+.docai-kop-contact { font-family: Arial, Helvetica, 'Liberation Sans', sans-serif; font-size: 9pt; color: var(--ez-color-text-muted); margin-top: 2px; line-height: 1.3; }
+/* Garis ganda kop (tebal 2,25pt + tipis 0,75pt) sesuai RISET-2 §1. */
+.docai-kop-rule { border-bottom: 4px double #1d4ed8; margin-top: 3mm; }
 .docai-kop-left { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6mm; }
 .docai-kop-left .docai-kop-text { flex: 1; min-width: 60mm; }
 .docai-kop-left .docai-kop-rule { flex-basis: 100%; }
@@ -397,7 +400,7 @@
 }
 @page {
   size: A4;
-  margin: 16mm 18mm 18mm;
+  margin: 12mm 20mm 25mm 30mm;
   @bottom-center { content: "Halaman " counter(page) " dari " counter(pages); font-size: 9pt; color: #666; }
 }
 

@@ -44,6 +44,10 @@ export const CONTEXT_FIELD_LABELS: Record<string, string> = {
   tanggalTargetSelesai: 'Target Selesai',
   totalNilaiRab: 'Total Nilai RAB (Grand Total)',
   basisTotalRab: 'Basis Total RAB',
+  terbilangTotalRab: 'Terbilang Total RAB',
+  kodeProyek: 'Kode Proyek (Penomoran Dokumen)',
+  nomorKontrakProyek: 'Nomor Kontrak Proyek',
+  nomorSpmkProyek: 'Nomor SPMK Proyek',
   namaPerusahaan: 'Nama Perusahaan',
   alamatPerusahaan: 'Alamat Perusahaan',
   teleponPerusahaan: 'Telepon Perusahaan',
@@ -93,7 +97,7 @@ export const CONTEXT_FIELD_GROUPS: ContextFieldGroup[] = [
   {
     id: 'jadwal-anggaran',
     label: 'Jadwal dan Anggaran',
-    fields: ['tahunAnggaran', 'tanggalMulai', 'tanggalTargetSelesai', 'totalNilaiRab', 'basisTotalRab'],
+    fields: ['tahunAnggaran', 'tanggalMulai', 'tanggalTargetSelesai', 'totalNilaiRab', 'basisTotalRab', 'terbilangTotalRab', 'kodeProyek', 'nomorKontrakProyek', 'nomorSpmkProyek'],
   },
   {
     id: 'perusahaan',

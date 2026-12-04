@@ -12,10 +12,25 @@
  */
 
 import type { Project } from '../../types';
+import { terbilangIndo } from '../../export/exportDesignSystem';
 import type { CompanyProfile } from './companyProfile';
 import type { DocTemplateMeta } from './docTemplates';
 import { missingRequiredFields } from './docTemplates';
 import type { ContextField, MissingFieldInfo } from './types';
+
+/** Baca nilai string dari kunci kandidat pada objek bebas (mis. field
+ * kontrak/SPMK proyek yang hanya ada bila benar-benar diisi pada data
+ * proyek). Tidak ada kandidat berisi → '' (missing, tidak dikarang). */
+function pickString(source: unknown, keys: string[]): string {
+  if (!source || typeof source !== 'object') return '';
+  const rec = source as Record<string, unknown>;
+  for (const k of keys) {
+    const v = rec[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  }
+  return '';
+}
 
 export interface CollectContextOptions {
   /** Template terpilih — dipakai untuk konteks keputusan, bukan untuk mengarang field. */
@@ -115,6 +130,35 @@ export function collectProjectContext(
         verificationStatus: 'verified',
       });
     }
+    // Terbilang mesin dari angka total yang SAMA (RISET-2 §2: angka dan
+    // huruf tidak boleh divergen) — terbilangIndo sudah memuat kata
+    // "Rupiah"; keluaran dinormalkan huruf kecil sesuai kaidah terbilang
+    // uang dalam kurung. RAB kosong → missing, tidak pernah dikarang.
+    out.push({
+      fieldName: 'terbilangTotalRab',
+      value: hasRabTotal ? terbilangIndo(Math.round(rabTotal as number)).toLowerCase() : '',
+      sourceType: 'rab',
+      sourceId: sid,
+      retrievedAt,
+      verificationStatus: hasRabTotal ? 'verified' : 'missing',
+    });
+    // Kode proyek untuk penomoran dokumen (RISET-2 §5): nomor proyek
+    // bila ada, selain itu id proyek yang nyata pada data proyek.
+    add('kodeProyek', str(project.projectNumber) || project.id);
+    // Rujukan pendahulu rantai dokumen (RISET-2 §4): nomor kontrak/SPMK
+    // HANYA bila benar-benar tersimpan pada data proyek (field langsung
+    // atau parameters proyek); struktur Project tidak mendeklarasikan
+    // field ini, jadi ketiadaannya = missing, bukan nilai karangan.
+    add(
+      'nomorKontrakProyek',
+      pickString(project, ['nomorKontrak', 'contractNumber', 'nomorSpk', 'spkNumber']) ||
+        pickString(project.parameters, ['nomorKontrak', 'contractNumber', 'nomorSpk', 'spkNumber']),
+    );
+    add(
+      'nomorSpmkProyek',
+      pickString(project, ['nomorSpmk', 'spmkNumber']) ||
+        pickString(project.parameters, ['nomorSpmk', 'spmkNumber']),
+    );
   }
 
   if (opts.sources.company && companyProfile) {

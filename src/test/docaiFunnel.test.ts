@@ -132,10 +132,14 @@ function main(): void {
   check('batas prompt 600 karakter', FUNNEL_PROMPT_MAX === 600);
 
   /* ---------- 2. Kategori langkah 1 = katalog asli ---------- */
-  check('7 kartu kategori (6 katalog + Dokumen Bebas)', FUNNEL_CATEGORIES.length === 7);
-  check('6 kategori pertama SAMA PERSIS dengan TEMPLATE_CATEGORIES',
+  /* Re-pin RISET-2 (2026-12-04): kategori katalog kini 7 (Pembayaran dan
+     Termin masuk TEMPLATE_CATEGORIES) — 8 kartu funnel (7 katalog +
+     Dokumen Bebas). */
+  check('8 kartu kategori (7 katalog + Dokumen Bebas)', FUNNEL_CATEGORIES.length === 8);
+  check('7 kategori pertama SAMA PERSIS dengan TEMPLATE_CATEGORIES',
     TEMPLATE_CATEGORIES.every((c, i) => FUNNEL_CATEGORIES[i].id === c.id && FUNNEL_CATEGORIES[i].label === c.label));
-  check('kartu ketujuh = Dokumen Bebas', FUNNEL_CATEGORIES[6].id === 'bebas' && FUNNEL_CATEGORIES[6].label === 'Dokumen Bebas');
+  check('kategori katalog memuat Pembayaran dan Termin', TEMPLATE_CATEGORIES.some((c) => c.id === 'pembayaran'));
+  check('kartu kedelapan = Dokumen Bebas', FUNNEL_CATEGORIES[7].id === 'bebas' && FUNNEL_CATEGORIES[7].label === 'Dokumen Bebas');
 
   /* ---------- 3. Pilihan langkah 2 = subjenis/template asli ---------- */
   const surat = funnelChoicesFor('surat-administrasi');
@@ -144,20 +148,39 @@ function main(): void {
   const qc = funnelChoicesFor('qc-k3');
   const rapat = funnelChoicesFor('rapat');
   const tender = funnelChoicesFor('penawaran-tender');
+  const pembayaran = funnelChoicesFor('pembayaran');
   const bebas = funnelChoicesFor('bebas');
-  check('Surat: 6 subjenis', surat.length === 6);
-  check('Surat: label = label katalog ACC', surat.map((c) => c.label).join('|') === SURAT_LABELS_ACC.join('|'));
-  check('Berita Acara: 5 subjenis', ba.length === 5);
-  check('Berita Acara: label = label katalog ACC', ba.map((c) => c.label).join('|') === BA_LABELS_ACC.join('|'));
-  check('Laporan: 3 template (Harian, Mingguan, K3)', laporan.length === 3 &&
-    laporan.map((c) => c.label).join('|') === 'Laporan Harian|Laporan Mingguan|Laporan K3');
+  const notulenSubCount = (TEMPLATE_META['notulen']?.subtypes ?? []).length;
+  /* Re-pin RISET-2: Surat = 6 subjenis katalog + 11 template administrasi
+     baru; label 6 subjenis pertama tetap label katalog ACC. */
+  check('Surat: 6 subjenis + 11 template administrasi (RISET-2)', surat.length === 17, `dapat ${surat.length}`);
+  check('Surat: label 6 subjenis pertama = label katalog ACC', surat.slice(0, 6).map((c) => c.label).join('|') === SURAT_LABELS_ACC.join('|'));
+  check('Surat: memuat surat-kuasa/spmk/addendum/somasi', ['surat-kuasa', 'spmk', 'addendum', 'somasi'].every((k) => surat.some((c) => c.key === k)));
+  /* Re-pin RISET-2: Berita Acara = 7 subjenis (PHO/FHO baru tampil lebih
+     dulu) + BAPP/MC-0/MC-100/BA musyawarah/BA klarifikasi. */
+  check('Berita Acara: 7 subjenis + 5 template (RISET-2)', ba.length === 12, `dapat ${ba.length}`);
+  check('Berita Acara: PHO & FHO tampil lebih dulu', ba[0]?.key === 'berita-acara:pho' && ba[1]?.key === 'berita-acara:fho');
+  check('Berita Acara: 5 label katalog ACC lama tetap ada', BA_LABELS_ACC.every((l) => ba.some((c) => c.label === l)));
+  check('Berita Acara: memuat bapp/mc-0/mc-100', ['bapp', 'mc-0', 'mc-100'].every((k) => ba.some((c) => c.key === k)));
+  check('Laporan: Harian, Mingguan, K3 + Notulen (RISET-2)', laporan.length === 3 + notulenSubCount &&
+    laporan.slice(0, 3).map((c) => c.label).join('|') === 'Laporan Harian|Laporan Mingguan|Laporan K3' &&
+    laporan.some((c) => c.key === 'notulen:pcm'));
   check('QC: hanya Checklist QC', qc.length === 1 && qc[0].label === 'Checklist QC' && qc[0].templateId === 'checklist-qc');
-  check('Rapat: hanya Notulen Rapat', rapat.length === 1 && rapat[0].label === 'Notulen Rapat' && rapat[0].templateId === 'notulen');
+  check('Rapat: Notulen (subjenis katalog termasuk PCM)', rapat.length === notulenSubCount && rapat.every((c) => c.templateId === 'notulen') && rapat.some((c) => c.key === 'notulen:pcm'));
   // B1 (2026-12-03): Surat Penawaran bisa dibuat dari funnel (AI + template);
   // kartu info paket tender tetap ada sebagai jalan ke Dokumen Proyek.
-  check('Tender: Surat Penawaran bisa dipilih dari funnel', tender.length === 1 && tender[0].templateId === 'surat-penawaran' && tender[0].label === 'Surat Penawaran');
+  // Re-pin RISET-2: penawaran dua mode (pemerintah/swasta) + SPK/Kontrak/
+  // Pakta Integritas/Pernyataan Kesanggupan.
+  check('Tender: Surat Penawaran dua mode bisa dipilih dari funnel',
+    tender.some((c) => c.key === 'surat-penawaran:pemerintah') && tender.some((c) => c.key === 'surat-penawaran:swasta'));
+  check('Tender: memuat spk & kontrak (RISET-2)', tender.length === 6 &&
+    tender.some((c) => c.key === 'spk') && tender.some((c) => c.key === 'kontrak'), `dapat ${tender.length}`);
+  check('Pembayaran: paket termin (permohonan/invoice/kuitansi/bapp)', pembayaran.length === 4 &&
+    ['permohonan-pembayaran', 'invoice-termin', 'kuitansi', 'bapp'].every((k) => pembayaran.some((c) => c.key === k)));
   check('Dokumen Bebas: 1 pilihan template bebas', bebas.length === 1 && bebas[0].templateId === 'bebas');
-  check('total 18 pilihan funnel', allFunnelChoices().length === 18,
+  /* Total unik: Notulen tampil di Laporan+Rapat dan BAPP di Berita
+     Acara+Pembayaran — dihitung satu kali oleh allFunnelChoices. */
+  check('total 45 pilihan funnel unik (RISET-2)', allFunnelChoices().length === 45,
     `dapat ${allFunnelChoices().length}`);
 
   // Setiap pilihan harus resolve ke template/subjenis yang BENAR-BENAR ADA.
@@ -167,8 +190,8 @@ function main(): void {
     if (c.subtypeId) return (meta.subtypes ?? []).some((s) => s.id === c.subtypeId);
     return true;
   });
-  check('semua 18 pilihan resolve ke template/subjenis yang ada di TEMPLATE_META', allResolve);
-  const keysUnique = new Set(allFunnelChoices().map((c) => c.key)).size === 18;
+  check('semua pilihan resolve ke template/subjenis yang ada di TEMPLATE_META', allResolve);
+  const keysUnique = new Set(allFunnelChoices().map((c) => c.key)).size === allFunnelChoices().length;
   check('semua kunci pilihan unik', keysUnique);
 
   // Label template laporan silang ke EXTRA_BUILTIN_TEMPLATES (sumber katalog).
@@ -191,8 +214,10 @@ function main(): void {
     ([k, v]) => FUNNEL_EXAMPLE_PROMPTS[k] === v,
   );
   check('10 contoh prompt VERBATIM teks revisi owner', examplesVerbatim);
-  const examplesResolve = Object.keys(OWNER_EXAMPLES).every((k) =>
-    allFunnelChoices().some((c) => c.key === k),
+  /* Re-pin RISET-2: contoh tingkat template ('notulen') resolve lewat
+     pilihan subjenisnya (notulen:rapat-umum/pcm) via examplePromptFor. */
+  const examplesResolve = Object.entries(OWNER_EXAMPLES).every(([k, v]) =>
+    allFunnelChoices().some((c) => (c.key === k || c.templateId === k) && examplePromptFor(c) === v),
   );
   check('semua kunci contoh resolve ke pilihan funnel yang ada', examplesResolve);
   const examplesFit = Object.values(FUNNEL_EXAMPLE_PROMPTS).every((v) => v.length <= FUNNEL_PROMPT_MAX);

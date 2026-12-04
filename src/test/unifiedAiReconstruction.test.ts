@@ -235,7 +235,10 @@ describe('§9 Skenario landscape kritis — alur percakapan sampai draft', () =>
     let state = getProjectContextState();
     expect(state?.landAreaM2).toBe(400);
 
-    const r2 = tryContinueProjectContext('Lahan datar.', ctxFor('Lahan datar.')) as any;
+    // Argumen kedua = projectId scope (isolasi B-gap-3): null = tanpa proyek
+    // aktif, meniru pemanggil produksi (ctx.activeProject?.id ?? null).
+    // Objek konteks di posisi ini membuat penjaga isolasi menolak lanjutan.
+    const r2 = tryContinueProjectContext('Lahan datar.', null) as any;
     expect(String(r2?.message ?? '')).toContain('lahan datar');
     state = getProjectContextState();
     expect(state?.siteConditions).toContain('lahan datar');

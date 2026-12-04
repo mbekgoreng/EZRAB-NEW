@@ -38,7 +38,8 @@ export const FUNNEL_STEPS = [
 /** Batas karakter custom prompt (sesuai mockup: penghitung 0/600). */
 export const FUNNEL_PROMPT_MAX = 600;
 
-/** Kategori funnel langkah 1: 6 kategori katalog + kartu "Dokumen bebas". */
+/** Kategori funnel langkah 1: kategori katalog (termasuk Pembayaran dan
+ * Termin RISET-2 §4.8) + kartu "Dokumen bebas". */
 export type FunnelCategoryId = TemplateCategory | 'bebas';
 
 export const FUNNEL_CATEGORIES: Array<{ id: FunnelCategoryId; label: string }> = [
@@ -61,7 +62,9 @@ export interface FunnelChoice {
 const choiceKey = (templateId: string, subtypeId?: string): string =>
   subtypeId ? `${templateId}:${subtypeId}` : templateId;
 
-/** Nama katalog template tanpa subjenis (diuji silang ke sumbernya). */
+/** Nama katalog template tanpa subjenis (diuji silang ke sumbernya).
+ * Nama dari EXTRA_BUILTIN_TEMPLATES menang bila ada (satu sumber kebenaran
+ * katalog); daftar ini hanya cadangan untuk template di luar EXTRA. */
 const TEMPLATE_DISPLAY_NAMES: Record<string, string> = {
   'laporan-harian': 'Laporan Harian',
   'laporan-mingguan': 'Laporan Mingguan',
@@ -69,6 +72,29 @@ const TEMPLATE_DISPLAY_NAMES: Record<string, string> = {
   'checklist-qc': 'Checklist QC',
   notulen: 'Notulen Rapat',
   bebas: 'Dokumen Bebas',
+  bapp: 'Berita Acara Pembayaran (BAPP)',
+  spk: 'Surat Perintah Kerja (SPK)',
+  kontrak: 'Kontrak / Perjanjian Kerja',
+  'permohonan-pembayaran': 'Surat Permohonan Pembayaran',
+  'invoice-termin': 'Invoice Termin',
+  kuitansi: 'Kuitansi',
+  'mc-0': 'Berita Acara Pemeriksaan Bersama Awal (MC-0)',
+  'mc-100': 'Berita Acara Pemeriksaan Bersama Akhir (MC-100)',
+  'surat-kuasa': 'Surat Kuasa',
+  'surat-tugas': 'Surat Tugas',
+  'surat-keterangan': 'Surat Keterangan',
+  addendum: 'Addendum Kontrak',
+  spmk: 'Surat Perintah Mulai Kerja (SPMK)',
+  'permohonan-pho': 'Surat Permohonan Serah Terima (PHO)',
+  'pemberitahuan-kahar': 'Surat Pemberitahuan Keadaan Kahar',
+  'perpanjangan-waktu': 'Surat Permohonan Perpanjangan Waktu',
+  'surat-peringatan': 'Surat Peringatan',
+  'ba-musyawarah': 'Berita Acara Musyawarah',
+  somasi: 'Somasi',
+  'instruksi-kerja': 'Instruksi Kerja Tertulis',
+  'pakta-integritas': 'Pakta Integritas',
+  'pernyataan-kesanggupan': 'Surat Pernyataan Kesanggupan',
+  'ba-klarifikasi': 'Berita Acara Klarifikasi / Negosiasi',
 };
 
 /** Deskripsi katalog untuk template tanpa subjenis. */
@@ -79,6 +105,29 @@ const TEMPLATE_DESCS: Record<string, string> = {
   'checklist-qc': 'Pemeriksaan mutu pekerjaan dengan kriteria dari spesifikasi proyek.',
   notulen: 'Catatan rapat: agenda, pembahasan, keputusan, dan tindak lanjut.',
   bebas: 'Dokumen bebas — AI menyusun struktur dari prompt Anda.',
+  bapp: 'Perhitungan pembayaran prestasi pekerjaan: bruto, potongan, dan nilai bersih.',
+  spk: 'Perintah kerja resmi dengan nilai, jangka waktu, dan syarat umum pekerjaan.',
+  kontrak: 'Perjanjian kerja lengkap: lingkup, nilai, jaminan, denda, dan penyelesaian sengketa.',
+  'permohonan-pembayaran': 'Permohonan pembayaran termin berdasarkan berita acara pembayaran.',
+  'invoice-termin': 'Tagihan termin pekerjaan dengan rincian potongan dan total terbilang.',
+  kuitansi: 'Bukti penerimaan pembayaran — bermeterai bila nilai di atas Rp5.000.000.',
+  'mc-0': 'Pemeriksaan bersama kondisi awal pekerjaan sebelum pelaksanaan dimulai.',
+  'mc-100': 'Pemeriksaan bersama hasil akhir pekerjaan menjelang serah terima.',
+  'surat-kuasa': 'Pemberian kuasa bertindak atas nama pemberi kuasa dengan batas kewenangan.',
+  'surat-tugas': 'Penugasan resmi personel dengan jangka waktu dan batas kewenangan.',
+  'surat-keterangan': 'Keterangan resmi, termasuk keterangan pengalaman pekerjaan.',
+  addendum: 'Perubahan kontrak yang disepakati para pihak — lingkup, nilai, atau waktu.',
+  spmk: 'Perintah resmi memulai pekerjaan dan awal perhitungan waktu pelaksanaan.',
+  'permohonan-pho': 'Permohonan pemeriksaan dan serah terima pekerjaan selesai (PHO).',
+  'pemberitahuan-kahar': 'Pemberitahuan keadaan kahar yang memengaruhi pelaksanaan pekerjaan.',
+  'perpanjangan-waktu': 'Permohonan perpanjangan waktu pelaksanaan beserta dasar alasannya.',
+  'surat-peringatan': 'Peringatan resmi atas keterlambatan atau ketidaksesuaian pelaksanaan.',
+  'ba-musyawarah': 'Catatan musyawarah penyelesaian perbedaan pendapat para pihak.',
+  somasi: 'Teguran resmi agar pihak lain memenuhi kewajiban dalam tenggat tertentu.',
+  'instruksi-kerja': 'Instruksi tertulis pelaksanaan pekerjaan di lapangan.',
+  'pakta-integritas': 'Pernyataan komitmen integritas dalam proses pengadaan dan pelaksanaan.',
+  'pernyataan-kesanggupan': 'Pernyataan kesanggupan melaksanakan pekerjaan sesuai ketentuan.',
+  'ba-klarifikasi': 'Catatan klarifikasi dan negosiasi penawaran atau pelaksanaan pekerjaan.',
 };
 
 function subtypeChoices(templateId: string): FunnelChoice[] {
@@ -93,61 +142,140 @@ function subtypeChoices(templateId: string): FunnelChoice[] {
   }));
 }
 
+/** Subjenis dalam urutan tampil yang dipilih funnel (mis. PHO/FHO lebih
+ * dulu pada Berita Acara); subjenis katalog lain yang tidak disebut tetap
+ * tampil sesudahnya — tidak ada subjenis katalog yang disembunyikan. */
+function subtypeChoicesOrdered(templateId: string, preferredIds: string[]): FunnelChoice[] {
+  const all = subtypeChoices(templateId);
+  const byId = new Map(all.map((c) => [c.subtypeId as string, c]));
+  const ordered = preferredIds
+    .map((id) => byId.get(id))
+    .filter((c): c is FunnelChoice => c !== undefined);
+  const rest = all.filter((c) => !preferredIds.includes(c.subtypeId as string));
+  return [...ordered, ...rest];
+}
+
 function templateChoice(templateId: string): FunnelChoice | null {
   const meta = TEMPLATE_META[templateId];
   if (!meta) return null;
   const extra = EXTRA_BUILTIN_TEMPLATES.find((t) => t.id === templateId);
   return {
     key: choiceKey(templateId),
-    label: TEMPLATE_DISPLAY_NAMES[templateId] ?? extra?.name ?? templateId,
-    desc: TEMPLATE_DESCS[templateId] ?? extra?.desc,
+    label: extra?.name ?? TEMPLATE_DISPLAY_NAMES[templateId] ?? templateId,
+    desc: extra?.desc ?? TEMPLATE_DESCS[templateId],
     templateId,
   };
 }
 
+/** Pilihan template: subjenisnya bila katalog memilikinya, selain itu
+ * template-nya langsung (pola lama: yang tidak ditemukan difilter null). */
+function templateOrSubtypeChoices(templateId: string): FunnelChoice[] {
+  const subs = subtypeChoices(templateId);
+  if (subs.length > 0) return subs;
+  const single = templateChoice(templateId);
+  return single ? [single] : [];
+}
+
+/** Gabungan pilihan template utuh (id yang belum ada di katalog difilter). */
+function templateChoices(templateIds: string[]): FunnelChoice[] {
+  return templateIds
+    .map(templateChoice)
+    .filter((c): c is FunnelChoice => c !== null);
+}
+
 /**
- * Pilihan langkah 2 per kategori — SESUAI desain yang di-ACC owner:
- * - Surat: 6 subjenis template `surat` (dari TEMPLATE_META, bukan hardcode).
- * - Berita Acara: 5 subjenis template `berita-acara`.
- * - Laporan: Harian, Mingguan, K3 (tiga template terpisah; K3 diletakkan di
- *   Laporan sesuai keputusan owner — bukan di QC seperti pengelompokan
- *   katalog TEMPLATE_CATEGORY_BY_ID).
+ * Pilihan langkah 2 per kategori — SESUAI desain yang di-ACC owner,
+ * diperluas RISET-2 §6 agar template baru terjangkau dari "Mau bikin apa?":
+ * - Surat dan Administrasi: subjenis template `surat` (dari TEMPLATE_META,
+ *   bukan hardcode) + surat kuasa/tugas/keterangan, SPMK, addendum,
+ *   permohonan PHO, pemberitahuan kahar, perpanjangan waktu, surat
+ *   peringatan, somasi, instruksi kerja.
+ * - Berita Acara: subjenis template `berita-acara` (PHO & FHO tampil
+ *   lebih dulu, lalu pemeriksaan, opname, kesepakatan, tambah-kurang,
+ *   serah-terima) + BAPP, MC-0, MC-100, BA musyawarah, BA klarifikasi.
+ * - Laporan: Harian, Mingguan, K3 (K3 di Laporan sesuai keputusan owner —
+ *   bukan di QC seperti pengelompokan katalog TEMPLATE_CATEGORY_BY_ID)
+ *   + Notulen (subjenis PCM + bawaan).
  * - QC: Checklist QC saja.
  * - Rapat: Notulen Rapat saja.
- * - Penawaran dan Tender: Surat Penawaran (`surat-penawaran`) bisa dibuat
- *   langsung dari funnel (jalur AI maupun template, memakai data proyek
- *   aktif) — perbaikan B1 2026-12-03: sebelumnya kategori ini hanya
- *   mengalihkan ke Dokumen Proyek sehingga Surat Penawaran tidak bisa
- *   dipilih. Kartu info "Paket 19 dokumen tender" tetap tampil sebagai
- *   jalan ke wizard Tender (Dokumen Proyek) untuk paket lengkapnya.
+ * - Penawaran dan Tender: Surat Penawaran (subjenis pemerintah/swasta
+ *   bila katalog memilikinya; bisa dibuat langsung dari funnel — B1
+ *   2026-12-03) + SPK, Kontrak, Pakta Integritas, Pernyataan Kesanggupan.
+ *   Kartu info "Paket 19 dokumen tender" tetap tampil sebagai jalan ke
+ *   wizard Tender (Dokumen Proyek) untuk paket lengkapnya.
+ * - Pembayaran dan Termin (kategori baru RISET-2 §4.8): permohonan
+ *   pembayaran, invoice termin, kuitansi, BAPP.
  * - Dokumen bebas: template `bebas`.
+ * Template yang belum ada di TEMPLATE_META difilter (pola lama) — pilihan
+ * muncul otomatis begitu template-nya masuk katalog.
  */
 export function funnelChoicesFor(category: FunnelCategoryId): FunnelChoice[] {
   switch (category) {
     case 'surat-administrasi':
-      return subtypeChoices('surat');
+      return [
+        ...subtypeChoices('surat'),
+        ...templateChoices([
+          'surat-kuasa',
+          'surat-tugas',
+          'surat-keterangan',
+          'spmk',
+          'addendum',
+          'permohonan-pho',
+          'pemberitahuan-kahar',
+          'perpanjangan-waktu',
+          'surat-peringatan',
+          'somasi',
+          'instruksi-kerja',
+        ]),
+      ];
     case 'berita-acara':
-      return subtypeChoices('berita-acara');
+      return [
+        ...subtypeChoicesOrdered('berita-acara', [
+          'pho',
+          'fho',
+          'pemeriksaan',
+          'opname',
+          'kesepakatan',
+          'tambah-kurang',
+          'serah-terima',
+        ]),
+        ...templateChoices(['bapp', 'mc-0', 'mc-100', 'ba-musyawarah', 'ba-klarifikasi']),
+      ];
     case 'laporan':
-      return ['laporan-harian', 'laporan-mingguan', 'laporan-k3']
-        .map(templateChoice)
-        .filter((c): c is FunnelChoice => c !== null);
+      return [
+        ...templateChoices(['laporan-harian', 'laporan-mingguan', 'laporan-k3']),
+        ...templateOrSubtypeChoices('notulen'),
+      ];
     case 'qc-k3':
-      return [templateChoice('checklist-qc')].filter((c): c is FunnelChoice => c !== null);
+      return templateChoices(['checklist-qc']);
     case 'rapat':
-      return [templateChoice('notulen')].filter((c): c is FunnelChoice => c !== null);
+      return templateOrSubtypeChoices('notulen');
     case 'penawaran-tender':
-      return [templateChoice('surat-penawaran')].filter((c): c is FunnelChoice => c !== null);
+      return [
+        ...templateOrSubtypeChoices('surat-penawaran'),
+        ...templateChoices(['spk', 'kontrak', 'pakta-integritas', 'pernyataan-kesanggupan']),
+      ];
+    case 'pembayaran':
+      return templateChoices(['permohonan-pembayaran', 'invoice-termin', 'kuitansi', 'bapp']);
     case 'bebas':
-      return [templateChoice('bebas')].filter((c): c is FunnelChoice => c !== null);
+      return templateChoices(['bebas']);
     default:
       return [];
   }
 }
 
-/** Semua pilihan funnel (untuk validasi/tes). */
+/** Semua pilihan funnel (untuk validasi/tes) — unik per kunci: dokumen
+ * yang tampil di dua kategori (Notulen di Laporan & Rapat, BAPP di Berita
+ * Acara & Pembayaran) dihitung satu kali. */
 export function allFunnelChoices(): FunnelChoice[] {
-  return FUNNEL_CATEGORIES.flatMap((c) => funnelChoicesFor(c.id));
+  const seen = new Set<string>();
+  const out: FunnelChoice[] = [];
+  for (const c of FUNNEL_CATEGORIES.flatMap((cat) => funnelChoicesFor(cat.id))) {
+    if (seen.has(c.key)) continue;
+    seen.add(c.key);
+    out.push(c);
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -181,9 +309,11 @@ export const FUNNEL_EXAMPLE_PROMPTS: Record<string, string> = {
     'Penyampaian laporan progres mingguan ke-12 kepada pemilik proyek',
 };
 
-/** Contoh prompt untuk satu pilihan (undefined bila owner belum memberi contoh). */
+/** Contoh prompt untuk satu pilihan (undefined bila owner belum memberi contoh).
+ * Contoh tingkat template (mis. 'notulen' dari revisi owner) tetap
+ * terjangkau pilihan subjenisnya (notulen:rapat-umum / notulen:pcm). */
 export function examplePromptFor(choice: FunnelChoice): string | undefined {
-  return FUNNEL_EXAMPLE_PROMPTS[choice.key];
+  return FUNNEL_EXAMPLE_PROMPTS[choice.key] ?? FUNNEL_EXAMPLE_PROMPTS[choice.templateId];
 }
 
 /* ------------------------------------------------------------------ */

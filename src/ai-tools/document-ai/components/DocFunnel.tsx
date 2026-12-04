@@ -24,7 +24,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft, ArrowRight, Briefcase, Check, ClipboardList,
   Download, FileCheck2, FilePlus2, FileText, Loader2, Lock, Mail, PenLine,
-  RefreshCw, ScanSearch, ShieldCheck, Sparkles, Users,
+  ReceiptText, RefreshCw, ScanSearch, ShieldCheck, Sparkles, Users,
 } from 'lucide-react';
 import {
   FUNNEL_CATEGORIES,
@@ -114,16 +114,18 @@ const CATEGORY_ICONS: Record<FunnelCategoryId, React.ReactNode> = {
   'qc-k3': <ShieldCheck size={26} />,
   rapat: <Users size={26} />,
   'penawaran-tender': <Briefcase size={26} />,
+  pembayaran: <ReceiptText size={26} />,
   bebas: <FilePlus2 size={26} />,
 };
 
 const CATEGORY_DESCS: Record<FunnelCategoryId, string> = {
-  'surat-administrasi': 'Surat resmi proyek — permohonan, pemberitahuan, undangan, dan lainnya.',
-  'berita-acara': 'Catatan resmi hasil pemeriksaan, pengukuran, dan kesepakatan lapangan.',
-  laporan: 'Laporan berkala pelaksanaan pekerjaan — harian, mingguan, dan K3.',
+  'surat-administrasi': 'Surat resmi proyek — permohonan, kuasa, tugas, SPMK, addendum, dan lainnya.',
+  'berita-acara': 'Catatan resmi pemeriksaan, pengukuran, pembayaran, dan serah terima (PHO/FHO).',
+  laporan: 'Laporan berkala pelaksanaan pekerjaan — harian, mingguan, K3, dan notulen.',
   'qc-k3': 'Pemeriksaan mutu pekerjaan berdasarkan spesifikasi proyek.',
   rapat: 'Catatan rapat koordinasi — agenda, keputusan, dan tindak lanjut.',
-  'penawaran-tender': 'Paket dokumen resmi tender dari data proyek & RAB.',
+  'penawaran-tender': 'Penawaran, SPK, dan kontrak dari data proyek & RAB.',
+  pembayaran: 'Paket pembayaran termin — permohonan, invoice, kuitansi, dan BAPP.',
   bebas: 'Dokumen bebas — AI menyusun struktur dari prompt Anda.',
 };
 
