@@ -226,6 +226,13 @@ export interface QualityGateEvidence {
   toolResults: Array<{ toolName: string; ok: boolean }>;
   /** Draft ini sudah pernah ditransfer (receipt cocok versi + proyek). */
   hasTransferReceipt: boolean;
+  /**
+   * Angka engine yang sah untuk PERMINTAAN saat ini (mis. total
+   * rekomendasi advisory budget yang dihitung engine untuk pesan
+   * pengguna ini). Diperiksa sama seperti angka tool: klaim yang
+   * cocok dengannya berdasar, bukan karangan (perbaikan Fix29-B1).
+   */
+  extraFigures: Array<{ value: number; label: string }>;
 }
 
 /** Bukti kosong — percakapan umum tanpa draft/spek/proyek. */
@@ -254,6 +261,7 @@ export function emptyQualityGateEvidence(): QualityGateEvidence {
     conflicts: [],
     toolResults: [],
     hasTransferReceipt: false,
+    extraFigures: [],
   };
 }
 
@@ -636,6 +644,14 @@ export function extractSpecClaims(text: string): SpecClaim[] {
   ];
   for (const p of patterns) {
     for (const m of text.matchAll(p.re)) {
+      // "sisa budget RpX" / "selisih budget RpX" adalah angka SISA,
+      // bukan klaim plafon budget — jangan jadikan klaim budget
+      // (angka sisanya sendiri diperiksa aturan A/G lewat angka
+      // "sisa budget" yang diketahui).
+      if (p.field === 'budget') {
+        const before = text.slice(Math.max(0, (m.index ?? 0) - 16), m.index ?? 0);
+        if (/\b(sisa|selisih|kelebihan|kekurangan)\s*$/i.test(before)) continue;
+      }
       push(p.field, p.valueFrom(m), p.unitFrom(m), m[0], m.index ?? 0);
     }
   }
@@ -939,6 +955,11 @@ function knownFigures(ev: QualityGateEvidence): Array<{ value: number; label: st
       else out.push({ value: -remaining, label: 'selisih melebihi budget' });
     }
   }
+  // Angka engine untuk permintaan saat ini (advisory budget dsb.) —
+  // sah sama seperti angka draft/tool.
+  for (const f of ev.extraFigures ?? []) {
+    if (Number.isFinite(f.value)) out.push({ value: f.value, label: f.label });
+  }
   return out;
 }
 
@@ -1061,15 +1082,31 @@ function checkPriceRules(
   violations: QualityGateViolation[],
 ): void {
   const known = knownFigures(ev);
-  const totalSentences = new Set(totalClaims.map((t) => t.sentence));
-  const budgetSentences = new Set(specClaims.filter((c) => c.field === 'budget').map((c) => c.sentence));
+  // Total & budget ditangani aturan G & D — bukan di sini. Yang
+  // dilewati hanya ANGKA yang memang klaim total/budget itu sendiri,
+  // bukan seluruh kalimatnya: kalimat yang menyebut budget sekaligus
+  // angka karangan lain ("biaya proyek … Rp790.000.000") tetap wajib
+  // diperiksa A2 (lubang Fix29-B1).
+  const totalValuesBySentence = new Map<string, number[]>();
+  for (const t of totalClaims) {
+    const arr = totalValuesBySentence.get(t.sentence) ?? [];
+    arr.push(t.value);
+    totalValuesBySentence.set(t.sentence, arr);
+  }
+  const budgetValuesBySentence = new Map<string, number[]>();
+  for (const c of specClaims) {
+    if (c.field !== 'budget') continue;
+    const arr = budgetValuesBySentence.get(c.sentence) ?? [];
+    arr.push(c.value);
+    budgetValuesBySentence.set(c.sentence, arr);
+  }
   const projectFigureRe = /\b(draft|rab|proyek|anggaran)\b/i;
   const costWordRe = /\b(biaya|harga|overhead|profit|pajak|ppn|sisa|selisih|dibutuhkan|diperlukan|anggaran|total)\b/i;
 
   for (const fig of figures) {
     const sentence = fig.sentence;
-    // Total & budget ditangani aturan G & D — bukan di sini.
-    if (totalSentences.has(sentence) || budgetSentences.has(sentence)) continue;
+    if ((totalValuesBySentence.get(sentence) ?? []).some((v) => figuresEqual(v, fig.value))) continue;
+    if ((budgetValuesBySentence.get(sentence) ?? []).some((v) => figuresEqual(v, fig.value))) continue;
     const item = attributeItemToSentence(sentence, ev.items);
     if (item) {
       if (item.unitPrice == null || item.priceStatus === 'PRICE_UNRESOLVED') {
@@ -1196,13 +1233,44 @@ function checkCompletenessClaim(reply: string, ev: QualityGateEvidence, violatio
 /* Cek D — spek diubah diam-diam                                       */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Sebutan SEPINTAS, bukan penegasan spek proyek (perbaikan Fix29-B1):
+ * klaim di dalam pertanyaan, di dalam nama template ("Type 36
+ * (2 Lantai)", "Type 36 2 lantai"), atau dalam kalimat berbingkai
+ * OPSI/CONTOH tidak mengubah spek pengguna diam-diam — ia menyebut
+ * pilihan/contoh. Label estimasi ("sekitar", "estimasi", "asumsi")
+ * SENGAJA tidak termasuk: label tidak memaafkan angka yang
+ * bertentangan dengan bukti (aturan I, F7-I5). Penegasan asli atas
+ * proyek pengguna ("Rumah Anda akan dibangun 2 lantai", "Luas
+ * bangunan sekitar 120 m²") tidak punya penanda-penanda ini dan
+ * tetap tertangkap D1.
+ */
+const OPTION_FRAMING_RE =
+  /\b(sebaiknya|disarankan|saran|rekomendasi|rekomendasikan|idealnya|cocok|alternatif|opsi|pilihan|contoh|contohnya|misal|misalnya|mending|enaknya|bagusnya|recommend|recommendation|suggest|suggestion|option|alternative|example)\b|\bmis\./i;
+
+function isTemplateNameMention(reply: string, claim: SpecClaim): boolean {
+  const before = reply.slice(Math.max(0, claim.index - 48), claim.index);
+  if (/\(\s*$/.test(before)) return true;
+  if (/\b(type|tipe)\s*[-_]?\s*\d+\s*\(?\s*$/i.test(before)) return true;
+  return false;
+}
+
+function isIncidentalMention(reply: string, claim: SpecClaim): boolean {
+  if (isQuestion(claim.sentence)) return true;
+  if (OPTION_FRAMING_RE.test(claim.sentence)) return true;
+  if (isTemplateNameMention(reply, claim)) return true;
+  return false;
+}
+
 function checkSpecChanges(
+  reply: string,
   ev: QualityGateEvidence,
   specClaims: SpecClaim[],
   materialAssertions: MaterialAssertion[],
   violations: QualityGateViolation[],
 ): void {
   for (const claim of specClaims) {
+    if (isIncidentalMention(reply, claim)) continue;
     const expected = expectedSpecValue(ev, claim.field);
     if (expected == null) continue;
     const mismatch =
@@ -1596,6 +1664,7 @@ function checkAhspClaims(
 /* ------------------------------------------------------------------ */
 
 function checkUnlabeledAdditions(
+  reply: string,
   ev: QualityGateEvidence,
   specClaims: SpecClaim[],
   materialAssertions: MaterialAssertion[],
@@ -1607,6 +1676,7 @@ function checkUnlabeledAdditions(
     if (claim.labeled) continue;
     if (isQuestion(claim.sentence)) continue;
     if (RECOMMENDATION_MARKER_RE.test(claim.sentence)) continue;
+    if (isTemplateNameMention(reply, claim)) continue;
     if (!isProjectAnchored(claim.sentence)) continue;
     violations.push({
       rule: 'I',
@@ -1773,8 +1843,8 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
     checkAhspClaims(text, ev, violations);
   }
   if (specTruth) {
-    checkSpecChanges(ev, specClaims, materialAssertions, violations);
-    checkUnlabeledAdditions(ev, specClaims, materialAssertions, violations);
+    checkSpecChanges(text, ev, specClaims, materialAssertions, violations);
+    checkUnlabeledAdditions(text, ev, specClaims, materialAssertions, violations);
   }
   if (ev.conflicts.length > 0) {
     checkConflicts(text, ev, specClaims, materialAssertions, totalClaims, violations);
@@ -1827,6 +1897,36 @@ export interface QualityGateStateInput {
   toolResults: EzrabAiToolResult[];
   /** Id proyek aktif (untuk mencocokkan receipt transfer). */
   projectId?: string | null;
+  /**
+   * Teks pesan pengguna yang dijawab (perbaikan Fix29-B1). Spek yang
+   * dinyatakan eksplisit di permintaan ini MENANG atas spek draft
+   * aktif: pengguna yang bertanya "budget 300jt rumah 2 lantai" di
+   * percakapan berisi draft 1 lantai sedang membicarakan rumah
+   * 2 lantai — jawaban 2 lantai bukan "spek diubah diam-diam".
+   */
+  requestText?: string | null;
+  /**
+   * Angka engine yang sah untuk permintaan ini (mis. total advisory
+   * budget dari budgetAdvisory.advisoryGateFigures).
+   */
+  extraKnownFigures?: Array<{ value: number; label: string }>;
+}
+
+/**
+ * Budget dari teks permintaan, termasuk bentuk tanpa "Rp"
+ * ("budget 300jt", "budget 300 juta"). Hanya bentuk ber-kata-budget
+ * yang diterima; angka telanjang tanpa satuan hanya bila ≥ Rp1 jt.
+ */
+function parseRequestBudget(requestText: string): number | null {
+  const m = requestText.match(
+    /\b(?:budget|anggaran|dana|modal)\b[^.\n]{0,24}?(\d[\d.,]*)\s*(miliar|milyar|juta|jt|ribu|rb)?\b/i,
+  );
+  if (!m) return null;
+  const base = parseIdNumber(m[1]);
+  if (base == null) return null;
+  const value = base * rupiahMultiplier(m[2]);
+  if (!m[2] && value < 1_000_000) return null;
+  return value;
 }
 
 function toQualitySpec(s: StructuredSpec): QualityGateSpec | null {
@@ -1922,6 +2022,36 @@ export function buildQualityGateEvidence(input: QualityGateStateInput): QualityG
     floors: intake?.floors ?? spec?.floors ?? null,
   };
   ev.budgetCap = intake?.budget?.amount ?? spec?.budgetCap ?? null;
+
+  // Fix29-B1 — spek PERMINTAAN saat ini menang per-field atas spek
+  // draft/intake lama. Klaim terakhir per field yang dipakai
+  // (pengguna mengoreksi dirinya dalam satu pesan = nilai terakhir).
+  const requestText = input.requestText?.trim() ? input.requestText : null;
+  if (requestText) {
+    const requestClaims = extractSpecClaims(requestText);
+    const lastByField = new Map<SpecField, number>();
+    for (const c of requestClaims) lastByField.set(c.field, c.value);
+    const d = ev.dimensions;
+    if (lastByField.has('floors')) d.floors = lastByField.get('floors')!;
+    if (lastByField.has('buildingArea')) d.buildingAreaM2 = lastByField.get('buildingArea')!;
+    if (lastByField.has('landArea')) d.landAreaM2 = lastByField.get('landArea')!;
+    if (lastByField.has('length')) d.lengthM = lastByField.get('length')!;
+    if (lastByField.has('width')) d.widthM = lastByField.get('width')!;
+    if (lastByField.has('depth')) d.depthM = lastByField.get('depth')!;
+    if (lastByField.has('height')) d.heightM = lastByField.get('height')!;
+    if (lastByField.has('span')) d.spanM = lastByField.get('span')!;
+    if (lastByField.has('volume')) d.volumeM3 = lastByField.get('volume')!;
+    const requestBudget = parseRequestBudget(requestText) ?? lastByField.get('budget') ?? null;
+    if (requestBudget != null) ev.budgetCap = requestBudget;
+    // Hitungan ruang/kapasitas: ganti spek CONFIRMED sejenis.
+    const replaceCount = (key: string, label: string, unit: string, value: number) => {
+      ev.specs = ev.specs.filter((s) => !(s.kind === 'count' && s.unit === unit && s.status === 'CONFIRMED'));
+      ev.specs.push({ key, label, kind: 'count', value, unit, status: 'CONFIRMED' });
+    };
+    if (lastByField.has('bedrooms')) replaceCount('building-bedrooms', 'Kamar tidur', 'kamar tidur', lastByField.get('bedrooms')!);
+    if (lastByField.has('capacity')) replaceCount('kandang-capacity', 'Kapasitas kandang', 'ekor', lastByField.get('capacity')!);
+  }
+  ev.extraFigures = (input.extraKnownFigures ?? []).filter((f) => Number.isFinite(f.value));
 
   // Konflik teknis deterministik (aturan E) — dihitung di sini karena
   // jalur kirim tidak menyimpannya; tanpa scope memori (tanpa tulis).

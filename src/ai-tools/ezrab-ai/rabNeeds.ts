@@ -915,24 +915,28 @@ const MEMBER_SECTION_WORDS = [
 /** Jangkar konteks bangunan untuk pasangan "A x B" tanpa satuan (aturan (b)). */
 const BUILDING_CONTEXT_RE = /\b(rumah|gedung|gudang|bangunan|villa|ruko|kantor|toko|sekolah|masjid|pabrik|bengkel|kos|kontrakan|apartemen|hotel|rumah sakit|klinik|puskesmas|restoran|kafe|showroom|apotek|warung|musholla|mushola|kios|aula|pasar|warehouse|kamar|carport|ukuran|dimensi|denah|tapak|tanah|lahan|luas|bangun|house|building)\b|(?:\d+\s*lantai|\blantai\s+\d+|\b(?:satu|dua|tiga|empat|lima)\s+lantai\b|\blantai\s+(?:satu|dua|tiga|empat|lima)\b)/;
 
-const DIMS_PAIR_RE = /(\d+(?:[.,]\d+)?)\s*(cm|mm|meters?|m)?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(cm|mm|meters?|m)?\b/g;
+const DIMS_PAIR_RE = /(\d+(?:[.,]\d+)?)\s*(kilometer|km|cm|mm|meters?|m)?\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(kilometer|km|cm|mm|meters?|m)?\b/g;
 
 /** Pasangan dimensi bangunan pertama yang lolos penjaga WD-3.7-01, atau null. */
 function pickBuildingDims(t: string): { a: number; b: number } | null {
   const hasBuildingContext = BUILDING_CONTEXT_RE.test(t);
   const memberRe = new RegExp(`(?:${MEMBER_SECTION_WORDS.join('|')})(?:nya)?\\s*:?\\s*$`);
   for (const m of t.matchAll(DIMS_PAIR_RE)) {
-    const a = parseFloat(m[1].replace(',', '.'));
-    const b = parseFloat(m[3].replace(',', '.'));
-    if (!(a > 0) || !(b > 0)) continue;
     // Satuan boleh menempel di EITHER sisi ("17 m x 9 m", "17 x 9 m",
     // "17 cm x 9 cm") — cm/mm di sisi mana pun menolak pasangan.
     const unit1 = (m[2] ?? '').toLowerCase();
     const unit2 = (m[4] ?? '').toLowerCase();
     if (unit1 === 'cm' || unit1 === 'mm' || unit2 === 'cm' || unit2 === 'mm') continue; // (a) penampang elemen
+    // Fix29 minor: sisi km dikonversi ke meter (jalan 2 km × 6 m =
+    // 2.000 × 6) — sebelumnya "2" terbaca mentah sehingga brief
+    // mencetak tapak 12 m² padahal volume memakai 12.000 m².
+    const factor = (u: string) => (u === 'km' || u === 'kilometer' ? 1000 : 1);
+    const a = parseFloat(m[1].replace(',', '.')) * factor(unit1);
+    const b = parseFloat(m[3].replace(',', '.')) * factor(unit2);
+    if (!(a > 0) || !(b > 0)) continue;
     const before = t.slice(Math.max(0, (m.index ?? 0) - 24), m.index ?? 0);
     if (memberRe.test(before)) continue; // (c) penampang elemen
-    const isMeter = (u: string) => u === 'm' || u === 'meter' || u === 'meters';
+    const isMeter = (u: string) => u === 'm' || u === 'meter' || u === 'meters' || u === 'km' || u === 'kilometer';
     const hasMeterMarker = isMeter(unit1) || isMeter(unit2);
     if (!hasMeterMarker && !hasBuildingContext) continue; // (b) tanpa konteks
     return { a, b };
@@ -1035,11 +1039,14 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
     // adalah dimensi bangunan yang sama sahnya dengan bentuk "A x B".
     // WD-3.7-01: satuan cm/mm pada salah satu sisi menolak pasangan ini
     // ("panjang 15 cm lebar 20 cm" adalah penampang, bukan tapak).
-    const pj = t.match(/panjang\s*(?:=|sekitar)?\s*(\d+(?:[.,]\d+)?)\s*(cm|mm|meter|m)?\b/);
-    const lb = t.match(/lebar\s*(?:=|sekitar)?\s*(\d+(?:[.,]\d+)?)\s*(cm|mm|meter|m)?\b/);
+    const pj = t.match(/panjang\s*(?:=|sekitar)?\s*(\d+(?:[.,]\d+)?)\s*(kilometer|km|cm|mm|meter|m)?\b/);
+    const lb = t.match(/lebar\s*(?:=|sekitar)?\s*(\d+(?:[.,]\d+)?)\s*(kilometer|km|cm|mm|meter|m)?\b/);
     if (pj && lb && pj[2] !== 'cm' && pj[2] !== 'mm' && lb[2] !== 'cm' && lb[2] !== 'mm') {
-      const p = parseFloat(pj[1].replace(',', '.'));
-      const l = parseFloat(lb[1].replace(',', '.'));
+      // Fix29 minor: "sepanjang 2 km lebar 6 m" — sisi km dikonversi
+      // ke meter (2.000 × 6 = 12.000 m²), bukan dibaca mentah 2 × 6.
+      const sideFactor = (u: string | undefined) => (u === 'km' || u === 'kilometer' ? 1000 : 1);
+      const p = parseFloat(pj[1].replace(',', '.')) * sideFactor(pj[2]);
+      const l = parseFloat(lb[1].replace(',', '.')) * sideFactor(lb[2]);
       if (p > 0 && l > 0) {
         n.landLength = p;
         n.landWidth = l;

@@ -318,6 +318,18 @@
 .docai-prose ul, .docai-prose ol { margin: 0 0 10px; padding-left: 24px; }
 .docai-prose li { margin: 2px 0; }
 .docai-prose li p { margin: 0; }
+
+/* Fix29-C2: penanda daftar DIPULIHKAN di semua permukaan pratinjau
+   dokumen. Reset global (Tailwind preflight) mematikan list-style
+   (ol/ul → none) sehingga manifes lampiran bernomor tampil tanpa
+   nomor di pratinjau funnel + editor, padahal PDF ekspor bernomor
+   benar. Aturan di atas hanya memulihkan padding — list-style
+   harus dipulihkan eksplisit. Ekspor tidak berubah. */
+.docai-samplepreview ol, .docai-page ol, .docai-md ol, .docai-prose ol { list-style: decimal; }
+.docai-samplepreview ul, .docai-page ul, .docai-md ul, .docai-prose ul { list-style: disc; }
+.docai-samplepreview ol, .docai-samplepreview ul { margin: 4px 0 10px; padding-left: 22px; }
+.docai-page ol, .docai-page ul { padding-left: 24px; }
+.docai-samplepreview li, .docai-page li, .docai-md li, .docai-prose li { display: list-item; }
 .docai-prose blockquote { border-left: 3px solid var(--ez-color-primary-soft); margin: 12px 0; padding: 2px 0 2px 14px; color: var(--ez-color-text-secondary); }
 .docai-prose hr { border: none; border-top: 1.5px solid var(--ez-color-border); margin: 20px 0; }
 .docai-prose table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13.5px; }

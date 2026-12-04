@@ -98,6 +98,43 @@ export function detectBudgetAdvisoryIntent(rawText: string): BudgetAdvisoryDetec
   return { budgetIdr, floors: needs.floors ?? null, floorsMentioned: needs.floors != null };
 }
 
+/** Perintah MEMBUAT RAB / MEREVISI draft — bukan pernyataan budget. */
+const CREATE_RAB_VERB_RE =
+  /\b(buatkan|buatin|bikinkan|bikin|susun|susunkan|generate|hitung|hitungkan)\b[^.]{0,30}\b(rab|draft)\b/i;
+const REVISE_DRAFT_VERB_RE =
+  /\b(ubah|ganti|revisi|perbaiki|tambah|kurangi|naikkan|turunkan)\b[^.]{0,40}\b(draft|rab|budget|anggaran|lantai|atap|kamar)\b/i;
+
+/**
+ * Pernyataan budget+rumah TANPA frasa saran (perbaikan Fix29-B1):
+ * "budget 300jt rumah 2 lantai" adalah permintaan yang sama dengan
+ * bentuk ber-frasa-saran — ukuran/tipe didelegasikan ke AI — tetapi
+ * detectBudgetAdvisoryIntent menolaknya (tidak ada kata saran),
+ * sehingga ia jatuh ke prosa LLM bebas yang mengarang angka dan
+ * ditahan gerbang kualitas. Deteksi ini memakai penjaga yang sama
+ * (budget + rumah + tanpa tipe/luas/dimensi eksplisit + bukan DED/
+ * Full AI) minus syarat frasa saran, dan menolak perintah membuat
+ * RAB / merevisi draft (itu milik jalur susun/revisi).
+ */
+export function detectBudgetHouseStatement(rawText: string): BudgetAdvisoryDetection | null {
+  const raw = rawText ?? '';
+  if (!raw.trim()) return null;
+  if (FULL_AI_RE.test(raw)) return null;
+  if (DED_RE.test(raw)) return null;
+  if (CREATE_RAB_VERB_RE.test(raw)) return null;
+  if (REVISE_DRAFT_VERB_RE.test(raw)) return null;
+  const mentions = parseBudgetMentions(raw);
+  if (mentions.length === 0) return null;
+  const budgetIdr = mentions[mentions.length - 1].amount;
+  if (!Number.isFinite(budgetIdr) || budgetIdr <= 0) return null;
+  const stripped = stripLandPhrases(raw);
+  if (!HOUSE_RE.test(stripped)) return null;
+  if (TYPE_NUM_RE.test(stripped)) return null;
+  if (AREA_NUM_RE.test(stripped)) return null;
+  if (DIM_RE.test(stripped)) return null;
+  const needs = extractRabNeeds(stripped);
+  return { budgetIdr, floors: needs.floors ?? null, floorsMentioned: needs.floors != null };
+}
+
 /* ------------------------------------------------------------------ */
 /* Konteks advisory sesi + deteksi follow-up (Option B, 2026-11-28).    */
 /*                                                                        */
@@ -888,4 +925,99 @@ export function buildBudgetAdvisoryActions(comp: BudgetAdvisoryComputation): Bud
   }
   actions.push({ label: 'Mulai manual', action: { kind: 'navigate', menu: 'rab-estimasi' } });
   return actions;
+}
+
+/* ------------------------------------------------------------------ */
+/* Fix29-B1 — angka gerbang + fallback deterministik                   */
+/* ------------------------------------------------------------------ */
+
+/** Deteksi advisory untuk keperluan gerbang/fallback: intent ber-frasa
+ *  saran ATAU pernyataan budget+rumah polos. */
+function detectForGate(requestText: string): BudgetAdvisoryDetection | null {
+  return detectBudgetAdvisoryIntent(requestText) ?? detectBudgetHouseStatement(requestText);
+}
+
+function computeForRequest(requestText: string): BudgetAdvisoryComputation | null {
+  const det = detectForGate(requestText);
+  if (!det) return null;
+  const needs = extractRabNeeds(stripLandPhrases(requestText));
+  return computeBudgetAdvisory(det.budgetIdr, needs, det.floors);
+}
+
+/**
+ * Angka engine yang sah untuk permintaan ini, untuk bukti gerbang
+ * kualitas: budget + total rekomendasi/opsi advisory yang dihitung
+ * engine dari data EZRAB. Tanpa ini, jawaban advisory yang BENAR
+ * (angka engine) ikut ditahan aturan G karena totalnya berbeda dari
+ * total draft aktif yang tak berhubungan.
+ */
+export function advisoryGateFigures(
+  requestText: string,
+): Array<{ value: number; label: string }> {
+  const comp = computeForRequest(requestText);
+  if (!comp) return [];
+  const out: Array<{ value: number; label: string }> = [
+    { value: comp.budgetIdr, label: 'budget' },
+  ];
+  const pushOption = (o: AdvisoryOption | null, label: string) => {
+    if (!o) return;
+    out.push({ value: o.totalRabCost, label });
+    out.push({ value: o.totalDirectCost, label: 'biaya langsung rekomendasi advisory engine' });
+    const sisa = comp.budgetIdr - o.totalRabCost;
+    if (sisa >= 0) out.push({ value: sisa, label: 'sisa budget' });
+  };
+  pushOption(comp.primary, 'total rekomendasi advisory engine');
+  for (const o of comp.fitting) {
+    if (o !== comp.primary) pushOption(o, 'total opsi advisory engine');
+  }
+  pushOption(comp.cheapest, 'total opsi advisory engine');
+  pushOption(comp.smallestLadder, 'total opsi advisory engine');
+  return out;
+}
+
+export interface GateFallbackReply {
+  message: string;
+  actions: BudgetAdvisoryAction[];
+}
+
+/**
+ * Pengganti deterministik saat gerbang kualitas menahan jawaban LLM
+ * atas permintaan budget+rumah (perbaikan Fix29-B1): pengguna tetap
+ * menerima angka engine EZRAB (advisory), bukan hanya pemberitahuan
+ * penahanan. Hanya untuk pelanggaran angka tak berdasar (A/G) atau
+ * spek (D) — pelanggaran lain (klaim tindakan dsb.) tetap memakai
+ * pemberitahuan penahanan biasa. Mengembalikan null bila permintaan
+ * bukan budget+rumah atau engine tidak bisa menghitung.
+ */
+export function buildGateFallbackReply(
+  requestText: string,
+  verdict: { passed: boolean; violations: Array<{ rule: string; check: string; detail: string }> },
+  language: ChatLanguage = 'id',
+  projectId: string | null = null,
+  conversationId: string | null = null,
+): GateFallbackReply | null {
+  if (verdict.passed) return null;
+  const figureViolation = verdict.violations.some((v) => v.rule === 'A' || v.rule === 'G' || v.rule === 'D');
+  if (!figureViolation) return null;
+  const comp = computeForRequest(requestText);
+  if (!comp) return null;
+  const det = detectForGate(requestText);
+  const needs = extractRabNeeds(stripLandPhrases(requestText));
+  setLastBudgetAdvisoryContext({
+    projectId,
+    conversationId,
+    budgetIdr: comp.budgetIdr,
+    floors: comp.floors,
+    needs,
+    at: Date.now(),
+  });
+  void det;
+  const prefix =
+    language === 'en'
+      ? 'The AI answer was held back because it contained figures that are not in EZRAB data. Here is the result computed by the EZRAB engine instead:\n\n'
+      : 'Jawaban AI ditahan karena memuat angka yang tidak ada di data EZRAB. Berikut hasil perhitungan engine EZRAB sebagai penggantinya:\n\n';
+  return {
+    message: prefix + formatBudgetAdvisoryMessage(comp, language),
+    actions: buildBudgetAdvisoryActions(comp),
+  };
 }

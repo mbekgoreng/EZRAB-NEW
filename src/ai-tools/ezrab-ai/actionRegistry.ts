@@ -118,6 +118,7 @@ import type { UniversalDraft, OverBudgetDecision, WithinBudgetProposal } from '.
 import { formatRupiah, assessBudgetFeasibility } from './budgetFeasibility';
 import {
   detectBudgetAdvisoryIntent,
+  detectBudgetHouseStatement,
   detectBudgetAdvisoryFollowUp,
   getLastBudgetAdvisoryContext,
   setLastBudgetAdvisoryContext,
@@ -2051,14 +2052,26 @@ function consolidatedSpecQuestion(ctx: UniversalIntakeContext, ackChanges?: stri
  * draft aktif bukan komposisi kustom atau teks tidak membawa sinyal
  * spesifikasi rumah.
  */
-function tryReviseComposedDraft(text: string, conversationId?: string | null): ActionResult | null {
-  const draft = getLastUniversalDraft();
+function tryReviseComposedDraft(
+  text: string,
+  conversationId?: string | null,
+  draftOverride?: UniversalDraft | null,
+): ActionResult | null {
+  const draft = draftOverride ?? getLastUniversalDraft();
   if (!draft) return null;
   const part = draft.parts[0];
   if (!part || part.template.id !== 'CUSTOM-HOUSE-COMPOSITION') return null;
   const t = (text || '').toLowerCase();
   // Permintaan RAB baru yang eksplisit bukan revisi draft lama.
   if (/\b(buatkan|buat|susun|bikinkan|bikin)\b[^.]{0,30}\brab\b/.test(t) && !/\b(ulang|revisi|ubah|ganti|koreksi|perbaiki)\b/.test(t)) {
+    return null;
+  }
+  // Fix29-B1: pertanyaan/pernyataan budget+rumah ("budget 300jt rumah
+  // 2 lantai") adalah milik jalur advisory — bukan revisi draft
+  // komposisi yang sedang aktif. Tanpa penjaga ini, kata "rumah"
+  // pada sinyal spek di bawah menelan pertanyaan budget menjadi
+  // penyusunan ulang draft yang tidak diminta.
+  if (detectBudgetAdvisoryIntent(text) || detectBudgetHouseStatement(text)) {
     return null;
   }
   const specSignal =
@@ -2076,6 +2089,16 @@ function tryReviseComposedDraft(text: string, conversationId?: string | null): A
     /\b(tidak ada|bukan|hanya|benar|betul)\b/.test(t) ||
     /^(oke|ok|iya|ya|langsung|lanjut|susun|kerjakan|pilih yang cocok)/.test(t.trim());
   if (!specSignal) return null;
+  // Fix29-A5 penjaga: pertanyaan pengetahuan kasual yang kebetulan
+  // memuat kata spek ("kenapa rumah saya terasa panas?") bukan
+  // giliran spesifikasi — biarkan LLM menjawab. Giliran spek asli
+  // membawa angka, afirmasi, atau pernyataan tanpa tanda tanya
+  // ("tinggi ke plafon").
+  const looksLikeQuestion =
+    /\?/.test(t) ||
+    /^\s*(kenapa|mengapa|apa|apakah|bagaimana|gimana|kapan|siapa|di mana|dimana)\b/.test(t.trim());
+  const affirmationPrefix = /^(oke|ok|iya|ya|langsung|lanjut|susun|kerjakan|pilih yang cocok)/.test(t.trim());
+  if (looksLikeQuestion && !/\d/.test(t) && !affirmationPrefix) return null;
   const base = extractUniversalContext(draft.spec.rawText || draft.title);
   // Pulihkan fakta draft: dimensi & jumlah unit dari parameter part.
   const params = part.evaluatedParams as Record<string, unknown>;
@@ -2129,6 +2152,32 @@ function tryReviseComposedDraft(text: string, conversationId?: string | null): A
   return { ...res, message: `${ack}${note}\n\n${res.message}` };
 }
 
+/**
+ * Fix29-A5 — kelanjutan deterministik SESUDAH draft komposisi
+ * tersusun. Kegagalan live Push #29: view hanya memanggil
+ * tryContinueUniversalContext selama awaitingConcept; sesudah draft
+ * berangka v1 tersusun, giliran spesifikasi/afirmasi berikutnya
+ * ("6 x 13,5", "tinggi 3,5", "langsung susun", "pilih yang cocok
+ * aja") tidak pernah mencapai revisi komposisi deterministik —
+ * mereka jatuh ke klarifikasi LLM / intake baru yang mengulang
+ * pertanyaan lama. Fungsi ini adalah pintu yang dipanggil view pada
+ * SETIAP giliran (sebelum Gate 3 revisi LLM): bila intake universal
+ * masih aktif, intake yang memiliki giliran (null); bila draft
+ * aktif adalah komposisi kustom, giliran spek/afirmasi merevisi
+ * draft itu secara deterministik. draftOverride = draft milik
+ * percakapan ini (cakupan percakapan, bukan slot global).
+ */
+export function tryComposedDraftContinuation(
+  text: string,
+  projectId?: string | null,
+  conversationId?: string | null,
+  draftOverride?: UniversalDraft | null,
+): ActionResult | null {
+  void projectId;
+  if (universalCtx) return null;
+  return tryReviseComposedDraft(text, conversationId, draftOverride);
+}
+
 function universalNextStep(ctx: UniversalIntakeContext, ackChanges?: string[], conversationId?: string | null): ActionResult {
   refreshUniversalFacts(ctx);
   // ASELOLE D (2026-12-04): afirmasi eksekusi ("langsung susun",
@@ -2137,6 +2186,17 @@ function universalNextStep(ctx: UniversalIntakeContext, ackChanges?: string[], c
   // (aturan afirmasi owner 2026-11-06). Tahap lain tetap ke review
   // agar brief terkonfirmasi dulu.
   if (ctx.forceGenerate && ctx.stage === 'PROJECT_REVIEW') {
+    return generateFromUniversalContext(ctx, conversationId);
+  }
+  // Fix29-A5: afirmasi eksekusi pada jalur komposisi yang SUDAH siap
+  // (rumah + klaster/tanpa-template + dimensi/luas diketahui)
+  // mengeksekusi penyusunan langsung dengan default berlabel untuk
+  // slot terbuka — tidak kembali ke review/pertanyaan baru.
+  const compositionReady =
+    ctx.primary?.id === 'rumah-tinggal' &&
+    (ctx.cluster != null || ctx.customSpec.noTemplate) &&
+    (ctx.dimensionsText != null || ctx.buildingAreaM2 != null);
+  if (ctx.forceGenerate && compositionReady) {
     return generateFromUniversalContext(ctx, conversationId);
   }
   if (ctx.forceGenerate) return universalReviewResult(ctx, ackChanges);

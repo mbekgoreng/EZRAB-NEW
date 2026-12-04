@@ -525,6 +525,15 @@ export function buildComposedHouseDraft(
         0,
       )
     : null;
+  // Fix29 minor: subtotal per unit DICETAK sebagai angka (bukan hanya
+  // dinyatakan "dihitung engine") — asumsi klaster diperbarui sesudah
+  // total engine diketahui.
+  if (g.unitCount > 1 && perUnitTotal != null) {
+    const rpFmt = (n: number) => `Rp${Math.round(n).toLocaleString('id-ID')}`;
+    assumptions[1] =
+      `Klaster ${g.unitCount} unit identik: volume tiap item = volume per unit × ${g.unitCount}; ` +
+      `subtotal per unit ${rpFmt(r2(perUnitTotal))} × ${g.unitCount} unit = total klaster ${rpFmt(totals.estimatedTotal)}.`;
+  }
   return {
     draft,
     geometry: g,

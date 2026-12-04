@@ -65,7 +65,7 @@ import { renderMarkdown, renderInline, markdownToPlainText } from './markdown';
 import { routeIntent, localGreeting, HELP_TEXT } from './intentRouter';
 import { extractSlashToken, filterSlashEntries, NAV_BY_ID, resolveNavCommand, type NavEntry } from './navRegistry';
 import { consumePendingAiEntry, requestAiEntry, consumePendingEzrabAiEntry, peekPendingEzrabAiEntry, ezrabAiEntryRemainingMs, openEzrabAI, type EzrabAiEntryContext } from '../aiNavigation';
-import { executeIntent, executeDirectConfirmation, executeBudgetFullAiRab, undoFullAiCompletion, acceptFullAiCompletion, discardFullAiCompletion, proposeUiActionConfirmation, claimUiActionConfirmation, takeUiActionConfirmationRef, buildAnswerPushFingerprint, formatAnswerPushPreviewMessage, qtoCorrectionMatchesDisplayed, validateDedSpecRevisionConfirm, DIRECT_COMMAND_CONFIRM_TTL_MS, continueRabNeeds, continueRabFinalize, isRevisionPreviewAffirmation, hasActiveRabNeeds, repeatLastRab, continueRabChoice, continueBudgetDecision, answerBudgetDecision, tryContinueRabSubtype, tryContinueRabMaterial, tryContinueProjectContext, tryContinueUniversalContext, tryGreetingRabType, isUniversalContextForeign, getLastRabDesignPrompt, getLastRabNeeds, setLastRabNeeds, getPendingRabChoice, setPendingRabChoice, submitQuestionnaireAnswers, clearUniversalContext, restoreUniversalContext, getUniversalContextState, getProjectContextState, clearProjectContext, isProjectContextForeign, noteIntakeSnapshotVersion, getLastSeenIntakeVersion, takeIntakeDropOutcome, takeIntakePersistConflict, ChatActionContext, ChatActionButton, ActionResult, ProjectPriceOverrideInput } from './actionRegistry';
+import { executeIntent, executeDirectConfirmation, executeBudgetFullAiRab, undoFullAiCompletion, acceptFullAiCompletion, discardFullAiCompletion, proposeUiActionConfirmation, claimUiActionConfirmation, takeUiActionConfirmationRef, buildAnswerPushFingerprint, formatAnswerPushPreviewMessage, qtoCorrectionMatchesDisplayed, validateDedSpecRevisionConfirm, DIRECT_COMMAND_CONFIRM_TTL_MS, continueRabNeeds, continueRabFinalize, isRevisionPreviewAffirmation, hasActiveRabNeeds, repeatLastRab, continueRabChoice, continueBudgetDecision, answerBudgetDecision, tryContinueRabSubtype, tryContinueRabMaterial, tryContinueProjectContext, tryContinueUniversalContext, tryComposedDraftContinuation, tryGreetingRabType, isUniversalContextForeign, getLastRabDesignPrompt, getLastRabNeeds, setLastRabNeeds, getPendingRabChoice, setPendingRabChoice, submitQuestionnaireAnswers, clearUniversalContext, restoreUniversalContext, getUniversalContextState, getProjectContextState, clearProjectContext, isProjectContextForeign, noteIntakeSnapshotVersion, getLastSeenIntakeVersion, takeIntakeDropOutcome, takeIntakePersistConflict, ChatActionContext, ChatActionButton, ActionResult, ProjectPriceOverrideInput } from './actionRegistry';
 import { setActiveProjectSnapshot } from './tools';
 import { QuestionnaireCard } from './questionnaireCard';
 import type { QuestionnairePayload } from './questionnaire';
@@ -171,7 +171,7 @@ import {
 import { buildRevealPlan, summarizeReveal, shouldRevealEntry, formatRupiah as formatRevealRupiah, type RevealPlan } from './streamingReveal';
 import './streaming.css';
 import { looksLikeNeedsAnswer, parseFloorsMention } from './rabNeeds';
-import { detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext } from './budgetAdvisory';
+import { detectBudgetAdvisoryFollowUp, getLastBudgetAdvisoryContext, advisoryGateFigures, buildGateFallbackReply } from './budgetAdvisory';
 import { appendTruncationNote, composedReplyPassesGate } from './composedReply';
 import { appendUserEntry, cleanRetryMessages } from './chatSubmitState';
 import { detectChatLanguage, type ChatLanguage } from './chatLanguage';
@@ -3554,6 +3554,18 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * membaca singleton (tanpa efek samping) sehingga aman dijalankan
      * tiap submit. */
     const foreignProjectCtx = isProjectContextForeign(getProjectContextState(), effProject?.id);
+    /* Cacat A1 (2026-12-02) — target revisi adalah draft milik
+     * PERCAKAPAN INI (terakhir dibuat/ditampilkan di sini), bukan
+     * slot draft-aktif global yang bisa berisi draft percakapan
+     * lain (bukti live: revisi villa menargetkan "Rumah Type 36"
+     * dari percakapan sebelumnya). Tanpa draft di percakapan ini
+     * revisi jujur meminta basis — tidak pernah memakai draft
+     * percakapan lain diam-diam. (Dideklarasikan di sini sejak
+     * Fix29-A5 agar kelanjutan komposisi pasca-draft dapat
+     * memakainya sebelum blok repeat/Gate 3.) */
+    const convDraft = !forcedAi
+      ? getConversationDraft(convIdRef.current, effProject?.id ?? null)
+      : null;
     if (!forcedAi && awaitingConcept) {
       // F-ISO-5 Tier 1 (lihat komentar di atas) + B-gap-3: konteks
       // universal tanpa cap (global) asing begitu proyek aktif ada —
@@ -3578,6 +3590,35 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       }
       setAwaitingConcept(false);
     }
+    /* ---- Fix29-A5: kelanjutan komposisi SESUDAH draft tersusun ----
+     * Kegagalan live Push #29: sesudah draft komposisi berangka v1
+     * tersusun, awaitingConcept mati sehingga giliran spek/afirmasi
+     * berikutnya ("6 x 13,5", "tinggi 3,5", "langsung susun", "pilih
+     * yang cocok aja") tidak pernah mencapai revisi komposisi
+     * deterministik — berputar di klarifikasi LLM/intake baru.
+     * tryComposedDraftContinuation mengeksekusi giliran itu sebagai
+     * revisi draft komposisi percakapan ini (default berlabel untuk
+     * slot terbuka); null bila intake aktif (intake memiliki
+     * giliran), draft bukan komposisi, atau teks bukan sinyal spek
+     * (pertanyaan budget dijaga di dalam registry → jalur advisory).
+     * Urutan: sesudah intake, sebelum advisory-follow-up/repeat/
+     * Gate 3 — draft komposisi adalah milik jalur ini. */
+    if (!forcedAi) {
+      const composedRes = tryComposedDraftContinuation(
+        msg,
+        effProject?.id ?? null,
+        convIdRef.current,
+        convDraft?.kind === 'universal' ? convDraft.draft : undefined,
+      );
+      if (composedRes) {
+        const acts = composedRes.actions && composedRes.actions.length > 0 ? composedRes.actions : undefined;
+        if (!scheduleComposedReply(composedRes)) await postAssistant(composedRes.message, acts, composedRes.questionnaire);
+        persistActiveDraft('autosave');
+        setAwaitingConcept(composedRes.awaitProjectConcept === true);
+        setBusy(false);
+        return;
+      }
+    }
     /* ---- Follow-up advisory budget (2026-11-28, Option B) ----
      * Selama konteks advisory aktif, revisi budget/lantai ("jika saya
      * ada 200jt?", "jika 2 lantai?") adalah pertanyaan advisory
@@ -3600,16 +3641,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * jalur kebutuhan di bawah. Finalisasi/afirmasi tunggal tidak
      * pernah tertangkap detektor (tanpa inti pengulangan). */
     const repeatClass = !forcedAi ? classifyRepeatRequest(msg) : null;
-    /* Cacat A1 (2026-12-02) — target revisi adalah draft milik
-     * PERCAKAPAN INI (terakhir dibuat/ditampilkan di sini), bukan
-     * slot draft-aktif global yang bisa berisi draft percakapan
-     * lain (bukti live: revisi villa menargetkan "Rumah Type 36"
-     * dari percakapan sebelumnya). Tanpa draft di percakapan ini
-     * revisi jujur meminta basis — tidak pernah memakai draft
-     * percakapan lain diam-diam. */
-    const convDraft = !forcedAi
-      ? getConversationDraft(convIdRef.current, effProject?.id ?? null)
-      : null;
+    // convDraft dideklarasikan di atas (sebelum cabang awaitingConcept).
     if (repeatClass === 'pure') {
       try {
         const res = repeatLastRab(msg, effProject?.id ?? null, convIdRef.current);
@@ -4555,6 +4587,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       // kredit TIDAK dibatalkan oleh penahanan: panggilan provider
       // sudah terjadi (simulasi).
       let heldReplyNotice: string | null = null;
+      let gateFallbackActions: Array<{ label: string; action: unknown }> | null = null;
       if (res.success && !(res.toolCalls && res.toolCalls.length > 0)) {
         // P2: 'validating' dipancarkan HANYA bila gate benar-benar
         // berjalan (prosa LLM murni — jawaban tool deterministik
@@ -4567,6 +4600,11 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
             snapshot: projectSnapshot ?? null,
             toolResults: res.toolResults ?? [],
             projectId: effProject?.id ?? null,
+            // Fix29-B1: spek permintaan saat ini menang atas spek
+            // draft aktif yang tak berhubungan; angka advisory
+            // engine untuk permintaan ini adalah angka sah.
+            requestText: msg,
+            extraKnownFigures: advisoryGateFigures(msg),
           });
           const verdict = checkResponseQuality(res.reply ?? '', gateEvidence);
           try {
@@ -4580,8 +4618,26 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
             /* logging tidak boleh menggagalkan tampil */
           }
           if (!verdict.passed) {
-            heldReplyNotice = formatQualityGateNotice(verdict);
-            res.reply = heldReplyNotice;
+            // Fix29-B1: bila jawaban ditahan karena angka tak
+            // berdasar atas permintaan budget+rumah, tampilkan
+            // hasil engine (advisory) sebagai pengganti — bukan
+            // hanya pemberitahuan penahanan. Fallback null →
+            // pemberitahuan jujur seperti sebelumnya.
+            const fallback = buildGateFallbackReply(
+              msg,
+              verdict,
+              detectChatLanguage(msg),
+              effProject?.id ?? null,
+              convIdRef.current,
+            );
+            if (fallback) {
+              heldReplyNotice = fallback.message;
+              res.reply = fallback.message;
+              gateFallbackActions = fallback.actions;
+            } else {
+              heldReplyNotice = formatQualityGateNotice(verdict);
+              res.reply = heldReplyNotice;
+            }
           }
         } catch (gateErr) {
           try { console.warn('[response-quality-gate] fail-open:', gateErr); } catch { /* abaikan */ }
@@ -4759,7 +4815,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         planId: newPlans[0]?.id,
         // Tombol Lanjut advisory (angka sama persis dengan jawaban —
         // param tombol mereproduksi total dari mesin).
-        actions: composedActions ?? revisionActions,
+        actions: composedActions ?? revisionActions ?? (gateFallbackActions as ChatActionButton[] | null) ?? undefined,
         // D-50 (16 Nov 2026): saran lanjutan dari service.send —
         // ditempel LANGSUNG ke entry (tanpa salin/serialisasi ulang
         // sebelum render; persistMessage di bawah hanya menyimpan
