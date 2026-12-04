@@ -1,5 +1,32 @@
 /* AI DOKUMEN — dashboard design language: Plus Jakarta Sans, var(--ez-color-background) shell,
    white pastel cards, 22px radius, no gradients, lucide icons, no emojis. */
+/* Font preset dokumen profesional formal (2026-12-04) — keluarga terbuka
+   OFL 1.1 disajikan dari public/fonts (subset Latin WOFF2); nama keluarga
+   sama dengan stack pratinjau paperTypography.ts agar pratinjau = ekspor. */
+@font-face { font-family: 'Carlito'; src: url('/fonts/carlito/Carlito-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Carlito'; src: url('/fonts/carlito/Carlito-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Carlito'; src: url('/fonts/carlito/Carlito-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Carlito'; src: url('/fonts/carlito/Carlito-BoldItalic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'PT Sans'; src: url('/fonts/pt-sans/PTSans-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'PT Sans'; src: url('/fonts/pt-sans/PTSans-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'PT Sans'; src: url('/fonts/pt-sans/PTSans-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'PT Sans'; src: url('/fonts/pt-sans/PTSans-BoldItalic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'PT Serif'; src: url('/fonts/pt-serif/PTSerif-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'PT Serif'; src: url('/fonts/pt-serif/PTSerif-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'PT Serif'; src: url('/fonts/pt-serif/PTSerif-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'PT Serif'; src: url('/fonts/pt-serif/PTSerif-BoldItalic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/caladea/Caladea-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/caladea/Caladea-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/caladea/Caladea-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Caladea'; src: url('/fonts/caladea/Caladea-BoldItalic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Gelasio'; src: url('/fonts/gelasio/Gelasio-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Gelasio'; src: url('/fonts/gelasio/Gelasio-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Gelasio'; src: url('/fonts/gelasio/Gelasio-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Gelasio'; src: url('/fonts/gelasio/Gelasio-BoldItalic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Source Serif 4'; src: url('/fonts/source-serif/SourceSerif-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Source Serif 4'; src: url('/fonts/source-serif/SourceSerif-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Source Serif 4'; src: url('/fonts/source-serif/SourceSerif-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: 'Source Serif 4'; src: url('/fonts/source-serif/SourceSerif-BoldItalic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: swap; }
 /* Page redesign 2026-11-19: lebar penuh wilayah konten — batas 1440px lama
    dilepas (di dalam FeaturePageShell sudah max-width: none lewat
    .fp-shell .docai-shell). Keterbacaan diatur per permukaan (lembar A4

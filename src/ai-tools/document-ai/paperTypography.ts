@@ -19,11 +19,41 @@
  *                         Pasal 76 untuk korespondensi & naskah khusus.
  * - 'klasik'            : Times New Roman 12pt — persepsi formal swasta.
  *
+ * Preset font profesional formal tambahan (perintah owner 2026-12-04,
+ * riset di EZRAB-FONTS-2026-12-04/LEDGER.md). Font berlisensi Microsoft
+ * (Calibri/Cambria/Georgia) TIDAK di-embed; PDF menanam kembaran metrik
+ * terbuka (OFL 1.1) dan DOCX menamai font Microsoft-nya agar Word
+ * pengguna merender desain yang sama:
+ * - 'sans-modern'       : Calibri 11pt — PDF: Carlito tertanam.
+ * - 'sans-formal'       : PT Sans 11pt — PDF: PT Sans tertanam.
+ * - 'serif-resmi'       : PT Serif 12pt — PDF: PT Serif tertanam.
+ * - 'serif-legal'       : Cambria 11pt — PDF: Caladea tertanam.
+ * - 'serif-georgia'     : Georgia 11pt — PDF: Gelasio tertanam.
+ * - 'serif-profesional' : Source Serif 4 11pt — PDF tertanam.
+ * Bila berkas font gagal dimuat saat ekspor PDF, ekspor jatuh ke font
+ * inti jsPDF terdekat (helvetica/times) — dokumen tidak pernah gagal
+ * hanya karena font.
+ *
  * Satuan: ukuran huruf dalam pt, geometri dalam mm (kertas A4).
  */
 
 /** Preset gaya tipografi dokumen (pilihan pengguna; default 'standar'). */
-export type PaperPresetId = 'standar' | 'tata-naskah-dinas' | 'klasik';
+export type PaperPresetId =
+  | 'standar'
+  | 'tata-naskah-dinas'
+  | 'klasik'
+  | 'sans-modern'
+  | 'sans-formal'
+  | 'serif-resmi'
+  | 'serif-legal'
+  | 'serif-georgia'
+  | 'serif-profesional';
+
+/** Kelompok preset untuk pemilih gaya dokumen (Sans Formal / Serif Formal). */
+export type PaperPresetGroup = 'sans' | 'serif';
+
+/** Gaya font PDF yang dipakai ekspor (normal/bold/italic/bolditalic). */
+export type PdfFontStyle = 'normal' | 'bold' | 'italic' | 'bolditalic';
 
 /** Margin kertas A4 dalam mm. `footer` = jarak garis dasar footer dari tepi bawah. */
 export interface PaperMargins {
@@ -36,10 +66,27 @@ export interface PaperMargins {
 }
 
 export interface PaperTypography {
-  /** Nama keluarga font PDF (jsPDF core font): 'helvetica' | 'times'. */
+  /** Kelompok pemilih gaya: 'sans' (Sans Formal) atau 'serif' (Serif Formal). */
+  group: PaperPresetGroup;
+  /** Label pemilih gaya dokumen (satu sumber — UI tidak menduplikasi label). */
+  label: string;
+  /**
+   * Nama keluarga font PDF. Untuk preset tertanam ini nama keluarga
+   * jsPDF sesudah addFont (mis. 'Carlito'); untuk preset inti nama font
+   * inti jsPDF ('helvetica' | 'times').
+   */
   pdfFontFamily: string;
-  /** Nama keluarga font DOCX: 'Arial' | 'Times New Roman'. */
+  /**
+   * Berkas TTF subset (relatif terhadap root situs, disajikan dari
+   * public/) untuk ditanam ke PDF per gaya. Kosong = font inti jsPDF.
+   */
+  pdfFontFiles?: Record<PdfFontStyle, string>;
+  /** Font inti jsPDF cadangan bila berkas tertanam gagal dimuat. */
+  pdfFallbackFamily: string;
+  /** Nama keluarga font DOCX (nama yang ditulis ke berkas Word). */
   docxFontFamily: string;
+  /** Stack font CSS pratinjau (keluarga tertanam @font-face lebih dulu). */
+  cssFontStack: string;
   /** Ukuran huruf badan (pt). */
   bodySize: number;
   /** Spasi baris badan (pengali). */
@@ -103,8 +150,12 @@ export interface PaperTypography {
 }
 
 const BASE: PaperTypography = {
+  group: 'sans',
+  label: 'Standar (Arial 11)',
   pdfFontFamily: 'helvetica',
+  pdfFallbackFamily: 'helvetica',
   docxFontFamily: 'Arial',
+  cssFontStack: 'Arial, Helvetica, sans-serif',
   bodySize: 11,
   lineSpacing: 1.15,
   paragraphAfterPt: 6,
@@ -144,11 +195,106 @@ const BASE: PaperTypography = {
  * keluarga/ukuran badan; geometri (margin, kop, tabel, tanda tangan)
  * identik agar dokumen tidak berubah bentuk hanya karena ganti gaya.
  */
+/** Berkas TTF subset per gaya untuk satu keluarga tertanam (public/fonts). */
+function embeddedFontFiles(slug: string, family: string): Record<PdfFontStyle, string> {
+  return {
+    normal: `fonts/${slug}/${family}-Regular.ttf`,
+    bold: `fonts/${slug}/${family}-Bold.ttf`,
+    italic: `fonts/${slug}/${family}-Italic.ttf`,
+    bolditalic: `fonts/${slug}/${family}-BoldItalic.ttf`,
+  };
+}
+
 export const PAPER_TYPOGRAPHY: Record<PaperPresetId, PaperTypography> = {
   standar: BASE,
-  'tata-naskah-dinas': { ...BASE, bodySize: 12 },
-  klasik: { ...BASE, pdfFontFamily: 'times', docxFontFamily: 'Times New Roman', bodySize: 12 },
+  'tata-naskah-dinas': { ...BASE, label: 'Tata Naskah Dinas (Arial 12)', bodySize: 12 },
+  'sans-modern': {
+    ...BASE,
+    label: 'Modern (Calibri 11)',
+    pdfFontFamily: 'Carlito',
+    pdfFontFiles: embeddedFontFiles('carlito', 'Carlito'),
+    docxFontFamily: 'Calibri',
+    cssFontStack: "'Carlito', 'Calibri', sans-serif",
+  },
+  'sans-formal': {
+    ...BASE,
+    label: 'Sans Formal (PT Sans 11)',
+    pdfFontFamily: 'PTSans',
+    pdfFontFiles: embeddedFontFiles('pt-sans', 'PTSans'),
+    docxFontFamily: 'PT Sans',
+    cssFontStack: "'PT Sans', sans-serif",
+  },
+  klasik: {
+    ...BASE,
+    group: 'serif',
+    label: 'Klasik (Times New Roman 12)',
+    pdfFontFamily: 'times',
+    pdfFallbackFamily: 'times',
+    docxFontFamily: 'Times New Roman',
+    cssFontStack: "'Times New Roman', Times, serif",
+    bodySize: 12,
+  },
+  'serif-resmi': {
+    ...BASE,
+    group: 'serif',
+    label: 'Serif Resmi (PT Serif 12)',
+    pdfFontFamily: 'PTSerif',
+    pdfFontFiles: embeddedFontFiles('pt-serif', 'PTSerif'),
+    pdfFallbackFamily: 'times',
+    docxFontFamily: 'PT Serif',
+    cssFontStack: "'PT Serif', serif",
+    bodySize: 12,
+  },
+  'serif-legal': {
+    ...BASE,
+    group: 'serif',
+    label: 'Serif Legal (Cambria 11)',
+    pdfFontFamily: 'Caladea',
+    pdfFontFiles: embeddedFontFiles('caladea', 'Caladea'),
+    pdfFallbackFamily: 'times',
+    docxFontFamily: 'Cambria',
+    cssFontStack: "'Caladea', 'Cambria', serif",
+  },
+  'serif-georgia': {
+    ...BASE,
+    group: 'serif',
+    label: 'Georgia 11',
+    pdfFontFamily: 'Gelasio',
+    pdfFontFiles: embeddedFontFiles('gelasio', 'Gelasio'),
+    pdfFallbackFamily: 'times',
+    docxFontFamily: 'Georgia',
+    cssFontStack: "'Gelasio', 'Georgia', serif",
+  },
+  'serif-profesional': {
+    ...BASE,
+    group: 'serif',
+    label: 'Serif Profesional (Source Serif 11)',
+    pdfFontFamily: 'SourceSerif',
+    pdfFontFiles: embeddedFontFiles('source-serif', 'SourceSerif'),
+    pdfFallbackFamily: 'times',
+    docxFontFamily: 'Source Serif 4',
+    cssFontStack: "'Source Serif 4', serif",
+  },
 };
+
+/** Urutan tampil preset di pemilih gaya dokumen. */
+export const PAPER_PRESET_ORDER: PaperPresetId[] = [
+  'standar',
+  'tata-naskah-dinas',
+  'sans-modern',
+  'sans-formal',
+  'klasik',
+  'serif-resmi',
+  'serif-legal',
+  'serif-georgia',
+  'serif-profesional',
+];
+
+/** Kelompok pemilih gaya dokumen (optgroup). */
+export const PAPER_PRESET_GROUPS: Array<{ id: PaperPresetGroup; label: string }> = [
+  { id: 'sans', label: 'Sans Formal' },
+  { id: 'serif', label: 'Serif Formal' },
+];
 
 /** Konfigurasi tipografi preset (default 'standar' bila tak dikenal/kosong). */
 export function resolveTypography(preset?: PaperPresetId): PaperTypography {
@@ -201,7 +347,7 @@ export interface PaperPreviewMetrics {
 export function previewMetrics(preset?: PaperPresetId): PaperPreviewMetrics {
   const t = resolveTypography(preset);
   return {
-    fontFamily: t.docxFontFamily,
+    fontFamily: t.cssFontStack,
     bodySizePt: t.bodySize,
     lineHeight: t.lineSpacing,
     paragraphAfterPt: t.paragraphAfterPt,

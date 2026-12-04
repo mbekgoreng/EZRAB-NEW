@@ -23,7 +23,7 @@ import {
   Printer, LayoutTemplate, ArrowRight, Briefcase, Sparkles, ClipboardCheck,
   Search, Eye, CheckCircle2, FileText, Lock, Building2, Languages,
 } from 'lucide-react';
-import { getDefaultProfile, kopHtml, listProfiles } from '../companyProfile';
+import { ensureDemoExampleProfile, getDefaultProfile, kopHtml, listProfiles } from '../companyProfile';
 import {
   TEMPLATE_META, EXTRA_BUILTIN_TEMPLATES, TEMPLATE_CATEGORIES,
   resolveTemplate, subtypeLabel, referenceStatusLabel,
@@ -32,7 +32,7 @@ import {
 } from '../docTemplates';
 import { htmlToPaperBlocks } from '../paperModel';
 import { exportPaperPdf, exportPaperDocx } from '../paperExport';
-import { PAPER_TYPOGRAPHY, type PaperPresetId } from '../paperTypography';
+import { PAPER_PRESET_GROUPS, PAPER_PRESET_ORDER, PAPER_TYPOGRAPHY, type PaperPresetId } from '../paperTypography';
 import { validateFormalText, normalizeFormalText } from '../formalValidator';
 import { formatDocumentNumber } from '../docNumbering';
 import { CompanyIdentityPanel, MyTemplatesPanel, SavedDocsPanel } from './DocPanels';
@@ -51,7 +51,7 @@ import { CreditBalance } from '../../../ai-credits/components/CreditBalance';
 import '../../../ai-credits/ai-credits.css';
 import { tariffFor } from '../../../ai-credits/config';
 import { aiDocumentDemoNotice, resolveAiFeatureGate } from '../../../ai-credits/featureGate';
-import { collectProjectContext, detectMissingFields } from '../contextAdapter';
+import { collectProjectContext, detectMissingFields, fillMachineTerbilang } from '../contextAdapter';
 import { approveDraft, buildTranslatedDraft, deriveDisplayStatus, pushVersion, restoreVersion } from '../store';
 import {
   consumeDocAiGenerateRun,
@@ -88,13 +88,11 @@ const DocEditor = lazy(() => import('./DocEditor'));
 /** Kunci localStorage yang sama dengan view.tsx (penyimpanan draf saat ini). */
 const LS_DRAFTS_KEY = 'ezrab_docai_drafts_v1';
 
-/* RISET-2: label preset gaya dokumen (paperTypography.ts) untuk pemilih
- * gaya ekspor — kunci dibaca dari PAPER_TYPOGRAPHY agar tidak drift. */
-const PAPER_PRESET_LABELS: Record<PaperPresetId, string> = {
-  standar: 'Standar (Arial 11)',
-  'tata-naskah-dinas': 'Tata Naskah Dinas (Arial 12)',
-  klasik: 'Klasik (Times New Roman 12)',
-};
+/* RISET-2 + font formal 2026-12-04: label & kelompok preset gaya dokumen
+ * dibaca dari PAPER_TYPOGRAPHY (paperTypography.ts) agar tidak drift. */
+const PAPER_PRESET_LABELS: Record<PaperPresetId, string> = Object.fromEntries(
+  (Object.keys(PAPER_TYPOGRAPHY) as PaperPresetId[]).map((id) => [id, PAPER_TYPOGRAPHY[id].label]),
+) as Record<PaperPresetId, string>;
 
 /** Penanda meterai informatif (RISET-2 §3) — bukan pemblokir, dan tidak
  * mengklaim meterai sebagai syarat sah perjanjian. */
@@ -261,6 +259,9 @@ export const DocCreator: React.FC<{
     ...EXTRA_BUILTIN_TEMPLATES,
     ...userTemplates.map((u) => ({ id: u.id, name: u.name, desc: u.desc || 'Template saya' })),
   ];
+  // Mode demo: semai profil perusahaan contoh sekali agar dokumen demo
+  // tampil berkop (data contoh berlabel jujur); mode login asli tidak disemai.
+  ensureDemoExampleProfile();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const defaultProfile = useMemo(() => getDefaultProfile(), [profileVersion]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -704,7 +705,9 @@ export const DocCreator: React.FC<{
       // Keluaran model adalah markdown terstruktur (kesepakatan FORMAT
       // KELUARAN di prompt DRAFT) — konversi ke HTML editor, BUKAN
       // plainToHtml yang memang menolak menafsirkan markdown.
-      const newHtml = markdownToHtml(reply);
+      // Terbilang diisi mesin secara deterministik bila draf menyebut
+      // angka kanonis (model kerap meninggalkan [ISI: terbilang]).
+      const newHtml = fillMachineTerbilang(markdownToHtml(reply), contextFields);
       setGenMissing(res.missingFields);
       setGenTruncated(res.truncated === true);
       if (isRegen && draft) {
@@ -869,7 +872,7 @@ export const DocCreator: React.FC<{
         failDocAiGenerate(funnelRunId, msg);
         return { ok: false, error: msg };
       }
-      const newHtml = markdownToHtml(res.content || '');
+      const newHtml = fillMachineTerbilang(markdownToHtml(res.content || ''), funnelContext);
       const rec: DraftRecord = {
         id: newId('draft'),
         templateId: req.choice.templateId,
@@ -1192,6 +1195,9 @@ export const DocCreator: React.FC<{
           ? `Rp${Math.round(rabRaw).toLocaleString('id-ID')}`
           : undefined,
       rabBasisLabel: 'Grand Total RAB proyek',
+      // Terbilang mesin dari total kanonis yang sama (field konteks
+      // terbilangTotalRab) — pasangan wajib angka di atas.
+      rabTerbilang: get('terbilangTotalRab') || undefined,
       instruction: instruction.trim() || undefined,
     };
   };
@@ -2206,10 +2212,14 @@ export const DocCreator: React.FC<{
                   onChange={(e) => setPaperPreset(e.target.value as PaperPresetId)}
                   aria-label="Preset gaya tipografi dokumen"
                 >
-                  {(Object.keys(PAPER_TYPOGRAPHY) as PaperPresetId[]).map((id) => (
-                    <option key={id} value={id}>
-                      {PAPER_PRESET_LABELS[id] ?? id}
-                    </option>
+                  {PAPER_PRESET_GROUPS.map((g) => (
+                    <optgroup key={g.id} label={g.label}>
+                      {PAPER_PRESET_ORDER.filter((id) => PAPER_TYPOGRAPHY[id].group === g.id).map((id) => (
+                        <option key={id} value={id}>
+                          {PAPER_PRESET_LABELS[id] ?? id}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </label>
@@ -2484,6 +2494,8 @@ export const DocCreator: React.FC<{
               headerHtml={kopHtml(effectiveProfile) || undefined}
               footerText={draft ? `${effectiveProfile?.name?.trim() ? `${effectiveProfile.name} • ` : ''}${draft.title}` : undefined}
               editable={!previewMode}
+              paperFontStack={PAPER_TYPOGRAPHY[paperPreset].cssFontStack}
+              paperBodySizePt={PAPER_TYPOGRAPHY[paperPreset].bodySize}
               t={t}
               onEditorReady={(ed) => {
                 editorRef.current = ed;

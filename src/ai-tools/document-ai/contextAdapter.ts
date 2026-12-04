@@ -234,3 +234,59 @@ export function formatContextBlock(fields: ContextField[]): string {
   const lines = usable.map((f) => `- ${f.fieldName}: ${f.value} (sumber: ${label[f.sourceType]})`);
   return `KONTEKS TERVERIFIKASI (gunakan persis, jangan diubah/dikarang):\n${lines.join('\n')}`;
 }
+
+/**
+ * Pengisian terbilang mesin sesudah keluaran AI (cacat verifikasi
+ * Push #27): model menulis angka kanonis dari konteks tetapi
+ * meninggalkan [ISI: terbilang]. Pengisian ini deterministik dan
+ * berpasangan ketat — sebuah [ISI: terbilang] hanya diisi bila blok
+ * teks yang memuatnya (paragraf/sel yang sama) benar-benar menyebut
+ * angka total kanonis terverifikasi, dan hurufnya diambil dari field
+ * konteks terbilangTotalRab (mesin yang sama, angka yang sama).
+ * Placeholder yang pasangannya bukan total kanonis (mis. terbilang
+ * jumlah bersih BAPP) dibiarkan apa adanya — tidak pernah dikarang.
+ */
+export function fillMachineTerbilang(html: string, fields: ContextField[]): string {
+  const PLACEHOLDER = '[ISI: terbilang]';
+  if (!html || !html.includes(PLACEHOLDER)) return html;
+  const verified = (name: string): string =>
+    fields.find((f) => f.fieldName === name && f.verificationStatus !== 'missing')?.value.trim() || '';
+  const totalText = verified('totalNilaiRab');
+  const terbilang = verified('terbilangTotalRab');
+  if (!totalText || !terbilang) return html;
+  const digits = totalText.replace(/[^0-9]/g, '');
+  const amount = Number(digits);
+  if (!digits || !Number.isFinite(amount) || amount <= 0) return html;
+  // Varian penulisan angka yang sah untuk angka yang sama.
+  const variants = [
+    Math.round(amount).toLocaleString('id-ID'),
+    Math.round(amount).toLocaleString('en-US'),
+    String(Math.round(amount)),
+  ];
+  const stripTags = (s: string): string => s.replace(/<[^>]+>/g, ' ');
+  let out = '';
+  let rest = html;
+  for (;;) {
+    const idx = rest.indexOf(PLACEHOLDER);
+    if (idx < 0) {
+      out += rest;
+      break;
+    }
+    // Jendela blok: dari batas blok terakhir (<p/<li/<td/<tr) sebelum
+    // placeholder, atau maks. 400 karakter ke belakang.
+    const before = rest.slice(0, idx);
+    const blockStart = Math.max(
+      before.lastIndexOf('<p'),
+      before.lastIndexOf('<li'),
+      before.lastIndexOf('<td'),
+      before.lastIndexOf('<tr'),
+      idx - 400,
+      0,
+    );
+    const windowText = stripTags(before.slice(blockStart));
+    const paired = variants.some((v) => windowText.includes(v));
+    out += before + (paired ? terbilang : PLACEHOLDER);
+    rest = rest.slice(idx + PLACEHOLDER.length);
+  }
+  return out;
+}

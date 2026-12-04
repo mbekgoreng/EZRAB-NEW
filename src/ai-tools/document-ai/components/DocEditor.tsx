@@ -114,12 +114,19 @@ const PlaceholderExt = Extension.create<{ text: string }>({
   },
 });
 
+/* Opsi font per-run editor — keluarga formal yang sama dengan preset
+ * ekspor (paperTypography.ts); stack menamai keluarga @font-face lebih
+ * dulu agar pratinjau merender font aslinya (font formal 2026-12-04). */
 const FONT_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '', label: 'Plus Jakarta Sans' },
-  { value: "'Times New Roman', Times, serif", label: 'Times New Roman' },
-  { value: 'Georgia, serif', label: 'Georgia' },
   { value: 'Arial, Helvetica, sans-serif', label: 'Arial' },
-  { value: 'Calibri, sans-serif', label: 'Calibri' },
+  { value: "'Carlito', 'Calibri', sans-serif", label: 'Calibri' },
+  { value: "'PT Sans', sans-serif", label: 'PT Sans' },
+  { value: "'Times New Roman', Times, serif", label: 'Times New Roman' },
+  { value: "'PT Serif', serif", label: 'PT Serif' },
+  { value: "'Caladea', 'Cambria', serif", label: 'Cambria' },
+  { value: "'Gelasio', 'Georgia', serif", label: 'Georgia' },
+  { value: "'Source Serif 4', serif", label: 'Source Serif' },
   { value: "'Courier New', monospace", label: 'Courier New' },
 ];
 
@@ -138,9 +145,16 @@ interface DocEditorProps {
   footerText?: string;
   /** false = mode pratinjau: editor tidak dapat disunting dan toolbar disembunyikan. Default true. */
   editable?: boolean;
+  /** Stack font preset gaya dokumen terpilih — lembar pratinjau mengikuti preset ekspor. */
+  paperFontStack?: string;
+  /** Ukuran badan preset (pt) untuk lembar pratinjau. */
+  paperBodySizePt?: number;
 }
 
-export const DocEditor: React.FC<DocEditorProps> = ({ initialHtml, onChange, onEditorReady, t, headerHtml, footerText, editable = true }) => {
+export const DocEditor: React.FC<DocEditorProps> = ({ initialHtml, onChange, onEditorReady, t, headerHtml, footerText, editable = true, paperFontStack, paperBodySizePt }) => {
+  const paperStyle = paperFontStack
+    ? `font-family:${paperFontStack};${paperBodySizePt ? `font-size:${paperBodySizePt}pt;` : ''}`
+    : undefined;
   const editor = useEditor({
     editable,
     extensions: [
@@ -161,9 +175,19 @@ export const DocEditor: React.FC<DocEditorProps> = ({ initialHtml, onChange, onE
     content: DOMPurify.sanitize(initialHtml),
     onUpdate: ({ editor: ed }) => onChange(ed.getHTML()),
     editorProps: {
-      attributes: { class: 'docai-prose', 'aria-label': t('ai.doc.create.ed_title') },
+      attributes: { class: 'docai-prose', 'aria-label': t('ai.doc.create.ed_title'), ...(paperStyle ? { style: paperStyle } : {}) },
     },
   });
+
+  // Ganti preset gaya dokumen memperbarui font lembar tanpa remount.
+  useEffect(() => {
+    if (!editor) return;
+    editor.setOptions({
+      editorProps: {
+        attributes: { class: 'docai-prose', 'aria-label': t('ai.doc.create.ed_title'), ...(paperStyle ? { style: paperStyle } : {}) },
+      },
+    });
+  }, [editor, paperStyle, t]);
 
   useEffect(() => {
     if (editor) onEditorReady?.(editor);
@@ -179,7 +203,7 @@ export const DocEditor: React.FC<DocEditorProps> = ({ initialHtml, onChange, onE
     <div className="docai-editorwrap">
       {editable && <DocToolbar editor={editor} t={t} />}
       <div className="docai-canvas">
-        <div className="docai-page">
+        <div className="docai-page" style={paperFontStack ? { fontFamily: paperFontStack } : undefined}>
           {headerHtml ? <div dangerouslySetInnerHTML={{ __html: headerHtml }} /> : null}
           <EditorContent editor={editor} />
           {footerText ? (

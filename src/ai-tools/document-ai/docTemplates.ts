@@ -21,6 +21,8 @@
  * Saya tetap berjalan (field/subtype/reference/sampleHtml semuanya opsional).
  */
 
+import { terbilangIndo } from '../../export/exportDesignSystem';
+
 export interface DocFieldDef {
   key: string;
   label: string;
@@ -226,10 +228,14 @@ const REF_ADMIN: TemplateReference = {
 const TTD2 = (kiri: string, kanan: string, opts?: { meterai?: boolean }): string => {
   const sel = (label: string): string =>
     `${label}<br><br><br><br><u>( Nama terang )</u><br>Jabatan: [ISI: jabatan penandatangan]`;
+  // Satu penandatangan (kanan kosong/'&nbsp;'): sel kanan dibiarkan
+  // kosong — sebelumnya sel hantu ikut menggambar "( Nama terang )"
+  // kedua sehingga blok tanda tangan tampak dobel (cacat Push #27).
+  const kananKosong = kanan.trim() === '' || kanan.trim() === '&nbsp;';
   const instruksi = opts?.meterai
     ? '<p><em>Meterai Rp10.000: tanda tangan dibubuhkan melintasi sebagian meterai tempel beserta tanggal penandatanganan. Bila memakai e-Meterai Peruri, sediakan ruang e-Meterai di samping tanda tangan (tidak menimpa kode QR) dan bubuhkan sebelum tanda tangan elektronik tersertifikasi.</em></p>'
     : '';
-  return `<table><tbody><tr><td>${sel(kiri)}</td><td>${sel(kanan)}</td></tr></tbody></table>${instruksi}`;
+  return `<table><tbody><tr><td>${sel(kiri)}</td><td>${kananKosong ? '&nbsp;' : sel(kanan)}</td></tr></tbody></table>${instruksi}`;
 };
 
 /** Blok tanda tangan dua pihak + dua orang saksi (kontrak/SPK/pernyataan). */
@@ -1016,7 +1022,7 @@ export const TEMPLATE_META: Record<string, DocTemplateMeta> = {
           { key: 'syaratPembayaran', label: 'Syarat Pembayaran (DP/termin)', type: 'textarea', placeholder: 'mis. DP 30% saat tanda tangan, termin berbasis progres, pelunasan saat serah terima' },
         ],
         scaffold:
-          'Struktur SURAT PENAWARAN SWASTA: kop perusahaan (cantumkan NIB/NPWP untuk kredibilitas), blok Nomor/Lampiran/Sifat/Perihal, tanggal, alamat tujuan "Yth." nama orang + jabatan + perusahaan penerima (tanpa kata "Kepada"), salam pembuka, pembuka menanggapi permintaan penawaran/RFQ (nomor dari field nomorRfq bila ada) atau hasil survei/pertemuan, ringkasan kebutuhan klien 2–3 kalimat, lingkup pekerjaan spesifik (jenis, lokasi, spesifikasi, volume), daftar yang TIDAK termasuk (exclusion dari field lingkupTidakTermasuk — penangkal scope creep), tabel rincian harga bila angka diberikan pengguna + total angka + terbilang + keterangan termasuk/belum termasuk PPN secara eksplisit, syarat pembayaran DP/termin dari field syaratPembayaran, jadwal pelaksanaan dihitung sejak DP diterima/sejak SPMK (bukan sejak tanggal surat), masa berlaku penawaran 7–30 hari dari field masaBerlaku, garansi & ketentuan perubahan harga bila diberikan pengguna, penutup kanonis + kontak klarifikasi, tanda tangan pejabat berwenang + cap, lampiran RAB/jadwal bila ada. Terbilang dari konteks terbilangTotalRab bila tersedia, selain itu [ISI: terbilang].',
+          'Struktur SURAT PENAWARAN SWASTA: kop perusahaan (cantumkan NIB/NPWP untuk kredibilitas), blok Nomor/Lampiran/Sifat/Perihal, tanggal, alamat tujuan "Yth." nama orang + jabatan + perusahaan penerima (tanpa kata "Kepada"), salam pembuka, pembuka menanggapi permintaan penawaran/RFQ (nomor dari field nomorRfq bila ada) atau hasil survei/pertemuan, ringkasan kebutuhan klien 2–3 kalimat, lingkup pekerjaan spesifik (jenis, lokasi, spesifikasi, volume), daftar yang TIDAK termasuk (exclusion dari field lingkupTidakTermasuk — penangkal scope creep), tabel rincian harga bila angka diberikan pengguna + total angka + terbilang + keterangan termasuk/belum termasuk PPN secara eksplisit, syarat pembayaran DP/termin dari field syaratPembayaran, jadwal pelaksanaan dihitung sejak DP diterima/sejak SPMK (bukan sejak tanggal surat), masa berlaku penawaran 7–30 hari dari field masaBerlaku, garansi & ketentuan perubahan harga bila diberikan pengguna, penutup kanonis + kontak klarifikasi, tanda tangan pejabat berwenang + cap, manifes lampiran bernomor (rincian harga/RAB penawaran, jadwal pelaksanaan, dokumen kualifikasi perusahaan, pernyataan kesanggupan). Terbilang dari konteks terbilangTotalRab bila tersedia, selain itu [ISI: terbilang].',
         aiGuidance:
           'Exclusion list, syarat pembayaran, masa berlaku, dan garansi HANYA dari field/input pengguna; bila kosong tandai [ISI: …] — jangan mengarang skema DP/termin atau masa garansi. Nilai HANYA dari totalNilaiRab konteks atau angka pengguna; nyatakan termasuk/belum termasuk PPN apa adanya sesuai data pengguna.',
         sampleHtml: [
@@ -1030,6 +1036,7 @@ export const TEMPLATE_META: Record<string, DocTemplateMeta> = {
           '<p>Total nilai penawaran kami sebesar <strong>[ISI: nilai penawaran]</strong> ([ISI: terbilang]). Harga tersebut mengikuti total RAB proyek aktif (Grand Total) bila proyek dipilih; keterangan termasuk/belum termasuk PPN: [ISI: keterangan PPN]. Rincian harga mengikuti rekapitulasi RAB proyek dan tidak diubah dalam surat ini.</p>',
           '<p>Syarat pembayaran: [ISI: syarat pembayaran DP/termin]. Jangka waktu pelaksanaan dihitung sejak uang muka diterima atau sejak Surat Perintah Mulai Kerja diterbitkan.</p>',
           '<p>Penawaran ini berlaku selama [ISI: masa berlaku penawaran] sejak tanggal surat ini diterbitkan; lewat dari jangka waktu tersebut harga dapat ditinjau kembali.</p>',
+          '<p>Manifes lampiran:</p><ol><li>Rincian harga penawaran (RAB penawaran).</li><li>Jadwal pelaksanaan pekerjaan.</li><li>Dokumen kualifikasi perusahaan (NIB, NPWP, dan sertifikat terkait).</li><li>Surat pernyataan kesanggupan melaksanakan pekerjaan.</li></ol>',
           '<p>Demikian surat penawaran ini kami sampaikan. Atas perhatian dan kerja sama yang baik, kami ucapkan terima kasih.</p>',
           '<p>Hormat kami,<br><strong>PT Contoh Konstruksi</strong></p>',
           TTD2('C. Pemimpin, ST<br>Project Manager', '&nbsp;'),
@@ -2055,8 +2062,27 @@ export interface SampleMergeContext {
   /** Total RAB proyek terformat (mis. "Rp1.089.879.733") + label basisnya. */
   rabTotalFormatted?: string;
   rabBasisLabel?: string;
+  /**
+   * Terbilang mesin dari total kanonis yang SAMA dengan rabTotalFormatted
+   * (field konteks terbilangTotalRab). Tanpa ini placeholder
+   * [ISI: terbilang] bertahan apa adanya — tidak pernah dikarang.
+   */
+  rabTerbilang?: string;
   /** Instruksi bebas pengguna (textarea form) — A3: tidak boleh dibuang. */
   instruction?: string;
+}
+
+/**
+ * Parse teks nilai uang isian pengguna menjadi angka utuh. Hanya bentuk
+ * angka utuh yang diterima (berpemisah ribuan titik atau ≥4 digit
+ * berurutan, mis. "Rp 250.000.000"); bentuk ringkas seperti "250 juta"
+ * ditolak (null) agar terbilang tidak pernah ditebak.
+ */
+function parseAmountText(text: string): number | null {
+  const m = /(\d{1,3}(?:\.\d{3})+|\d{4,})/.exec(text);
+  if (!m) return null;
+  const n = Number(m[1].replace(/\./g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 export interface SampleMergeResult {
@@ -2161,6 +2187,22 @@ export function applyUserDataToSampleHtml(
   if ((context.rabTotalFormatted || '').trim() && !applied.has('nilaiPenawaran')) {
     const basis = (context.rabBasisLabel || 'Grand Total').trim();
     replace('__rabTotal', /\[ISI: nilai penawaran\]/, `${escapeHtmlText(context.rabTotalFormatted!.trim())} (${escapeHtmlText(basis)})`);
+  }
+
+  // --- terbilang mesin berpasangan dengan angka yang terisi ---
+  // Cacat verifikasi Push #27: angka kanonis terisi tetapi
+  // [ISI: terbilang] bertahan. Angka dan huruf wajib berasal dari
+  // angka yang sama (RISET-2 §2): total kanonis → terbilang konteks
+  // terverifikasi; nilai isian pengguna → terbilang mesin dari angka
+  // isian itu sendiri. Bila pasangan angkanya tidak tersedia,
+  // placeholder bertahan apa adanya.
+  if (applied.has('__rabTotal') && (context.rabTerbilang || '').trim()) {
+    replace('__rabTerbilang', /\[ISI: terbilang\]/g, escapeHtmlText(context.rabTerbilang!.trim()));
+  } else if (applied.has('nilaiPenawaran')) {
+    const parsed = parseAmountText(val('nilaiPenawaran'));
+    if (parsed != null) {
+      replace('__nilaiTerbilang', /\[ISI: terbilang\]/g, escapeHtmlText(terbilangIndo(parsed).toLowerCase()));
+    }
   }
 
   // --- instruksi bebas pengguna (A3): masuk sebagai paragraf berlabel ---

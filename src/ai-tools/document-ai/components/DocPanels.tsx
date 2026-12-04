@@ -13,6 +13,7 @@ import { Building2, Upload, Trash2, Check, FileText, Archive, Copy, Play, AlertT
 import { useI18n } from '../../../i18n/I18nContext';
 import {
   emptyProfile,
+  ensureDemoExampleProfile,
   kopHtml,
   kopModeEffective,
   listProfiles,
@@ -38,7 +39,7 @@ import { docStatusLabel, type DocDraftStatus, type DraftRecord } from '../view';
 
 export const CompanyIdentityPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged }) => {
   const { t } = useI18n();
-  const [profiles, setProfiles] = useState<CompanyProfile[]>(() => listProfiles());
+  const [profiles, setProfiles] = useState<CompanyProfile[]>(() => { ensureDemoExampleProfile(); return listProfiles(); });
   const [editing, setEditing] = useState<CompanyProfile>(() => listProfiles().find((x) => x.isDefault) ?? emptyProfile());
   const [logoMsg, setLogoMsg] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);

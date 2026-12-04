@@ -130,6 +130,58 @@ export function getDefaultProfile(): CompanyProfile | null {
 }
 
 /* ------------------------------------------------------------------ */
+/* Profil contoh mode demo — kop tampil di showcase, data jujur contoh */
+/* ------------------------------------------------------------------ */
+
+import { isOpenAccessMode, resolveAuthMode, type AuthMode } from '../../auth/authMode';
+
+const DEMO_SEED_MARKER_KEY = 'ezrab_docai_company_demo_seeded_v1';
+export const DEMO_EXAMPLE_PROFILE_ID = 'co_demo_contoh';
+
+/**
+ * Profil perusahaan CONTOH untuk mode demo/akses terbuka.
+ * Namanya sendiri menyatakan contoh ("PT Contoh ...") sehingga setiap
+ * dokumen demo yang diekspor jujur sebagai data contoh, bukan data
+ * perusahaan sungguhan. Tanpa ini, seluruh dokumen demo tampil tanpa
+ * kop dan tipografi kop standar tidak pernah terlihat di showcase.
+ */
+export function demoExampleProfile(): CompanyProfile {
+  return {
+    ...emptyProfile(),
+    id: DEMO_EXAMPLE_PROFILE_ID,
+    name: 'PT Contoh Konstruksi Nusantara',
+    address: 'Jl. Contoh Raya No. 1, Jakarta Selatan 12110',
+    phone: '(021) 555-0100',
+    email: 'info@contohkonstruksi.example',
+    website: 'www.contohkonstruksi.example',
+    extra: 'Data contoh demo — ganti dengan profil perusahaan Anda',
+    layout: 'left',
+    accentColor: '#1d4ed8',
+    isDefault: true,
+  };
+}
+
+/**
+ * Semai profil contoh SEKALI, hanya pada mode akses terbuka
+ * (open/failsafe-demo) dan hanya bila belum ada profil apa pun.
+ * Mode real-login tidak pernah disemai — pengguna asli mengisi
+ * profilnya sendiri dan panduan kop kosong tetap memandunya.
+ * Penanda semai mencegah profil contoh bangkit lagi sesudah pengguna
+ * menghapusnya dengan sengaja. Mengembalikan true bila semai terjadi.
+ */
+export function ensureDemoExampleProfile(mode: AuthMode = resolveAuthMode(true)): boolean {
+  if (!isOpenAccessMode(mode)) return false;
+  if (storageGet(DEMO_SEED_MARKER_KEY)) return false;
+  if (listProfiles().length > 0) {
+    storageSet(DEMO_SEED_MARKER_KEY, '1');
+    return false;
+  }
+  persist([demoExampleProfile()]);
+  storageSet(DEMO_SEED_MARKER_KEY, '1');
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
 /* Validasi logo — periksa magic bytes, bukan klaim ekstensi/MIME      */
 /* ------------------------------------------------------------------ */
 

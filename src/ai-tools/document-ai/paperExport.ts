@@ -60,6 +60,7 @@ import {
   resolveTypography,
   type PaperPresetId,
   type PaperTypography,
+  type PdfFontStyle,
 } from './paperTypography';
 
 export type { PaperPresetId } from './paperTypography';
@@ -76,10 +77,17 @@ export interface PaperExportInput {
    */
   draftMark?: boolean;
   /**
-   * Preset gaya tipografi (RISET-2 §1). Default 'standar' (Arial 11).
-   * 'tata-naskah-dinas' = Arial 12 (PerANRI), 'klasik' = Times 12.
+   * Preset gaya tipografi (RISET-2 §1 + font formal 2026-12-04).
+   * Default 'standar' (Arial 11). Preset tertanam (Carlito/PT/Caladea/
+   * Gelasio/Source Serif) menanam font terbuka ke PDF; DOCX menamai
+   * kembaran metriknya (Calibri/Cambria/Georgia) atau nama terbukanya.
    */
   preset?: PaperPresetId;
+  /**
+   * Loader byte font tertanam (injeksi untuk pengujian/SSR). Default:
+   * fetch aset publik '/fonts/...'. Kegagalan memuat → font inti cadangan.
+   */
+  fontBytesLoader?: PdfFontBytesLoader;
   /**
    * Nomor dokumen resmi (mis. "012/SPK/XII/2026") — tampil di footer
    * kiri bawah 8,5pt dan kop ringkas halaman lanjutan. Kosong → judul
@@ -225,10 +233,57 @@ function isSignatureTable(b: Extract<PaperBlock, { type: 'table' }>): boolean {
   return /tanda tangan|pihak pertama|pihak kedua|pihak kesatu|hormat kami|nama jelas|yang menyerahkan|yang menerima/.test(text);
 }
 
+export type PdfFontBytesLoader = (path: string) => Promise<ArrayBuffer>;
+
+/** Loader bawaan: ambil berkas font dari aset publik situs yang sama. */
+async function fetchFontBytes(path: string): Promise<ArrayBuffer> {
+  const res = await fetch(`/${path}`);
+  if (!res.ok) throw new Error(`font ${path}: HTTP ${res.status}`);
+  return res.arrayBuffer();
+}
+
+function bytesToBase64(bytes: ArrayBuffer): string {
+  const view = new Uint8Array(bytes);
+  let binary = '';
+  const CHUNK = 0x8000;
+  for (let i = 0; i < view.length; i += CHUNK) {
+    binary += String.fromCharCode(...view.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Daftarkan font tertanam preset ke dokumen jsPDF dan kembalikan nama
+ * keluarga yang benar-benar dipakai menggambar. Preset font inti
+ * langsung memakai keluarganya. Bila satu gaya gagal dimuat/didaftarkan,
+ * seluruh ekspor jatuh ke font inti cadangan preset — dokumen tidak
+ * pernah gagal hanya karena font (fallback dinyatakan di ledger).
+ */
+export async function registerPresetPdfFont(
+  doc: jsPDF,
+  t: PaperTypography,
+  loadBytes: PdfFontBytesLoader = fetchFontBytes,
+): Promise<string> {
+  if (!t.pdfFontFiles) return t.pdfFontFamily;
+  try {
+    const styles = Object.entries(t.pdfFontFiles) as Array<[PdfFontStyle, string]>;
+    for (const [style, path] of styles) {
+      const bytes = await loadBytes(path);
+      const vfsName = path.split('/').pop() ?? path;
+      doc.addFileToVFS(vfsName, bytesToBase64(bytes));
+      doc.addFont(vfsName, t.pdfFontFamily, style);
+    }
+    return t.pdfFontFamily;
+  } catch {
+    return t.pdfFallbackFamily;
+  }
+}
+
 export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
   const t: PaperTypography = resolveTypography(input.preset);
   const landscape = input.orientation === 'landscape';
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: landscape ? 'landscape' : 'portrait' });
+  const pdfFamily = await registerPresetPdfFont(doc, t, input.fontBytesLoader);
   const pageW = landscape ? A4_MM.height : A4_MM.width;
   const pageH = landscape ? A4_MM.width : A4_MM.height;
   const m = landscape ? t.marginsLandscape : t.marginsPortrait;
@@ -300,18 +355,18 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
     if (p.layout === 'center') {
       if (logoW > 0) doc.addImage(p.logoDataUrl!, 'PNG', (pageW - logoW) / 2, y, logoW, logoH);
       let ty = y + (logoW > 0 ? logoH + 3 : 0);
-      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(nameSize);
       if (nameUpper) { doc.text(nameUpper, pageW / 2, ty + ptToMm(nameSize), { align: 'center' }); ty += ptToMm(nameSize) + 2; }
-      doc.setFont(t.pdfFontFamily, 'normal');
+      doc.setFont(pdfFamily, 'normal');
       doc.setFontSize(t.kopMetaSize);
       if (contact) { doc.text(contact, pageW / 2, ty + ptToMm(t.kopMetaSize), { align: 'center', maxWidth: contentW }); ty += ptToMm(t.kopMetaSize) + 1.5; }
       y = ty + 1.5;
     } else if (p.layout === 'minimal') {
-      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(nameSize);
       if (nameUpper) doc.text(nameUpper, m.left, y + ptToMm(nameSize));
-      doc.setFont(t.pdfFontFamily, 'normal');
+      doc.setFont(pdfFamily, 'normal');
       doc.setFontSize(t.kopMetaSize);
       if (contact) doc.text(contact, pageW - m.right, y + ptToMm(nameSize), { align: 'right', maxWidth: contentW * 0.55 });
       y += ptToMm(nameSize) + 2;
@@ -322,10 +377,10 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
         doc.addImage(p.logoDataUrl!, 'PNG', m.left, y, logoW, logoH);
         textX = m.left + logoW + 6;
       }
-      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(nameSize);
       if (nameUpper) doc.text(nameUpper, textX, y + ptToMm(nameSize), { maxWidth: pageW - m.right - textX });
-      doc.setFont(t.pdfFontFamily, 'normal');
+      doc.setFont(pdfFamily, 'normal');
       doc.setFontSize(t.kopMetaSize);
       if (contact) doc.text(contact, textX, y + ptToMm(nameSize) + ptToMm(t.kopMetaSize) + 2, { maxWidth: pageW - m.right - textX });
       y += Math.max(logoH, ptToMm(nameSize + t.kopMetaSize) + 4) + 2;
@@ -356,7 +411,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
     let line: StyledWord[] = [];
     let lineW = 0;
     for (const w of words) {
-      doc.setFont(t.pdfFontFamily, w.style);
+      doc.setFont(pdfFamily, w.style);
       const ww = doc.getTextWidth(w.text);
       const spaceW = line.length ? doc.getTextWidth(' ') : 0;
       if (line.length && lineW + spaceW + ww > maxW) {
@@ -374,7 +429,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
       newPageIfNeeded(lh);
       let totalW = 0;
       for (let i = 0; i < ln.length; i++) {
-        doc.setFont(t.pdfFontFamily, ln[i].style);
+        doc.setFont(pdfFamily, ln[i].style);
         totalW += doc.getTextWidth(ln[i].text) + (i ? doc.getTextWidth(' ') : 0);
       }
       let x = m.left + indent;
@@ -386,7 +441,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
       const base = y + ptToMm(size) * 0.8;
       for (let i = 0; i < ln.length; i++) {
         const w = ln[i];
-        doc.setFont(t.pdfFontFamily, w.style);
+        doc.setFont(pdfFamily, w.style);
         if (i) x += doc.getTextWidth(' ') + extraPerGap;
         doc.text(w.text, x, base);
         const ww = doc.getTextWidth(w.text);
@@ -409,7 +464,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
       const lh = ptToMm(size * t.lineSpacing);
       newPageIfNeeded(lh * 2);
       y += b.level === 1 ? 2 : paraGap;
-      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(size);
       const lines = doc.splitTextToSize(text, contentW) as string[];
       for (const ln of lines) {
@@ -450,7 +505,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
         body: b.rows,
         theme: 'grid',
         styles: {
-          font: t.pdfFontFamily,
+          font: pdfFamily,
           fontSize: t.tableSize,
           cellPadding: 1.6,
           lineColor: [100, 116, 139],
@@ -495,12 +550,12 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
     // Kop ringkas satu baris halaman 2+: nama perusahaan 9pt tebal kiri +
     // nomor dokumen 9pt kanan (RISET-2 §1; kop penuh halaman 1 saja).
     if (i > 1 && p && p.name.trim()) {
-      doc.setFont(t.pdfFontFamily, 'bold');
+      doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(t.kopMetaSize);
       doc.setTextColor(0, 0, 0);
       doc.text(p.name.trim().toUpperCase(), m.left, m.top - 4, { maxWidth: contentW * 0.6 });
       if (docNumber) {
-        doc.setFont(t.pdfFontFamily, 'normal');
+        doc.setFont(pdfFamily, 'normal');
         doc.text(docNumber, pageW - m.right, m.top - 4, { align: 'right', maxWidth: contentW * 0.4 });
       }
       doc.setDrawColor(203, 213, 225);
@@ -509,7 +564,7 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
     }
     // Footer: nomor dokumen kiri bawah 8,5pt; "Halaman X dari Y" tengah
     // bawah 9pt; penanda DRAF tetap tampil (audit W2).
-    doc.setFont(t.pdfFontFamily, 'normal');
+    doc.setFont(pdfFamily, 'normal');
     doc.setFontSize(t.footerSize);
     doc.setTextColor(100, 116, 139);
     doc.setDrawColor(203, 213, 225);
