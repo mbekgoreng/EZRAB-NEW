@@ -255,6 +255,46 @@ const PRIMARY_PRIORITY: Record<string, number> = {
 };
 
 export function classifyUniversal(text: string): Classification {
+  // ASELOLE (2026-12-04) — nama proyek adalah LABEL, bukan sinyal
+  // disiplin: "buatkan proyek dengan nama gedung aselole, lalu
+  // buatkan rab untuk rumah perumahan…" terklasifikasi disiplin
+  // gedung hanya karena kata "gedung" di dalam nama. Klasifikasi
+  // berjalan atas teks TANPA frasa nama; bila teks tanpa nama tidak
+  // menghasilkan klasifikasi apa pun (nama adalah satu-satunya
+  // sinyal jenis, mis. "buatkan rab gedung aselole"), teks asli
+  // dipakai agar sinyal itu tidak hilang.
+  const stripped = stripProjectNamePhrases(text);
+  const fromStripped = classifyUniversalText(stripped);
+  if (fromStripped.primary) return fromStripped;
+  return classifyUniversalText(text);
+}
+
+/**
+ * Tanggalkan frasa nama proyek dari teks ("dengan nama gedung
+ * aselole", "bernama Permata Aselole Resident", "nama perumahan
+ * X") — yang dibuang adalah rentang nama sesudah kata penanda nama
+ * sampai pemisah klausa berikutnya. Kata jenis di luar frasa nama
+ * tidak disentuh. Dipakai klasifikasi + parse bangunan agar kata
+ * kunci sektor di dalam nama tidak memicu disiplin/bangunan.
+ */
+export function stripProjectNamePhrases(text: string): string {
+  let t = ` ${(text || '').toLowerCase().replace(/\s+/g, ' ')} `;
+  // Nama berkutip: nama "…" / '…' — buang isinya.
+  t = t.replace(/\b(?:dengan\s+)?nama(?:nya)?\s+(?:proyek\s+|perumahan\s+|gedung\s+|bangunan\s+|rumah\s+|kawasan\s+)?["'“]([^"'”]{1,80})["'”]/g, ' nama ');
+  // Nama tanpa kutip: rentang sesudah penanda nama sampai , ; . atau
+  // kata kerja klausa berikutnya (lalu/kemudian/buatkan/buat/susun).
+  t = t.replace(
+    /\b(?:dengan\s+)?nama(?:nya)?\s+(?:proyek\s+|perumahan\s+|gedung\s+|bangunan\s+|rumah\s+|kawasan\s+)?([a-z0-9&' -]{2,60}?)(?=\s*(?:,|;|\.|$|\blalu\b|\bkemudian\b|\bbuatkan\b|\bbuat\b|\bsusun\b|\bdengan\b))/g,
+    ' nama ',
+  );
+  t = t.replace(
+    /\bbernama\s+([a-z0-9&' -]{2,60}?)(?=\s*(?:,|;|\.|$|\blalu\b|\bkemudian\b|\bbuatkan\b|\bbuat\b|\bsusun\b|\bdengan\b))/g,
+    ' bernama ',
+  );
+  return t.trim();
+}
+
+function classifyUniversalText(text: string): Classification {
   const t = ` ${(text || '').toLowerCase().replace(/\s+/g, ' ')} `;
   let matches = SUBCATEGORIES.filter((d) => d.detect.test(t));
   if (!matches.length) return { primary: null, secondary: [], matches: [], isMulti: false };
@@ -561,6 +601,45 @@ export function findAreaMentions(text: string): AreaHit[] {
 }
 
 export interface VolumeHit { valueM3: number; original: string; pos: number }
+
+/**
+ * ASELOLE (2026-12-04) — penyebutan luas BERJANGKAR: tiap angka luas
+ * diatribusikan ke kata jangkar terdekat SEBELUMNYA dalam jendela
+ * 40 karakter ("lahan 120m2 bangunan 89m2" → lahan=120,
+ * bangunan=89). Tanpa ini satu nilai "terakhir menang" menimpa
+ * field lain (kasus live: lahan tercatat 89 karena 89 adalah
+ * penyebutan terakhir). Jangkar lahan: lahan/tanah/kavling;
+ * jangkar bangunan: bangunan/luas bangunan/tapak (tapak = jejak
+ * bangunan). Nilai yang dibatalkan ("bukan X") dikeluarkan.
+ * Penyebutan tanpa jangkar tidak dikembalikan (pemanggil memakai
+ * jalur generik lama untuk itu).
+ */
+export interface AnchoredAreaHit {
+  kind: 'land' | 'building';
+  valueM2: number;
+  original: string;
+  pos: number;
+}
+
+export function parseAnchoredAreas(text: string): AnchoredAreaHit[] {
+  const t = (text || '').toLowerCase();
+  const cancelled = cancelledAreaValues(t);
+  const out: AnchoredAreaHit[] = [];
+  for (const hit of findAreaMentions(t)) {
+    if (cancelled.includes(hit.valueM2)) continue;
+    const before = t.slice(Math.max(0, hit.pos - 40), hit.pos);
+    const landIdx = Math.max(before.lastIndexOf('lahan'), before.lastIndexOf('tanah'), before.lastIndexOf('kavling'));
+    const bldIdx = Math.max(before.lastIndexOf('bangunan'), before.lastIndexOf('tapak'));
+    if (landIdx < 0 && bldIdx < 0) continue;
+    out.push({
+      kind: landIdx > bldIdx ? 'land' : 'building',
+      valueM2: hit.valueM2,
+      original: hit.original,
+      pos: hit.pos,
+    });
+  }
+  return out;
+}
 
 /** Semua penyebutan volume (m³ / m3) pada teks, berurutan posisi. */
 export function findVolumeMentions(text: string): VolumeHit[] {

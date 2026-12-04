@@ -290,3 +290,190 @@ export function fillMachineTerbilang(html: string, fields: ContextField[]): stri
   }
   return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* Pembersihan scaffolding badan surat (fix28 cacat 2 & 4)             */
+/* ------------------------------------------------------------------ */
+
+interface ScaffoldBlock {
+  tag: string;
+  raw: string;
+  text: string;
+}
+
+const scaffoldStripTags = (s: string): string =>
+  s
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Pecah HTML draf menjadi blok tingkat atas (h/p/ul/ol/table/dll.). */
+function splitScaffoldBlocks(html: string): ScaffoldBlock[] {
+  const blocks: ScaffoldBlock[] = [];
+  const re = /<(h[1-6]|p|ul|ol|table|blockquote|hr)\b[^>]*>(?:[\s\S]*?<\/\1>)?/gi;
+  let m: RegExpExecArray | null;
+  let last = 0;
+  while ((m = re.exec(html))) {
+    if (m.index > last) {
+      const between = html.slice(last, m.index);
+      if (between.trim()) blocks.push({ tag: 'raw', raw: between, text: scaffoldStripTags(between) });
+    }
+    blocks.push({ tag: m[1].toLowerCase(), raw: m[0], text: scaffoldStripTags(m[0]) });
+    last = re.lastIndex;
+  }
+  if (last < html.length) {
+    const tail = html.slice(last);
+    if (tail.trim()) blocks.push({ tag: 'raw', raw: tail, text: scaffoldStripTags(tail) });
+  }
+  return blocks;
+}
+
+/** Judul seksi: elemen heading, atau paragraf yang seluruhnya tebal. */
+function scaffoldHeadingTitle(b: ScaffoldBlock): string | null {
+  if (/^h[1-6]$/.test(b.tag)) return b.text;
+  if (b.tag === 'p') {
+    const inner = b.raw.replace(/^<p\b[^>]*>/i, '').replace(/<\/p>$/i, '').trim();
+    if (/^<(strong|b)\b[^>]*>[\s\S]*<\/\1>$/i.test(inner) && b.text.length <= 80) return b.text;
+  }
+  return null;
+}
+
+const normalizeScaffoldTitle = (t: string): string =>
+  t
+    .toLowerCase()
+    .replace(/^\s*(?:\d{1,2}|[a-z])[.)]\s*/, '')
+    .replace(/[:.]\s*$/, '')
+    .trim();
+
+const META_LABELS = ['nomor', 'lampiran', 'sifat', 'perihal', 'tanggal'];
+
+/** Tabel meta (Uraian|Keterangan berlabel Nomor/Lampiran/...) → baris meta klasik. */
+function metaTableToClassicLines(tableRaw: string): string | null {
+  const rows: Array<[string, string]> = [];
+  const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let rm: RegExpExecArray | null;
+  while ((rm = rowRe.exec(tableRaw))) {
+    const cells = [...rm[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map((c) =>
+      scaffoldStripTags(c[1]),
+    );
+    if (cells.length >= 2) rows.push([cells[0], cells.slice(1).join(' ')]);
+  }
+  const metaRows = rows.filter(([label]) =>
+    META_LABELS.includes(label.toLowerCase().replace(/[:.]\s*$/, '')),
+  );
+  if (metaRows.length === 0) return null;
+  const lines = rows
+    .filter(([label]) => !/^(uraian|keterangan)$/i.test(label.trim()))
+    .map(([label, value]) => {
+      const clean = label.replace(/[:.]\s*$/, '').trim();
+      const titled = clean.charAt(0).toUpperCase() + clean.slice(1);
+      return `${titled}: ${value}`;
+    });
+  return `<p>${lines.join('<br>')}</p>`;
+}
+
+/**
+ * Bersihkan scaffolding badan surat dari keluaran AI (fix28 cacat 2):
+ * kop surat dirender dari profil di kepala lembar, jadi seksi badan
+ * "Kop Perusahaan" yang mengulang nama/alamat/telepon perusahaan
+ * dihilangkan; blok meta tampil klasik (baris Nomor/Lampiran/Sifat/
+ * Perihal) tanpa judul seksi "Blok Identitas Surat"; judul scaffolding
+ * "Isi Penawaran" dibuang tanpa menghilangkan isinya. HTML yang sudah
+ * klasik (jalur template) tidak berubah.
+ */
+export function cleanLetterScaffolding(html: string): string {
+  if (!html) return html;
+  const blocks = splitScaffoldBlocks(html);
+  const out: string[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const b = blocks[i];
+    const title = scaffoldHeadingTitle(b);
+    const norm = title ? normalizeScaffoldTitle(title) : '';
+    if (/^kop (perusahaan|surat|penyedia)$/.test(norm)) {
+      // Lewati seksi kop badan sampai judul sungguhan (h1–h6) berikutnya /
+      // awal meta / isi surat. Paragraf tebal nama perusahaan di dalam
+      // seksi kop adalah isi kop, bukan judul baru.
+      i++;
+      while (i < blocks.length) {
+        const nb = blocks[i];
+        if (/^h[1-6]$/.test(nb.tag)) break;
+        if (nb.tag === 'table') break;
+        if (/^(nomor|lampiran|sifat|perihal|yth\.?|dengan hormat)/i.test(nb.text)) break;
+        i++;
+      }
+      continue;
+    }
+    if (/^(blok )?identitas surat$/.test(norm)) {
+      i++; // judul scaffolding dibuang
+      const nb = blocks[i];
+      if (nb && nb.tag === 'table') {
+        const classic = metaTableToClassicLines(nb.raw);
+        out.push(classic ?? nb.raw);
+        i++;
+      }
+      continue;
+    }
+    if (/^isi (surat )?penawaran$/.test(norm) || norm === 'isi surat') {
+      i++; // judul scaffolding dibuang, isi sesudahnya dipertahankan
+      continue;
+    }
+    out.push(b.raw);
+    i++;
+  }
+  return out.join('');
+}
+
+/**
+ * Manifes lampiran selalu bernomor (fix28 cacat 4): daftar sesudah
+ * pengantar manifes yang ditulis model sebagai bullet (<ul>) atau
+ * paragraf polos diubah menjadi <ol> bernomor 1. 2. 3. 4. Daftar
+ * non-manifes tidak disentuh; manifes yang sudah <ol> tidak berubah.
+ */
+export function normalizeManifestNumbering(html: string): string {
+  if (!html) return html;
+  const blocks = splitScaffoldBlocks(html);
+  const isManifestIntro = (text: string): boolean =>
+    /manifes\s+lampiran/i.test(text) ||
+    /lampiran\s+(berikut|pendukung)/i.test(text) ||
+    /^lampiran\s*:$/i.test(text.trim());
+  const itemMarker = /^\s*(?:[-•*·]|\d{1,2}[.)])\s+/;
+  const out: string[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const b = blocks[i];
+    out.push(b.raw);
+    i++;
+    if (!isManifestIntro(b.text)) continue;
+    const nb = blocks[i];
+    if (!nb) break;
+    if (nb.tag === 'ul') {
+      out.push(nb.raw.replace(/<ul\b/i, '<ol').replace(/<\/ul>/i, '</ol>'));
+      i++;
+      continue;
+    }
+    if (nb.tag === 'p') {
+      const items: string[] = [];
+      let j = i;
+      while (j < blocks.length && blocks[j].tag === 'p') {
+        const t = blocks[j].text;
+        const marked = itemMarker.test(t);
+        if (!marked && (t.length > 160 || items.length === 0)) break;
+        if (!marked && items.length > 0 && t.length > 120) break;
+        const inner = blocks[j].raw
+          .replace(/^<p\b[^>]*>/i, '')
+          .replace(/<\/p>$/i, '')
+          .trim()
+          .replace(/^\s*(?:[-•*·]|\d{1,2}[.)])\s+/, '');
+        items.push(inner);
+        j++;
+      }
+      if (items.length >= 2 || (items.length === 1 && itemMarker.test(blocks[i].text))) {
+        out.push(`<ol>${items.map((it) => `<li>${it}</li>`).join('')}</ol>`);
+        i = j;
+      }
+    }
+  }
+  return out.join('');
+}

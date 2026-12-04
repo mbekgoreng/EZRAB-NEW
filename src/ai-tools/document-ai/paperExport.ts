@@ -279,6 +279,84 @@ export async function registerPresetPdfFont(
   }
 }
 
+export interface KopLayoutGeometry {
+  /** Baseline baris nama pertama dari y awal kop (mm). */
+  nameFirstBaselineOffset: number;
+  /** Langkah antarbaris nama (mm). */
+  nameStepMm: number;
+  /** Baseline baris kontak pertama dari y awal kop (mm). */
+  contactFirstBaselineOffset: number;
+  /** Langkah antarbaris kontak (mm). */
+  contactStepMm: number;
+  /** Total tinggi blok kop sebelum garis (mm). */
+  advanceMm: number;
+  /** Posisi garis ganda kop dari y awal kop (mm) = advanceMm. */
+  ruleOffsetMm: number;
+}
+
+/**
+ * Geometri kop terstruktur dari JUMLAH BARIS NYATA nama & kontak
+ * (fix28 cacat 1): kontak/nama yang ter-wrap menambah tinggi blok,
+ * sehingga garis ganda selalu di bawah baseline baris terakhir.
+ * Kop satu baris menghasilkan advance yang identik dengan perilaku
+ * lama (tanpa regresi visual).
+ */
+export function kopLayoutGeometry(input: {
+  layout: 'left' | 'center' | 'minimal';
+  nameLines: number;
+  contactLines: number;
+  logoH: number;
+  nameSize: number;
+  kopMetaSize: number;
+}): KopLayoutGeometry {
+  const nameStepMm = ptToMm(input.nameSize) * 1.15;
+  const contactStepMm = ptToMm(input.kopMetaSize) * 1.3;
+  const nameBlock =
+    ptToMm(input.nameSize) + Math.max(0, input.nameLines - 1) * nameStepMm;
+  const contactBlock =
+    ptToMm(input.kopMetaSize) + Math.max(0, input.contactLines - 1) * contactStepMm;
+  if (input.layout === 'center') {
+    const logoOffset = input.logoH > 0 ? input.logoH + 3 : 0;
+    const nameBlockCenter = input.nameLines > 0 ? nameBlock : 0;
+    const afterName = logoOffset + (input.nameLines > 0 ? nameBlockCenter + 2 : 0);
+    const advanceMm =
+      afterName + (input.contactLines > 0 ? contactBlock + 1.5 : 0) + 1.5;
+    return {
+      nameFirstBaselineOffset: logoOffset + ptToMm(input.nameSize),
+      nameStepMm,
+      contactFirstBaselineOffset: afterName + ptToMm(input.kopMetaSize),
+      contactStepMm,
+      advanceMm,
+      ruleOffsetMm: advanceMm,
+    };
+  }
+  if (input.layout === 'minimal') {
+    const advanceMm =
+      Math.max(
+        nameBlock,
+        ptToMm(input.nameSize) + Math.max(0, input.contactLines - 1) * contactStepMm,
+      ) + 2;
+    return {
+      nameFirstBaselineOffset: ptToMm(input.nameSize),
+      nameStepMm,
+      contactFirstBaselineOffset: ptToMm(input.nameSize),
+      contactStepMm,
+      advanceMm,
+      ruleOffsetMm: advanceMm,
+    };
+  }
+  // left (default)
+  const advanceMm = Math.max(input.logoH, nameBlock + contactBlock + 4) + 2;
+  return {
+    nameFirstBaselineOffset: ptToMm(input.nameSize),
+    nameStepMm,
+    contactFirstBaselineOffset: nameBlock + ptToMm(input.kopMetaSize) + 2,
+    contactStepMm,
+    advanceMm,
+    ruleOffsetMm: advanceMm,
+  };
+}
+
 export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
   const t: PaperTypography = resolveTypography(input.preset);
   const landscape = input.orientation === 'landscape';
@@ -352,24 +430,63 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
     const nameSize = kopNameSizeFor(p.name, t);
     const nameUpper = p.name.trim().toUpperCase();
     doc.setTextColor(0, 0, 0);
+    // Baris nyata nama & kontak (fix28 cacat 1): garis kop dihitung dari
+    // tinggi blok sebenarnya agar tidak mencoret baris kontak ter-wrap.
+    const splitLines = (text: string, maxW: number): string[] =>
+      text ? (doc.splitTextToSize(text, Math.max(10, maxW)) as string[]) : [];
     if (p.layout === 'center') {
       if (logoW > 0) doc.addImage(p.logoDataUrl!, 'PNG', (pageW - logoW) / 2, y, logoW, logoH);
-      let ty = y + (logoW > 0 ? logoH + 3 : 0);
       doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(nameSize);
-      if (nameUpper) { doc.text(nameUpper, pageW / 2, ty + ptToMm(nameSize), { align: 'center' }); ty += ptToMm(nameSize) + 2; }
+      const nameLines = splitLines(nameUpper, contentW);
       doc.setFont(pdfFamily, 'normal');
       doc.setFontSize(t.kopMetaSize);
-      if (contact) { doc.text(contact, pageW / 2, ty + ptToMm(t.kopMetaSize), { align: 'center', maxWidth: contentW }); ty += ptToMm(t.kopMetaSize) + 1.5; }
-      y = ty + 1.5;
+      const contactLines = splitLines(contact, contentW);
+      const g = kopLayoutGeometry({
+        layout: 'center',
+        nameLines: nameLines.length,
+        contactLines: contactLines.length,
+        logoH: logoW > 0 ? logoH : 0,
+        nameSize,
+        kopMetaSize: t.kopMetaSize,
+      });
+      doc.setFont(pdfFamily, 'bold');
+      doc.setFontSize(nameSize);
+      nameLines.forEach((ln, i) =>
+        doc.text(ln, pageW / 2, y + g.nameFirstBaselineOffset + i * g.nameStepMm, { align: 'center' }),
+      );
+      doc.setFont(pdfFamily, 'normal');
+      doc.setFontSize(t.kopMetaSize);
+      contactLines.forEach((ln, i) =>
+        doc.text(ln, pageW / 2, y + g.contactFirstBaselineOffset + i * g.contactStepMm, { align: 'center' }),
+      );
+      y += g.advanceMm;
     } else if (p.layout === 'minimal') {
       doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(nameSize);
-      if (nameUpper) doc.text(nameUpper, m.left, y + ptToMm(nameSize));
+      const nameLines = splitLines(nameUpper, contentW * 0.45);
       doc.setFont(pdfFamily, 'normal');
       doc.setFontSize(t.kopMetaSize);
-      if (contact) doc.text(contact, pageW - m.right, y + ptToMm(nameSize), { align: 'right', maxWidth: contentW * 0.55 });
-      y += ptToMm(nameSize) + 2;
+      const contactLines = splitLines(contact, contentW * 0.55);
+      const g = kopLayoutGeometry({
+        layout: 'minimal',
+        nameLines: nameLines.length,
+        contactLines: contactLines.length,
+        logoH: 0,
+        nameSize,
+        kopMetaSize: t.kopMetaSize,
+      });
+      doc.setFont(pdfFamily, 'bold');
+      doc.setFontSize(nameSize);
+      nameLines.forEach((ln, i) =>
+        doc.text(ln, m.left, y + g.nameFirstBaselineOffset + i * g.nameStepMm),
+      );
+      doc.setFont(pdfFamily, 'normal');
+      doc.setFontSize(t.kopMetaSize);
+      contactLines.forEach((ln, i) =>
+        doc.text(ln, pageW - m.right, y + g.contactFirstBaselineOffset + i * g.contactStepMm, { align: 'right' }),
+      );
+      y += g.advanceMm;
     } else {
       // left: logo kiri (tinggi 2,2 cm), identitas kanan logo
       let textX = m.left;
@@ -377,13 +494,32 @@ export async function exportPaperPdf(input: PaperExportInput): Promise<void> {
         doc.addImage(p.logoDataUrl!, 'PNG', m.left, y, logoW, logoH);
         textX = m.left + logoW + 6;
       }
+      const textW = pageW - m.right - textX;
       doc.setFont(pdfFamily, 'bold');
       doc.setFontSize(nameSize);
-      if (nameUpper) doc.text(nameUpper, textX, y + ptToMm(nameSize), { maxWidth: pageW - m.right - textX });
+      const nameLines = splitLines(nameUpper, textW);
       doc.setFont(pdfFamily, 'normal');
       doc.setFontSize(t.kopMetaSize);
-      if (contact) doc.text(contact, textX, y + ptToMm(nameSize) + ptToMm(t.kopMetaSize) + 2, { maxWidth: pageW - m.right - textX });
-      y += Math.max(logoH, ptToMm(nameSize + t.kopMetaSize) + 4) + 2;
+      const contactLines = splitLines(contact, textW);
+      const g = kopLayoutGeometry({
+        layout: 'left',
+        nameLines: nameLines.length,
+        contactLines: contactLines.length,
+        logoH,
+        nameSize,
+        kopMetaSize: t.kopMetaSize,
+      });
+      doc.setFont(pdfFamily, 'bold');
+      doc.setFontSize(nameSize);
+      nameLines.forEach((ln, i) =>
+        doc.text(ln, textX, y + g.nameFirstBaselineOffset + i * g.nameStepMm),
+      );
+      doc.setFont(pdfFamily, 'normal');
+      doc.setFontSize(t.kopMetaSize);
+      contactLines.forEach((ln, i) =>
+        doc.text(ln, textX, y + g.contactFirstBaselineOffset + i * g.contactStepMm),
+      );
+      y += g.advanceMm;
     }
     drawKopRule(accent);
   }

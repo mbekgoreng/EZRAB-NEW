@@ -300,6 +300,18 @@ export function requestBuildingFamily(spec: UniversalSpec): BuildingFamily | nul
             if (/\bvilla\b/.test(t)) return 'hospitality-villa';
             if (/\bballroom\b/.test(t)) return 'hospitality-venue';
           }
+          // ASELOLE (2026-12-04) — 'villa' telanjang terklasifikasi
+          // rumah oleh taksonomi, tetapi fungsi yang diminta adalah
+          // villa (template villa kini hospitality-villa). Kata villa
+          // pada teks mentah → hospitality-villa, KECUALI konteksnya
+          // perumahan/klaster (villa di sana hanya nama/jenis unit
+          // perumahan — fungsi hunian biasa).
+          if (fam === 'residential-house') {
+            const t = spec.rawText.toLowerCase();
+            if (/\bvilla\b/.test(t) && !/\b(perumahan|klaster|cluster|komplek)\b/.test(t)) {
+              return 'hospitality-villa';
+            }
+          }
           // 'bangunan-publik' adalah wadah kasar (perpustakaan,
           // masjid, gereja, aula) — sempurnakan dengan jenis
           // spesifiknya: perpustakaan adalah fasilitas pendidikan,
@@ -338,7 +350,16 @@ export function templateBuildingFamilies(t: RabTemplate): BuildingFamily[] {
   if (override) return override;
   const hay = `${t.name} ${t.subcategory ?? ''}`.toLowerCase();
   switch (t.category) {
-    case 'RUMAH_TINGGAL': return ['residential-house'];
+    case 'RUMAH_TINGGAL':
+      // ASELOLE (2026-12-04) — template villa (subkategori Villa &
+      // Resort / nama villa) adalah hospitality-villa, bukan hunian
+      // biasa: untuk permintaan perumahan/rumah tapak ia fungsi lain
+      // (villa mewah 2 lantai + private pool terpilih untuk klaster
+      // perumahan 1 lantai pada kasus live). Permintaan "villa"
+      // telanjang tetap dilayani: requestBuildingFamily memetakan
+      // kata villa ke hospitality-villa.
+      if (/villa/.test(hay)) return ['hospitality-villa'];
+      return ['residential-house'];
     case 'HOTEL_HOSPITALITY':
       if (/villa/.test(hay)) return ['hospitality-villa'];
       if (/ballroom|venue/.test(hay)) return ['hospitality-venue'];
@@ -354,6 +375,48 @@ export function templateBuildingFamilies(t: RabTemplate): BuildingFamily[] {
       return ['generic'];
     default: return ['generic'];
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Subsistem mayor (ASELOLE 2026-12-04)                                */
+/*                                                                     */
+/* Template yang MEMBAWA subsistem mayor (kolam renang, STP/IPAL,     */
+/* ballroom) tidak boleh dipilih untuk permintaan yang tidak          */
+/* menyebut subsistem itu — kasus live: "Villa Tropis Modern          */
+/* (Private Pool)" terpilih untuk klaster perumahan dan luas kolam    */
+/* diisi 89 m² mengikuti luas bangunan (kolam karangan), dan          */
+/* template STP/IPAL terpilih untuk permintaan perumahan lewat        */
+/* pemilihan ulang luas. Subsistem terdeteksi dari nama/subkategori/  */
+/* parameter template; permintaan dari kata kunci teks pengguna.      */
+/* ------------------------------------------------------------------ */
+
+export type MajorSubsystem = 'kolam' | 'stp-ipal' | 'ballroom';
+
+const SUBSYSTEM_LABELS: Record<MajorSubsystem, string> = {
+  kolam: 'kolam renang',
+  'stp-ipal': 'STP/IPAL (pengolahan air limbah)',
+  ballroom: 'ballroom/venue',
+};
+
+/** Subsistem mayor yang dibawa sebuah template. */
+export function templateMajorSubsystems(t: RabTemplate): MajorSubsystem[] {
+  const hay = `${t.name} ${t.subcategory ?? ''}`.toLowerCase();
+  const paramHay = (t.parameters || []).map((p) => `${p.key} ${p.label}`).join(' ').toLowerCase();
+  const out: MajorSubsystem[] = [];
+  if (/kolam renang|private pool|swimming pool/.test(hay) || /\b(pool|kolam)\b/.test(paramHay)) out.push('kolam');
+  if (/\bstp\b|\bipal\b|biofilter|pengolahan air limbah|instalasi pengolahan/.test(hay)) out.push('stp-ipal');
+  if (/ballroom/.test(hay)) out.push('ballroom');
+  return out;
+}
+
+/** Subsistem mayor yang benar-benar diminta pengguna pada spek ini. */
+export function requestedMajorSubsystems(spec: UniversalSpec): MajorSubsystem[] {
+  const t = (spec.rawText || '').toLowerCase();
+  const out: MajorSubsystem[] = [];
+  if (/\bkolam\b/.test(t)) out.push('kolam');
+  if (/\bstp\b|\bipal\b|air limbah|biofilter|pengolahan limbah/.test(t)) out.push('stp-ipal');
+  if (/ballroom/.test(t)) out.push('ballroom');
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -765,6 +828,36 @@ function assessCandidate(
           violations.push({
             kind: 'scope-coverage',
             reason: `template subsistem ${subs.join('/')} — permintaan meminta ${sig.mepSubsystems.join(', ')}`,
+          });
+        }
+      }
+    }
+  }
+
+  /* S2 (ASELOLE) — subsistem mayor tak diminta: template berkolam/
+   * ber-STP/ber-ballroom untuk permintaan tanpa subsistem itu adalah
+   * fungsi lain yang menyamar — ditolak di semua scope (kasus live:
+   * villa private pool untuk perumahan; STP untuk perumahan). Scope
+   * yang MEMANG subsistem itu (olahraga untuk kolam) tetap sah karena
+   * permintaannya menyebut kata kuncinya. Pengecualian keluarga asal:
+   * kolam/ballroom adalah fasilitas standar keluarga hospitality
+   * (hotel bintang memang berkolam — deskripsi template menyatakannya)
+   * sehingga tidak asing bagi permintaan hotel/villa/venue. */
+  {
+    const carried = templateMajorSubsystems(t);
+    if (carried.length > 0) {
+      const requested = new Set(requestedMajorSubsystems(spec));
+      const reqFamily = requestBuildingFamily(spec);
+      const SUBSYSTEM_HOME: Record<MajorSubsystem, string[]> = {
+        kolam: ['hospitality-hotel', 'hospitality-villa', 'hospitality-venue'],
+        ballroom: ['hospitality-hotel', 'hospitality-villa', 'hospitality-venue'],
+        'stp-ipal': [],
+      };
+      for (const sub of carried) {
+        if (!requested.has(sub) && !(reqFamily != null && SUBSYSTEM_HOME[sub].includes(reqFamily))) {
+          violations.push({
+            kind: 'scope-coverage',
+            reason: `template membawa subsistem ${SUBSYSTEM_LABELS[sub]} yang tidak Anda sebut — subsistem itu tidak boleh ditambahkan diam-diam`,
           });
         }
       }

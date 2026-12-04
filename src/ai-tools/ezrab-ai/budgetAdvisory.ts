@@ -113,6 +113,11 @@ export function detectBudgetAdvisoryIntent(rawText: string): BudgetAdvisoryDetec
 
 export interface BudgetAdvisoryContext {
   projectId: string | null;
+  /** Percakapan pemilik konteks (audit lintas sektor 2026-12-04):
+   * konteks advisory tidak boleh memasok luas/tipe ke percakapan
+   * lain pada proyek yang sama. Absen = konteks lama tanpa cap
+   * percakapan (tetap diterima demi kompatibilitas). */
+  conversationId?: string | null;
   budgetIdr: number;
   floors: number;
   needs: RabNeeds;
@@ -121,9 +126,17 @@ export interface BudgetAdvisoryContext {
 
 let lastBudgetAdvisoryContext: BudgetAdvisoryContext | null = null;
 
-export function getLastBudgetAdvisoryContext(projectId: string | null): BudgetAdvisoryContext | null {
+export function getLastBudgetAdvisoryContext(
+  projectId: string | null,
+  conversationId?: string | null,
+): BudgetAdvisoryContext | null {
   if (!lastBudgetAdvisoryContext) return null;
   if (lastBudgetAdvisoryContext.projectId !== projectId) return null;
+  if (
+    conversationId !== undefined &&
+    lastBudgetAdvisoryContext.conversationId != null &&
+    lastBudgetAdvisoryContext.conversationId !== conversationId
+  ) return null;
   return lastBudgetAdvisoryContext;
 }
 

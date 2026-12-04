@@ -34,7 +34,12 @@ import { htmlToPaperBlocks } from '../paperModel';
 import { exportPaperPdf, exportPaperDocx } from '../paperExport';
 import { PAPER_PRESET_GROUPS, PAPER_PRESET_ORDER, PAPER_TYPOGRAPHY, type PaperPresetId } from '../paperTypography';
 import { validateFormalText, normalizeFormalText } from '../formalValidator';
-import { formatDocumentNumber } from '../docNumbering';
+import {
+  documentCodesFor,
+  documentNumberCode,
+  formatDocumentNumber,
+  resolveExportDocumentNumber,
+} from '../docNumbering';
 import { CompanyIdentityPanel, MyTemplatesPanel, SavedDocsPanel } from './DocPanels';
 import { DocContextPanel, CONTEXT_FIELD_LABELS } from './DocContextPanel';
 import {
@@ -51,7 +56,13 @@ import { CreditBalance } from '../../../ai-credits/components/CreditBalance';
 import '../../../ai-credits/ai-credits.css';
 import { tariffFor } from '../../../ai-credits/config';
 import { aiDocumentDemoNotice, resolveAiFeatureGate } from '../../../ai-credits/featureGate';
-import { collectProjectContext, detectMissingFields, fillMachineTerbilang } from '../contextAdapter';
+import {
+  cleanLetterScaffolding,
+  collectProjectContext,
+  detectMissingFields,
+  fillMachineTerbilang,
+  normalizeManifestNumbering,
+} from '../contextAdapter';
 import { approveDraft, buildTranslatedDraft, deriveDisplayStatus, pushVersion, restoreVersion } from '../store';
 import {
   consumeDocAiGenerateRun,
@@ -554,13 +565,24 @@ export const DocCreator: React.FC<{
 
   /* Isi nomor saran otomatis saat template/subjenis/proyek berubah dan
    * field nomor masih kosong — pengguna yang mengosongkan field secara
-   * manual tidak diisi ulang (efek tidak bergantung fieldValues). */
+   * manual tidak diisi ulang (efek tidak bergantung fieldValues).
+   * Nomor berkode jenis LAIN (basi dari template sebelumnya dalam sesi
+   * yang sama) diganti saran template kini (fix28 cacat 3); nomor
+   * kustom tanpa kode dikenal tidak disentuh. */
   useEffect(() => {
     if (!effectiveMeta?.documentCode) return;
-    if ((fieldValues.nomorDokumen || '').trim()) return;
     if (!effectiveMeta.fields.some((f) => f.key === 'nomorDokumen')) return;
+    const current = (fieldValues.nomorDokumen || '').trim();
+    if (current) {
+      const code = documentNumberCode(current);
+      const valid = new Set(documentCodesFor(templateId));
+      if (effectiveMeta.documentCode) valid.add(effectiveMeta.documentCode);
+      // Kosong → isi saran; berkode sah/kustom → biarkan; berkode jenis
+      // lain (basi) → ganti saran template kini.
+      if (!code || valid.has(code)) return;
+    }
     const suggestion = suggestedDocNumber(effectiveMeta, templateId, fieldValues.tanggalDokumen);
-    if (suggestion) setFieldValues((v) => (v.nomorDokumen?.trim() ? v : { ...v, nomorDokumen: suggestion }));
+    if (suggestion) setFieldValues((v) => ({ ...v, nomorDokumen: suggestion }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templateId, subtypeId, projectId, effectiveMeta?.documentCode]);
 
@@ -707,7 +729,13 @@ export const DocCreator: React.FC<{
       // plainToHtml yang memang menolak menafsirkan markdown.
       // Terbilang diisi mesin secara deterministik bila draf menyebut
       // angka kanonis (model kerap meninggalkan [ISI: terbilang]).
-      const newHtml = fillMachineTerbilang(markdownToHtml(reply), contextFields);
+      // Scaffolding badan surat dibersihkan (fix28: seksi kop badan,
+      // judul "Blok Identitas Surat"/"Isi Penawaran") dan manifes
+      // lampiran dinormalisasi bernomor.
+      const newHtml = fillMachineTerbilang(
+        normalizeManifestNumbering(cleanLetterScaffolding(markdownToHtml(reply))),
+        contextFields,
+      );
       setGenMissing(res.missingFields);
       setGenTruncated(res.truncated === true);
       if (isRegen && draft) {
@@ -872,7 +900,10 @@ export const DocCreator: React.FC<{
         failDocAiGenerate(funnelRunId, msg);
         return { ok: false, error: msg };
       }
-      const newHtml = fillMachineTerbilang(markdownToHtml(res.content || ''), funnelContext);
+      const newHtml = fillMachineTerbilang(
+        normalizeManifestNumbering(cleanLetterScaffolding(markdownToHtml(res.content || ''))),
+        funnelContext,
+      );
       const rec: DraftRecord = {
         id: newId('draft'),
         templateId: req.choice.templateId,
@@ -1210,12 +1241,15 @@ export const DocCreator: React.FC<{
     // sebelumnya contoh mentah dipakai apa adanya sehingga data pengguna
     // tergantikan data dummy.
     const merged = applyUserDataToSampleHtml(sample, effectiveMeta, fieldValues, sampleMergeContext());
+    // Jalur template pun melewati pembersihan scaffolding + normalisasi
+    // manifes yang sama (fix28) — contoh yang sudah klasik tidak berubah.
+    const cleanMergedHtml = normalizeManifestNumbering(cleanLetterScaffolding(merged.html));
     const rec: DraftRecord = {
       id: newId('draft'),
       templateId,
       templateName: docName,
       title: `${docName} — ${project?.name || t('ai.doc.create.no_project')}`,
-      content: merged.html,
+      content: cleanMergedHtml,
       contentFormat: 'html',
       projectId: project?.id,
       projectName: project?.name,
@@ -1252,6 +1286,7 @@ export const DocCreator: React.FC<{
       ...(funnelNomor ? { nomorDokumen: funnelNomor } : {}),
     };
     const merged = applyUserDataToSampleHtml(meta.sampleHtml, meta, funnelFieldValues, sampleMergeContext());
+    const cleanMergedHtml = normalizeManifestNumbering(cleanLetterScaffolding(merged.html));
     const funnelContext = collectProjectContext(project ?? null, defaultProfile, {
       templateMeta: meta,
       sources: { project: true, company: true },
@@ -1261,7 +1296,7 @@ export const DocCreator: React.FC<{
       templateId: req.choice.templateId,
       templateName: docName,
       title: `${docName} — ${project?.name || t('ai.doc.create.no_project')}`,
-      content: merged.html,
+      content: cleanMergedHtml,
       contentFormat: 'html',
       projectId: project?.id,
       projectName: project?.name,
@@ -1280,10 +1315,10 @@ export const DocCreator: React.FC<{
     );
     setGenTruncated(false);
     loadingRef.current = true;
-    setHtml(merged.html);
+    setHtml(cleanMergedHtml);
     setEditorKey((k) => k + 1);
     await persist(rec);
-    return { ok: true, draft: rec, html: merged.html };
+    return { ok: true, draft: rec, html: cleanMergedHtml };
   };
 
   /* ---------------- ekspor kertas & cetak (Fase B3) ---------------- */
@@ -1314,12 +1349,15 @@ export const DocCreator: React.FC<{
     setExporting(kind);
     setError(null);
     try {
-      // Nomor dokumen untuk footer ekspor: field nomor bila terisi,
-      // selain itu nomor yang tertulis pada dokumen itu sendiri.
-      const documentNumber =
-        (fieldValues.nomorDokumen || '').trim() ||
-        /Nomor\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9/.-]*)/.exec(toPlainText(html, 'html'))?.[1] ||
-        undefined;
+      // Nomor dokumen untuk footer ekspor: nomor dokumen ITU SENDIRI
+      // (fix28 cacat 3) — field berkode jenis lain (basi dari template
+      // sebelumnya) tidak menang atas nomor tertulis pada dokumen.
+      const documentNumber = resolveExportDocumentNumber({
+        fieldValue: fieldValues.nomorDokumen,
+        documentText: toPlainText(html, 'html'),
+        templateId: draft.templateId,
+        subtypeId: subtypeId || undefined,
+      });
       const input = {
         title: draft.title,
         blocks: htmlToPaperBlocks(html),

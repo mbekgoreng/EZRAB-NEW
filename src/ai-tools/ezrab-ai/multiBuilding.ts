@@ -22,6 +22,7 @@
  */
 
 import type { UniversalIntakeContext } from './universalIntake';
+import { stripProjectNamePhrases } from './universalTaxonomy';
 import { stripLandPhrases } from './rabNeeds';
 
 export interface BuildingFloorFunction {
@@ -374,7 +375,9 @@ export function applyBuildingsToContext(
   ctx: UniversalIntakeContext,
   text: string,
 ): boolean {
-  const parsed = parseBuildingsFromText(text);
+  // ASELOLE (2026-12-04) — kata kunci bangunan di dalam NAMA proyek
+  // ("dengan nama gedung aselole") bukan penyebutan bangunan.
+  const parsed = parseBuildingsFromText(stripProjectNamePhrases(text));
   if (parsed.length === 0) return false;
   let next = cloneBuildings(ctx.buildings ?? []);
   // GATE 2 — hitungan murni ("2 gedung") adalah pernyataan TOTAL,

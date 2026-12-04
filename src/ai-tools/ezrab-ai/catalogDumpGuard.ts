@@ -33,6 +33,39 @@ export function isCatalogListText(text: string): boolean {
   return false;
 }
 
+/**
+ * ASELOLE (2026-12-04) — bentuk dump pencarian AHSP mentah: jawaban
+ * yang menyuruh pengguna mempersempit kata kunci alih-alih memilihkan
+ * item ("Hasil cocok sebagian…", "kata kunci terlalu umum — N item
+ * cocok… Persempit…", atau ≥3 paragraf "Sumber koefisien:" berurutan
+ * dari daftar hasil pencarian). Jawaban AHSP yang sah adalah pilihan
+ * tersusun (item terpilih + basis + alternatif singkat); bentuk dump
+ * tidak boleh menjadi jawaban akhir.
+ */
+export function isSearchDumpText(text: string): boolean {
+  const t = text ?? '';
+  if (/Hasil cocok sebagian/i.test(t)) return true;
+  if (/Persempit dengan nama pekerjaan/i.test(t)) return true;
+  if (/kata kunci[^.]{0,60}terlalu umum[^.]{0,80}\d+\s*item cocok/i.test(t)) return true;
+  const provenanceCount = (t.match(/Sumber koefisien:/g) ?? []).length;
+  if (provenanceCount >= 3) return true;
+  return false;
+}
+
+/** Honest replacement for a blocked AHSP search dump. */
+export function searchDumpFallbackText(language: ChatLanguage = 'id'): string {
+  if (language === 'en') {
+    return (
+      "I can't show raw search results as an answer. Tell me the work item you need priced " +
+      '(for example "stone masonry foundation" or "plastering 1:4") and I will pick the matching AHSP item for you.'
+    );
+  }
+  return (
+    'Saya tidak bisa menampilkan daftar hasil pencarian mentah sebagai jawaban. Sebutkan pekerjaan yang mau dicarikan harganya ' +
+    '(misalnya "pondasi batu kali" atau "plesteran 1:4") dan saya pilihkan item AHSP yang cocok beserta basis harganya.'
+  );
+}
+
 /** Honest replacement for a blocked catalog dump — no list, no invented
  *  figures, in the user's language. */
 export function catalogDumpFallbackText(language: ChatLanguage = 'id'): string {

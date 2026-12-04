@@ -113,6 +113,7 @@ import {
   parseAnchoredLinear,
   parseCountMentions,
   parseVolumeMention,
+  parseAnchoredAreas,
 } from './universalTaxonomy';
 import type {
   UniversalFamily,
@@ -524,6 +525,37 @@ export interface UniversalIntakeContext {
    * spread `rest` di serialize (data JSON polos).
    */
   house?: HouseSpecView;
+  /**
+   * ASELOLE (2026-12-04) — klaster perumahan: N unit rumah identik
+   * (desain & ukuran sama) dimodelkan sebagai SATU spesifikasi unit
+   * × N, bukan N gedung berbeda. Null bila bukan klaster. Unit
+   * tipikalnya hidup di `buildings` (id 'unit-tipikal').
+   */
+  cluster: { unitCount: number; identical: boolean } | null;
+  /** Luas teras per unit (m²) — bagian dari luas bangunan total unit. */
+  terraceAreaM2: number | null;
+  /**
+   * Selisih luas bangunan disebut vs hasil kali dimensi denah
+   * (mis. disebut 89 m², dimensi 6×13,5 = 81 m²). Ditanyakan
+   * SEKALI; sesudah pengguna menjawab (teras/area tambahan atau
+   * dimensi yang berlaku) `resolved` true dan tidak ditanyakan lagi.
+   */
+  areaDiscrepancy: { statedM2: number; computedM2: number; resolved: boolean; resolution: string | null } | null;
+  /**
+   * Spesifikasi komposisi kustom terkonfirmasi (jalur tanpa
+   * template): struktur, atap, ruang — diisi dari jawaban pengguna
+   * selama percakapan; null = belum disebut (asumsi berlabel dipakai
+   * saat komposisi, dinyatakan terbuka).
+   */
+  customSpec: {
+    structureType: string | null;
+    roofType: string | null;
+    wallHeightM: number | null;
+    bedrooms: number | null;
+    bathrooms: number | null;
+    livingRooms: number | null;
+    noTemplate: boolean;
+  };
 }
 
 export const emptyUniversalIntake = (): UniversalIntakeContext => ({
@@ -576,6 +608,18 @@ export const emptyUniversalIntake = (): UniversalIntakeContext => ({
   askedKeys: [],
   forceGenerate: false,
   combinedText: '',
+  cluster: null,
+  terraceAreaM2: null,
+  areaDiscrepancy: null,
+  customSpec: {
+    structureType: null,
+    roofType: null,
+    wallHeightM: null,
+    bedrooms: null,
+    bathrooms: null,
+    livingRooms: null,
+    noTemplate: false,
+  },
 });
 
 const fmtNum = (v: number): string => v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
@@ -587,6 +631,188 @@ function syncBudgetCoverageMirror(ctx: UniversalIntakeContext): void {
   const desc = describeBudgetCoverage(ctx.budget?.coverage);
   ctx.technicalSpecs = ctx.technicalSpecs.filter((s) => !s.startsWith(BUDGET_COVERAGE_SPEC_PREFIX));
   if (desc) ctx.technicalSpecs.push(`${BUDGET_COVERAGE_SPEC_PREFIX}${desc}`);
+}
+
+/* ------------------------------------------------------------------ */
+/* ASELOLE (2026-12-04) — negasi disiplin, klaster perumahan, lantai   */
+/* universal. Tiga mekanisme koreksi yang hilang pada kasus live:      */
+/* koreksi pengguna wajib mengubah state brief seketika.               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Frasa negasi disiplin pada satu giliran: "tidak ada gedung",
+ * "bukan pekerjaan gedung", "tanpa gedung", "gedung tidak ada",
+ * dan eksklusivitas "hanya perumahan". Mengembalikan frasa yang
+ * dinegasikan (untuk dicocokkan ke def sekunder) + frasa eksklusif
+ * "hanya X" bila ada.
+ */
+export function parseDisciplineNegations(text: string): { negatedPhrases: string[]; exclusivePhrase: string | null } {
+  const t = ` ${(text || '').toLowerCase().replace(/\s+/g, ' ')} `;
+  const negatedPhrases: string[] = [];
+  for (const m of t.matchAll(/\b(?:tidak ada|nggak ada|ga ada|bukan|tanpa|tidak termasuk|bukanlah)\s+(?:pekerjaan\s+|bagian\s+)?([a-z][a-z ]{2,30}?)(?=\s*(?:,|;|\.|$|\bhanya\b|\bmelainkan\b|\btapi\b|\bitu\b))/g)) {
+    const p = m[1].trim();
+    if (p && !/^(itu|ini|yang|ada)$/.test(p)) negatedPhrases.push(p);
+  }
+  for (const m of t.matchAll(/\b([a-z][a-z ]{2,30}?)\s+tidak ada\b/g)) {
+    const p = m[1].trim();
+    if (p && !negatedPhrases.includes(p)) negatedPhrases.push(p);
+  }
+  const excl = t.match(/\bhanya\s+([a-z][a-z ]{2,30}?)(?=\s*(?:,|;|\.|$))/);
+  return { negatedPhrases, exclusivePhrase: excl ? excl[1].trim() : null };
+}
+
+/**
+ * Terapkan negasi disiplin ke konteks: sekunder/cakupan yang cocok
+ * dengan frasa negasi dihapus (dicatat di scopeRemoved + riwayat
+ * koreksi); "hanya X" menghapus sekunder yang tidak cocok dengan X.
+ * Model bangunan generik gedung-* ikut gugur bila disiplin gedung
+ * dinegasikan (bangunan bernama spesifik dengan data tidak disentuh
+ * kecuali klaster mengkolapskannya — lihat applyHousingCluster).
+ */
+export function applyDisciplineNegations(ctx: UniversalIntakeContext, raw: string): void {
+  const { negatedPhrases, exclusivePhrase } = parseDisciplineNegations(raw);
+  if (negatedPhrases.length === 0 && !exclusivePhrase) return;
+  const matchesPhrase = (d: SubcategoryDef, phrase: string): boolean => d.detect.test(` ${phrase} `);
+  const removeDef = (d: SubcategoryDef, why: string): void => {
+    ctx.secondary = ctx.secondary.filter((s) => s.id !== d.id);
+    // Entri cakupan terkonfirmasi ikut dibersihkan — termasuk entri
+    // berlabel sama tanpa subcategoryId (jalur kuesioner/konfirmasi
+    // lain), agar brief tidak menampilkan disiplin yang sama sebagai
+    // terkonfirmasi DAN terhapus sekaligus.
+    ctx.scopeConfirmed = ctx.scopeConfirmed.filter(
+      (s) => s.subcategoryId !== d.id && s.label !== d.label,
+    );
+    if (!ctx.scopeRemoved.includes(d.label)) ctx.scopeRemoved.push(d.label);
+    if (!ctx.corrections.some((c) => c.key === `negasi-${d.id}`)) {
+      ctx.corrections.push({ key: `negasi-${d.id}`, from: `Disiplin tambahan: ${d.label}`, to: `dihapus (${why})` });
+    }
+  };
+  for (const phrase of negatedPhrases) {
+    for (const d of [...ctx.secondary]) {
+      if (matchesPhrase(d, phrase)) removeDef(d, `pengguna menyatakan bukan/tidak ada ${phrase}`);
+    }
+    // Negasi gedung juga menggugurkan model gedung generik tanpa data
+    // (mis. "Gedung 1" hasil parse "semua bangunan 1 lantai").
+    if (/\bgedung\b/.test(phrase)) {
+      ctx.buildings = ctx.buildings.filter(
+        (b) => !(/^gedung-\d+$/.test(b.id) && b.buildingAreaM2 == null && b.lengthM == null),
+      );
+    }
+  }
+  if (exclusivePhrase) {
+    for (const d of [...ctx.secondary]) {
+      if (!matchesPhrase(d, exclusivePhrase)) removeDef(d, `pengguna menyatakan hanya ${exclusivePhrase}`);
+    }
+  }
+  if (ctx.secondary.length === 0 && ctx.primary) ctx.isMulti = false;
+}
+
+/**
+ * Deteksi klaster perumahan: konteks rumah/perumahan + jumlah unit
+ * ≥2. "N bangunan/unit/rumah" tanpa sinyal perbedaan = N unit
+ * identik (aturan owner: belah menjadi bangunan berbeda HANYA bila
+ * pengguna menyebut perbedaan). Sinyal perbedaan (berbeda, beda
+ * ukuran, gedung A/B bernama, masing-masing) menonaktifkan klaster.
+ */
+export function detectHousingCluster(
+  ctx: UniversalIntakeContext,
+  raw: string,
+): { unitCount: number; identical: boolean } | null {
+  const combined = `${ctx.combinedText} ${raw}`.toLowerCase();
+  const housingContext =
+    ctx.primary?.id === 'rumah' ||
+    /\b(perumahan|klaster|cluster|komplek|kawasan hunian|estate)\b/.test(combined);
+  if (!housingContext) return null;
+  const differenceSignal =
+    /\b(berbeda|beda ukuran|ukuran berbeda|tipe berbeda|masing-masing|tidak sama)\b/.test(combined) ||
+    /\bgedung\s+[a-z]\b[^.]{0,60}\bgedung\s+[a-z]\b/.test(combined);
+  if (differenceSignal) return null;
+  const t = raw.toLowerCase();
+  const range = t.match(/\b(?:bangunan|unit|rumah)\s+1\s*[-–]\s*(\d+)\b/);
+  const counted =
+    t.match(/\b(\d+)\s*(?:unit|rumah|bangunan|kavling)\b/) ??
+    t.match(/\bsebanyak\s+(\d+)\b/) ??
+    // Revisi jumlah sesudah klaster terbentuk: "unitnya jadi 8",
+    // "ubah jadi 12 unit", "total 8" — hanya bila klaster sudah ada
+    // atau kata unit/klaster disebut (menghindari angka liar).
+    (ctx.cluster != null || /\b(unit|klaster|cluster)\b/.test(t)
+      ? t.match(/\b(?:jadi|menjadi|ubah(?:kan)?(?:\s+jadi)?|total(?:nya)?|unitnya)\s*(?:jadi\s*)?(\d{1,3})\b/)
+      : null);
+  const n = range ? Number(range[1]) : counted ? Number(counted[1]) : null;
+  if (n == null || !Number.isFinite(n) || n < 2 || n > 500) return ctx.cluster;
+  const identicalSignal =
+    /\b(sama\s+(ukuran|desain|tipe|semua)|ukuran\s+sama|desain\s+sama|tipe\s+sama|identik|semuanya\s+sama|desainnya\s+sama)\b/.test(combined) ||
+    range != null;
+  return { unitCount: n, identical: identicalSignal || !differenceSignal };
+}
+
+/**
+ * Terapkan klaster: model bangunan generik (bangunan-N, gedung-N
+ * tanpa nama/data) dikolapskan menjadi SATU unit tipikal yang
+ * mewarisi lantai/dimensi/luas yang sudah diketahui konteks.
+ * Bangunan bernama spesifik (gedung-a, gedung-gudang) tidak
+ * disentuh — klaster hanya aktif tanpa sinyal perbedaan, jadi
+ * bangunan bernama yang nyata menandakan kasus multi-gedung.
+ */
+export function applyHousingCluster(ctx: UniversalIntakeContext, raw: string): void {
+  const cluster = detectHousingCluster(ctx, raw);
+  if (!cluster) return;
+  ctx.cluster = cluster;
+  const named = ctx.buildings.filter(
+    (b) => !/^bangunan-\d+$/.test(b.id) && !/^gedung-\d+$/.test(b.id) && b.id !== 'unit-tipikal',
+  );
+  if (named.length > 0) return; // bangunan bernama nyata — bukan klaster identik
+  const prev = ctx.buildings.find((b) => b.id === 'unit-tipikal');
+  const unit: BuildingModel = {
+    id: 'unit-tipikal',
+    label: 'Unit tipikal',
+    categoryId: 'rumah',
+    floors: prev?.floors ?? ctx.floors,
+    floorFunctions: prev?.floorFunctions ?? [],
+    lengthM: prev?.lengthM ?? null,
+    widthM: prev?.widthM ?? null,
+    buildingAreaM2: prev?.buildingAreaM2 ?? ctx.buildingAreaM2,
+    sourceText: prev?.sourceText ?? `klaster ${cluster.unitCount} unit identik`,
+    spanText: prev?.spanText ?? null,
+  };
+  ctx.buildings = [unit];
+}
+
+/**
+ * Propagasi lantai: frasa universal ("semua bangunan 1 lantai",
+ * "1 lantai aja", "semuanya 2 lantai") menetapkan lantai SEMUA
+ * bangunan + konteks. Jawaban lantai polos pada giliran lanjutan
+ * (tanpa menyebut bangunan bernama) mengisi bangunan yang lantainya
+ * masih null — pertanyaan lantai per bangunan yang menggantung
+ * terjawab oleh jawaban itu, bukan ditanyakan ulang. Penyebutan
+ * lantai bangunan bernama (sudah diterapkan parser multi-gedung)
+ * tidak ditimpa.
+ */
+export function applyUniversalFloors(ctx: UniversalIntakeContext, raw: string): void {
+  const t = raw.toLowerCase();
+  const universal =
+    t.match(/\b(?:semua|semuanya|seluruh|ke-?\d+|masing-masing)\b[^.]{0,24}?(\d+)\s*lantai\b/) ??
+    t.match(/\b(\d+)\s*lantai\s+(?:aja|saja|semua|semuanya)\b/);
+  if (universal) {
+    const floors = Number(universal[1]);
+    if (Number.isFinite(floors) && floors >= 1 && floors <= 100) {
+      ctx.floors = floors;
+      ctx.buildings = ctx.buildings.map((b) => ({ ...b, floors }));
+      return;
+    }
+  }
+  // Jawaban polos: hanya bila giliran ini tidak memuat penyebutan
+  // lantai bangunan bernama (parse multi-gedung giliran ini kosong
+  // lantai) — deteksi kasar: tidak ada pola "<gedung/bangunan> <huruf> N lantai".
+  const bare = t.match(/\b(\d+)\s*lantai\b/);
+  const namedFloors = /\b(?:gedung|bangunan|blok|tower)\s+[a-z]\b[^.]{0,30}?\d+\s*lantai\b/.test(t);
+  if (bare && !namedFloors && ctx.buildings.some((b) => b.floors == null)) {
+    const floors = Number(bare[1]);
+    if (Number.isFinite(floors) && floors >= 1 && floors <= 100) {
+      ctx.buildings = ctx.buildings.map((b) => (b.floors == null ? { ...b, floors } : b));
+      if (ctx.floors == null) ctx.floors = floors;
+    }
+  }
 }
 
 /**
@@ -634,6 +860,9 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
         renovationScopes: [...base.renovationScopes],
         floorFunctions: base.floorFunctions.map((a) => ({ ...a })),
         buildings: cloneBuildings(base.buildings),
+        cluster: base.cluster ? { ...base.cluster } : null,
+        areaDiscrepancy: base.areaDiscrepancy ? { ...base.areaDiscrepancy } : null,
+        customSpec: { ...(base.customSpec ?? emptyUniversalIntake().customSpec) },
       }
     : emptyUniversalIntake();
 
@@ -657,6 +886,21 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
   for (const d of cls.matches) {
     if (knownIds.has(d.id)) continue;
     if (ctx.primary && d.id === ctx.primary.id) continue;
+    // ASELOLE (2026-12-04) — 'bangunan-umum' adalah def FALLBACK
+    // generik keluarga bangunan: giliran lanjutan yang hanya menyebut
+    // kata "bangunan" (merujuk bangunan proyek yang sama, mis.
+    // "bangunan 1-10 sama ukurannya") TIDAK BOLEH menambahkannya
+    // sebagai disiplin tambahan "Bangunan gedung" di samping primer
+    // bangunan spesifik (rumah/kantor/sekolah…). classifyUniversal
+    // sudah membuangnya bila ada def spesifik pada giliran yang sama;
+    // penjaga ini menutup jalur gabung antar-giliran yang
+    // menghidupkannya kembali.
+    if (d.id === 'bangunan-umum' && ctx.primary && ctx.primary.family === 'building' && ctx.primary.id !== 'bangunan-umum') {
+      continue;
+    }
+    // Cakupan yang sudah DIHAPUS pengguna tidak dihidupkan lagi oleh
+    // penyebutan kata kuncinya pada giliran berikutnya.
+    if (ctx.scopeRemoved.includes(d.label)) continue;
     // Disiplin baru pada giliran lanjutan = cakupan tambahan terkonfirmasi.
     if (base && ctx.primary) {
       ctx.secondary.push(d);
@@ -673,6 +917,21 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
       knownIds.add(d.id);
     }
   }
+
+  // --- ASELOLE (2026-12-04): negasi disiplin ("tidak ada gedung",
+  // "bukan pekerjaan gedung", "hanya perumahan") adalah KOREKSI yang
+  // menghapus disiplin/cakupan yang dinegasikan dari state seketika —
+  // brief berikutnya tidak boleh lagi menampilkannya. Frasa negasi
+  // dicocokkan ke def sekunder lewat pola detect-nya (mekanisme yang
+  // sama dengan matchRemovable); "hanya X" bersifat eksklusif:
+  // sekunder yang tidak cocok dengan X ikut gugur.
+  applyDisciplineNegations(ctx, raw);
+
+  // --- ASELOLE: klaster perumahan + propagasi lantai universal.
+  // Dijalankan sesudah merge klasifikasi agar primer final giliran
+  // ini yang menentukan konteks perumahan.
+  applyHousingCluster(ctx, raw);
+  applyUniversalFloors(ctx, raw);
 
   // --- View rumah (W2/W10 §2, S1-R3): field rumah dari giliran ini
   // (kamar, kualitas, pengecualian, …) digabung ke konteks agar
@@ -816,19 +1075,30 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
   const areaMention = parseAreaMentionM2(raw);
   // "Luas bangunannya …" secara eksplisit adalah luas BANGUNAN (Contoh F).
   const buildingAreaMention = /luas bangunan/.test(t) ? areaMention : null;
+  // ASELOLE (2026-12-04) — luas berjangkar menang atas nilai tunggal
+  // "terakhir menang": "lahan 120m2 bangunan 89m2" harus menghasilkan
+  // lahan=120 DAN bangunan=89, bukan lahan=89 (nilai terakhir).
+  const anchoredAreas = parseAnchoredAreas(raw);
+  const anchoredLand = [...anchoredAreas].reverse().find((a) => a.kind === 'land') ?? null;
+  const anchoredBuilding = [...anchoredAreas].reverse().find((a) => a.kind === 'building') ?? null;
   // T02 (Fase 3): luas yang berjangkar ke TANAH/LAHAN ("tanah 120 m2",
   // "luas tanah 120 m²", "di lahan 120 m2") TIDAK BOLEH menjadi luas
   // bangunan — nilai yang sama dari parser kebutuhan ditolak sebagai
   // luas bangunan dan dicatat sebagai luas lahan.
-  const landAnchored = /\b(tanah|lahan)\b[^.]{0,24}\d/.test(t) || /\bluas (tanah|lahan)\b/.test(t);
-  if (buildingAreaMention) {
+  const landAnchored = anchoredLand != null || /\b(tanah|lahan)\b[^.]{0,24}\d/.test(t) || /\bluas (tanah|lahan)\b/.test(t);
+  if (anchoredBuilding) {
+    ctx.buildingAreaM2 = anchoredBuilding.valueM2;
+  } else if (buildingAreaMention) {
     ctx.buildingAreaM2 = buildingAreaMention.valueM2;
   } else if (needs.buildingArea != null && !(landAnchored && areaMention != null && needs.buildingArea === areaMention.valueM2)) {
     ctx.buildingAreaM2 = needs.buildingArea;
   } else if (spec.footprintM2 != null && !landAnchored && (ctx.primary?.family === 'building' || ctx.primary?.family === 'mep')) {
     ctx.buildingAreaM2 = spec.footprintM2;
   }
-  if (areaMention && !buildingAreaMention && landAnchored) {
+  if (anchoredLand) {
+    ctx.landAreaM2 = anchoredLand.valueM2;
+    ctx.landAreaOriginal = anchoredLand.original;
+  } else if (areaMention && !buildingAreaMention && landAnchored) {
     ctx.landAreaM2 = areaMention.valueM2;
     ctx.landAreaOriginal = areaMention.original;
   } else if (areaMention && !buildingAreaMention && ctx.primary?.family !== 'building') {
@@ -837,6 +1107,26 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
   } else if (needs.landAreaM2 != null) {
     ctx.landAreaM2 = needs.landAreaM2;
     ctx.landAreaOriginal = `${fmtNum(needs.landAreaM2)} m²`;
+  }
+  // ASELOLE B (2026-12-04) — penjaga luas telanjang: angka luas tanpa
+  // jangkar ("4,5m2 langsung kerjakan aja") tidak boleh menimpa lahan
+  // DAN bangunan yang sudah terkonfirmasi. Bila selisih luas sedang
+  // menunggu resolusi atau "teras" sudah disebut pada percakapan,
+  // luas kecil telanjang itu adalah luas teras.
+  if (
+    base &&
+    base.landAreaM2 != null &&
+    base.buildingAreaM2 != null &&
+    areaMention != null &&
+    !anchoredBuilding &&
+    !anchoredLand &&
+    !buildingAreaMention &&
+    areaMention.valueM2 < base.buildingAreaM2 &&
+    ((base.areaDiscrepancy != null && !base.areaDiscrepancy.resolved) || /\bteras\b/.test(base.combinedText.toLowerCase()))
+  ) {
+    ctx.buildingAreaM2 = base.buildingAreaM2;
+    ctx.landAreaM2 = base.landAreaM2;
+    ctx.terraceAreaM2 = areaMention.valueM2;
   }
   if (needs.floors != null) {
     // Penjaga luas-per-lantai (Gelombang B, T24): pada frasa "luas
@@ -879,6 +1169,20 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
       const a = parseAreaNumber(kali[1]);
       const b = parseAreaNumber(kali[2]);
       if (a != null && b != null && a > 0 && b > 0) ctx.dimensionsText = `${fmtNum(a)} × ${fmtNum(b)} m`;
+    }
+  }
+  if (!ctx.dimensionsText && (ctx.primary?.id === 'rumah' || ctx.cluster)) {
+    // ASELOLE (2026-12-04): jawaban dimensi telanjang "6 x 13,5" (tanpa
+    // satuan, akhir pesan) pada konteks rumah adalah dimensi denah —
+    // parser kebutuhan melewatkannya sehingga komposisi memakai rasio
+    // asumsi. Batas wajar denah rumah: 2–60 m per sisi.
+    const bare = t.match(/\b(\d+(?:[.,]\d+)?)\s*(?:x|×)\s*(\d+(?:[.,]\d+)?)\b/);
+    if (bare) {
+      const a = parseAreaNumber(bare[1]);
+      const b = parseAreaNumber(bare[2]);
+      if (a != null && b != null && a >= 2 && a <= 60 && b >= 2 && b <= 60) {
+        ctx.dimensionsText = `${fmtNum(a)} × ${fmtNum(b)} m`;
+      }
     }
   }
 
@@ -1008,6 +1312,10 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
   // --- Item lingkup bernama pada teks ("dengan taman, pagar, dan
   // drainase" / "tambahkan pagar keliling dan area parkir") ---
   for (const d of cls.secondary) {
+    // ASELOLE (2026-12-04): disiplin yang baru saja dinegasikan
+    // pengguna ("bukan hotel") tidak boleh masuk cakupan terkonfirmasi
+    // lewat loop ini — negasi sudah mencatatnya di scopeRemoved.
+    if (ctx.scopeRemoved.includes(d.label)) continue;
     if (!ctx.scopeConfirmed.some((s) => s.subcategoryId === d.id)) {
       ctx.scopeConfirmed.push({ label: d.label, subcategoryId: d.id, status: 'USER_CONFIRMED' });
     }
@@ -1017,8 +1325,116 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
   // pembuat RAB yang sama dengan router + cabang generate (susun /
   // susunkan / generate / bikinkan) — "langsung susun" sebelumnya tidak
   // memicu sehingga pengguna yang mengetiknya tetap ditanyai.
-  if (/\b(langsung buatkan|langsung buat|langsung susun|langsung susunkan|langsung generate|langsung bikinkan|langsung saja|buatkan sekarang|susun sekarang|langsung dihitung)\b/.test(t)) {
+  // ASELOLE (2026-12-04): frasa eksekusi owner yang terbukti diabaikan
+  // live ("langsung kerjakan aja", "susun ulang", "pilih yang cocok
+  // aja", "pakai asumsi") ikut memicu — afirmasi eksekusi bukan
+  // pertanyaan baru (aturan afirmasi owner 2026-11-06).
+  if (/\b(langsung buatkan|langsung buat|langsung susun|langsung susunkan|langsung generate|langsung bikinkan|langsung saja|buatkan sekarang|susun sekarang|langsung dihitung|langsung kerjakan|kerjakan aja|kerjakan saja|kerjakan sekarang|susun ulang|pilih yang cocok|pakai asumsi|gunakan asumsi)\b/.test(t)) {
     ctx.forceGenerate = true;
+  }
+
+  // --- ASELOLE: spesifikasi komposisi kustom (jalur tanpa template).
+  // Jawaban spesifikasi selama percakapan (struktur, atap, ruang,
+  // tinggi dinding) dicatat terstruktur agar komposisi deterministik
+  // dapat menyusun RAB nyata; yang belum disebut tetap null dan
+  // menjadi asumsi berlabel saat komposisi.
+  if (/\b(tanpa (memakai )?template|tanpa template|jangan pakai template|tidak pakai template)\b/.test(t)) {
+    ctx.customSpec.noTemplate = true;
+  }
+  if (/\bbeton bertulang\b/.test(t) || /\bpondasi batu kali\b/.test(t)) {
+    ctx.customSpec.structureType = 'beton bertulang konvensional (pondasi batu kali + sloof/kolom/balok beton)';
+  } else if (
+    ctx.customSpec.structureType == null &&
+    ctx.askedKeys.includes('custom-spec-consolidated') &&
+    /^(no\.?|nomor|pilihan|opsi)?\s*1(\s|$|aja|saja)/.test(t.trim())
+  ) {
+    // Jawaban "no 1 aja" atas pertanyaan terkonsolidasi = opsi 1
+    // struktur (beton bertulang konvensional).
+    ctx.customSpec.structureType = 'beton bertulang konvensional (pondasi batu kali + sloof/kolom/balok beton)';
+  } else if (/\brangka kayu\b/.test(t) && /\bbeton\b/.test(t)) {
+    ctx.customSpec.structureType = 'beton bertulang dengan atap rangka kayu';
+  } else if (/\bbaja ringan\b/.test(t) && /\bstruktur\b/.test(t)) {
+    ctx.customSpec.structureType = 'struktur baja ringan / panel';
+  }
+  if (/\bspandek pasir\b|\bspanek pasir\b/.test(t)) ctx.customSpec.roofType = 'spandek pasir (rangka baja ringan)';
+  else if (/\bgenteng metal\b/.test(t)) ctx.customSpec.roofType = 'genteng metal (rangka baja ringan)';
+  else if (/\bgenteng tanah liat\b|\bgenteng keramik\b/.test(t)) ctx.customSpec.roofType = 'genteng tanah liat/keramik';
+  else if (/\bbaja ringan \+ spandek\b|\bspandek\b/.test(t)) ctx.customSpec.roofType = 'spandek (rangka baja ringan)';
+  const ktMatch = t.match(/\b(\d+)\s*(?:kamar tidur|kt)\b/);
+  if (ktMatch) ctx.customSpec.bedrooms = Number(ktMatch[1]);
+  else if (needs.bedrooms != null) ctx.customSpec.bedrooms = needs.bedrooms;
+  // ASELOLE (2026-12-04): singkatan "3 kamar" (tanpa "tidur") pada
+  // konteks rumah adalah kamar tidur bila kamar mandi disebut
+  // terpisah ("3 kamar dan 2 kamar mandi") — pola lama melewatkannya.
+  if (ctx.customSpec.bedrooms == null && (ctx.primary?.id === 'rumah' || ctx.cluster)) {
+    const shortKamar = t.match(/\b(\d+)\s*kamar\b(?!\s*mandi)/);
+    if (shortKamar && /\bkamar mandi\b/.test(t)) ctx.customSpec.bedrooms = Number(shortKamar[1]);
+  }
+  const kmMatch = t.match(/\b(\d+)\s*(?:kamar mandi|km)\b/);
+  if (kmMatch) ctx.customSpec.bathrooms = Number(kmMatch[1]);
+  else if (needs.bathrooms != null) ctx.customSpec.bathrooms = needs.bathrooms;
+  const rkMatch = t.match(/\b(\d+)\s*(?:r\.?\s*keluarga|ruang keluarga)\b/);
+  if (rkMatch) ctx.customSpec.livingRooms = Number(rkMatch[1]);
+  if (/\btinggi ke plafon\b|\btinggi dinding\b/.test(t) && ctx.heightM != null) {
+    ctx.customSpec.wallHeightM = ctx.heightM;
+  } else if (ctx.heightM != null && ctx.customSpec.wallHeightM == null && (ctx.primary?.id === 'rumah' || ctx.cluster)) {
+    // Tinggi yang disebut pada konteks rumah/klaster adalah tinggi
+    // dinding ke plafon kecuali dinyatakan tinggi total.
+    if (!/\btinggi total\b|\bke puncak\b/.test(t)) ctx.customSpec.wallHeightM = ctx.heightM;
+  }
+  // ASELOLE (2026-12-04): "tinggi 3,5" tanpa satuan m pada konteks
+  // rumah adalah tinggi dinding (parser ukuran umum menuntut "m").
+  if (ctx.customSpec.wallHeightM == null && (ctx.primary?.id === 'rumah' || ctx.cluster)) {
+    const bareHeight = t.match(/\btinggi\s*(\d+(?:[.,]\d+)?)\b/);
+    if (bareHeight) {
+      const hv = parseAreaNumber(bareHeight[1]);
+      if (hv != null && hv >= 2 && hv <= 6) ctx.customSpec.wallHeightM = hv;
+    }
+  }
+
+  // --- ASELOLE: teras + selisih luas (dimensi vs disebut). Luas
+  // teras berjangkar kata "teras"; selisih dinyatakan sekali dan
+  // teresolusi oleh jawaban pengguna (teras/area tambahan, atau
+  // dimensi yang berlaku) — tidak ditanyakan berulang.
+  const terraceHit = t.match(/\bteras\b[^.]{0,30}?(\d+(?:[.,]\d+)?)\s*(?:m2|m²)\b/)
+    ?? t.match(/\b(\d+(?:[.,]\d+)?)\s*(?:m2|m²)\b[^.]{0,20}?\bteras\b/);
+  if (terraceHit) {
+    const tv = parseAreaNumber(terraceHit[1]);
+    if (tv != null && tv > 0) ctx.terraceAreaM2 = tv;
+  }
+  const dimPair = ctx.dimensionsText?.match(/^([\d.,]+) × ([\d.,]+) m$/);
+  if (dimPair) {
+    const da = parseAreaNumber(dimPair[1]);
+    const db = parseAreaNumber(dimPair[2]);
+    if (da != null && db != null && da > 0 && db > 0) {
+      const computed = Math.round(da * db * 100) / 100;
+      const stated = ctx.buildingAreaM2;
+      if (stated != null && Math.abs(stated - computed) > 1 && !ctx.areaDiscrepancy?.resolved) {
+        ctx.areaDiscrepancy = { statedM2: stated, computedM2: computed, resolved: false, resolution: null };
+      }
+      if (ctx.areaDiscrepancy && !ctx.areaDiscrepancy.resolved) {
+        if (ctx.terraceAreaM2 != null) {
+          ctx.areaDiscrepancy = {
+            ...ctx.areaDiscrepancy,
+            resolved: true,
+            resolution: `dimensi denah ${fmtNum(computed)} m² + teras ${fmtNum(ctx.terraceAreaM2)} m² = ${fmtNum(computed + ctx.terraceAreaM2)} m² per unit (luas disebut ${fmtNum(ctx.areaDiscrepancy.statedM2)} m² digantikan basis dimensi+teras)`,
+          };
+          ctx.corrections.push({
+            key: 'buildingArea',
+            from: `Luas bangunan ${fmtNum(ctx.areaDiscrepancy.statedM2)} m²`,
+            to: `${fmtNum(computed + ctx.terraceAreaM2)} m² (dimensi + teras)`,
+          });
+        } else if (/\b(pakai|gunakan|acuan)\b[^.]{0,20}\b(dimensi|denah)\b/.test(t) || /\blainnya teras\b/.test(t)) {
+          // "lainnya teras" tanpa angka: selisih diakui sebagai teras,
+          // luasnya menyusul/asumsi berlabel saat komposisi.
+          ctx.areaDiscrepancy = {
+            ...ctx.areaDiscrepancy,
+            resolved: true,
+            resolution: `selisih ${fmtNum(ctx.areaDiscrepancy.statedM2 - computed)} m² adalah teras/area tambahan di luar denah utama`,
+          };
+        }
+      }
+    }
   }
 
   // --- Riwayat koreksi field tunggal (Fase 3): mengubah satu field
@@ -1040,6 +1456,27 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
   }
 
   ctx.combinedText = base?.combinedText ? `${base.combinedText} ${raw}` : raw;
+  // ASELOLE — sinkronisasi unit tipikal klaster dari field konteks
+  // final giliran ini (lantai/dimensi/luas diekstrak SESUDAH
+  // applyHousingCluster berjalan di awal ekstraksi).
+  if (ctx.cluster) {
+    const unit = ctx.buildings.find((b) => b.id === 'unit-tipikal');
+    if (unit) {
+      if (ctx.floors != null) unit.floors = ctx.floors;
+      const dm = ctx.dimensionsText?.match(/^([\d.,]+) × ([\d.,]+) m$/);
+      if (dm) {
+        const da = parseAreaNumber(dm[1]);
+        const db = parseAreaNumber(dm[2]);
+        if (da != null && db != null) {
+          unit.lengthM = da;
+          unit.widthM = db;
+          unit.buildingAreaM2 = Math.round(da * db * 100) / 100;
+        }
+      } else if (ctx.buildingAreaM2 != null && unit.buildingAreaM2 == null) {
+        unit.buildingAreaM2 = ctx.buildingAreaM2;
+      }
+    }
+  }
   // FASE 4 (CHAT-03) — sinkronisasi akhir: bila ada model multi-gedung,
   // `floors` tunggal (warisan) adalah lantai bangunan UTAMA (pertama),
   // bukan penyebutan "N lantai" TERAKHIR pada teks ("gedung A 3 lantai
@@ -1097,6 +1534,20 @@ export function refreshUniversalFacts(ctx: UniversalIntakeContext): void {
     push('landArea', 'Luas lahan/area', `${fmtNum(ctx.landAreaM2)} m²${derived ? ` (dari "${ctx.landAreaOriginal}")` : ''}`, derived ? 'SYSTEM_DERIVED' : 'USER_CONFIRMED');
   }
   if (ctx.buildingAreaM2 != null) push('buildingArea', 'Luas bangunan', `${fmtNum(ctx.buildingAreaM2)} m²`, 'USER_CONFIRMED');
+  if (ctx.cluster) {
+    push('cluster', 'Klaster perumahan', `${ctx.cluster.unitCount} unit identik (desain & ukuran sama) — dihitung per unit × ${ctx.cluster.unitCount}`, 'USER_CONFIRMED');
+  }
+  if (ctx.terraceAreaM2 != null) push('terraceArea', 'Luas teras per unit', `${fmtNum(ctx.terraceAreaM2)} m²`, 'USER_CONFIRMED');
+  if (ctx.areaDiscrepancy) {
+    push(
+      'areaDiscrepancy',
+      'Selisih luas',
+      ctx.areaDiscrepancy.resolved
+        ? `teresolusi — ${ctx.areaDiscrepancy.resolution}`
+        : `disebut ${fmtNum(ctx.areaDiscrepancy.statedM2)} m² vs dimensi ${fmtNum(ctx.areaDiscrepancy.computedM2)} m² — perlu keputusan (teras/area tambahan atau dimensi yang berlaku)`,
+      ctx.areaDiscrepancy.resolved ? 'USER_CONFIRMED' : 'SYSTEM_DERIVED',
+    );
+  }
   if (ctx.dimensionsText) {
     // Adaptive Questionnaire (direktif owner 2026-11-12 §6): dimensi
     // "17 × 9 m" dinyatakan lengkap dengan luas tapaknya (±153 m²)
@@ -1676,12 +2127,48 @@ export function buildUniversalBriefLines(ctx: UniversalIntakeContext): string[] 
   // terpisah sebelum generate (bukti E2E Gate 2).
   if (ctx.buildings.length) {
     lines.push('');
-    lines.push('**Bangunan (per bangunan)**');
-    // buildingSummaryLines[0] adalah headernya sendiri (sudah dipunyai
-    // brief di atas) dan baris sisanya SUDAH berbullet — jangan
-    // dibullet ulang (verifikasi visual E2E Gate 2: bullet ganda
-    // "• • Gedung A" + header duplikat).
-    for (const line of buildingSummaryLines(ctx.buildings).slice(1)) lines.push(line);
+    // ASELOLE — klaster perumahan ditampilkan sebagai klaster (satu
+    // unit tipikal × N), bukan daftar bangunan berbeda.
+    if (ctx.cluster) {
+      lines.push('**Klaster perumahan**');
+      lines.push(`• ${ctx.cluster.unitCount} unit identik (desain & ukuran sama) — RAB dihitung per unit tipikal × ${ctx.cluster.unitCount}.`);
+      for (const line of buildingSummaryLines(ctx.buildings).slice(1)) lines.push(line);
+    } else {
+      lines.push('**Bangunan (per bangunan)**');
+      // buildingSummaryLines[0] adalah headernya sendiri (sudah dipunyai
+      // brief di atas) dan baris sisanya SUDAH berbullet — jangan
+      // dibullet ulang (verifikasi visual E2E Gate 2: bullet ganda
+      // "• • Gedung A" + header duplikat).
+      for (const line of buildingSummaryLines(ctx.buildings).slice(1)) lines.push(line);
+    }
+  }
+  // ASELOLE — selisih luas disebut vs dimensi: dinyatakan sekali;
+  // sesudah teresolusi ditampilkan sebagai keputusan tercatat.
+  if (ctx.areaDiscrepancy) {
+    lines.push('');
+    if (ctx.areaDiscrepancy.resolved) {
+      lines.push(`• Selisih luas teresolusi: ${ctx.areaDiscrepancy.resolution}`);
+    } else {
+      lines.push(`• **Selisih luas perlu keputusan:** luas bangunan disebut ${fmtNum(ctx.areaDiscrepancy.statedM2)} m², hasil kali dimensi denah ${fmtNum(ctx.areaDiscrepancy.computedM2)} m² (selisih ${fmtNum(Math.abs(ctx.areaDiscrepancy.statedM2 - ctx.areaDiscrepancy.computedM2))} m²). Bila selisihnya teras/area tambahan, sebutkan luasnya; bila dimensi yang berlaku, katakan "pakai dimensi".`);
+    }
+  }
+  // ASELOLE — spesifikasi komposisi kustom terkonfirmasi.
+  {
+    const cs = ctx.customSpec;
+    const csLines: string[] = [];
+    if (cs.structureType) csLines.push(`Struktur: ${cs.structureType}`);
+    if (cs.roofType) csLines.push(`Atap: ${cs.roofType}`);
+    if (cs.wallHeightM != null) csLines.push(`Tinggi dinding ke plafon: ${fmtNum(cs.wallHeightM)} m`);
+    if (cs.bedrooms != null || cs.bathrooms != null || cs.livingRooms != null) {
+      csLines.push(`Ruang: ${cs.bedrooms ?? '—'} kamar tidur, ${cs.bathrooms ?? '—'} kamar mandi, ${cs.livingRooms ?? '—'} ruang keluarga`);
+    }
+    if (ctx.terraceAreaM2 != null) csLines.push(`Teras: ${fmtNum(ctx.terraceAreaM2)} m² per unit`);
+    if (cs.noTemplate) csLines.push('Penyusunan: tanpa template — komposisi kustom dari spesifikasi');
+    if (csLines.length) {
+      lines.push('');
+      lines.push('**Spesifikasi komposisi**');
+      for (const l of csLines) lines.push(`• ${l}`);
+    }
   }
   // GATE 4 (5D): spek dari DED — label [DED]/[ASUMSI] terbedakan dari
   // dimensi terkonfirmasi user di atas; konflik DED vs user (>10%)
@@ -1805,11 +2292,23 @@ export function buildUniversalBriefLines(ctx: UniversalIntakeContext): string[] 
 /* Penambahan & penghapusan cakupan pada giliran lanjutan (§5 G + §8)  */
 /* ------------------------------------------------------------------ */
 
-/** Frasa penghapusan cakupan: "hapus pagar", "tidak jadi drainase", "batalkan area parkir". */
+/** Frasa penghapusan cakupan: "hapus pagar", "tidak jadi drainase", "batalkan area parkir".
+ * ASELOLE (2026-12-04): bentuk negasi disiplin ("tidak ada gedung",
+ * "bukan pekerjaan gedung", "tanpa gedung") adalah penghapusan yang
+ * sama — sebelumnya frasa itu jatuh ke jalur merge dan brief tidak
+ * berubah. */
 export function parseScopeRemoval(text: string): string | null {
   const t = (text || '').toLowerCase();
-  const m = t.match(/\b(?:hapus|hilangkan|tidak jadi|nggak jadi|batalkan|hilangkan saja|buang)\s+(?:pekerjaan\s+|bagian\s+)?([a-z0-9 &/]{3,40}?)(?=\s*(?:,|\.|$|nya\b|itu\b|saja\b|ya\b))/);
-  return m ? m[1].trim() : null;
+  const m = t.match(/\b(?:hapus|hilangkan|tidak jadi|nggak jadi|batalkan|hilangkan saja|buang|tidak ada|nggak ada|ga ada|bukan|tanpa)\s+(?:pekerjaan\s+|bagian\s+)?([a-z0-9 &/]{3,40}?)(?=\s*(?:,|\.|$|nya\b|itu\b|saja\b|ya\b|hanya\b|melainkan\b|tapi\b))/);
+  if (!m) return null;
+  const phrase = m[1].trim();
+  // "bukan 1 hektar" adalah koreksi angka, bukan penghapusan cakupan.
+  if (/^\d/.test(phrase)) return null;
+  // ASELOLE (2026-12-04): "tanpa memakai template" adalah preferensi
+  // jalur komposisi, bukan penghapusan cakupan — frasa template tidak
+  // pernah menjadi target penghapusan.
+  if (/\btemplate\b/.test(phrase)) return null;
+  return phrase;
 }
 
 /* ------------------------------------------------------------------ */

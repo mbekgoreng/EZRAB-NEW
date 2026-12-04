@@ -62,8 +62,9 @@ import {
   UniversalIntakeContext, SubcategoryDef, classifyUniversal,
   extractUniversalContext, refreshUniversalFacts, selectNextQuestion,
   buildUniversalBriefLines, coverageFor, parseScopeRemoval, matchRemovable,
-  subcategoryById, parseAnchoredLinear,
+  subcategoryById, parseAnchoredLinear, parseDisciplineNegations, applyDisciplineNegations,
 } from './universalIntake';
+import { buildComposedHouseDraft } from './customComposition';
 import {
   loadDedAttachment,
   dedSpecsFromAttachment,
@@ -1757,7 +1758,13 @@ export function tryContinueProjectContext(text: string, projectId?: string | nul
   // Afirmasi owner 2026-11-06: "itu aja"/"oke" = eksekusi langkah
   // tertunda — di intake ini artinya: lewati pertanyaan saat ini menuju
   // pratinjau (bukan pertanyaan ulang, bukan ringkasan basa-basi).
+  // ASELOLE D (2026-12-04): pada tahap pratinjau, langkah tertunda
+  // adalah PENYUSUNAN draft — afirmasi mengeksekusinya, bukan
+  // menampilkan pratinjau yang sama lagi (putaran afirmasi landscape).
   if (isRabFinalizeText(text)) {
+    if (ctx.stage === 'preview') {
+      return generateFromProjectContext(ctx, projectId, undefined);
+    }
     if (ctx.stage === 'concept') {
       ctx.conceptId = ctx.conceptId ?? 'custom';
       ctx.conceptLabel = ctx.conceptLabel ?? 'Konsep custom';
@@ -1997,9 +2004,160 @@ export function universalReviewResult(ctx: UniversalIntakeContext, ackChanges?: 
 }
 
 /** Langkah berikutnya dari keadaan konteks universal. */
-function universalNextStep(ctx: UniversalIntakeContext, ackChanges?: string[]): ActionResult {
+/**
+ * ASELOLE D (2026-12-04) — satu pertanyaan terkonsolidasi untuk jalur
+ * komposisi kustom: bila klaster/tanpa-template aktif tetapi dimensi
+ * denah atau struktur belum diketahui, tanyakan SEMUA penentu dalam
+ * satu pesan (dimensi, struktur, atap, ruang, teras) dengan asumsi
+ * berlabel untuk yang tidak dijawab. Kunci askedKeys memastikan
+ * pertanyaan ini hanya muncul sekali; giliran berikutnya komposisi
+ * berjalan dengan asumsi yang dinyatakan terbuka.
+ */
+function consolidatedSpecQuestion(ctx: UniversalIntakeContext, ackChanges?: string[]): ActionResult | null {
+  if (ctx.primary?.id !== 'rumah') return null;
+  if (ctx.cluster == null && !ctx.customSpec.noTemplate) return null;
+  if (ctx.askedKeys.includes('custom-spec-consolidated')) return null;
+  const missingDims = ctx.dimensionsText == null;
+  const missingStructure = ctx.customSpec.structureType == null;
+  if (!missingDims && !missingStructure) return null;
+  ctx.askedKeys.push('custom-spec-consolidated');
   refreshUniversalFacts(ctx);
+  const brief = buildUniversalBriefLines(ctx).join('\n');
+  const ack = ackChanges && ackChanges.length ? `${ackChanges.join(' ')}\n\n` : '';
+  const unitNote = ctx.cluster
+    ? ` untuk ${ctx.cluster.unitCount} unit identik (spesifikasi per unit tipikal)`
+    : '';
+  return {
+    ok: true,
+    message:
+      `${ack}Siap — RAB akan saya susun dari spesifikasi Anda${unitNote}, tanpa template katalog. Agar volumenya nyata, saya butuh penentu berikut dalam satu jawaban (boleh sebagian — sisanya saya pakai asumsi berlabel yang saya nyatakan di draft):\n` +
+      '1. Dimensi denah per unit (mis. 6 × 13,5 m)\n' +
+      '2. Struktur: 1) beton bertulang konvensional pondasi batu kali, atau 2) sebutkan lainnya\n' +
+      '3. Tinggi dinding ke plafon (mis. 3,5 m)\n' +
+      '4. Atap (mis. spandek pasir rangka baja ringan) + jumlah kamar tidur, kamar mandi, ruang keluarga\n' +
+      '5. Luas teras bila ada (mis. 4,5 m²)\n\n' +
+      `Brief sejauh ini:\n${brief}\n\n` +
+      'Balas spesifikasinya, atau ketik "pakai asumsi" dan saya susun sekarang dengan asumsi yang dinyatakan terbuka.',
+    awaitProjectConcept: true,
+    actions: UNIVERSAL_STEP_ACTIONS(),
+  };
+}
+
+/**
+ * ASELOLE D (2026-12-04) — revisi draft komposisi kustom sesudah
+ * tersusun: giliran spesifikasi (dimensi, tinggi, teras, atap, ruang,
+ * struktur, jumlah unit) membangun ulang konteks dari draft aktif +
+ * teks baru, lalu menyusun ulang komposisi. Mengembalikan null bila
+ * draft aktif bukan komposisi kustom atau teks tidak membawa sinyal
+ * spesifikasi rumah.
+ */
+function tryReviseComposedDraft(text: string, conversationId?: string | null): ActionResult | null {
+  const draft = getLastUniversalDraft();
+  if (!draft) return null;
+  const part = draft.parts[0];
+  if (!part || part.template.id !== 'CUSTOM-HOUSE-COMPOSITION') return null;
+  const t = (text || '').toLowerCase();
+  // Permintaan RAB baru yang eksplisit bukan revisi draft lama.
+  if (/\b(buatkan|buat|susun|bikinkan|bikin)\b[^.]{0,30}\brab\b/.test(t) && !/\b(ulang|revisi|ubah|ganti|koreksi|perbaiki)\b/.test(t)) {
+    return null;
+  }
+  const specSignal =
+    /\d+(?:[.,]\d+)?\s*(?:x|×|kali)\s*\d/.test(t) ||
+    /\d+(?:[.,]\d+)?\s*(?:m2|m²|m3|m³)\b/.test(t) ||
+    /^(no\.?|nomor|pilihan|opsi)\s*\d/.test(t.trim()) ||
+    /\b(tinggi|teras|atap|spandek|spanek|genteng|kamar|beton bertulang|pondasi|unit\w*|lantai|plafon|dinding|template|tanpa)\b/.test(t) ||
+    // Audit lintas sektor (2026-12-04): draft komposisi kini bisa
+    // tersusun sejak giliran pertama (jalur cepat), sehingga koreksi
+    // klaster/negasi/nama sesudahnya adalah revisi draft ini — bukan
+    // intake baru yang kehilangan konteks ("bangunan 1-10 sama
+    // ukurannya", "tidak ada gedung hanya perumahan").
+    /\b(bangunan|klaster|cluster|perumahan|rumah|gedung|identik|luas|nama)\b/.test(t) ||
+    /\b(sama ukuran|ukuran sama|desain sama|desainnya sama|sama desain|per unit)\b/.test(t) ||
+    /\b(tidak ada|bukan|hanya|benar|betul)\b/.test(t) ||
+    /^(oke|ok|iya|ya|langsung|lanjut|susun|kerjakan|pilih yang cocok)/.test(t.trim());
+  if (!specSignal) return null;
+  const base = extractUniversalContext(draft.spec.rawText || draft.title);
+  // Pulihkan fakta draft: dimensi & jumlah unit dari parameter part.
+  const params = part.evaluatedParams as Record<string, unknown>;
+  const unitCount = typeof params.unit_count === 'number' ? params.unit_count : 1;
+  if (unitCount > 1) base.cluster = { unitCount, identical: true };
+  base.customSpec.noTemplate = true;
+  // State komposisi tersimpan menang atas ekstraksi ulang teks untuk
+  // fakta yang tidak terbaca dari teks (teras angka telanjang,
+  // struktur dari jawaban "no 1", tinggi dinding).
+  if (typeof params.terrace_area === 'number' && params.terrace_area > 0) base.terraceAreaM2 = params.terrace_area;
+  if (typeof params.wall_height === 'number') base.customSpec.wallHeightM = params.wall_height;
+  if (typeof params.bedrooms === 'number') base.customSpec.bedrooms = params.bedrooms;
+  if (typeof params.bathrooms === 'number') base.customSpec.bathrooms = params.bathrooms;
+  if (typeof params.living_rooms === 'number') base.customSpec.livingRooms = params.living_rooms;
+  if (typeof params.roof_type === 'string') base.customSpec.roofType = params.roof_type;
+  if (typeof params.structure_type === 'string') base.customSpec.structureType = params.structure_type;
+  if (typeof params.dimensions_text === 'string') base.dimensionsText = params.dimensions_text;
+  // Jawaban opsi struktur atas pertanyaan terkonsolidasi juga berlaku
+  // pada revisi pasca-draft ("no 1 aja" = beton bertulang).
+  base.askedKeys.push('custom-spec-consolidated');
+  const merged = extractUniversalContext(text, base);
+  if (unitCount > 1 && !merged.cluster) merged.cluster = { unitCount, identical: true };
+  merged.customSpec.noTemplate = true;
+  if (merged.terraceAreaM2 == null && base.terraceAreaM2 != null) merged.terraceAreaM2 = base.terraceAreaM2;
+  if (merged.customSpec.wallHeightM == null && base.customSpec.wallHeightM != null) merged.customSpec.wallHeightM = base.customSpec.wallHeightM;
+  if (merged.customSpec.structureType == null && base.customSpec.structureType != null) merged.customSpec.structureType = base.customSpec.structureType;
+  if (merged.customSpec.roofType == null && base.customSpec.roofType != null) merged.customSpec.roofType = base.customSpec.roofType;
+  if (merged.dimensionsText == null && base.dimensionsText != null) merged.dimensionsText = base.dimensionsText;
+  const composed = buildComposedHouseDraft(merged, { projectId: getLastUniversalDraftProjectId() });
+  if (!composed) return null;
+  const g = composed.geometry;
+  const rp = (n: number | null): string =>
+    n == null ? 'belum dapat dihitung (ada item tanpa harga)' : `Rp${n.toLocaleString('id-ID', { maximumFractionDigits: 0 })}`;
+  const res = universalResultFor(merged.combinedText, undefined, undefined, {
+    projectId: getLastUniversalDraftProjectId(),
+    conversationId,
+    composedDraft: composed.draft,
+  });
+  if (!res) return null;
+  const note =
+    `Draft diperbarui dari spesifikasi terbaru: denah ${g.widthM.toLocaleString('id-ID')} × ${g.lengthM.toLocaleString('id-ID')} m, ` +
+    `${g.bedrooms}KT/${g.bathrooms}KM/${g.livingRooms}RK, tinggi dinding ${g.wallHeightM.toLocaleString('id-ID')} m` +
+    `${g.terraceM2 > 0 ? `, teras ${g.terraceM2.toLocaleString('id-ID')} m²` : ''}. ` +
+    (g.unitCount > 1
+      ? `Subtotal per unit ${rp(composed.perUnitTotal)} × ${g.unitCount} unit = total klaster ${rp(composed.clusterTotal)}.`
+      : `Total estimasi ${rp(composed.clusterTotal)}.`);
+  // Koreksi negasi yang sudah terpenuhi diakui terbuka (kelas
+  // kegagalan Aselole: "tidak ada gedung" dijawab seolah tak ditemukan).
+  const neg = t.match(/\b(?:tidak ada|bukan|tanpa)\b[^.]{0,40}?\b(gedung|hotel|kantor|stp|ipal|villa|gudang|sekolah)\b/);
+  const ack = neg ? `Siap — memang tidak ada "${neg[1]}" di proyek ini; draft sudah sesuai koreksi Anda.\n\n` : '';
+  return { ...res, message: `${ack}${note}\n\n${res.message}` };
+}
+
+function universalNextStep(ctx: UniversalIntakeContext, ackChanges?: string[], conversationId?: string | null): ActionResult {
+  refreshUniversalFacts(ctx);
+  // ASELOLE D (2026-12-04): afirmasi eksekusi ("langsung susun",
+  // "langsung kerjakan aja", "susun ulang") pada tahap review brief
+  // MENGEKSEKUSI penyusunan — bukan menampilkan review yang sama lagi
+  // (aturan afirmasi owner 2026-11-06). Tahap lain tetap ke review
+  // agar brief terkonfirmasi dulu.
+  if (ctx.forceGenerate && ctx.stage === 'PROJECT_REVIEW') {
+    return generateFromUniversalContext(ctx, conversationId);
+  }
   if (ctx.forceGenerate) return universalReviewResult(ctx, ackChanges);
+  // ASELOLE D: jalur komposisi kustom (klaster/tanpa template) dengan
+  // spesifikasi penentu yang belum lengkap → SATU pertanyaan
+  // terkonsolidasi (dimensi, struktur, atap, ruang, teras) + asumsi
+  // berlabel; dijawab sekali, sesudahnya komposisi berjalan dengan
+  // asumsi yang dinyatakan — bukan putaran pertanyaan beruntun.
+  const consolidated = consolidatedSpecQuestion(ctx, ackChanges);
+  if (consolidated) return consolidated;
+  // Jalur komposisi siap (dimensi/luas ada + pertanyaan terkonsolidasi
+  // sudah diajukan atau struktur sudah dipilih) → langsung review
+  // brief untuk disusun; kuesioner generik tidak menahan komposisi.
+  if (
+    ctx.primary?.id === 'rumah' &&
+    (ctx.cluster != null || ctx.customSpec.noTemplate) &&
+    (ctx.dimensionsText != null || ctx.buildingAreaM2 != null) &&
+    (ctx.customSpec.structureType != null || ctx.askedKeys.includes('custom-spec-consolidated'))
+  ) {
+    return universalReviewResult(ctx, ackChanges);
+  }
   return (
     universalQuestionResult(ctx, ackChanges) ??
     questionnaireStepResult(ctx, ackChanges) ??
@@ -2050,7 +2208,37 @@ function generateFromUniversalContext(
   // tanpa ini draft dari brief kehilangan gedung kedua dst.
   // GATE 4 (5D) — dimensi konteks diteruskan untuk rekonsiliasi QTO
   // DED (otoritatif multi-giliran; jalur cepat memakai dimsFromRawText).
-  const res = universalResultFor(text, undefined, undefined, { structuredSpecs: specs, budgetCapOverride: ctx.budget?.amount ?? null, projectId: ctx.projectId ?? null, buildings: ctx.buildings, dedQtoDims: dimsFromIntakeContext(ctx), conversationId });
+  // ASELOLE E (2026-12-04): klaster perumahan / permintaan tanpa
+  // template disusun sebagai komposisi kustom dari spesifikasi —
+  // satu unit tipikal × N unit identik, volume dari dimensi, item
+  // katalog AHSP, total engine. Tanpa dimensi/luas, komposisi
+  // mengembalikan null dan jalur template (dengan pagar semantik C)
+  // tetap berlaku.
+  let composedNote: string | null = null;
+  let composedDraft: import('./universalRab').UniversalDraft | null = null;
+  if (
+    ctx.primary?.id === 'rumah' &&
+    (ctx.cluster != null || ctx.customSpec.noTemplate) &&
+    (ctx.dimensionsText != null || ctx.buildingAreaM2 != null)
+  ) {
+    const composed = buildComposedHouseDraft(ctx, { projectId: ctx.projectId ?? null });
+    if (composed) {
+      composedDraft = composed.draft;
+      const g = composed.geometry;
+      const rp = (n: number | null): string =>
+        n == null ? 'belum dapat dihitung (ada item tanpa harga)' : `Rp${n.toLocaleString('id-ID', { maximumFractionDigits: 0 })}`;
+      composedNote =
+        `RAB disusun dari spesifikasi Anda (tanpa template katalog): denah ${g.widthM.toLocaleString('id-ID')} × ${g.lengthM.toLocaleString('id-ID')} m, ` +
+        `${g.bedrooms} kamar tidur, ${g.bathrooms} kamar mandi, ${g.livingRooms} ruang keluarga, tinggi dinding ${g.wallHeightM.toLocaleString('id-ID')} m` +
+        `${g.terraceM2 > 0 ? `, teras ${g.terraceM2.toLocaleString('id-ID')} m²` : ''}. ` +
+        (g.unitCount > 1
+          ? `Subtotal per unit ${rp(composed.perUnitTotal)} × ${g.unitCount} unit identik = total klaster ${rp(composed.clusterTotal)}.`
+          : `Total estimasi ${rp(composed.clusterTotal)}.`) +
+        ' Volume tiap item diturunkan dari dimensi di atas; asumsi penampang struktur dinyatakan terbuka di draft.';
+    }
+  }
+  const res0 = universalResultFor(text, undefined, undefined, { structuredSpecs: specs, budgetCapOverride: ctx.budget?.amount ?? null, projectId: ctx.projectId ?? null, buildings: ctx.buildings, dedQtoDims: dimsFromIntakeContext(ctx), conversationId, composedDraft });
+  const res = res0 && composedNote ? { ...res0, message: `${composedNote}\n\n${res0.message}` } : res0;
   if (!res) {
     return {
       ok: true,
@@ -2138,6 +2326,25 @@ export function universalIntakeGate(raw: string, fromClarify = false, projectId?
   const ctx = extractUniversalContext(raw);
   const p = ctx.primary;
   if (!p) return null;
+  // ASELOLE B (2026-12-04): koreksi sesudah draft tersusun ("ini
+  // sekolah bukan hotel") membuka intake baru karena konteks lama
+  // sudah dibersihkan — fakta yang sudah terkonfirmasi di draft
+  // (luas, lantai, lahan, dimensi) TIDAK boleh ditanyakan lagi.
+  // Bila draft aktif seprimer dengan intake ini, fakta spek draft
+  // mengisi field yang masih kosong (nilai giliran ini tetap menang).
+  {
+    const lastDraft = getLastUniversalDraft();
+    if (lastDraft && lastDraft.spec.classification?.primaryId === p.id) {
+      const ds = lastDraft.spec;
+      if (ctx.buildingAreaM2 == null && ds.areaM2 != null) ctx.buildingAreaM2 = ds.areaM2;
+      if (ctx.floors == null && ds.floors != null) ctx.floors = ds.floors;
+      if (ctx.landAreaM2 == null && ds.landAreaM2 != null) ctx.landAreaM2 = ds.landAreaM2;
+      if (ctx.dimensionsText == null && ds.buildingWidthM != null && ds.buildingLengthM != null) {
+        ctx.dimensionsText = `${ds.buildingWidthM} × ${ds.buildingLengthM} m`;
+      }
+      refreshUniversalFacts(ctx);
+    }
+  }
   // GATE 4 (5D) — spek DED lampiran ikut ke konteks (snapshot jalur
   // cepat + konsistensi pemulihan): hanya bila ada lampiran proyek
   // ini; gagal muat tidak pernah menggagalkan gate. Tanpa lampiran
@@ -2268,7 +2475,14 @@ export function tryContinueUniversalContext(
   conversationId?: string | null,
 ): ActionResult | null {
   const ctx = universalCtx;
-  if (!ctx) return null;
+  if (!ctx) {
+    // ASELOLE D (2026-12-04): sesudah draft komposisi kustom tersusun,
+    // giliran spesifikasi lanjutan (dimensi/tinggi/teras/atap/kamar)
+    // adalah REVISI draft itu — bukan intake baru dan bukan ringkasan
+    // kebutuhan kosong. Tanpa ini, konteks yang sudah dibersihkan
+    // membuat "6 x 13,5" jatuh ke jalur lain dan draft lama basi.
+    return tryReviseComposedDraft(text, conversationId);
+  }
   // STRICT PROJECT CONTEXT ISOLATION (B-gap-3, 2026-11-26, patch A yang
   // di-ACC): konteks universal tanpa cap (global) BUKAN lanjutan di
   // dalam proyek, dan konteks tercap proyek BUKAN lanjutan di global /
@@ -2299,7 +2513,26 @@ export function tryContinueUniversalContext(
       if (!ctx.scopeRemoved.includes(removedLabel)) ctx.scopeRemoved.push(removedLabel);
       if (ctx.secondary.length === 0 && ctx.primary && ctx.isMulti) ctx.isMulti = false;
       universalCtx = ctx;
-      return universalNextStep(ctx, [`${removedLabel} dihapus dari lingkup — data lainnya tetap`]);
+      return universalNextStep(ctx, [`${removedLabel} dihapus dari lingkup — data lainnya tetap`], conversationId);
+    }
+    // ASELOLE B (2026-12-04): negasi disiplin yang SUDAH terpenuhi
+    // ("tidak ada gedung hanya perumahan" saat brief memang sudah
+    // perumahan) diakui sebagai koreksi yang berlaku — bukan dijawab
+    // "tidak saya temukan", yang membuat pengguna merasa koreksinya
+    // diabaikan. Negasi diterapkan dulu (idempoten), lalu langkah
+    // berikutnya ditampilkan.
+    const neg = parseDisciplineNegations(text);
+    if (neg.negatedPhrases.length > 0 || neg.exclusivePhrase) {
+      const before = ctx.secondary.map((d) => d.id).join(',');
+      applyDisciplineNegations(ctx, text);
+      const removedNow = before !== ctx.secondary.map((d) => d.id).join(',');
+      universalCtx = ctx;
+      const named = neg.negatedPhrases.length > 0 ? neg.negatedPhrases : [neg.exclusivePhrase as string];
+      return universalNextStep(ctx, [
+        removedNow
+          ? `Siap — ${named.map((n) => `"${n}"`).join(', ')} dikeluarkan dari lingkup proyek ini.`
+          : `Siap — memang tidak ada ${named.map((n) => `"${n}"`).join(', ')} di proyek ini; brief sudah sesuai koreksi Anda.`,
+      ], conversationId);
     }
     return {
       ok: true,
@@ -2440,9 +2673,9 @@ export function tryContinueUniversalContext(
 
   // Kualitas baru disebut tanpa rincian material → tanyakan (pola G).
   if (merged.qualityPreference && !merged.materialPreference && /premium|mewah|high/.test(t) && !qualityTurn) {
-    return universalNextStep(merged, changes.length ? changes : undefined);
+    return universalNextStep(merged, changes.length ? changes : undefined, conversationId);
   }
-  return universalNextStep(merged, changes.length ? changes : undefined);
+  return universalNextStep(merged, changes.length ? changes : undefined, conversationId);
 }
 
 /** Terapkan pilihan tombol pada pertanyaan intake universal. */
@@ -2899,7 +3132,7 @@ export function hasActiveRabNeeds(
 /* ------------------------------------------------------------------ */
 
 const FINALIZE_RE =
-  /^\s*(?:oke?\s+|ya\s+)?(?:itu\s*(?:aja|saja|dulu)|segitu\s*(?:aja|saja)|sudah(?:\s+cukup)?|cukup(?:\s+itu)?|lanjut(?:kan)?|proses|generate|buatkan\s+sekarang)[\s.!]*$/i;
+  /^\s*(?:oke?\s+|ya\s+)?(?:itu\s*(?:aja|saja|dulu)|segitu\s*(?:aja|saja)|sudah(?:\s+cukup)?|cukup(?:\s+itu)?|lanjut(?:kan)?|proses|generate|buatkan\s+sekarang|pilih\s+yang\s+cocok(?:\s+(?:aja|saja))?|langsung\s+(?:susun|kerjakan|proses)(?:\s+(?:aja|saja))?|kerjakan\s+(?:aja|saja|sekarang)|susun\s+(?:aja|saja|sekarang))[\s.!]*$/i;
 
 /* Afirmasi tunggal (aturan owner 2026-11-06): "oke", "iya", "ya", "siap"
  * dan sejenisnya adalah KONFIRMASI untuk mengeksekusi langkah yang
@@ -2971,6 +3204,22 @@ export function continueRabFinalize(
   }
 
   const hasAreaBasis = Boolean(needs.buildingArea || (needs.landLength && needs.landWidth));
+  // Audit lintas sektor (2026-12-04): afirmasi sesudah saran budget
+  // ("budget 300jt bisa bangun rumah apa" → "oke") mengeksekusi
+  // rekomendasi advisory — luas/tipe berasal dari perhitungan
+  // advisory EZRAB sendiri, bukan ditanyakan ulang ke pengguna.
+  if (!built && !hasAreaBasis) {
+    const advCtx = getLastBudgetAdvisoryContext(projectId ?? null, conversationId ?? null);
+    if (advCtx) {
+      const adv = computeBudgetAdvisory(advCtx.budgetIdr, needs, advCtx.floors ?? needs.floors ?? null);
+      if (adv.primary) {
+        const advFloors = advCtx.floors ?? needs.floors ?? 1;
+        // areaM2 opsi advisory = luas total; tipe template = per lantai.
+        const typeArea = Math.round(adv.primary.areaM2 / Math.max(1, advFloors));
+        built = buildDirectRab(`rumah type ${typeArea} ${advFloors} lantai`, needs, advCtx.budgetIdr);
+      }
+    }
+  }
   if (!built && !hasAreaBasis) {
     // Finalisasi LOKAL (pin rabFinalizeFlow:105): cabang ini TIDAK
     // mengembalikan fullAiPrompt. Finalisasi adalah EKSEKUSI langkah
@@ -3477,7 +3726,7 @@ function dimsFromRawText(raw: string): QtoUserDimensions {
   };
 }
 
-export function universalResultFor(raw: string, forcedTemplateId?: string, materialNote?: string, opts?: { structuredSpecs?: StructuredSpec[]; budgetCapOverride?: number | null; projectId?: string | null; buildings?: BuildingModel[]; dedQtoDims?: QtoUserDimensions; conversationId?: string | null }): ActionResult | null {
+export function universalResultFor(raw: string, forcedTemplateId?: string, materialNote?: string, opts?: { structuredSpecs?: StructuredSpec[]; budgetCapOverride?: number | null; projectId?: string | null; buildings?: BuildingModel[]; dedQtoDims?: QtoUserDimensions; conversationId?: string | null; composedDraft?: import('./universalRab').UniversalDraft | null }): ActionResult | null {
   // GATE 4 (5D) — DED lampiran: spek DED digabung ke spek draft
   // (spek user menang per kunci — mergeDedSpecsIntoSpecs) +
   // rekonsiliasi QTO dihitung untuk draft + tombol koreksi QTO yang
@@ -3506,19 +3755,42 @@ export function universalResultFor(raw: string, forcedTemplateId?: string, mater
       }
     }
   } catch { /* DED gagal — draft tetap jalan tanpa DED */ }
-  const res = buildUniversalDraft(raw, forcedTemplateId, {
-    structuredSpecs: mergedSpecs,
-    budgetCapOverride: opts?.budgetCapOverride,
-    projectId: opts?.projectId,
-    buildings: opts?.buildings,
-    dedQto,
-  });
+  // ASELOLE E (2026-12-04): draft komposisi kustom (disusun dari
+  // spesifikasi terkonfirmasi oleh customComposition) masuk lewat
+  // corong yang sama — ensurer, basis repeat, dan tanya-balik budget
+  // berlaku identik; gerbang material dilewati karena material sudah
+  // bagian dari spesifikasi yang dikonfirmasi pengguna.
+  // Audit lintas sektor (2026-12-04): jalur cepat satu giliran juga
+  // wajib mengomposisi klaster perumahan — tanpa ini template katalog
+  // beda fungsi (Rusunawa 5 lantai) terpilih untuk "5 unit 1 lantai".
+  let effectiveComposed = opts?.composedDraft ?? null;
+  if (!effectiveComposed && !forcedTemplateId) {
+    try {
+      const ictx = extractUniversalContext(raw);
+      if (
+        ictx.primary?.id === 'rumah' &&
+        (ictx.cluster != null || ictx.customSpec.noTemplate) &&
+        (ictx.dimensionsText != null || ictx.buildingAreaM2 != null)
+      ) {
+        effectiveComposed = buildComposedHouseDraft(ictx, { projectId: opts?.projectId ?? null })?.draft ?? null;
+      }
+    } catch { /* komposisi gagal — jalur template tetap berlaku */ }
+  }
+  const res = effectiveComposed
+    ? ({ kind: 'draft', draft: effectiveComposed } as const)
+    : buildUniversalDraft(raw, forcedTemplateId, {
+        structuredSpecs: mergedSpecs,
+        budgetCapOverride: opts?.budgetCapOverride,
+        projectId: opts?.projectId,
+        buildings: opts?.buildings,
+        dedQto,
+      });
   // Gerbang klarifikasi material (owner 2026-11-10): draft SATU cakupan
   // berpeta bahan (atap/pondasi) yang bahannya BELUM disebut tidak
   // langsung ditampilkan — pengguna ditanya balik dulu. Hanya berjalan
   // pada jalur tanpa template paksa: jawaban gerbang (klik opsi) datang
   // lewat forcedTemplateId, dan lewati-afirmasi datang dengan materialNote.
-  if (!forcedTemplateId && !materialNote && res.kind === 'draft') {
+  if (!effectiveComposed && !forcedTemplateId && !materialNote && res.kind === 'draft') {
     const gate = materialGateResult(raw, res.draft, opts?.projectId ?? null, opts?.conversationId);
     if (gate) return gate;
   }
@@ -6303,7 +6575,7 @@ export function executeIntent(
       const projectId = ctx.activeProject?.id ?? null;
       const det = detectBudgetAdvisoryIntent(rawAdv);
       const followUp = !det
-        ? detectBudgetAdvisoryFollowUp(rawAdv, getLastBudgetAdvisoryContext(projectId))
+        ? detectBudgetAdvisoryFollowUp(rawAdv, getLastBudgetAdvisoryContext(projectId, ctx.conversationId ?? null))
         : null;
       // Pertahanan lapis-dalam: bila validasi ketat gagal di sini
       // (mis. tombol lama / teks berubah), jatuh ke ringkasan kebutuhan
@@ -6336,6 +6608,7 @@ export function executeIntent(
       // proyek — cermin setLastRabNeeds ber-scope).
       setLastBudgetAdvisoryContext({
         projectId,
+        conversationId: ctx.conversationId ?? null,
         budgetIdr: comp.budgetIdr,
         floors: comp.floors,
         needs: userNeeds,

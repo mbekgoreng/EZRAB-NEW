@@ -40,6 +40,9 @@ import { officialAhspRepository } from '../../data/nationalCostDatabase/official
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
 import { getAhspDirectPrice } from '../../data/priceDatabase2026/ahspDisplayPolicy';
 import { ahspChatPriceSuffix } from './ahspChatPrice';
+import { searchAhspItems, ahspDomainPreference } from '../../components/estimator/ahspPickerSearch';
+import type { NationalAHSPItem } from '../../data/nationalCostDatabase/types';
+import { classifyUniversal } from './universalTaxonomy';
 
 export type ChatSearchOutcome = 'FOUND_RELEVANT' | 'FOUND_PARTIAL' | 'NOT_FOUND';
 
@@ -456,11 +459,63 @@ function findFuzzyCorrection(term: string, catalogTokens: Set<string>): string |
   return best;
 }
 
+/**
+ * Bidang proyek untuk preferensi domain picker AHSP: dari klasifikasi
+ * kueri itu sendiri (jalan/jembatan → infrastruktur; drainase/
+ * irigasi/bendung → drainase & sanitasi; landscape → landscape &
+ * kawasan; selain itu bangunan → Cipta Karya di depan). Pemanggil
+ * dengan konteks proyek aktif dapat menimpa lewat opts.buildingType.
+ */
+export function deriveAhspBuildingType(rawQuery: string): string | null {
+  const cls = classifyUniversal(rawQuery);
+  const p = cls.primary;
+  if (!p) return null;
+  if (p.family === 'civil') {
+    if (['drainase', 'gorong-gorong', 'irigasi', 'bendung', 'pelindung-pantai'].includes(p.id)) {
+      return 'Drainase & Sanitasi';
+    }
+    return 'Infrastruktur';
+  }
+  if (p.family === 'landscape') return 'Landscape & Kawasan';
+  return null; // bangunan/MEP/khusus → preferensi bangunan picker
+}
+
+/**
+ * Peringkat picker AHSP per kode: katalog aktif diadaptasi ke bentuk
+ * NationalAHSPItem lalu diperingkat searchAhspItems (morfologi +
+ * sinonim + domain). Mengembalikan peta kode → posisi (0 = teratas).
+ * Kegagalan adaptasi apa pun menghasilkan peta kosong (peringkat
+ * chat lama tetap berlaku — tidak pernah menggagalkan pencarian).
+ */
+function pickerRankByCode(active: any[], query: string, buildingType: string | null): Map<string, number> {
+  const out = new Map<string, number>();
+  try {
+    const adapted = active.map((it) => ({
+      code: String(it.code ?? ''),
+      name: String(it.title ?? it.name ?? ''),
+      domain: it.domain ?? 'CIPTA_KARYA',
+      category: String(it.category ?? ''),
+      subDomain: String(it.subDomain ?? ''),
+      subCategory: String(it.subCategory ?? ''),
+      sourceDocument: String(it.sourceDocument ?? ''),
+      standardCode: String(it.standardCode ?? ''),
+      unit: String(it.unit ?? ''),
+      unitPrice: typeof it.unitPrice === 'number' ? it.unitPrice : null,
+    })) as unknown as NationalAHSPItem[];
+    const ranked = searchAhspItems(adapted, query, { buildingType });
+    ranked.forEach((it, i) => {
+      if (!out.has(it.code)) out.set(it.code, i);
+    });
+  } catch {
+    return new Map();
+  }
+  return out;
+}
+
 export function searchChatAhsp(
   rawQuery: string,
-  opts?: { unit?: string },
-): ChatSearchResult {
-  const raw = String(rawQuery ?? '').trim();
+  opts?: { unit?: string; buildingType?: string | null },
+): ChatSearchResult {  const raw = String(rawQuery ?? '').trim();
   const n = normalizeChatQuery(raw);
   const requestedUnit = opts?.unit ? normalizeUnit(opts.unit) : n.requestedUnit;
 
@@ -727,11 +782,29 @@ export function searchChatAhsp(
   // WB-07: seri skor diputus oleh jumlah istilah yang cocok dulu,
   // baru urutan kode — item yang cocok lebih banyak istilah kueri
   // didahulukan atas item yang hanya cocok satu istilah.
+  // ASELOLE (2026-12-04) — peringkat picker AHSP (sinonim morfologi +
+  // preferensi bidang proyek) ikut menentukan pita teratas: skor chat
+  // saja menempatkan "galian tanah di rawa" (SDA) di atas "penggalian
+  // tanah biasa" (Cipta Karya) untuk pondasi rumah karena token
+  // 'galian'≠'penggalian'. Bonus peringkat picker (posisi 0..11)
+  // ditambahkan ke skor chat; pita teratas = skor efektif dalam
+  // rentang 2 dari maksimum. Gerbang N1/N2 tetap memakai skor chat
+  // mentah (topScore) agar semantik anti over-matching tidak berubah.
+  const buildingType = opts?.buildingType ?? deriveAhspBuildingType(raw);
+  const pickerRank = pickerRankByCode(active as any[], terms.join(' '), buildingType);
+  const pickerBonus = (code: string): number => {
+    const rank = pickerRank.get(code);
+    return rank == null ? 0 : Math.max(0, 12 - rank);
+  };
+  const effectiveScore = (it: ChatSearchItem): number => it.score + pickerBonus(it.code);
+  const maxEffective = scored.reduce((m, it) => Math.max(m, effectiveScore(it)), 0);
   const topAll = scored
-    .filter((it) => it.score === topScore)
+    .filter((it) => effectiveScore(it) >= maxEffective - 2)
     .sort(
       (a, b) =>
-        b.matchedTerms.length - a.matchedTerms.length || compareCodes(a.code, b.code)
+        effectiveScore(b) - effectiveScore(a) ||
+        b.matchedTerms.length - a.matchedTerms.length ||
+        compareCodes(a.code, b.code)
     );
 
   /* Gerbang anti over-matching (audit ekstrem C-039/C-040, 2026-11-08).
@@ -803,22 +876,33 @@ export function searchChatAhsp(
     answer = topAll.slice(0, 8);
   }
 
-  const broad = topAll.length > 8;
+  // Lebar hasil dinilai dari seri skor chat mentah (sebelum bonus
+  // picker): "beton" saja punya belasan item seri teratas — hasil
+  // lebar yang tidak boleh menyamar sebagai pilihan relevan tunggal
+  // (resolveAhspTopicFromHistory mensyaratkan FOUND_RELEVANT ketat).
+  const broad = scored.filter((it) => it.score === topScore).length > 8 || topAll.length > 8;
   const allMatched = answer.every((it) => it.matchedTerms.length === terms.length);
   const outcome: ChatSearchOutcome = allMatched && !broad ? 'FOUND_RELEVANT' : 'FOUND_PARTIAL';
 
   // Catatan koreksi ejaan selalu diungkap (juga pada FOUND_RELEVANT) —
   // koreksi diam-diam adalah karangan; pengguna berhak tahu istilahnya
   // diubah. Catatan parsial ditambahkan sesudahnya bila ada.
+  // ASELOLE (2026-12-04): hasil lebar/parsial TIDAK lagi dijawab
+  // "kata kunci terlalu umum — persempit lalu tanya lagi" (dump
+  // pencarian mentah yang dilarang owner). Jawaban tersusun: item
+  // terpilih dinyatakan sebagai pilihan + alternatif terdekat;
+  // spesifikasi yang membedakan varian diminta sebagai penyesuaian,
+  // bukan sebagai syarat untuk mendapat jawaban.
   let note: string | null = correctionNote;
   if (outcome === 'FOUND_PARTIAL') {
     let partialNote: string;
+    const first = answer[0];
     if (broad) {
       partialNote =
-        `Kata kunci "${raw}" terlalu umum — ${topAll.length} item cocok dengan skor tertinggi. ` +
-        'Persempit dengan nama pekerjaan yang lebih spesifik (tambah jenis pekerjaan atau spesifikasinya), lalu tanya lagi.';
+        `Ada ${topAll.length} varian "${raw}" di katalog dengan kecocokan teratas. ` +
+        `Saya pilihkan yang paling cocok: [${first.code}] ${first.title}. ` +
+        'Varian lain berbeda pada spesifikasinya (mortar/mutu/cara kerja) — sebutkan spesifikasinya bila maksud Anda varian lain, saya sesuaikan pilihannya.';
     } else {
-      const first = answer[0];
       const unmatched = terms.filter((t) => !first.matchedTerms.includes(t));
       const matchedDesc = [
         ...(first.matchedTerms.length ? [`"${first.matchedTerms.join('", "')}"`] : []),
@@ -826,9 +910,9 @@ export function searchChatAhsp(
         ...(n.grade ? [`mutu ${n.grade}`] : []),
       ].join(' + ');
       partialNote =
-        `Cocok sebagian: ${unmatched.length ? `istilah "${unmatched.join('", "')}" tidak tercantum di judul record; ` : ''}` +
-        `hasil di bawah ini cocok dengan ${matchedDesc || 'sebagian istilah'}. ` +
-        'Periksa judulnya sebelum memakai harganya.';
+        `Pilihan terdekat untuk "${raw}": [${first.code}] ${first.title} — cocok dengan ${matchedDesc || 'sebagian istilah'}` +
+        `${unmatched.length ? `; istilah "${unmatched.join('", "')}" tidak tercantum di judul record katalog` : ''}. ` +
+        'Periksa judulnya sebelum memakai harganya; sebutkan spesifikasinya bila maksud Anda varian lain.';
     }
     note = note ? `${note} ${partialNote}` : partialNote;
   }
@@ -856,17 +940,27 @@ export function formatChatAhspResult(result: ChatSearchResult): string {
   if (result.outcome === 'NOT_FOUND') {
     return result.notFoundMessage ?? `Tidak ditemukan AHSP untuk "${result.rawQuery}".`;
   }
+  // ASELOLE (2026-12-04) — jawaban AHSP tersusun, bukan dump hasil
+  // pencarian: item terpilih dinyatakan dengan basisnya (provenans
+  // lengkap hanya untuk pilihan), alternatif terdekat satu baris
+  // tanpa paragraf provenans berulang. Bentuk lama ("Hasil cocok
+  // sebagian…" + 8 item × paragraf sumber) adalah dump katalog yang
+  // dilarang owner 2026-11-28.
   const parts: string[] = [];
-  if (result.note) {
-    // Catatan (koreksi ejaan / kecocokan sebagian) selalu ditampilkan —
-    // koreksi yang disembunyikan sama dengan jawaban yang dikarang.
-    const head =
-      result.outcome === 'FOUND_PARTIAL'
-        ? `Hasil cocok sebagian untuk "${result.rawQuery}":`
-        : 'Catatan:';
-    parts.push(`${head}\n${result.note}`);
+  const [pick, ...rest] = result.items;
+  if (result.note) parts.push(result.note);
+  if (pick) {
+    parts.push(
+      `${result.outcome === 'FOUND_RELEVANT' ? 'Pilihan AHSP' : 'Pilihan terdekat'}: [${pick.code}] ${pick.title} — ${pick.unit}${pick.priceSuffix}\n   ${provenanceLine(pick)}`,
+    );
   }
-  parts.push(result.items.map((it, i) => formatItemLine(it, i, result.requestedUnit)).join('\n'));
+  const alternatives = rest.slice(0, 3);
+  if (alternatives.length > 0) {
+    parts.push(
+      'Alternatif terdekat:\n' +
+        alternatives.map((it) => `- [${it.code}] ${it.title} — ${it.unit}${it.priceSuffix}`).join('\n'),
+    );
+  }
   if (result.flaggedItems.length > 0) {
     parts.push(
       'Item berikut satuannya berbeda dengan yang Anda minta — ditampilkan hanya sebagai ' +

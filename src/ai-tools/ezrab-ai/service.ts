@@ -20,7 +20,7 @@ import { EzrabAiRequest, EzrabAiResponse, EzrabAiToolCall, EzrabAiToolResult } f
 import { aiToolsError } from '../types';
 import { scanToolCalls } from './toolCallParser';
 import { resolveAccountSectionForSend } from './accountContext';
-import { isCatalogListText, catalogDumpFallbackText } from './catalogDumpGuard';
+import { isCatalogListText, catalogDumpFallbackText, isSearchDumpText, searchDumpFallbackText } from './catalogDumpGuard';
 import { detectChatLanguage } from './chatLanguage';
 /* D-50 (perbaikan verifikasi live 2026-11-16): derivasi saran lanjutan
  * — fungsi murni yang SAMA dengan jalur Copilot (coAssistantService),
@@ -149,6 +149,7 @@ async function composeFromCatalogOutputs(opts: {
     const text = (res.content ?? '').trim();
     if (!text) return null;
     if (isCatalogListText(text)) return null;
+    if (isSearchDumpText(text)) return null;
     return text;
   } catch {
     return null;
@@ -435,6 +436,16 @@ export class EzrabAiService {
         .reverse()
         .find((m) => m.role === 'user');
       reply = catalogDumpFallbackText(detectChatLanguage(lastUser?.content ?? ''));
+    }
+    // ASELOLE (2026-12-04): dump pencarian AHSP mentah ("Hasil cocok
+    // sebagian…", suruhan mempersempit kata kunci, paragraf provenans
+    // beruntun) juga tidak boleh menjadi jawaban akhir — diganti
+    // fallback jujur yang meminta nama pekerjaan untuk dipilihkan.
+    if (isSearchDumpText(reply)) {
+      const lastUser = [...(request.messages ?? [])]
+        .reverse()
+        .find((m) => m.role === 'user');
+      reply = searchDumpFallbackText(detectChatLanguage(lastUser?.content ?? ''));
     }
     // F3 guard: an empty/whitespace reply must never become an empty chat
     // bubble that looks like a successful answer.

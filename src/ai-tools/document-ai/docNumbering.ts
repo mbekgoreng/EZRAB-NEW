@@ -138,3 +138,65 @@ export function documentCodeFor(templateId: string, subtypeId?: string): string 
   }
   return DOCUMENT_CODES[templateId];
 }
+
+/** Seluruh kode sah untuk template (termasuk subjenisnya). */
+export function documentCodesFor(templateId: string): string[] {
+  const codes = new Set<string>();
+  const base = DOCUMENT_CODES[templateId];
+  if (base) codes.add(base);
+  for (const [key, code] of Object.entries(DOCUMENT_CODES)) {
+    if (key.startsWith(`${templateId}:`)) codes.add(code);
+  }
+  return [...codes];
+}
+
+const KNOWN_CODES = new Set(Object.values(DOCUMENT_CODES));
+
+/** Prefiks kode pada nomor dokumen ("SPH/PRJ-..." → "SPH"); '' bila tak berpola. */
+export function documentNumberCode(value: string): string {
+  const m = /^([A-Za-z]{2,10})\//.exec((value || '').trim());
+  return m ? m[1].toUpperCase() : '';
+}
+
+/**
+ * Baca nomor dokumen dari baris meta dokumen itu sendiri ("Nomor: X"
+ * klasik atau sel tabel "Nomor X"). Hanya nilai berpola nomor dokumen
+ * (memuat '/') yang diterima — "Nomor Telepon" dan rujukan sejenis
+ * tidak pernah terbaca sebagai nomor dokumen.
+ */
+export function parseDocumentNumberFromText(text: string): string | undefined {
+  const plain = String(text || '');
+  const withColon = /\bNomor\s*[:.]\s*([A-Za-z0-9][A-Za-z0-9/.-]*\/[A-Za-z0-9/.-]*)/.exec(plain);
+  if (withColon) return withColon[1].replace(/[.,;:]$/, '');
+  const tableForm = /\bNomor\s+([A-Z]{2,10}\/[A-Za-z0-9/.-]+)/.exec(plain);
+  if (tableForm) return tableForm[1].replace(/[.,;:]$/, '');
+  return undefined;
+}
+
+/**
+ * Nomor untuk footer ekspor (fix28 cacat 3): footer wajib memakai
+ * nomor dokumen ITU SENDIRI. Field nomor yang berkode jenis lain
+ * (basi dari template sebelumnya dalam sesi yang sama) tidak boleh
+ * menang atas nomor yang tertulis pada dokumen. Nomor kustom pengguna
+ * tanpa kode dikenal tetap dihormati.
+ */
+export function resolveExportDocumentNumber(input: {
+  fieldValue?: string;
+  documentText?: string;
+  templateId: string;
+  subtypeId?: string;
+}): string | undefined {
+  const field = (input.fieldValue || '').trim();
+  const own = parseDocumentNumberFromText(input.documentText || '');
+  const validCodes = new Set(documentCodesFor(input.templateId));
+  const subCode = documentCodeFor(input.templateId, input.subtypeId);
+  if (subCode) validCodes.add(subCode);
+  if (field) {
+    const code = documentNumberCode(field);
+    if (!code || validCodes.has(code)) return field;
+    // Kode dikenal tetapi milik jenis lain → basi; nomor dokumen sendiri menang.
+    if (KNOWN_CODES.has(code)) return own ?? field;
+    return field;
+  }
+  return own;
+}

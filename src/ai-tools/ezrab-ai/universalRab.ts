@@ -105,6 +105,7 @@ import {
 } from './concreteGrade';
 import { detectTechnicalConflicts, formatConflictLines } from './technicalConflicts';
 import { parseBuildingsFromText, buildingSummaryLines, upsertBuilding } from './multiBuilding';
+import { extractUniversalContext } from './universalIntake';
 import type { BuildingModel } from './multiBuilding';
 import {
   specForBuilding,
@@ -149,7 +150,7 @@ import {
 import type { Classification } from './universalTaxonomy';
 /* Batch 1 (§4) — evaluator kesesuaian template (modul daun: hanya
  * mengimpor TIPE dari modul ini, jadi impor nilai ini tidak bersiklus). */
-import { evaluateTemplateSuitability, isPerUnitAreaParam } from './templateSuitability';
+import { evaluateTemplateSuitability, isPerUnitAreaParam, templateBuildingFamilies, templateMajorSubsystems, requestedMajorSubsystems } from './templateSuitability';
 import type { SuitabilityDecision } from './templateSuitability';
 /* Batch 3 (§6) — gerbang spesifikasi teknik & integritas QTO (modul
  * daun: hanya mengimpor TIPE dari modul ini, jadi impor nilai ini
@@ -223,7 +224,7 @@ export const SCOPE_GROUPS: ScopeGroup[] = [
   { id: 'pondasi', label: 'Pondasi & Geoteknik', categories: ['PONDASI_GEOTEKNIK'], keywords: ['pondasi', 'bore pile', 'bored pile', 'tiang pancang', 'foot plat', 'sumuran', 'strauss', 'geoteknik'], primaryMeasure: 'any', primaryLabel: 'luas, panjang, atau jumlah titik' },
   { id: 'struktur', label: 'Struktur Beton & Baja', categories: ['STRUKTUR_BETON_BAJA'], keywords: ['struktur beton', 'sloof', 'kolom', 'balok', 'pelat lantai', 'tangga beton', 'dinding geser', 'struktur baja', 'bekisting', 'pembesian', 'pengecoran'], primaryMeasure: 'areaOrFloors', primaryLabel: 'luas atau jumlah lantai' },
   { id: 'atap', label: 'Atap & Waterproofing', categories: ['ATAP_WATERPROOFING'], keywords: ['atap', 'rangka atap', 'genteng', 'baja ringan', 'waterproofing', 'membran bakar', 'penutup atap'], primaryMeasure: 'area', primaryLabel: 'luas atap (m²)' },
-  { id: 'finishing', label: 'Finishing & Interior', categories: ['FINISHING_INTERIOR'], keywords: ['finishing', 'keramik', 'granit', 'plafon', 'partisi', 'kusen', 'pintu', 'jendela', 'plester', 'acian', 'pengecatan', 'cat tembok', 'bata ringan', 'pasangan bata'], primaryMeasure: 'area', primaryLabel: 'luas pekerjaan (m²)' },
+  { id: 'finishing', label: 'Finishing & Interior', categories: ['FINISHING_INTERIOR'], keywords: ['finishing', 'interior', 'fit-out', 'fitout', 'fasad', 'keramik', 'granit', 'plafon', 'partisi', 'kusen', 'pintu', 'jendela', 'plester', 'acian', 'pengecatan', 'cat tembok', 'bata ringan', 'pasangan bata'], primaryMeasure: 'area', primaryLabel: 'luas pekerjaan (m²)' },
   { id: 'mep', label: 'Mekanikal, Elektrikal & Plumbing', categories: ['MEP_SYSTEM', 'UTILITAS'], keywords: ['mep', 'mekanikal', 'elektrikal', 'plumbing', 'instalasi listrik', 'panel listrik', 'pompa air', 'perpipaan', 'hvac', 'instalasi air', 'instalasi ac', 'hydrant', 'gas medis', 'sumur bor', 'fire protection', 'fire alarm', 'pemadam kebakaran', 'sprinkler', 'jaringan data', 'kabel data', 'sistem komunikasi', 'komunikasi dan data', 'structured cabling'], primaryMeasure: 'areaOrLength', primaryLabel: 'luas bangunan atau panjang instalasi' },
   { id: 'sanitasi', label: 'Sanitasi & Air Limbah', categories: ['DRAINASE_SANITASI', 'UTILITAS'], keywords: ['sanitasi', 'septictank', 'septic tank', 'tangki septik', 'sumur resapan', 'ipal', 'wastafel', 'kloset', 'floor drain', 'air limbah'], primaryMeasure: 'areaOrLength', primaryLabel: 'luas atau panjang' },
   { id: 'jalan', label: 'Jalan & Perkerasan', categories: ['JALAN_TRANSPORTASI', 'PERKERASAN'], keywords: ['jalan', 'perkerasan', 'aspal', 'hotmix', 'paving', 'rabat beton', 'trotoar', 'kanstin', 'marka jalan', 'bahu jalan'], primaryMeasure: 'length', primaryLabel: 'panjang (meter) atau luas (m²) untuk paving' },
@@ -3819,9 +3820,32 @@ export function buildUniversalDraft(rawText: string, forcedTemplateId?: string, 
   // GATE 2 (5B) — model per-bangunan: dari konteks intake bila pemanggil
   // meneruskannya (alur terpandu — hasil upsert antar-giliran, otoritatif),
   // bila tidak dari parse teks mentah (alur cepat / pemanggil lama).
-  const parsedBuildings = opts?.buildings && opts.buildings.length > 0
+  const parsedBuildingsRaw = opts?.buildings && opts.buildings.length > 0
     ? opts.buildings
     : parseBuildingsFromText(rawText);
+  // ASELOLE A (2026-12-04): klaster perumahan ("5 unit sama ukuran")
+  // bukan multi-gedung berbeda — model generik hasil parse teks
+  // dikolapskan menjadi satu unit tipikal berbasis ukuran spek,
+  // sama seperti kolaps di konteks intake (applyHousingCluster).
+  // Tanpa ini gerbang GATE 2 menolak "Bangunan 1/2 belum ada lantai"
+  // untuk permintaan perumahan yang datanya lengkap.
+  const housingCluster = (() => {
+    try { return extractUniversalContext(rawText).cluster; } catch { return null; }
+  })();
+  const parsedBuildings = housingCluster && parsedBuildingsRaw.every((b) => /^(bangunan|gedung)-\d+$/.test(b.id))
+    ? [{
+        id: 'unit-tipikal',
+        label: `Unit tipikal (×${housingCluster.unitCount} unit identik)`,
+        categoryId: 'rumah',
+        floors: spec.floors ?? null,
+        floorFunctions: [],
+        lengthM: spec.buildingLengthM ?? null,
+        widthM: spec.buildingWidthM ?? null,
+        buildingAreaM2: spec.areaM2 ?? null,
+        sourceText: `klaster ${housingCluster.unitCount} unit identik`,
+        spanText: null,
+      } as BuildingModel]
+    : parsedBuildingsRaw;
   const isMultiBuilding = parsedBuildings.length >= 2;
   // Gedung tanpa basis ukuran (tidak ada lantai/dimensi/luas) — ditandai
   // eksplisit, tidak mendapat part, tidak menghalangi gedung lain.
@@ -4389,6 +4413,27 @@ export function buildUniversalDraft(rawText: string, forcedTemplateId?: string, 
   // tanpa projectId perilaku lama dipertahankan (ikatan null).
   setLastUniversalDraft(draft, opts?.projectId ?? null);
   return { kind: 'draft', draft };
+}
+
+/**
+ * ASELOLE (2026-12-04) — finalisasi draft yang disusun di luar
+ * buildUniversalDraft (komposisi kustom dari spesifikasi, jalur E):
+ * artefak WBS + model cakupan + versi awal + pendaftaran draft aktif
+ * memakai jalur yang sama persis dengan draft template, sehingga
+ * pratinjau transfer/ekspor memperlakukannya identik.
+ */
+export function finalizeComposedDraft(draft: UniversalDraft, projectId?: string | null): UniversalDraft {
+  rebuildWbsAttachment(draft);
+  draft.scopeModel = buildScopeModel(draft, { skipped: [], suppressed: [] }, SCOPE_GROUPS);
+  const totals = computeTotals(draft);
+  draft.versions.push({
+    n: 1,
+    summary: 'Draft awal (komposisi dari spesifikasi)',
+    itemCount: effectiveItems(draft).length,
+    estimatedTotal: totals.estimatedTotal,
+  });
+  setLastUniversalDraft(draft, projectId ?? null);
+  return draft;
 }
 
 function scopeLabelExample(scope: ScopeGroup): string {
@@ -5009,12 +5054,31 @@ function areaAchievingCandidateTemplates(
   currentTemplate: RabTemplate,
 ): RabTemplate[] {
   const picked = pickTemplateForScope(scopedSpec, scope);
-  const identityKeywords = scope.keywords.filter((kw) =>
-    currentTemplate.name.toLowerCase().includes(kw.toLowerCase()),
+  // ASELOLE (2026-12-04) — identitas paket adalah FUNGSI, bukan kata
+  // generik: kata 'gedung'/'bangunan' pada nama template aktif
+  // sebelumnya membuat "STP / IPAL Gedung Komersial" lolos sebagai
+  // pengganti "Gedung Perkantoran" demi mengejar luas. Identitas kini:
+  // kata kunci cakupan NON-generik pada nama template aktif (mis.
+  // 'kantor', 'kolam'), ATAU keluarga fungsi bangunan yang sama.
+  // Kandidat lintas-kategori juga tidak boleh membawa subsistem
+  // mayor yang tidak diminta (pagar S2 yang sama dengan evaluator).
+  const GENERIC_IDENTITY_WORDS = new Set(['gedung', 'bangunan', 'pekerjaan', 'umum', 'area']);
+  const identityKeywords = scope.keywords.filter(
+    (kw) => !GENERIC_IDENTITY_WORDS.has(kw.toLowerCase()) && currentTemplate.name.toLowerCase().includes(kw.toLowerCase()),
   );
-  const carriesIdentity = (t: RabTemplate): boolean =>
-    identityKeywords.length === 0 ||
-    identityKeywords.some((kw) => t.name.toLowerCase().includes(kw.toLowerCase()));
+  const currentFamilies = templateBuildingFamilies(currentTemplate);
+  const requestedSubs = new Set(requestedMajorSubsystems(scopedSpec));
+  const carriesIdentity = (t: RabTemplate): boolean => {
+    const unrequestedSub = templateMajorSubsystems(t).some((s) => !requestedSubs.has(s));
+    if (unrequestedSub) return false;
+    if (identityKeywords.some((kw) => t.name.toLowerCase().includes(kw.toLowerCase()))) return true;
+    if (identityKeywords.length > 0) return false;
+    // Tanpa kata identitas spesifik: hanya keluarga fungsi yang sama
+    // (atau sama-sama generik) di dalam kategori cakupan.
+    if (!scope.categories.includes(t.category)) return false;
+    const fams = templateBuildingFamilies(t);
+    return fams.some((f) => currentFamilies.includes(f));
+  };
   const candidateTemplates: RabTemplate[] = [];
   if (picked.pick && carriesIdentity(picked.pick.template)) candidateTemplates.push(picked.pick.template);
   const keywordCandidates = officialTemplates()
