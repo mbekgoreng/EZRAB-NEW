@@ -22,7 +22,10 @@
  *   bila TIDAK ADA item cocok bersatuan sesuai => NOT_FOUND + near-miss
  *   (bukan item bersatuan lain sebagai jawaban). Item bersatuan berbeda
  *   yang tetap ditampilkan selalu disertai peringatan eksplisit — tidak
- *   pernah ada konversi diam-diam.
+ *   pernah ada konversi diam-diam. Kecocokan satuan memakai
+ *   `unitsCompatible` master harga, termasuk kelas ekuivalensi
+ *   terhitung bh/unit (Katalog 2026-12-05: 1 unit kloset = 1 buah
+ *   kloset); mismatch dimensi (m2 vs m3 dst.) tetap mismatch.
  * - Provenance: sumber koefisien (sourceDocument) DIPISAH dari dasar harga
  *   (komposisi HSD / DHSP resmi / master katalog / belum tersedia).
  *   Status record VERIFIED tidak lagi ditempel sebagai bukti relevansi.
@@ -38,6 +41,10 @@
  */
 import { officialAhspRepository } from '../../data/nationalCostDatabase/officialAhspRepository';
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
+import {
+  normalizeUnit as priceNormalizeUnit,
+  unitsCompatible as priceUnitsCompatible,
+} from '../../data/priceDatabase2026/normalize';
 import { getAhspDirectPrice } from '../../data/priceDatabase2026/ahspDisplayPolicy';
 import { ahspChatPriceSuffix } from './ahspChatPrice';
 import { searchAhspItems, ahspDomainPreference } from '../../components/estimator/ahspPickerSearch';
@@ -136,8 +143,16 @@ const GENERIC_TERM_DF = 25;
 
 const DEMOLITION_RE = /bongkar|pembongkaran|dibongkar/;
 
+/**
+ * Normalisasi satuan chat memakai peta satuan master harga yang sama
+ * (priceDatabase2026/normalize) — satu definisi untuk seluruh jalur:
+ * 'Meter Persegi' → m2, 'buah' → bh, "m'" → m. Kompatibilitas satuan
+ * memakai `unitsCompatible` master, termasuk kelas ekuivalensi
+ * terhitung bh/unit (Katalog 2026-12-05); mismatch dimensi sungguhan
+ * tetap ditandai unitMismatch.
+ */
 export function normalizeUnit(u: string | null | undefined): string {
-  return String(u ?? '').toLowerCase().replace(/[²]/g, '2').replace(/[³]/g, '3').trim();
+  return priceNormalizeUnit(String(u ?? ''));
 }
 
 function tokenize(text: string): string[] {
@@ -279,7 +294,7 @@ function buildChatItem(item: any, requestedUnit: string | null): ChatSearchItem 
     coefficientSource: String(item.sourceDocument ?? ''),
     dhspSource: comp ? (comp.provenanceSource ?? null) : null,
     unitMismatch:
-      requestedUnit !== null && normalizeUnit(item.unit) !== requestedUnit,
+      requestedUnit !== null && !priceUnitsCompatible(String(item.unit ?? ''), requestedUnit),
     matchedTerms: [],
     score: 0,
   };
@@ -517,7 +532,11 @@ export function searchChatAhsp(
   opts?: { unit?: string; buildingType?: string | null },
 ): ChatSearchResult {  const raw = String(rawQuery ?? '').trim();
   const n = normalizeChatQuery(raw);
-  const requestedUnit = opts?.unit ? normalizeUnit(opts.unit) : n.requestedUnit;
+  const requestedUnit = opts?.unit
+    ? normalizeUnit(opts.unit)
+    : n.requestedUnit
+      ? normalizeUnit(n.requestedUnit)
+      : null;
 
   const base: Omit<ChatSearchResult, 'outcome' | 'notFoundMessage'> = {
     rawQuery: raw,

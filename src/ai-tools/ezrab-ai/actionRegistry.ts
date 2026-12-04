@@ -95,6 +95,7 @@ import { listUnifiedTemplates } from '../../services/rabTemplateCatalogAdapter';
 import { officialAhspRepository } from '../../data/nationalCostDatabase/officialAhspRepository';
 import { RESOURCE_PRICE_RECORDS } from '../../data/priceDatabase2026/priceMaster.generated';
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
+import { unitsCompatible as priceUnitsCompatible } from '../../data/priceDatabase2026/normalize';
 import { CREDIT_PLAN_LABELS } from '../../ai-credits/featureGate';
 import { PLAN_CREDITS, FREE_INITIAL_CREDITS } from '../../ai-credits/config';
 import type { CreditPlan } from '../../ai-credits/types';
@@ -4529,16 +4530,20 @@ function normUnitForCompare(u: string | null | undefined): string {
 }
 
 /**
- * Kecocokan satuan: sama sesudah normalisasi, atau pasangan 'm'/'m''
- * (meter vs meter lari — dimensi sama, notasi berbeda). Yang lain
- * (m2 vs m3, kg vs m2) TIDAK cocok — tidak pernah dikonversi diam-diam.
+ * Kecocokan satuan: sama sesudah normalisasi, pasangan 'm'/'m''
+ * (meter vs meter lari — dimensi sama, notasi berbeda), atau sekelas
+ * ekuivalensi terhitung bh/unit (Katalog 2026-12-05 — definisi master
+ * `unitsCompatible` priceDatabase2026: 1 unit perlengkapan = 1 buah).
+ * Yang lain (m2 vs m3, kg vs m2, set vs buah) TIDAK cocok — tidak
+ * pernah dikonversi diam-diam.
  */
 export function unitsCompatible(a: string | null | undefined, b: string | null | undefined): boolean {
   const na = normUnitForCompare(a);
   const nb = normUnitForCompare(b);
   if (!na || !nb) return false;
   if (na === nb) return true;
-  return (na === 'm' && nb === "m'") || (na === "m'" && nb === 'm');
+  if ((na === 'm' && nb === "m'") || (na === "m'" && nb === 'm')) return true;
+  return priceUnitsCompatible(na, nb);
 }
 
 export interface ExtractedAddTarget { name: string; volume: number | undefined; unit: string | null }

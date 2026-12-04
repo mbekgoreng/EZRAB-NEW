@@ -22,8 +22,8 @@
  * "harga belum tersedia" (PRICE_UNRESOLVED), tidak pernah Rp0 valid.
  */
 import { officialAhspRepository } from '../../data/nationalCostDatabase/officialAhspRepository';
-import { RabTemplateService } from '../../services/rabTemplateService';
-import type { RabTemplate, ConstructionComponentTemplate, TemplateParameter } from '../../types/rabTemplate';
+import { RabTemplateService, composeCustomAhspPrice } from '../../services/rabTemplateService';
+import type { RabTemplate, ConstructionComponentTemplate, TemplateParameter, CustomAhspComponent } from '../../types/rabTemplate';
 import { searchChatAhsp } from './chatSearch';
 import { searchAhspItems } from '../../components/estimator/ahspPickerSearch';
 import type { NationalAHSPItem } from '../../data/nationalCostDatabase/types';
@@ -179,11 +179,34 @@ function normUnit(u: string): string {
  * peringkat picker (morfologi + bidang proyek) menentukan urutan.
  * Satuan wajib cocok; untuk slot perlengkapan, varian satuan hitung
  * katalog (unit/bh/set/buah) dicoba berurutan — semantik hitung
- * yang sama, dinyatakan apa adanya dari katalog. Kandidat berkata
- * terlarang (mis. 'rawa' untuk galian rumah) dilewati. Null = tidak
- * ada item katalog yang sah (slot tetap masuk RAB tanpa harga).
+ * yang sama, dinyatakan apa adanya dari katalog. Gerbang harga
+ * engine memakai kelas ekuivalensi terhitung bh/unit
+ * (`unitsCompatible` master harga, Katalog 2026-12-05) sehingga
+ * item katalog bersatuan 'buah' menghargai slot bersatuan 'unit';
+ * mismatch dimensi sungguhan tetap PRICE_INCOMPLETE. Kandidat
+ * berkata terlarang (mis. 'rawa' untuk galian rumah) dan kode cacat
+ * data (DEFECTIVE_AHSP_CODES) dilewati. Null = tidak ada item
+ * katalog yang sah (slot tetap masuk RAB tanpa harga).
  */
 const COUNT_UNIT_VARIANTS = ['unit', 'bh', 'set', 'buah'];
+
+/**
+ * Katalog 2026-12-05 — kode AHSP cacat data yang DIKECUALIKAN dari
+ * pemilihan komposisi (keputusan owner dari brief katalog; harga
+ * cacatnya tidak pernah dipakai dan tidak dikarang koreksinya):
+ * - 6.2.1.6 "STP Fiberglass kap. 1 m3": komponen materialnya menunjuk
+ *   resource "STP Fiberglass kap. 30 m3" (Rp100 jt × 1,5) sehingga
+ *   DHSP-nya Rp165.277.695 untuk tangki 1 m3. HSD SE 47/2026 tidak
+ *   memuat resource STP kap. 1 m3 (seri terbit: 2/5/10/30 m3),
+ *   sehingga nilai benarnya tidak dapat dibuktikan dari sumber
+ *   resmi — perbaikan data menunggu keputusan/sumber owner. Item STP
+ *   sah lain (6.2.1.1 kap. 2 m3 dst.) tidak terpengaruh.
+ */
+export const DEFECTIVE_AHSP_CODES: Record<string, string> = {
+  '6.2.1.6':
+    'komponen material menunjuk STP kap. 30 m3 untuk item kap. 1 m3 (DHSP Rp165.277.695 tidak masuk akal); tidak ada resource STP kap. 1 m3 di HSD SE 47/2026 untuk membuktikan koreksi',
+};
+
 export function pickAhspForSlot(
   query: string,
   unit: string,
@@ -196,6 +219,7 @@ export function pickAhspForSlot(
     if (r.outcome === 'NOT_FOUND') continue;
     const terms = r.terms;
     const acceptable = r.items.filter((it) => {
+      if (DEFECTIVE_AHSP_CODES[it.code]) return false;
       const name = it.title.toLowerCase();
       if (excludeWords.some((w) => name.includes(w))) return false;
       // Relevansi slot: subjek kueri wajib cocok, dan untuk kueri
@@ -246,6 +270,7 @@ function pickFromPicker(query: string, unit: string, excludeWords: string[], pre
   const ranked = searchAhspItems(adaptedCatalog(), query, { buildingType: null });
   const want = normUnit(unit);
   for (const it of ranked.slice(0, 60)) {
+    if (DEFECTIVE_AHSP_CODES[it.code]) continue;
     if (normUnit(it.unit) !== want) continue;
     const name = it.name.toLowerCase();
     if (excludeWords.some((w) => name.includes(w))) continue;
@@ -253,6 +278,112 @@ function pickFromPicker(query: string, unit: string, excludeWords: string[], pre
     return { code: it.code, name: it.name, unit: it.unit };
   }
   return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Komposisi kustom cermin AHSP (Katalog 2026-12-05)                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Turunkan baris komposisi kustom dari komponen item AHSP katalog:
+ * koefisien & satuan disalin apa adanya dari item resmi, harga tiap
+ * baris di-resolve komposer dari master harga 2026. Baris berkoefisien
+ * ≤ 0 dilewati (kontribusinya nol pada item resmi — mis. baris
+ * "Tutup Beton Bertulang" 6.2.4.1 berkoefisien 0; tutupnya dicor dari
+ * baris Beton + Tulangan + Bekisting item yang sama).
+ *
+ * `expandGenericBeton`: baris material bernama persis "Beton" tidak
+ * dapat diikat harga by-name (aturan UNDERSPECIFIED_KEY master harga
+ * menolak nama generik tanpa kelas mutu). Baris itu diuraikan ke
+ * bahan penyusun beton f'c 21 MPa (AHSP 2.2.1.4.6 — mutu struktur
+ * yang sama dengan slot struktur komposisi ini) × koefisien barisnya;
+ * penguraian dinyatakan di basis slot, bukan disembunyikan.
+ */
+function mirrorAhspLines(
+  code: string,
+  opts?: { replaceMaterialName?: Record<string, string>; expandGenericBeton?: boolean },
+): CustomAhspComponent[] | null {
+  const item: any = officialAhspRepository.getOfficialAhsp(code);
+  if (!item) return null;
+  const lines: CustomAhspComponent[] = [];
+  const groups: Array<[CustomAhspComponent['resourceType'], any[]]> = [
+    ['labor', item.laborComponents ?? []],
+    ['material', item.materialComponents ?? []],
+    ['equipment', item.equipmentComponents ?? []],
+  ];
+  for (const [resourceType, comps] of groups) {
+    for (const c of comps) {
+      const coefficient = Number(c?.coefficient);
+      if (!Number.isFinite(coefficient) || coefficient <= 0) continue;
+      const rawName = String(c?.name ?? '').trim();
+      if (!rawName) continue;
+      if (opts?.expandGenericBeton && resourceType === 'material' && rawName === 'Beton') {
+        const beton: any = officialAhspRepository.getOfficialAhsp('2.2.1.4.6');
+        if (!beton) return null;
+        for (const bc of beton.materialComponents ?? []) {
+          const bcCoef = Number(bc?.coefficient);
+          if (!Number.isFinite(bcCoef) || bcCoef <= 0) continue;
+          lines.push({
+            resourceName: String(bc.name),
+            resourceType: 'material',
+            coefficient: Math.round(bcCoef * coefficient * 10000) / 10000,
+            unit: String(bc.unit),
+          });
+        }
+        continue;
+      }
+      lines.push({
+        resourceName: opts?.replaceMaterialName?.[rawName] ?? rawName,
+        resourceType,
+        coefficient,
+        unit: String(c?.unit ?? ''),
+      });
+    }
+  }
+  return lines.length > 0 ? lines : null;
+}
+
+let spandekLinesCache: CustomAhspComponent[] | null | undefined;
+/**
+ * Spandek pasir: SE 47/2026 tidak menerbitkan item AHSP spandek,
+ * tetapi HSD resminya memuat material "Atap metal berpasir"
+ * Rp112.500/m² — harga sama dengan "Atap metal lembaran" pada AHSP
+ * 3.1.3.7. Komposisi kustom mencerminkan koefisien 3.1.3.7 dengan
+ * material berpasir; berlabel komposisi kustom (biaya langsung),
+ * BUKAN harga resmi AHSP.
+ */
+function spandekPasirLines(): CustomAhspComponent[] | null {
+  if (spandekLinesCache === undefined) {
+    spandekLinesCache = mirrorAhspLines('3.1.3.7', {
+      replaceMaterialName: { 'Atap metal lembaran': 'Atap metal berpasir' },
+    });
+  }
+  return spandekLinesCache;
+}
+
+let septicLinesCache: CustomAhspComponent[] | null | undefined;
+/**
+ * Septic tank rumah: tangki pabrikasi 1000 liter (HSD resmi
+ * Rp3.605.000/buah) + sumur resapan cermin komponen AHSP 6.2.4.1
+ * (galian, buis beton, ijuk, kerikil, tutup beton bertulang, pipa
+ * PVC Ø4") + galian/urugan lubang tangki (koefisien asumsi estimasi,
+ * dinyatakan di basis slot). Item STP 6.2.1.6 tidak dipakai — cacat
+ * data (lihat DEFECTIVE_AHSP_CODES); STP resmi 6.2.1.1 tetap tersedia
+ * untuk gedung lewat jalur katalog biasa.
+ */
+function septicTankLines(): CustomAhspComponent[] | null {
+  if (septicLinesCache === undefined) {
+    const sumur = mirrorAhspLines('6.2.4.1', { expandGenericBeton: true });
+    septicLinesCache = sumur
+      ? [
+          { resourceName: 'Septic tank pabrikasi 1000 liter', resourceType: 'material', coefficient: 1, unit: 'buah' },
+          ...sumur,
+          { resourceName: 'Galian tanah biasa', resourceType: 'material', coefficient: 1.6, unit: 'm3' },
+          { resourceName: 'Urukan Tanah', resourceType: 'material', coefficient: 0.5, unit: 'm3' },
+        ]
+      : null;
+  }
+  return septicLinesCache;
 }
 
 /* ------------------------------------------------------------------ */
@@ -270,6 +401,13 @@ interface Slot {
   excludeWords?: string[];
   preferIncludes?: string;
   basis: string;
+  /**
+   * Komposisi kustom (Katalog 2026-12-05): bila terisi, slot TIDAK
+   * memilih item katalog — harga dirakit komposer dari baris-baris
+   * ini (kind CUSTOM_COMPOSED, basis biaya langsung) dan nama item
+   * memakai `custom.name`.
+   */
+  custom?: { name: string; lines: CustomAhspComponent[] };
 }
 
 function houseSlots(g: HouseGeometry, ctx: UniversalIntakeContext): Slot[] {
@@ -278,7 +416,11 @@ function houseSlots(g: HouseGeometry, ctx: UniversalIntakeContext): Slot[] {
   const add = (s: Slot) => slots.push(s);
   // I. Persiapan
   add({ id: 'bouwplank', wbs: 'I. PEKERJAAN PERSIAPAN', name: 'Pengukuran dan pemasangan bouwplank', unit: "m'", volumePerUnit: r2(g.perimeterM + 4), query: 'bouwplank', basis: `keliling bangunan ${fmt(g.perimeterM)} m + 4 m cadangan sudut` });
-  add({ id: 'pembersihan', wbs: 'I. PEKERJAAN PERSIAPAN', name: 'Pembersihan lahan', unit: 'm2', volumePerUnit: g.landPerUnitM2 ?? g.footprintM2, query: 'pembersihan lahan', basis: g.landPerUnitM2 ? `luas lahan per unit ${fmt(g.landPerUnitM2)} m²` : 'luas tapak (lahan tidak disebut)' });
+  // Katalog 2026-12-05: kueri memakai istilah judul katalog resmi
+  // ("Pembersihan dan pengupasan permukaan tanah") — kueri lama
+  // 'pembersihan lahan' hanya cocok 1 istilah sehingga ditolak
+  // gerbang relevansi slot padahal item 1.1.3.1 berharga penuh.
+  add({ id: 'pembersihan', wbs: 'I. PEKERJAAN PERSIAPAN', name: 'Pembersihan lahan', unit: 'm2', volumePerUnit: g.landPerUnitM2 ?? g.footprintM2, query: 'pembersihan pengupasan permukaan tanah', basis: g.landPerUnitM2 ? `luas lahan per unit ${fmt(g.landPerUnitM2)} m²` : 'luas tapak (lahan tidak disebut)' });
   // II. Tanah & pondasi — penampang berlabel asumsi
   const galianVol = r2(g.foundationLengthM * 0.8 * 0.8);
   add({ id: 'galian', wbs: 'II. PEKERJAAN TANAH & PONDASI', name: 'Galian tanah pondasi', unit: 'm3', volumePerUnit: galianVol, query: 'penggalian tanah biasa pondasi', excludeWords: ['rawa', 'sungai', 'lumpur'], basis: `panjang pondasi ${fmt(g.foundationLengthM)} m × lebar 0,8 m × dalam 0,8 m (asumsi penampang galian)` });
@@ -308,11 +450,20 @@ function houseSlots(g: HouseGeometry, ctx: UniversalIntakeContext): Slot[] {
     : /genteng tanah|keramik/.test(roofName)
       ? 'atap genteng tanah liat'
       : 'atap metal lembaran';
-  const roofBasis = /spandek/.test(roofName)
-    ? `luas bidang atap ${fmt(g.roofAreaM2)} m² — katalog AHSP tidak memuat item spandek pasir khusus; dipakai AHSP atap metal lembaran terdekat dan dinyatakan sebagai substitusi`
-    : `luas bidang atap ${fmt(g.roofAreaM2)} m²`;
+  const isSpandek = /spandek/.test(roofName);
+  const spandekLines = isSpandek ? spandekPasirLines() : null;
+  const roofBasis = isSpandek && spandekLines
+    ? `luas bidang atap ${fmt(g.roofAreaM2)} m² — komposisi kustom cermin koefisien AHSP 3.1.3.7 dengan material HSD resmi "Atap metal berpasir" Rp112.500/m² (SE 47/2026; sama dengan harga "Atap metal lembaran"); SE 47/2026 tidak menerbitkan item AHSP spandek sehingga item berlabel komposisi kustom (biaya langsung), bukan harga resmi AHSP`
+    : isSpandek
+      ? `luas bidang atap ${fmt(g.roofAreaM2)} m² — katalog AHSP tidak memuat item spandek pasir khusus; dipakai AHSP atap metal lembaran terdekat dan dinyatakan sebagai substitusi`
+      : `luas bidang atap ${fmt(g.roofAreaM2)} m²`;
   add({ id: 'rangka-atap', wbs: 'V. PEKERJAAN ATAP', name: 'Rangka atap baja ringan', unit: 'm2', volumePerUnit: g.roofAreaM2, query: 'rangka atap baja ringan', basis: `luas bidang atap ${fmt(g.roofAreaM2)} m² (kemiringan 30° asumsi)` });
-  add({ id: 'penutup-atap', wbs: 'V. PEKERJAAN ATAP', name: roofName, unit: 'm2', volumePerUnit: g.roofAreaM2, query: roofQuery, basis: roofBasis });
+  add({
+    id: 'penutup-atap', wbs: 'V. PEKERJAAN ATAP', name: roofName, unit: 'm2', volumePerUnit: g.roofAreaM2, query: roofQuery, basis: roofBasis,
+    ...(spandekLines
+      ? { custom: { name: 'Pemasangan 1 m2 spandek pasir (atap metal berpasir)', lines: spandekLines } }
+      : {}),
+  });
   add({ id: 'nok', wbs: 'V. PEKERJAAN ATAP', name: 'Nok atap', unit: "m'", volumePerUnit: g.ridgeLengthM, query: 'nok atap', basis: `panjang bubungan = panjang bangunan ${fmt(g.ridgeLengthM)} m` });
   add({ id: 'lisplang', wbs: 'V. PEKERJAAN ATAP', name: 'Lisplang', unit: "m'", volumePerUnit: r2(2 * (g.lengthM + 0.6) + 2 * (g.widthM + 1.2)), query: 'lisplank', basis: 'keliling tepi atap termasuk overstek (asumsi)' });
   // VI. Lantai, plafon, pintu & jendela
@@ -332,7 +483,16 @@ function houseSlots(g: HouseGeometry, ctx: UniversalIntakeContext): Slot[] {
   add({ id: 'floor-drain', wbs: 'VIII. PEKERJAAN SANITAIR', name: 'Floor drain', unit: 'unit', volumePerUnit: g.bathrooms, query: 'floor drain', basis: `${g.bathrooms} kamar mandi` });
   add({ id: 'pipa-bersih', wbs: 'VIII. PEKERJAAN SANITAIR', name: 'Pipa air bersih', unit: "m'", volumePerUnit: 25, query: 'pipa pvc', basis: 'panjang asumsi 25 m per unit (instalasi dalam rumah)' });
   add({ id: 'pipa-kotor', wbs: 'VIII. PEKERJAAN SANITAIR', name: 'Pipa air kotor', unit: "m'", volumePerUnit: 20, query: 'pipa pvc', basis: 'panjang asumsi 20 m per unit' });
-  add({ id: 'septic', wbs: 'VIII. PEKERJAAN SANITAIR', name: 'Septic tank', unit: 'unit', volumePerUnit: 1, query: 'septic tank', excludeWords: ['roof tank', 'rof tank', 'tandon'], basis: '1 per unit rumah' });
+  const septicLines = septicTankLines();
+  add({
+    id: 'septic', wbs: 'VIII. PEKERJAAN SANITAIR', name: 'Septic tank', unit: 'unit', volumePerUnit: 1, query: 'septic tank', excludeWords: ['roof tank', 'rof tank', 'tandon'],
+    basis: septicLines
+      ? '1 per unit rumah — komposisi kustom: septic tank pabrikasi 1000 liter (HSD resmi SE 47/2026 Rp3.605.000/buah) + sumur resapan cermin komponen AHSP 6.2.4.1 (galian, buis beton dia. 80 cm, ijuk, kerikil, tutup beton bertulang, pipa PVC dia. 4"); beton tutup diuraikan ke bahan beton f\'c 21 MPa (AHSP 2.2.1.4.6) karena nama generik "Beton" tidak dapat diikat harga by-name; galian lubang tangki 1,6 m³ + urugan kembali 0,5 m³ adalah asumsi estimasi'
+      : '1 per unit rumah',
+    ...(septicLines
+      ? { custom: { name: 'Septic tank pabrikasi 1000 L + sumur resapan', lines: septicLines } }
+      : {}),
+  });
   // IX. Elektrikal
   const titikLampu = g.bedrooms + g.bathrooms + g.livingRooms + 3;
   add({ id: 'titik-lampu', wbs: 'IX. PEKERJAAN ELEKTRIKAL', name: 'Titik lampu', unit: 'titik', volumePerUnit: titikLampu, query: 'titik lampu instalasi', basis: `1 per ruang + 3 titik tambahan teras/dapur (asumsi): ${titikLampu} titik` });
@@ -366,18 +526,28 @@ export function buildComposedHouseDraft(
   const slots = houseSlots(g, ctx);
   const unpricedSlots: string[] = [];
   const components: ConstructionComponentTemplate[] = slots.map((s, i) => {
-    const pick = pickAhspForSlot(s.query, s.unit, s.excludeWords ?? [], s.preferIncludes);
-    if (!pick) unpricedSlots.push(s.name);
+    // Slot komposisi kustom (spandek pasir, septic tank) tidak memilih
+    // item katalog: harganya dirakit komposer dari baris komponen
+    // ber-provenance; komposisi yang tidak FULL tetap tercatat belum
+    // ber-harga (jumlah parsial tidak pernah dipakai).
+    const pick = s.custom ? null : pickAhspForSlot(s.query, s.unit, s.excludeWords ?? [], s.preferIncludes);
+    if (s.custom) {
+      const composed = composeCustomAhspPrice(s.custom.lines);
+      if (composed.status !== 'FULL') unpricedSlots.push(s.custom.name);
+    } else if (!pick) {
+      unpricedSlots.push(s.name);
+    }
     return {
       id: `comp-${s.id}`,
-      name: pick ? pick.name : s.name,
+      name: s.custom ? s.custom.name : pick ? pick.name : s.name,
       category: s.wbs,
       unit: s.unit === 'm2' ? 'm²' : s.unit === 'm3' ? 'm³' : s.unit,
       calculationRule: `${s.volumePerUnit} * unit_count`,
       variables: ['unit_count'],
       ahspCode: pick?.code,
       ahspName: pick?.name,
-      description: `Volume per unit ${fmt(s.volumePerUnit)} ${s.unit} × ${g.unitCount} unit. Basis: ${s.basis}.`,
+      ...(s.custom ? { customComposition: s.custom.lines } : {}),
+      description: `Volume per unit ${fmt(s.volumePerUnit)} ${s.unit} × ${g.unitCount} unit. Basis: ${s.basis}.${s.custom ? ' Harga: komposisi kustom (jumlah biaya langsung komponen ter-resolve di master harga 2026), bukan harga resmi AHSP.' : ''}`,
       wbsCode: s.wbs.split('.')[0],
     };
   });

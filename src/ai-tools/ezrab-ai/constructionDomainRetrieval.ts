@@ -22,6 +22,7 @@
 import { searchConstructionKnowledge, type RetrievalHit } from './constructionRetrieval';
 import { officialAhspRepository } from '../../data/nationalCostDatabase/officialAhspRepository';
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
+import { unitsCompatible } from '../../data/priceDatabase2026/normalize';
 import { getAhspDirectPrice } from '../../data/priceDatabase2026/ahspDisplayPolicy';
 import type { StructuredSpec } from './structuredSpec';
 
@@ -68,9 +69,11 @@ export function retrievalQueriesFromSpecs(specs: StructuredSpec[], freeText?: st
   return out.slice(0, 8);
 }
 
-function normalizeUnit(u: string): string {
-  return (u || '').toLowerCase().replace(/[²³]/g, (m) => (m === '²' ? '2' : '3')).replace(/'/g, '').trim();
-}
+/**
+ * Katalog 2026-12-05: kecocokan satuan memakai unitsCompatible master
+ * (termasuk kelas ekuivalensi terhitung bh/unit); mismatch dimensi
+ * sungguhan tetap UNIT_MISMATCH.
+ */
 
 /** Item katalog resmi apa adanya (komponen + harga baked ikut ke resolver — pola ahspChatPrice). */
 export interface AhspRepositoryItemLike {
@@ -102,7 +105,7 @@ export function verifyAhspCandidate(
   const unit = String(item.unit ?? '');
   const domain = String(item.domain ?? '');
   const provenance = `[AHSP resmi · kode ${code} · domain ${domain || '—'} · sumber: officialAhspRepository]`;
-  if (requestedUnit && normalizeUnit(requestedUnit) !== normalizeUnit(unit)) {
+  if (requestedUnit && !unitsCompatible(requestedUnit, unit)) {
     return {
       code, name, unit, domain,
       unitPrice: null,

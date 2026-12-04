@@ -140,14 +140,47 @@ export function normalizeUnit(unit: string): string {
 }
 
 /**
+ * Katalog 2026-12-05 (keputusan owner, brief katalog) — kelas
+ * ekuivalensi satuan TERHITUNG: 'bh' (buah/pcs/pc) dan 'unit' adalah
+ * kuantitas hitung yang sama untuk perlengkapan terhitung (1 unit
+ * kloset = 1 buah kloset). Katalog AHSP menamai item sanitair
+ * "Pemasangan 1 Unit …" tetapi bersatuan 'buah', sedangkan slot
+ * komposisi memakai 'unit' — tanpa kelas ini gerbang satuan menolak
+ * item berharga penuh sebagai UNIT_MISMATCH semu.
+ *
+ * Batas kelas sengaja sempit:
+ * - 'set' TIDAK ikut: satu set adalah paket (mis. STP per set), bukan
+ *   satu buah — menyamakannya dapat menghargai paket sebagai satuan.
+ * - 'titik' TIDAK ikut: titik instalasi adalah titik kerja, bukan
+ *   benda terhitung.
+ * - 'batang'/'lembar' TIDAK ikut: benda terhitung berbentuk khusus
+ *   dengan harga per batang/lembar yang tidak setara per buah.
+ * Pasangan dimensi sungguhan (m2 vs m3, kg vs m2, dst.) tetap tidak
+ * kompatibel dan tidak pernah dikonversi diam-diam.
+ */
+const COUNTED_UNIT_EQUIVALENCE_CLASS: readonly string[] = ['bh', 'unit'];
+
+/** Satuan-satuan yang setara hitung dengan `unit` (termasuk dirinya). */
+export function countedEquivalentUnits(unit: string): string[] {
+  const n = normalizeUnit(unit);
+  if (!n) return [];
+  return COUNTED_UNIT_EQUIVALENCE_CLASS.includes(n)
+    ? [...COUNTED_UNIT_EQUIVALENCE_CLASS]
+    : [n];
+}
+
+/**
  * A documented, one-directional conversion factor between two units, or null.
  * Deliberately tiny: we only convert what the source documents.
+ * Pasangan sekelas ekuivalensi terhitung (bh/unit) berfaktor 1 karena
+ * kuantitasnya sama — ini ekuivalensi satuan, bukan konversi dimensi.
  */
 export function unitConversionFactor(from: string, to: string): number | null {
   const f = normalizeUnit(from);
   const t = normalizeUnit(to);
   if (!f || !t) return null;
   if (f === t) return 1;
+  if (unitsCompatible(f, t)) return 1;
   return null;
 }
 
@@ -172,12 +205,21 @@ export function normalizeUnitForType(unit: string, type: string | undefined, dom
   return u;
 }
 
-/** True when the two units are the same quantity (no implicit conversion applied). */
+/**
+ * True when the two units are the same quantity (no implicit conversion
+ * applied): identical after normalization, or both members of the
+ * counted-unit equivalence class (bh/unit — see
+ * COUNTED_UNIT_EQUIVALENCE_CLASS). Dimensional mismatches stay false.
+ */
 export function unitsCompatible(a: string, b: string): boolean {
   const na = normalizeUnit(a);
   const nb = normalizeUnit(b);
   if (!na || !nb) return true;
-  return na === nb;
+  if (na === nb) return true;
+  return (
+    COUNTED_UNIT_EQUIVALENCE_CLASS.includes(na) &&
+    COUNTED_UNIT_EQUIVALENCE_CLASS.includes(nb)
+  );
 }
 
 // ============================================================================

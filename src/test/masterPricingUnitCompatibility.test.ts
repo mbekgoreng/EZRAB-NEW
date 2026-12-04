@@ -767,7 +767,7 @@ describe('A/B katalog §7: perubahan perilaku terukur penuh', () => {
     }
   });
 
-  it('status komposisi katalog pasca-adopsi pasar ronde 2 2026-11-17: FULL 2.823 / PARTIAL 2.151 / MISSING 827', () => {
+  it('status komposisi katalog pasca-ekuivalensi satuan terhitung 2026-12-05: FULL 2.877 / PARTIAL 2.097 / MISSING 827', () => {
     // Resource-only A/B (Probe A): FULL 2.165 → 2.176 (+11 transfer),
     // PARTIAL 2.799 → 2.788, MISSING 57, NOCOMP 780. The composition
     // loop adds the DHSP/baked fallback (+6 FULL via hspPrice on
@@ -778,11 +778,19 @@ describe('A/B katalog §7: perubahan perilaku terukur penuh', () => {
     // Adopsi pasar ronde 2 2026-11-17 (332 record baru + perbaikan
     // koefisien 0.0 + unit-fix): FULL 2.358 → 2.823 (+465), PARTIAL
     // 2.615 → 2.151 (−464), MISSING 828 → 827 (−1).
+    // Katalog 2026-12-05 (keputusan owner, brief katalog): kelas
+    // ekuivalensi satuan terhitung bh/unit pada gerbang resolver —
+    // 54 item PARTIAL → FULL (perlengkapan terhitung: air terminal,
+    // rod coupling, NVR, amplifier, touch panel, AC, air valve,
+    // street box, flange, bend, pipa steel) karena komponen
+    // bersatuan 'unit' kini menghargai record 'bh' (kuantitas hitung
+    // sama). Terukur A/B snapshot: 54 perubahan status, 0 perubahan
+    // harga (hspPrice DHSP identik). Mismatch dimensi tetap ditolak.
     const counts = { FULL: 0, PARTIAL: 0, MISSING: 0 };
     for (const item of AHSP_2026_CANONICAL as any[]) {
       counts[priceResolver2026.resolveAhspUnitPrice(item).pricingStatus as keyof typeof counts]++;
     }
-    expect(counts).toEqual({ FULL: 2823, PARTIAL: 2151, MISSING: 827 });
+    expect(counts).toEqual({ FULL: 2877, PARTIAL: 2097, MISSING: 827 });
     expect(counts.FULL + counts.PARTIAL + counts.MISSING).toBe(5801);
   });
 

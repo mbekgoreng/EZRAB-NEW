@@ -41,7 +41,7 @@ import {
 import { formatRevisionPreviewMessage, listVersionHistory, type RevisionPreview } from './draftRevision';
 import type { DedAttachment } from './dedQtoIntegration';
 import type { QtoUserDimensions } from './qtoBridge';
-import { normalizeUnit } from '../../data/priceDatabase2026/normalize';
+import { unitsCompatible } from '../../data/priceDatabase2026/normalize';
 import { formatRupiah } from '../../engine/formulaEngine';
 import {
   clearDraftItemManualPrice,
@@ -240,7 +240,7 @@ export function DraftReviewPanel(props: DraftReviewPanelProps): React.ReactEleme
     const res = defaultAhspPriceLookup(code, selected.unit);
     if (res.error) setRemapPreview(`⚠️ ${res.error}`);
     else if (!res.found) setRemapPreview(`Kode ${code} tidak ditemukan di katalog AHSP resmi 2026 — remap tidak dapat diterapkan.`);
-    else if (res.catalogUnit && normalizeUnit(res.catalogUnit) !== normalizeUnit(selected.unit)) {
+    else if (res.catalogUnit && !unitsCompatible(res.catalogUnit, selected.unit)) {
       setRemapPreview(`Kode ${code} bersatuan "${res.catalogUnit}" (item: "${selected.unit}") — UNIT_MISMATCH: remap akan diblokir. Pilih kode dengan satuan ${selected.unit}.`);
     } else if (res.pricingStatus === 'FULL' && res.unitPrice != null) {
       setRemapPreview(`✓ Kode ${code} punya harga resmi ${formatRupiah(res.unitPrice)} per ${selected.unit} (komposisi FULL). Tekan "Terapkan remap" untuk mengubah kode + harga item ini.`);

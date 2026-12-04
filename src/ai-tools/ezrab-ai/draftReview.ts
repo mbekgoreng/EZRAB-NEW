@@ -55,7 +55,7 @@
 
 import { officialAhspRepository } from '../../data/nationalCostDatabase/officialAhspRepository';
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
-import { normalizeUnit } from '../../data/priceDatabase2026/normalize';
+import { normalizeUnit, unitsCompatible } from '../../data/priceDatabase2026/normalize';
 import { formatRupiah } from '../../engine/formulaEngine';
 import type { UserDecisionStatus } from '../../types';
 import {
@@ -331,7 +331,9 @@ export function defaultAhspPriceLookup(code: string, itemUnit: string): AhspPric
     return { found: false, error: `Katalog AHSP tidak dapat dibaca (${e instanceof Error ? e.message : String(e)}).` };
   }
   if (!rec) return { found: false };
-  if (normalizeUnit(rec.unit) !== normalizeUnit(itemUnit)) {
+  // Katalog 2026-12-05: gerbang satuan memakai unitsCompatible master
+  // (kelas ekuivalensi terhitung bh/unit) — mismatch dimensi tetap blokir.
+  if (!unitsCompatible(rec.unit, itemUnit)) {
     return { found: true, catalogUnit: rec.unit };
   }
   let comp: ReturnType<typeof priceResolver2026.resolveAhspUnitPrice>;
@@ -400,7 +402,7 @@ export function remapDraftItemAhsp(
       message: `Kode ${code} tidak ditemukan di katalog AHSP resmi 2026 — remap dibatalkan. Kode tidak ditebak dan tidak dipetakan diam-diam; cari kode yang benar lewat pencarian AHSP.`,
     };
   }
-  if (res.catalogUnit != null && normalizeUnit(res.catalogUnit) !== normalizeUnit(item.unit)) {
+  if (res.catalogUnit != null && !unitsCompatible(res.catalogUnit, item.unit)) {
     return {
       ok: false,
       message:

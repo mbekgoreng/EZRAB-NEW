@@ -106,7 +106,7 @@ import type {
   ResourceType,
   UnitConversionApplied,
 } from './types';
-import { componentTypeFromCode, looseCode, normalizeUnit, normalizeUnitForType } from './normalize';
+import { componentTypeFromCode, countedEquivalentUnits, looseCode, normalizeUnit, normalizeUnitForType, unitsCompatible } from './normalize';
 import {
   listAdminMasterPriceOverlayEntries,
   type AdminMasterPriceOverlayEntry,
@@ -746,7 +746,17 @@ export class PriceResolver2026 {
     if (query.resourceId && this.byResourceId.has(query.resourceId)) {
       candidates = [...this.byResourceId.get(query.resourceId)!];
     } else if (query.resourceCode) {
-      const raw = this.byLooseCodeUnit.get(`${looseCode(query.resourceCode)}|${unit}`) || [];
+      // Katalog 2026-12-05: pool kode dicoba per satuan sekelas
+      // ekuivalensi terhitung (bh/unit) bila pool satuan persis kosong
+      // — kuantitas hitung yang sama, bukan konversi dimensi.
+      let raw = this.byLooseCodeUnit.get(`${looseCode(query.resourceCode)}|${unit}`) || [];
+      if (raw.length === 0) {
+        for (const eqUnit of countedEquivalentUnits(unit)) {
+          if (eqUnit === unit) continue;
+          raw = this.byLooseCodeUnit.get(`${looseCode(query.resourceCode)}|${eqUnit}`) || [];
+          if (raw.length > 0) break;
+        }
+      }
       const rejections: string[] = [];
       candidates = raw.filter((r) => {
         const d = codeNameGate(query.resourceCode, query.resourceName, r.resourceName);
@@ -792,7 +802,16 @@ export class PriceResolver2026 {
     }
 
     if (unit && !convertedWinner) {
-      const unitFiltered = candidates.filter((r) => r.unit === unit);
+      // Katalog 2026-12-05: kandidat satuan persis selalu didahulukan;
+      // kandidat sekelas ekuivalensi terhitung (bh/unit) diterima hanya
+      // bila tidak ada kandidat satuan persis — kuantitas hitung yang
+      // sama untuk perlengkapan terhitung, bukan konversi dimensi.
+      // Mismatch dimensi sungguhan (m2 vs m3 dst.) tetap jatuh ke
+      // gerbang UNIT_MISMATCH di bawah.
+      const exactUnit = candidates.filter((r) => r.unit === unit);
+      const unitFiltered = exactUnit.length > 0
+        ? exactUnit
+        : candidates.filter((r) => unitsCompatible(r.unit, unit));
       if (unitFiltered.length > 0) {
         candidates = unitFiltered;
       } else {

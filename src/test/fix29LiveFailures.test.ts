@@ -185,15 +185,26 @@ for (const st of specTurns) {
     );
   });
 }
-await check('A5-final draft revisi berangka dengan spek akhir = emas penerimaan Rp2.497.008.058', () => {
+// Katalog 2026-12-05 (keputusan owner dari brief katalog): emas
+// Aselole di-re-baseline Rp2.497.008.058 → Rp2.592.066.595. Alasan
+// selisih (+Rp95.058.537): enam item yang sebelumnya belum ber-harga
+// kini masuk total (+Rp115.176.377: pembersihan lahan 1.200 m² ×
+// Rp12.100; kloset/wastafel/shower/floor drain 20 bh × harga resmi;
+// septic tank pabrikasi 1000 L + sumur resapan 10 × Rp4.457.680
+// komposisi kustom) dikurangi perubahan basis spandek pasir dari
+// DHSP Rp188.775/m² ke biaya langsung komposisi kustom
+// Rp171.614/m² (−Rp20.117.840; harga material HSD-nya sama
+// Rp112.500/m²). Komposisi kini 39/39 ber-harga (37 RESMI AHSP +
+// 2 komposisi kustom), status ESTIMASI.
+await check('A5-final draft revisi berangka dengan spek akhir = emas penerimaan Rp2.592.066.595', () => {
   // Toleransi < Rp1 (semantik figuresEqual gerbang): sisa float dari
   // volume desimal × harga bukan selisih nyata.
-  assert(draftTotal() != null && Math.abs(draftTotal()! - 2497008058) < 1, `total=${draftTotal()}`);
+  assert(draftTotal() != null && Math.abs(draftTotal()! - 2592066595) < 1, `total=${draftTotal()}`);
 });
 await check('A5-final subtotal per unit tercetak sebagai angka di asumsi draft', () => {
   const d = getLastUniversalDraft();
   const joined = (d?.assumptions ?? []).join('\n');
-  assert(joined.includes('249.700.806'), `asumsi: ${joined.slice(0, 400)}`);
+  assert(joined.includes('259.206.659'), `asumsi: ${joined.slice(0, 400)}`);
   assert(!joined.includes('dihitung engine terpisah'), 'masih menyatakan dihitung engine tanpa angka');
 });
 

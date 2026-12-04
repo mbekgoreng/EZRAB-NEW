@@ -252,8 +252,12 @@ section('Area 2 — skop percakapan berselang-seling');
     `kind=${bDraft?.kind} msg=${(b2?.message ?? '').slice(0, 120)}`);
   const a2 = turn(A, PROJECT.id, 'langsung susun');
   const aDraft = getLastUniversalDraft(PROJECT.id);
-  check('2.A2 Aselole tersusun Rp2.497.008.058',
-    aDraft != null && Math.round(computeTotals(aDraft).estimatedTotal) === 2497008058,
+  // Katalog 2026-12-05: emas Aselole di-re-baseline ke
+  // Rp2.592.066.595 (enam item kini ber-harga +Rp115.176.377;
+  // basis spandek DHSP→biaya langsung −Rp20.117.840; 39/39
+  // ber-harga). Pin lama Rp2.497.008.058 PARSIAL pensiun.
+  check('2.A2 Aselole tersusun Rp2.592.066.595',
+    aDraft != null && Math.round(computeTotals(aDraft).estimatedTotal) === 2592066595,
     `total=${aDraft ? fmt(Math.round(computeTotals(aDraft).estimatedTotal)) : 'null'} msg=${(a2?.message ?? '').slice(0, 100)}`);
   // revisi komposisi A dari B tidak boleh menyentuh draft A
   const aTotalBefore = aDraft ? computeTotals(aDraft).estimatedTotal : 0;
@@ -265,11 +269,11 @@ section('Area 2 — skop percakapan berselang-seling');
   // "ulang" per percakapan memakai basisnya sendiri
   const bUlang = turn(B, PROJECT.id, 'ulang');
   check('2.B "ulang" meregenerasi basis B (243.115.744, tanpa Aselole)',
-    (bUlang?.message ?? '').includes(fmt(243115744)) && !/aselole|2\.497\.008\.058/i.test(bUlang?.message ?? ''),
+    (bUlang?.message ?? '').includes(fmt(243115744)) && !/aselole|2\.592\.066\.595/i.test(bUlang?.message ?? ''),
     (bUlang?.message ?? '').slice(0, 160));
   const aUlang = turn(A, PROJECT.id, 'ulang');
-  check('2.A "ulang" meregenerasi basis A (2.497.008.058)',
-    (aUlang?.message ?? '').includes(fmt(2497008058)), (aUlang?.message ?? '').slice(0, 160));
+  check('2.A "ulang" meregenerasi basis A (2.592.066.595)',
+    (aUlang?.message ?? '').includes(fmt(2592066595)), (aUlang?.message ?? '').slice(0, 160));
   // proyek berbeda bersih
   const c1 = turn('conv-C', PROJECT2.id, 'budget 200jt rumah 1 lantai');
   check('2.C proyek lain advisory T60 bersih',
