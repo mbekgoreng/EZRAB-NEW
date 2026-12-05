@@ -68,7 +68,7 @@ check('kartu punya callback onModeChange', card.includes('onModeChange'));
 check('mode tersinkron dari initialTab', card.includes('setIsSignUp(initialTab === \'daftar\');'));
 check('validasi format email per-field', card.includes('Format email tidak valid.'));
 check('pesan gabungan lama hilang', !card.includes('Isi email valid dan kata sandi min. 6 karakter.'));
-check('error provider dipetakan (friendlyAuthError)', card.includes('friendlyAuthError(r.error.message)'));
+check('error provider dipetakan terklasifikasi (AUTHFIX2: authErrorInfoOf)', card.includes('authErrorInfoOf(r.error)'));
 check('daftar sadar konfirmasi email (r.session)', card.includes('if (r.session) {'));
 check('tombol mata punya aria-pressed', card.includes('aria-pressed={showPassword}'));
 check('tracker kursor menghormati reduced-motion', card.includes("matchMedia('(prefers-reduced-motion: reduce)').matches) return;"));

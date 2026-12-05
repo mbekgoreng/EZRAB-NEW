@@ -19,6 +19,10 @@ export default defineConfig(({ mode }) => {
     env.SUPABASE_ANON_KEY ||
     env.VITE_SUPABASE_ANON_KEY ||
     '';
+  // AUTHFIX2: flag form auth — site key Turnstile (publik) + gerbang
+  // tombol Google. Kosong/'false' = perilaku lama persis.
+  const turnstileSiteKey = env.VITE_TURNSTILE_SITE_KEY || '';
+  const googleAuthEnabled = env.VITE_GOOGLE_AUTH_ENABLED || '';
 
   return {
     plugins: [
@@ -48,6 +52,8 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify(supabasePublishableKey),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabasePublishableKey),
+      'import.meta.env.VITE_TURNSTILE_SITE_KEY': JSON.stringify(turnstileSiteKey),
+      'import.meta.env.VITE_GOOGLE_AUTH_ENABLED': JSON.stringify(googleAuthEnabled),
     },
     server: {
       host: true,

@@ -20,6 +20,7 @@ import { ShieldCheck, Mail, Building2, UserRound, Clock3, TriangleAlert, Loader2
 import { invitationClient, type InvitationSummary } from '../../services/invitationClient';
 import { useAuth } from '../../auth/AuthContext';
 import { getSupabaseClient, isSupabaseAuthEnabled } from '../../lib/supabase';
+import { validateNewPassword } from './authFormShared';
 import { paths } from '../../routing/routes';
 
 type Phase =
@@ -112,6 +113,11 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
     try {
       const cleanEmail = email.trim().toLowerCase();
       if (mode === 'signup') {
+        const pwError = validateNewPassword(password);
+        if (pwError) {
+          setError(pwError);
+          return;
+        }
         const res = await auth.signUp(cleanEmail, password, phase.summary.inviteeName || undefined);
         if (!res.ok) {
           if ((res.error || '').toLowerCase().includes('sudah terdaftar')) {

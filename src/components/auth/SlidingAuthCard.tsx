@@ -41,6 +41,7 @@ import {
   getSupabaseClient,
   isSupabaseConfigured,
   requestPasswordReset,
+  resendSignupConfirmation,
   signInWithEmailPassword,
   signInWithGoogleOAuth,
   signOutSupabase,
@@ -48,7 +49,17 @@ import {
 } from '../../services/supabaseClient';
 import { useRole } from '../../auth/RoleContext';
 import { useI18n } from '../../i18n/I18nContext';
-import { EMAIL_FORMAT, friendlyAuthError } from './authFormShared';
+import {
+  EMAIL_FORMAT,
+  PASSWORD_MIN_LENGTH,
+  authErrorInfoOf,
+  googleAuthEnabled,
+  passwordStrength,
+  turnstileSiteKey,
+  validateNewPassword,
+  type AuthErrorInfo,
+} from './authFormShared';
+import { TurnstileWidget } from './TurnstileWidget';
 import { ROLE_ACCOUNTS } from '../../auth/roleAccounts';
 import { logoutSessionsOnly } from '../../auth/logoutAll';
 import './sliding-auth.css';
@@ -132,9 +143,26 @@ export const SlidingAuthCard: React.FC<Props> = ({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // AUTHFIX2: info error server terklasifikasi (kelas + aksi pemulihan).
+  const [errorInfo, setErrorInfo] = useState<AuthErrorInfo | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const submittingRef = React.useRef(false);
+  // AUTHFIX2: captcha Turnstile (hanya bila site key terkonfigurasi).
+  const siteKey = turnstileSiteKey();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaReset, setCaptchaReset] = useState(0);
+  const [captchaError, setCaptchaError] = useState<string | null>(null);
+  // AUTHFIX2: keadaan menunggu konfirmasi email sesudah daftar.
+  const [awaitingConfirmation, setAwaitingConfirmation] = useState<string | null>(null);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  React.useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = window.setTimeout(() => setResendCooldown((v) => v - 1), 1000);
+    return () => window.clearTimeout(id);
+  }, [resendCooldown]);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -424,8 +452,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
   const switchMode = (toSignUp: boolean) => {
     setIsSignUp(toSignUp);
     setError(null);
+    setErrorInfo(null);
     setFieldErrors({});
     setNotice(null);
+    setAwaitingConfirmation(null);
+    setCaptchaError(null);
+    setCaptchaToken(null);
+    setCaptchaReset((v) => v + 1);
     setFocusField(null);
     // S-2 (audit 2026-10-30): sandi tidak ikut menyeberang mode — cegah
     // kata sandi (apalagi yang sedang terlihat) bocor ke tab sebelah.
@@ -440,9 +473,67 @@ export const SlidingAuthCard: React.FC<Props> = ({
     }
   };
 
+  /** Tampilkan error server terklasifikasi + aksi pemulihannya. */
+  const showServerError = (info: AuthErrorInfo) => {
+    setErrorInfo(info);
+    setError(info.message);
+    triggerShake();
+  };
+
+  /** Kirim ulang email konfirmasi (keadaan menunggu + email_not_confirmed). */
+  const resendConfirmation = async (targetEmail: string) => {
+    if (resendBusy || resendCooldown > 0) return;
+    setResendBusy(true);
+    try {
+      const r = await resendSignupConfirmation(targetEmail, {
+        captchaToken: captchaToken ?? undefined,
+      });
+      if (r.error) {
+        showServerError(authErrorInfoOf(r.error));
+      } else {
+        setError(null);
+        setErrorInfo(null);
+        setNotice('Email konfirmasi sudah dikirim ulang. Periksa kotak masuk Anda.');
+        setResendCooldown(60);
+      }
+    } finally {
+      setResendBusy(false);
+      if (siteKey) setCaptchaReset((v) => v + 1);
+    }
+  };
+
+  /** Validasi satu kolom saat blur (AUTHFIX2: inline sebelum submit). */
+  const validateFieldOnBlur = (field: 'name' | 'email' | 'password' | 'confirm') => {
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      if (field === 'name') next.name = isSignUp && !name.trim() ? 'Isi nama Anda.' : undefined;
+      if (field === 'email')
+        next.email = !email.trim()
+          ? 'Isi email Anda.'
+          : !EMAIL_FORMAT.test(email.trim())
+            ? 'Format email tidak valid.'
+            : undefined;
+      if (field === 'password')
+        next.password = isSignUp
+          ? (validateNewPassword(password) ?? undefined)
+          : !password
+            ? 'Isi kata sandi Anda.'
+            : undefined;
+      if (field === 'confirm')
+        next.confirm =
+          isSignUp && password && password !== confirmPassword
+            ? 'Konfirmasi kata sandi tidak sama.'
+            : undefined;
+      return next;
+    });
+  };
+
   const submit = async (e: React.FormEvent, forSignUp: boolean) => {
     e.preventDefault();
+    // AUTHFIX2: cegah double-submit (klik ganda / Enter beruntun).
+    if (submittingRef.current || busy) return;
     setError(null);
+    setErrorInfo(null);
     setFieldErrors({});
     setNotice(null);
     // Pop karakter dari bawah setiap klik submit (sesuai desain).
@@ -505,12 +596,15 @@ export const SlidingAuthCard: React.FC<Props> = ({
 
     // AUTH-09: validasi per-field — setiap field menyebut masalahnya
     // sendiri (bukan satu pesan gabungan), dan error hilang saat diketik.
+    // AUTHFIX2: kata sandi baru minimal 8 karakter (masuk tidak dibatasi).
     const nextErrors: FieldErrors = {};
     if (forSignUp && !name.trim()) nextErrors.name = 'Isi nama Anda.';
     if (!email.trim()) nextErrors.email = 'Isi email Anda.';
     else if (!EMAIL_FORMAT.test(email.trim())) nextErrors.email = 'Format email tidak valid.';
-    if (!password) nextErrors.password = 'Isi kata sandi Anda.';
-    else if (password.length < 6) nextErrors.password = 'Kata sandi minimal 6 karakter.';
+    if (forSignUp) {
+      const pwError = validateNewPassword(password);
+      if (pwError) nextErrors.password = pwError;
+    } else if (!password) nextErrors.password = 'Isi kata sandi Anda.';
     if (forSignUp && password && password !== confirmPassword)
       nextErrors.confirm = 'Konfirmasi kata sandi tidak sama.';
     if (Object.keys(nextErrors).length > 0) {
@@ -518,15 +612,29 @@ export const SlidingAuthCard: React.FC<Props> = ({
       triggerShake();
       return;
     }
+    // AUTHFIX2: captcha wajib terisi bila site key terkonfigurasi.
+    if (siteKey && !captchaToken) {
+      setCaptchaError('Selesaikan verifikasi keamanan terlebih dahulu.');
+      triggerShake();
+      return;
+    }
+    setCaptchaError(null);
 
+    submittingRef.current = true;
     setBusy(true);
     let successShown = false;
     try {
       const r = forSignUp
-        ? await signUpWithEmailPassword(email.trim(), password, name.trim())
-        : await signInWithEmailPassword(email.trim(), password);
+        ? await signUpWithEmailPassword(email.trim(), password, name.trim(), {
+            captchaToken: captchaToken ?? undefined,
+          })
+        : await signInWithEmailPassword(email.trim(), password, {
+            captchaToken: captchaToken ?? undefined,
+          });
       if (r.error) {
-        setError(friendlyAuthError(r.error.message));
+        showServerError(authErrorInfoOf(r.error));
+      } else if (forSignUp && 'alreadyRegistered' in r && r.alreadyRegistered) {
+        showServerError(authErrorInfoOf(r.error ?? { code: 'user_already_exists' }));
       } else if (forSignUp) {
         if (r.session) {
           // AUTH-10: konfirmasi email NONAKTIF — sesi langsung terbentuk,
@@ -534,13 +642,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
           successShown = true;
           successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
         } else {
-          // AUTH-10: konfirmasi email AKTIF — akun menunggu verifikasi;
-          // jangan menyuruh pengguna langsung masuk sebelum konfirmasi.
-          setNotice(
-            'Akun dibuat. Periksa email Anda dan selesaikan konfirmasi, lalu masuk dengan akun Anda.',
-          );
-          setIsSignUp(false);
-          if (onModeChange) onModeChange('masuk');
+          // AUTHFIX2: keadaan menunggu konfirmasi — tampilkan panel
+          // periksa-email dengan tombol kirim ulang, bukan sekadar notice.
+          setAwaitingConfirmation(email.trim());
         }
       } else {
         // Animasi pop login dulu (1,4 dtk) baru lanjut ke workspace.
@@ -548,6 +652,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
         successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
       }
     } finally {
+      submittingRef.current = false;
+      // Token captcha sekali pakai — reset sesudah setiap percobaan.
+      if (siteKey) setCaptchaReset((v) => v + 1);
       if (!successShown) setBusy(false);
     }
   };
@@ -577,12 +684,19 @@ export const SlidingAuthCard: React.FC<Props> = ({
       triggerShake();
       return;
     }
+    if (siteKey && !captchaToken) {
+      setCaptchaError('Selesaikan verifikasi keamanan terlebih dahulu.');
+      triggerShake();
+      return;
+    }
+    setCaptchaError(null);
     setResetBusy(true);
     try {
-      const r = await requestPasswordReset(email.trim());
+      const r = await requestPasswordReset(email.trim(), {
+        captchaToken: captchaToken ?? undefined,
+      });
       if (r.error) {
-        setError(friendlyAuthError(r.error.message));
-        triggerShake();
+        showServerError(authErrorInfoOf(r.error));
       } else {
         // Pesan netral yang sama apa pun keadaan akunnya (tidak membocorkan
         // apakah email terdaftar); tautan mendarat di /masuk sebagai sesi
@@ -591,6 +705,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
       }
     } finally {
       setResetBusy(false);
+      if (siteKey) setCaptchaReset((v) => v + 1);
     }
   };
 
@@ -608,7 +723,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     setGoogleBusy(true);
     try {
       const { error: gErr } = await signInWithGoogleOAuth();
-      if (gErr) setError(friendlyAuthError(gErr.message));
+      if (gErr) showServerError(authErrorInfoOf(gErr));
       // Jika ok, browser redirect ke Google — tidak ada lanjutan di sini.
     } finally {
       setGoogleBusy(false);
@@ -634,12 +749,15 @@ export const SlidingAuthCard: React.FC<Props> = ({
 
   const spinner = <Loader2 size={15} className="animate-spin" />;
 
-  const fieldFocus = (field: FocusField) => ({
+  const fieldFocus = (field: FocusField, validate?: 'name' | 'email' | 'password' | 'confirm') => ({
     onFocus: () => setFocusField(field),
     onBlur: () => {
       if (focusRef.current === field) setFocusField(null);
+      if (validate) validateFieldOnBlur(validate);
     },
   });
+
+  const strength = passwordStrength(password);
 
   return (
     <div className="sac-page">
@@ -688,6 +806,45 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 </button>
                 <button type="button" className="sac2-btn-secondary" onClick={() => void handleSignOut()}>
                   <LogOut size={14} /> Keluar
+                </button>
+              </div>
+            </div>
+          ) : awaitingConfirmation ? (
+            <div className="sac2-state">
+              <h2>Periksa email Anda</h2>
+              <p>
+                Akun untuk <strong>{awaitingConfirmation}</strong> sudah dibuat. Kami mengirim
+                tautan konfirmasi ke email itu — klik tautannya, lalu masuk dengan akun Anda.
+              </p>
+              {error && (
+                <div className="sac2-banner sac2-banner-error" role="alert">
+                  <AlertCircle size={14} /> {error}
+                </div>
+              )}
+              {notice && (
+                <div className="sac2-banner sac2-banner-ok" role="status">
+                  <CheckCircle2 size={14} /> {notice}
+                </div>
+              )}
+              <div className="sac2-state-row">
+                <button
+                  type="button"
+                  className="primary-btn sac2-btn-auto"
+                  onClick={() => switchMode(false)}
+                >
+                  Sudah konfirmasi? Masuk
+                </button>
+                <button
+                  type="button"
+                  className="sac2-btn-secondary"
+                  disabled={resendBusy || resendCooldown > 0}
+                  onClick={() => void resendConfirmation(awaitingConfirmation)}
+                >
+                  {resendBusy
+                    ? 'Mengirim…'
+                    : resendCooldown > 0
+                      ? `Kirim ulang (${resendCooldown} dtk)`
+                      : 'Kirim ulang email konfirmasi'}
                 </button>
               </div>
             </div>
@@ -742,7 +899,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         }}
                         placeholder={t('auth.nama_placeholder')}
                         autoComplete="name"
-                        {...fieldFocus(null)}
+                        {...fieldFocus(null, 'name')}
                       />
                     </div>
                     {fieldErrors.name && (
@@ -777,7 +934,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       }}
                       placeholder={t('auth.email_placeholder')}
                       autoComplete="email"
-                      {...fieldFocus('email')}
+                      {...fieldFocus('email', 'email')}
                     />
                   </div>
                   {fieldErrors.email && (
@@ -805,9 +962,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         if (fieldErrors.password)
                           setFieldErrors((prev) => ({ ...prev, password: undefined }));
                       }}
-                      placeholder={isSignUp ? 'Min. 6 karakter' : '••••••••'}
+                      placeholder={isSignUp ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : '••••••••'}
                       autoComplete={isSignUp ? 'new-password' : 'current-password'}
-                      {...fieldFocus('password')}
+                      {...fieldFocus('password', 'password')}
                     />
                     <button
                       type="button"
@@ -828,6 +985,17 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     <p className="sac2-field-error" id="sac2-password-error" role="alert">
                       {fieldErrors.password}
                     </p>
+                  )}
+                  {isSignUp && password.length > 0 && (
+                    <div className="sac2-strength" aria-live="polite">
+                      <div className="sac2-strength-bar" data-score={strength.score}>
+                        <span style={{ width: `${strength.score * 33.33}%` }} />
+                      </div>
+                      <span className="sac2-strength-label">
+                        Kekuatan kata sandi: {strength.label}
+                        {strength.missing.length > 0 ? ` — tambahkan ${strength.missing.join(' dan ')}` : ''}
+                      </span>
+                    </div>
                   )}
                 </div>
 
@@ -852,7 +1020,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         }}
                         placeholder="••••••••"
                         autoComplete="new-password"
-                        {...fieldFocus('password')}
+                        {...fieldFocus('password', 'confirm')}
                       />
                     </div>
                     {fieldErrors.confirm && (
@@ -879,6 +1047,38 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 {error && (
                   <div className="sac2-banner sac2-banner-error" role="alert">
                     <AlertCircle size={14} /> {error}
+                    {errorInfo?.action === 'retry' && (
+                      <button
+                        type="submit"
+                        className="sac2-banner-action"
+                        disabled={busy || googleBusy}
+                      >
+                        Coba Lagi
+                      </button>
+                    )}
+                    {errorInfo?.action === 'resend_confirmation' && (
+                      <button
+                        type="button"
+                        className="sac2-banner-action"
+                        disabled={resendBusy || resendCooldown > 0}
+                        onClick={() => void resendConfirmation(email.trim())}
+                      >
+                        {resendBusy
+                          ? 'Mengirim…'
+                          : resendCooldown > 0
+                            ? `Kirim ulang (${resendCooldown} dtk)`
+                            : 'Kirim ulang email konfirmasi'}
+                      </button>
+                    )}
+                    {errorInfo?.action === 'switch_to_signin' && (
+                      <button
+                        type="button"
+                        className="sac2-banner-action"
+                        onClick={() => switchMode(false)}
+                      >
+                        Masuk
+                      </button>
+                    )}
                   </div>
                 )}
                 {notice && (
@@ -887,24 +1087,49 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   </div>
                 )}
 
+                {siteKey && !fieldsLocked && (
+                  <div className="sac2-captcha">
+                    <TurnstileWidget
+                      siteKey={siteKey}
+                      resetSignal={captchaReset}
+                      onToken={(token) => {
+                        setCaptchaToken(token);
+                        if (token) setCaptchaError(null);
+                      }}
+                      onError={() =>
+                        setCaptchaError('Verifikasi keamanan gagal dimuat. Periksa koneksi lalu coba lagi.')
+                      }
+                    />
+                    {captchaError && (
+                      <p className="sac2-field-error" role="alert">
+                        {captchaError}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <button type="submit" className="primary-btn" disabled={fieldsLocked || busy || googleBusy}>
                   {busy ? spinner : null} {isSignUp ? t('auth.daftar') : t('auth.masuk')}
                 </button>
 
-                <div className="or-divider">
-                  <div className="or-line" />
-                  <span className="or-text">atau</span>
-                </div>
+                {googleAuthEnabled() && (
+                  <>
+                    <div className="or-divider">
+                      <div className="or-line" />
+                      <span className="or-text">atau</span>
+                    </div>
 
-                <button
-                  type="button"
-                  className="google-btn"
-                  onClick={() => void googleLogin()}
-                  disabled={demoOnly || googleBusy || busy}
-                >
-                  {googleBusy ? <Loader2 size={15} className="animate-spin" /> : <GoogleIcon />}
-                  <span>{isSignUp ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
-                </button>
+                    <button
+                      type="button"
+                      className="google-btn"
+                      onClick={() => void googleLogin()}
+                      disabled={demoOnly || googleBusy || busy}
+                    >
+                      {googleBusy ? <Loader2 size={15} className="animate-spin" /> : <GoogleIcon />}
+                      <span>{isSignUp ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
+                    </button>
+                  </>
+                )}
                 {ownerSignIn && (
                   <p className="sac2-owner-hint">
                     Kode akses dikelola pemilik di pengaturan server — halaman ini

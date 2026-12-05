@@ -35,24 +35,29 @@ function main(): void {
   assert(authEmailRedirectTo() === undefined, 'di luar browser redirectTo harus undefined');
 
   // 2. Pemetaan error aman
+  // AUTHFIX2 (2026-12-05): pesan diperbarui — email belum konfirmasi kini
+  // menyebut aksi kirim ulang, sandi lemah menyebut minimum 8, kegagalan
+  // fetch menyebut server (bukan menyalahkan jaringan pengguna), dan sesi
+  // pemulihan hilang disebut kedaluwarsa secara jujur.
   assert(
     friendlyAuthError('Invalid login credentials') === 'Email atau kata sandi salah.',
     'kredensial salah terpetakan'
   );
   assert(
-    friendlyAuthError('Email not confirmed') === 'Email belum dikonfirmasi. Cek kotak masuk Anda.',
-    'email belum konfirmasi terpetakan'
+    friendlyAuthError('Email not confirmed') ===
+      'Email belum dikonfirmasi. Cek kotak masuk Anda, atau kirim ulang email konfirmasi.',
+    'email belum konfirmasi terpetakan + aksi kirim ulang'
   );
   assert(
-    friendlyAuthError('New password should be at least 6 characters').includes('min. 6 karakter'),
-    'sandi lemah terpetakan ke syarat minimum'
+    friendlyAuthError('New password should be at least 6 characters').includes('8 karakter'),
+    'sandi lemah terpetakan ke syarat minimum 8'
   );
   assert(
-    friendlyAuthError('Failed to fetch') === 'Koneksi bermasalah. Periksa jaringan Anda, lalu coba lagi.',
-    'kegagalan jaringan terpetakan'
+    friendlyAuthError('Failed to fetch') === 'Server login sedang tidak terjangkau. Coba lagi beberapa saat.',
+    'kegagalan server terpetakan jujur (bukan menyalahkan jaringan pengguna)'
   );
   const expired = friendlyAuthError('Auth session missing!');
-  assert(expired === 'Gagal autentikasi. Coba lagi.', 'sesi pemulihan hilang → pesan generik aman');
+  assert(expired === 'Tautan sudah kedaluwarsa. Minta tautan baru, lalu coba lagi.', 'sesi pemulihan hilang → pesan kedaluwarsa jujur');
   assert(!expired.includes('session') && !expired.includes('Auth'), 'pesan generik tidak membocorkan istilah provider');
 
   // 3. Format email untuk form reset

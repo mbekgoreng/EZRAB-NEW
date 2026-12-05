@@ -8,7 +8,16 @@ import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, LogOut, Mail, Lock, User
 import { useAuth } from '../../auth/AuthContext';
 import { useRole } from '../../auth/RoleContext';
 import { logoutSessionsOnly } from '../../auth/logoutAll';
-import { EMAIL_FORMAT } from './authFormShared';
+import {
+  EMAIL_FORMAT,
+  PASSWORD_MIN_LENGTH,
+  googleAuthEnabled,
+  passwordStrength,
+  turnstileSiteKey,
+  validateNewPassword,
+  type AuthErrorKind,
+} from './authFormShared';
+import { TurnstileWidget } from './TurnstileWidget';
 
 interface Props {
   onSuccess: () => void;
@@ -29,7 +38,7 @@ function GoogleIcon() {
 }
 
 export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, initialMode = 'signin' }) => {
-  const { user, loading, signIn, signUp, signInWithGoogle, signOut, updatePassword } = useAuth();
+  const { user, loading, signIn, signUp, signInWithGoogle, signOut, updatePassword, resendConfirmation } = useAuth();
   const { logoutRole } = useRole();
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [name, setName] = useState('');
@@ -37,9 +46,50 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<AuthErrorKind | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; email?: string; password?: string; confirm?: string }>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const submittingRef = React.useRef(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  // AUTHFIX2: captcha Turnstile (hanya bila site key terkonfigurasi).
+  const siteKey = turnstileSiteKey();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaReset, setCaptchaReset] = useState(0);
+  const [captchaError, setCaptchaError] = useState<string | null>(null);
+  // AUTHFIX2: keadaan menunggu konfirmasi email sesudah daftar.
+  const [awaitingConfirmation, setAwaitingConfirmation] = useState<string | null>(null);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  React.useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = window.setTimeout(() => setResendCooldown((v) => v - 1), 1000);
+    return () => window.clearTimeout(id);
+  }, [resendCooldown]);
+
+  const showResultError = (r: { error?: string; kind?: AuthErrorKind }) => {
+    setError(r.error || 'Gagal. Coba lagi.');
+    setErrorKind(r.kind ?? null);
+  };
+
+  const doResendConfirmation = async (targetEmail: string) => {
+    if (resendBusy || resendCooldown > 0) return;
+    setResendBusy(true);
+    try {
+      const r = await resendConfirmation(targetEmail, captchaToken ?? undefined);
+      if (r.ok) {
+        setError(null);
+        setErrorKind(null);
+        setNotice('Email konfirmasi sudah dikirim ulang. Periksa kotak masuk Anda.');
+        setResendCooldown(60);
+      } else {
+        showResultError(r);
+      }
+    } finally {
+      setResendBusy(false);
+      if (siteKey) setCaptchaReset((v) => v + 1);
+    }
+  };
   // WS-A (2026-11-08): mode PEMULIHAN — terpicu penanda sesi pemulihan
   // yang dipasang SlidingAuthCard saat event PASSWORD_RECOVERY (tautan
   // reset dari email). Selama mode ini, panel menampilkan form kata
@@ -65,22 +115,22 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
   if (recovery && user) {
     const submitRecovery = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!newPassword) {
-        setError('Isi kata sandi baru Anda.');
-        return;
-      }
-      if (newPassword.length < 6) {
-        setError('Kata sandi minimal 6 karakter.');
+      if (submittingRef.current) return;
+      const pwError = validateNewPassword(newPassword);
+      if (pwError) {
+        setError(pwError);
         return;
       }
       if (newPassword !== newConfirm) {
         setError('Konfirmasi kata sandi tidak sama.');
         return;
       }
+      submittingRef.current = true;
       setBusy(true);
       setError(null);
       setNotice(null);
       const r = await updatePassword(newPassword);
+      submittingRef.current = false;
       setBusy(false);
       if (r.ok) {
         try {
@@ -111,8 +161,16 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             <span style={labelRow}><Lock size={14} /> Kata sandi baru</span>
             <input
               type="password" value={newPassword} onChange={(e) => { setNewPassword(e.target.value); if (error) setError(null); }}
-              placeholder="Min. 6 karakter" style={input} autoComplete="new-password"
+              placeholder={`Min. ${PASSWORD_MIN_LENGTH} karakter`} style={input} autoComplete="new-password"
             />
+            {newPassword.length > 0 && (
+              <span style={strengthText}>
+                Kekuatan kata sandi: {passwordStrength(newPassword).label}
+                {passwordStrength(newPassword).missing.length > 0
+                  ? ` — tambahkan ${passwordStrength(newPassword).missing.join(' dan ')}`
+                  : ''}
+              </span>
+            )}
           </label>
           <label style={field}>
             <span style={labelRow}><Lock size={14} /> Konfirmasi kata sandi baru</span>
@@ -185,62 +243,112 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     );
   }
 
+  if (awaitingConfirmation) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div>
+          <h3 style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
+            Periksa email Anda
+          </h3>
+          <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
+            Akun untuk <strong>{awaitingConfirmation}</strong> sudah dibuat. Kami mengirim tautan
+            konfirmasi ke email itu — klik tautannya, lalu masuk dengan akun Anda.
+          </p>
+        </div>
+        {error && (
+          <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', color: '#DC2626', fontSize: 12.5 }}>
+            <AlertCircle size={14} /> {error}
+          </div>
+        )}
+        {notice && (
+          <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'center', color: '#166534', fontSize: 12.5 }}>
+            <CheckCircle2 size={14} /> {notice}
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            style={primaryBtn}
+            onClick={() => { setAwaitingConfirmation(null); setMode('signin'); setError(null); setErrorKind(null); setNotice(null); }}
+          >
+            Sudah konfirmasi? Masuk
+          </button>
+          <button
+            type="button"
+            style={ghostBtn}
+            disabled={resendBusy || resendCooldown > 0}
+            onClick={() => void doResendConfirmation(awaitingConfirmation)}
+          >
+            {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang email konfirmasi'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // AUTH-09: validasi menyebut field-nya sendiri (bukan pesan gabungan).
-    if (mode === 'signup' && !name.trim()) {
-      setError('Isi nama Anda.');
+    // AUTHFIX2: cegah double-submit.
+    if (submittingRef.current || busy) return;
+    // AUTHFIX2: validasi inline per kolom.
+    const nextErrors: typeof fieldErrors = {};
+    if (mode === 'signup' && !name.trim()) nextErrors.name = 'Isi nama Anda.';
+    if (!email.trim()) nextErrors.email = 'Isi email Anda.';
+    else if (!EMAIL_FORMAT.test(email.trim())) nextErrors.email = 'Format email tidak valid.';
+    if (mode === 'signup') {
+      const pwError = validateNewPassword(password);
+      if (pwError) nextErrors.password = pwError;
+    } else if (!password) nextErrors.password = 'Isi kata sandi Anda.';
+    if (mode === 'signup' && password && password !== confirmPassword)
+      nextErrors.confirm = 'Konfirmasi kata sandi tidak sama.';
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+    if (siteKey && !captchaToken) {
+      setCaptchaError('Selesaikan verifikasi keamanan terlebih dahulu.');
       return;
     }
-    if (!email.trim()) {
-      setError('Isi email Anda.');
-      return;
-    }
-    if (!EMAIL_FORMAT.test(email.trim())) {
-      setError('Format email tidak valid.');
-      return;
-    }
-    if (!password) {
-      setError('Isi kata sandi Anda.');
-      return;
-    }
-    if (password.length < 6) {
-      setError('Kata sandi minimal 6 karakter.');
-      return;
-    }
-    if (mode === 'signup' && password !== confirmPassword) {
-      setError('Konfirmasi kata sandi tidak sama.');
-      return;
-    }
+    setCaptchaError(null);
+    submittingRef.current = true;
     setBusy(true);
     setError(null);
+    setErrorKind(null);
     setNotice(null);
-    const r = mode === 'signin' ? await signIn(email, password) : await signUp(email, password, name);
-    setBusy(false);
-    if (r.ok) {
-      if (mode === 'signup') {
-        // AUTH-10: pesan sadar konfirmasi email. Jika konfirmasi aktif,
-        // pengguna harus verifikasi dulu; jika nonaktif, sesi langsung
-        // terbentuk dan panel otomatis menampilkan status login lewat
-        // `user`. Kedua keadaan disebut apa adanya.
-        setMode('signin');
-        setError(null);
-        setNotice('Akun dibuat. Jika Anda menerima email konfirmasi, selesaikan konfirmasi dulu, lalu masuk.');
+    try {
+      const r =
+        mode === 'signin'
+          ? await signIn(email, password, captchaToken ?? undefined)
+          : await signUp(email, password, name, captchaToken ?? undefined);
+      if (r.ok) {
+        if (mode === 'signup') {
+          if (r.needsConfirmation) {
+            setAwaitingConfirmation(email.trim());
+          } else {
+            // Konfirmasi nonaktif: sesi langsung terbentuk; panel
+            // menampilkan status login lewat `user`.
+            setMode('signin');
+            setNotice('Akun dibuat dan Anda sudah masuk.');
+          }
+        } else {
+          onSuccess();
+        }
       } else {
-        onSuccess();
+        showResultError(r);
       }
-    } else {
-      setError(r.error || 'Gagal. Coba lagi.');
+    } finally {
+      submittingRef.current = false;
+      setBusy(false);
+      if (siteKey) setCaptchaReset((v) => v + 1);
     }
   };
 
   const googleLogin = async () => {
     setGoogleBusy(true);
     setError(null);
+    setErrorKind(null);
     const r = await signInWithGoogle();
     if (!r.ok) {
       setGoogleBusy(false);
-      setError(r.error || 'Gagal membuka login Google.');
+      showResultError({ error: r.error || 'Gagal membuka login Google.', kind: r.kind });
     }
     // Jika ok, browser redirect ke Google — tidak ada lanjutan di sini.
   };
@@ -258,44 +366,85 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         </p>
       </div>
 
-      <button type="button" onClick={googleLogin} disabled={googleBusy || busy} style={googleBtn}>
-        {googleBusy ? <Loader2 size={18} className="animate-spin" /> : <GoogleIcon />}
-        <span>Lanjutkan dengan Google</span>
-      </button>
+      {googleAuthEnabled() && (
+        <>
+          <button type="button" onClick={googleLogin} disabled={googleBusy || busy} style={googleBtn}>
+            {googleBusy ? <Loader2 size={18} className="animate-spin" /> : <GoogleIcon />}
+            <span>Lanjutkan dengan Google</span>
+          </button>
 
-      <div style={divider}>
-        <span style={dividerLine} />
-        <span style={{ fontSize: 12, color: '#94a3b8' }}>atau</span>
-        <span style={dividerLine} />
-      </div>
+          <div style={divider}>
+            <span style={dividerLine} />
+            <span style={{ fontSize: 12, color: '#94a3b8' }}>atau</span>
+            <span style={dividerLine} />
+          </div>
+        </>
+      )}
 
       <form noValidate onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {mode === 'signup' && (
           <label style={field}>
             <span style={labelRow}><User size={14} /> Nama</span>
             <input
-              type="text" value={name} onChange={(e) => { setName(e.target.value); if (error) setError(null); }}
+              type="text" value={name}
+              onChange={(e) => { setName(e.target.value); if (error) setError(null); if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined })); }}
+              onBlur={() => setFieldErrors((p) => ({ ...p, name: !name.trim() ? 'Isi nama Anda.' : undefined }))}
               placeholder="Nama lengkap" style={input} autoComplete="name"
             />
+            {fieldErrors.name && <span style={fieldErrorText} role="alert">{fieldErrors.name}</span>}
           </label>
         )}
         <label style={field}>
           <span style={labelRow}><Mail size={14} /> Email</span>
           <input
-            type="email" value={email} onChange={(e) => { setEmail(e.target.value); if (error) setError(null); }}
+            type="email" value={email}
+            onChange={(e) => { setEmail(e.target.value); if (error) setError(null); if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined })); }}
+            onBlur={() => setFieldErrors((p) => ({ ...p, email: !email.trim() ? 'Isi email Anda.' : !EMAIL_FORMAT.test(email.trim()) ? 'Format email tidak valid.' : undefined }))}
             placeholder="nama@perusahaan.id" style={input} autoComplete="email"
           />
+          {fieldErrors.email && <span style={fieldErrorText} role="alert">{fieldErrors.email}</span>}
         </label>
         <label style={field}>
           <span style={labelRow}><Lock size={14} /> Kata sandi</span>
           <input
-            type="password" value={password} onChange={(e) => { setPassword(e.target.value); if (error) setError(null); }}
-            placeholder="••••••••" style={input} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+            type="password" value={password}
+            onChange={(e) => { setPassword(e.target.value); if (error) setError(null); if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined })); }}
+            onBlur={() => setFieldErrors((p) => ({ ...p, password: mode === 'signup' ? (validateNewPassword(password) ?? undefined) : !password ? 'Isi kata sandi Anda.' : undefined }))}
+            placeholder={mode === 'signup' ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : '••••••••'} style={input} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
           />
+          {fieldErrors.password && <span style={fieldErrorText} role="alert">{fieldErrors.password}</span>}
+          {mode === 'signup' && password.length > 0 && (
+            <span style={strengthText}>
+              Kekuatan kata sandi: {passwordStrength(password).label}
+              {passwordStrength(password).missing.length > 0
+                ? ` — tambahkan ${passwordStrength(password).missing.join(' dan ')}`
+                : ''}
+            </span>
+          )}
         </label>
         {error && (
-          <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', color: '#DC2626', fontSize: 12.5 }}>
+          <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', color: '#DC2626', fontSize: 12.5 }}>
             <AlertCircle size={14} /> {error}
+            {(errorKind === 'server_unreachable' || errorKind === 'rate_limited' || errorKind === 'captcha_failed') && (
+              <button type="submit" style={actionBtn} disabled={busy || googleBusy}>Coba Lagi</button>
+            )}
+            {errorKind === 'email_not_confirmed' && (
+              <button
+                type="button" style={actionBtn}
+                disabled={resendBusy || resendCooldown > 0}
+                onClick={() => void doResendConfirmation(email.trim())}
+              >
+                {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang email konfirmasi'}
+              </button>
+            )}
+            {errorKind === 'already_registered' && mode === 'signup' && (
+              <button
+                type="button" style={actionBtn}
+                onClick={() => { setMode('signin'); setError(null); setErrorKind(null); setPassword(''); setConfirmPassword(''); }}
+              >
+                Masuk
+              </button>
+            )}
           </div>
         )}
         {notice && (
@@ -307,10 +456,24 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
           <label style={field}>
             <span style={labelRow}><Lock size={14} /> Konfirmasi kata sandi</span>
             <input
-              type="password" value={confirmPassword} onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); }}
+              type="password" value={confirmPassword}
+              onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); if (fieldErrors.confirm) setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
+              onBlur={() => setFieldErrors((p) => ({ ...p, confirm: password && password !== confirmPassword ? 'Konfirmasi kata sandi tidak sama.' : undefined }))}
               placeholder="••••••••" style={input} autoComplete="new-password"
             />
+            {fieldErrors.confirm && <span style={fieldErrorText} role="alert">{fieldErrors.confirm}</span>}
           </label>
+        )}
+        {siteKey && (
+          <div>
+            <TurnstileWidget
+              siteKey={siteKey}
+              resetSignal={captchaReset}
+              onToken={(token) => { setCaptchaToken(token); if (token) setCaptchaError(null); }}
+              onError={() => setCaptchaError('Verifikasi keamanan gagal dimuat. Periksa koneksi lalu coba lagi.')}
+            />
+            {captchaError && <span style={fieldErrorText} role="alert">{captchaError}</span>}
+          </div>
         )}
         <button type="submit" disabled={busy || googleBusy} style={primaryBtn}>
           {busy ? <Loader2 size={16} className="animate-spin" /> : mode === 'signin' ? 'Masuk' : 'Daftar'}
@@ -322,7 +485,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         </button>
         <button
           type="button"
-          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setNotice(null); setPassword(''); setConfirmPassword(''); }}
+          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); }}
           style={linkBtn}
         >
           {mode === 'signin' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}
@@ -356,5 +519,11 @@ const input: React.CSSProperties = {
 };
 const divider: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10 };
 const dividerLine: React.CSSProperties = { flex: 1, height: 1, background: '#E2E8F0' };
+const fieldErrorText: React.CSSProperties = { fontSize: 12, color: '#DC2626' };
+const strengthText: React.CSSProperties = { fontSize: 12, color: '#64748b' };
+const actionBtn: React.CSSProperties = {
+  padding: '3px 10px', borderRadius: 999, border: '1px solid currentColor',
+  background: 'transparent', color: 'inherit', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+};
 
 export default SupabaseLoginPanel;
