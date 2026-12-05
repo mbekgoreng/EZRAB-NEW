@@ -6,30 +6,6 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "destination": "/blog/robots.txt",
-      "has": [
-        {
-          "type": "host",
-          "value": "blog.ezrab.site"
-        }
-      ],
-      "source": "/robots.txt"
-    },
-    {
-      "destination": "/blog/sitemap.xml",
-      "has": [
-        {
-          "type": "host",
-          "value": "blog.ezrab.site"
-        }
-      ],
-      "source": "/sitemap.xml"
-    },
-    {
-      "destination": "/blog/sitemap.xml",
-      "source": "/sitemap.xml"
-    },
-    {
       "destination": "/blog/$1",
       "has": [
         {
@@ -68,6 +44,30 @@
         {
           "key": "Content-Security-Policy",
           "value": "frame-ancestors 'self'"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/robots.txt",
+      "destination": "/blog/robots.txt",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "blog.ezrab.site"
+        }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/blog/sitemap.xml",
+      "permanent": true,
+      "has": [
+        {
+          "type": "host",
+          "value": "blog.ezrab.site"
         }
       ]
     }
