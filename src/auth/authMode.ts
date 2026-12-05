@@ -42,11 +42,22 @@ export interface AuthEnvShape {
   VITE_SUPABASE_PUBLISHABLE_KEY?: string;
 }
 
-/** Baca env dengan aman di browser (vite), SSR, maupun tsx/node (tanpa env). */
+/** Baca env dengan aman di browser (vite), SSR, maupun tsx/node (tanpa env).
+ *
+ * WAJIB akses literal `import.meta.env.<KEY>`: penggantian define Vite
+ * (vite.config.ts) hanya mengenai ekspresi member literal itu. Mengakses
+ * lewat variabel (`const meta = import.meta; meta.env`) TIDAK diganti di
+ * build produksi — env terbaca kosong dan aplikasi jatuh ke failsafe-demo
+ * selamanya meski env Vercel benar (terbukti Fase 0, 2026-12-05).
+ * Rantai opsional menjaga tsx/node (import.meta.env undefined) tetap aman.
+ */
 export function readAuthEnv(): AuthEnvShape {
   try {
-    const meta = import.meta as unknown as { env?: AuthEnvShape };
-    return meta?.env ?? {};
+    return {
+      VITE_SUPABASE_URL: import.meta.env?.VITE_SUPABASE_URL,
+      VITE_SUPABASE_ANON_KEY: import.meta.env?.VITE_SUPABASE_ANON_KEY,
+      VITE_SUPABASE_PUBLISHABLE_KEY: import.meta.env?.VITE_SUPABASE_PUBLISHABLE_KEY,
+    };
   } catch {
     return {};
   }

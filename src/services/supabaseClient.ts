@@ -1,15 +1,15 @@
 import { createClient, SupabaseClient, User, Session } from '@supabase/supabase-js';
-import { isSupabaseReadyForAuth } from '../auth/authMode';
+import { isSupabaseReadyForAuth, readAuthEnv } from '../auth/authMode';
 import { authEmailRedirectTo } from '../components/auth/authFormShared';
 
-// Safe environment retrieval without exposing secrets
-const supabaseUrl: string =
-  (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) || '';
+// Safe environment retrieval without exposing secrets.
+// Satu sumber: readAuthEnv() (akses literal import.meta.env.<KEY> agar
+// define Vite menggantinya di build produksi — lihat authMode.ts).
+const authEnv = readAuthEnv();
+const supabaseUrl: string = authEnv.VITE_SUPABASE_URL || '';
 
 const supabasePublishableKey: string =
-  (typeof import.meta !== 'undefined' &&
-    ((import.meta as any).env?.VITE_SUPABASE_PUBLISHABLE_KEY ||
-     (import.meta as any).env?.VITE_SUPABASE_ANON_KEY)) || '';
+  authEnv.VITE_SUPABASE_PUBLISHABLE_KEY || authEnv.VITE_SUPABASE_ANON_KEY || '';
 
 let clientInstance: SupabaseClient | null = null;
 

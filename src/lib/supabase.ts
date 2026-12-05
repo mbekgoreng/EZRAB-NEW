@@ -23,8 +23,8 @@ export function isSupabaseAuthEnabled(): boolean {
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseAuthEnabled()) return null;
   if (!cached) {
-    const env = (import.meta as unknown as { env: Record<string, string> }).env;
-    cached = createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY, {
+    const env = readAuthEnv();
+    cached = createClient(env.VITE_SUPABASE_URL as string, (env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY) as string, {
       // detectSessionInUrl: WAJIB agar tautan email Supabase (konfirmasi &
       // reset kata sandi) yang mendarat di /masuk benar-benar menghasilkan
       // sesi — sebelumnya hanya wrapper services/supabaseClient yang

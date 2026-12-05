@@ -17,8 +17,10 @@ import {
   resolveAuthMode,
   isSupabaseReadyForAuth,
   isOpenAccessMode,
+  readAuthEnv,
   type AuthEnvShape,
 } from '../auth/authMode';
+import { readFileSync } from 'node:fs';
 import { ROLE_ACCOUNTS, verifyRolePin } from '../auth/roleAccounts';
 
 function assert(value: boolean, message: string): void {
@@ -115,9 +117,31 @@ export async function runDemoPinTraceTests(): Promise<void> {
   console.log('PASS demoPin: 5 PIN demo diterima, PIN salah/format salah ditolak');
 }
 
+async function runReadAuthEnvTests(): Promise<void> {
+  // Di tsx/node import.meta.env undefined — readAuthEnv tidak boleh melempar
+  // dan harus mengembalikan objek (failsafe tetap aman di luar browser).
+  const env = readAuthEnv();
+  assert(typeof env === 'object' && env !== null, 'readAuthEnv harus mengembalikan objek');
+  assert('VITE_SUPABASE_URL' in env, 'readAuthEnv harus memuat kunci VITE_SUPABASE_URL');
+  assert('VITE_SUPABASE_ANON_KEY' in env, 'readAuthEnv harus memuat kunci VITE_SUPABASE_ANON_KEY');
+  assert('VITE_SUPABASE_PUBLISHABLE_KEY' in env, 'readAuthEnv harus memuat kunci VITE_SUPABASE_PUBLISHABLE_KEY');
+
+  // Regresi Fase 0 (2026-12-05): akses env WAJIB literal import.meta.env.<KEY>
+  // agar define Vite menggantinya di build produksi. Akses lewat variabel
+  // (const meta = import.meta) membuat env terbaca kosong di bundle dan
+  // aplikasi jatuh ke failsafe-demo selamanya.
+  const src = readFileSync(new URL('../auth/authMode.ts', import.meta.url), 'utf8');
+  assert(src.includes('import.meta.env?.VITE_SUPABASE_URL'), 'authMode harus mengakses import.meta.env.VITE_SUPABASE_URL secara literal');
+  assert(src.includes('import.meta.env?.VITE_SUPABASE_ANON_KEY'), 'authMode harus mengakses import.meta.env.VITE_SUPABASE_ANON_KEY secara literal');
+  assert(!/^\s*const meta = import\.meta/m.test(src), 'authMode tidak boleh mengakses env lewat variabel import.meta');
+
+  console.log('PASS readAuthEnv: aman di tsx + akses literal import.meta.env (regresi Fase 0)');
+}
+
 async function main(): Promise<void> {
   await runAuthModeTests();
   await runDemoPinTraceTests();
+  await runReadAuthEnvTests();
   console.log('PASS authMode.test.ts: semua uji fail-safe + trace demo login lulus');
 }
 
