@@ -522,3 +522,215 @@
 .sac2-captcha {
   margin: 4px 0 2px;
 }
+
+/* ============================================================
+   AUTHUI 2026-12-06 — penerapan mockup auth yang di-ACC owner
+   (input KOTAK LEMBUT). Blok override di akhir berkas agar
+   mengalahkan aturan garis-bawah lama di atas (pola yang sama
+   dengan blok D-11). Perilaku Push #34 tidak berubah: validasi
+   inline, meter kekuatan, anti double-submit, klasifikasi
+   error, Turnstile fail-safe, Google tergerbang.
+   ============================================================ */
+
+/* --- Panel panggung: motif tanpa papan kayu + ruang napas maskot --- */
+.sac2-card .stage-panel {
+  background: linear-gradient(180deg, rgba(244, 247, 251, 0.10) 0%, rgba(244, 247, 251, 0) 42%, rgba(244, 247, 251, 0.55) 72%, rgba(229, 238, 248, 0.92) 100%), url("/images/login-stage-motif-clean.webp") center 30% / 100% auto no-repeat, #e5eef8;
+}
+/* Gradasi lembut di dasar panel — maskot tidak terpotong mendadak */
+.sac2-card .stage-panel::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96px;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(211, 230, 248, 0), rgba(198, 224, 248, 0.85));
+}
+/* Ruang napas 28px di dasar: adegan SVG diangkat utuh (pivot
+   translate(122,510) di koordinat SVG TIDAK berubah — hanya
+   bingkai panelnya yang diberi ruang). */
+.sac2-card .huddle-svg {
+  bottom: 28px;
+  height: calc(100% - 28px);
+  z-index: 1;
+}
+
+/* --- Panel form: terpusat vertikal, judul & subjudul seimbang --- */
+.sac2-card .form-panel {
+  padding: 28px 36px;
+  justify-content: center;
+}
+.sac2-logo-wrap img {
+  border-radius: 12px;
+  border: 1px solid #e6edf5;
+  object-fit: cover;
+}
+.sac2-form-title {
+  font-size: 23px;
+  font-weight: 800;
+  color: #0f2a5c;
+}
+.sac2-form-subtitle {
+  font-size: 13px;
+  line-height: 1.55;
+  max-width: 300px;
+  margin: 0 auto;
+  text-wrap: balance;
+}
+
+/* --- Input berkotak lembut (menggantikan garis bawah) --- */
+.sac2-card .field-group { margin-bottom: 11px; }
+.sac2-card .field-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #33475e;
+  margin-bottom: 6px;
+}
+.sac2-card .input-line {
+  background: #f4f7fb;
+  border: 1.5px solid #d7e0ec;
+  border-radius: 12px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.sac2-card .input-line::after { content: none; }
+.sac2-card .input-line:focus-within {
+  border-color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.15);
+}
+.sac2-card .input-line:has(.text-input:not(:placeholder-shown)) {
+  background: #eff5fd;
+  border-color: #bfd4ee;
+}
+.sac2-card .input-line:has(.text-input:not(:placeholder-shown)):focus-within {
+  border-color: #2563eb;
+  background: #ffffff;
+}
+.sac2-card .input-line.has-error {
+  border-color: #f2a9bc;
+  background: #fff1f2;
+}
+.sac2-card .input-line.has-error:focus-within {
+  border-color: #be123c;
+  box-shadow: 0 0 0 4px rgba(190, 18, 60, 0.12);
+}
+.sac2-card .text-input {
+  min-height: 46px;
+  padding: 0 4px 0 14px;
+  font-size: 14.5px;
+  color: #16233b;
+}
+.sac2-card .text-input::placeholder { color: #93a5bc; }
+.sac2-card .eye-btn {
+  width: 38px;
+  height: 38px;
+  margin-right: 5px;
+  flex: none;
+  border-radius: 9px;
+}
+.sac2-card .eye-btn:hover { color: #0f2a5c; background-color: rgba(37, 99, 235, 0.08); }
+.sac2-field-error {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 6px 2px 0;
+}
+
+/* --- Tombol utama & tombol demo di dalam kartu --- */
+.sac2-card .primary-btn {
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 700;
+  background: linear-gradient(180deg, #173d77, #0f2a5c);
+  box-shadow: 0 10px 22px rgba(15, 42, 92, 0.28);
+}
+.sac2-card .primary-btn:hover { background: linear-gradient(180deg, #1b478a, #123463); }
+.sac2-card .primary-btn:disabled:hover { background: linear-gradient(180deg, #173d77, #0f2a5c); }
+.sac2-card .demo-btn {
+  width: 100%;
+  min-height: 46px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1.5px solid #b9cde6;
+  color: #0f2a5c;
+  font-weight: 700;
+  font-size: 14px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 8px 14px;
+  transition: border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.sac2-card .demo-btn:hover { border-color: #2563eb; color: #2563eb; }
+.sac2-card .demo-btn:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.sac2-card .demo-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.sac2-card .demo-btn-state { margin-top: 14px; }
+
+/* --- Header maskot ringkas khusus HP (≤640px) --- */
+.sac2-mobile-head { display: none; }
+@media (max-width: 640px) {
+  .sac-page {
+    justify-content: flex-start;
+    padding-top: 28px;
+  }
+  .sac2-mobile-head {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    max-width: 440px;
+    margin: 4px 2px 16px;
+    color: #ffffff;
+    position: relative;
+    z-index: 1;
+  }
+  .sac2-mobile-head .mh-mascot {
+    width: 54px;
+    height: 54px;
+    border-radius: 16px;
+    background: #ffffff;
+    overflow: hidden;
+    flex: none;
+    box-shadow: 0 6px 14px rgba(2, 8, 23, 0.35);
+  }
+  .sac2-mobile-head .mh-mascot img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 20%;
+    display: block;
+  }
+  .sac2-mobile-head .mh-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    flex: none;
+  }
+  .sac2-mobile-head .mh-name {
+    display: block;
+    font-size: 16.5px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    line-height: 1.15;
+  }
+  .sac2-mobile-head .mh-tag {
+    display: block;
+    font-size: 11px;
+    color: #a9bee0;
+    font-weight: 500;
+  }
+  /* Tanpa panel ilustrasi besar; kartu satu kolom memeluk isi */
+  .sac2-card .stage-panel { display: none; }
+  .sac2-card {
+    grid-template-columns: 1fr;
+    max-width: 440px;
+    min-height: 0;
+    border-radius: 22px;
+  }
+  .sac2-card .form-panel {
+    min-height: 0;
+    padding: 22px 19px 24px;
+  }
+  /* Logo di dalam form digantikan header ringkas di atas kartu */
+  .sac2-logo-wrap { display: none; }
+}

@@ -16,11 +16,11 @@
  *    ditebus, bukan disimulasikan berhasil.
  */
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Mail, Building2, UserRound, Clock3, TriangleAlert, Loader2, LogIn } from 'lucide-react';
+import { ShieldCheck, Mail, Building2, UserRound, Clock3, TriangleAlert, Loader2, LogIn, Eye, EyeOff } from 'lucide-react';
 import { invitationClient, type InvitationSummary } from '../../services/invitationClient';
 import { useAuth } from '../../auth/AuthContext';
 import { getSupabaseClient, isSupabaseAuthEnabled } from '../../lib/supabase';
-import { validateNewPassword } from './authFormShared';
+import { PASSWORD_MIN_LENGTH, passwordStrength, validateNewPassword } from './authFormShared';
 import { paths } from '../../routing/routes';
 
 type Phase =
@@ -36,18 +36,24 @@ const card: React.CSSProperties = {
   border: '1px solid var(--ez-color-border, #dbe3ee)', borderRadius: 16,
   padding: '28px 28px 24px', boxShadow: '0 12px 40px rgba(15, 42, 84, 0.10)',
 };
-const input: React.CSSProperties = {
-  width: '100%', padding: '11px 13px', borderRadius: 10, fontSize: 14,
-  border: '1px solid var(--ez-color-border, #dbe3ee)', background: 'var(--ez-color-surface, #fff)',
-  color: 'var(--ez-color-text-primary, #0f2a54)', fontFamily: 'inherit', boxSizing: 'border-box',
-};
+// AUTHUI 2026-12-06: input berkotak lembut selaras mockup auth —
+// latar abu-biru muda, border tipis, radius 12, ring biru saat fokus.
+const inputFor = (isFocused: boolean): React.CSSProperties => ({
+  width: '100%', minHeight: 46, padding: '0 44px 0 14px', borderRadius: 12, fontSize: 14.5,
+  border: `1.5px solid ${isFocused ? '#2563eb' : '#d7e0ec'}`,
+  background: isFocused ? '#ffffff' : '#f4f7fb',
+  boxShadow: isFocused ? '0 0 0 4px rgba(37,99,235,0.15)' : 'none',
+  color: '#16233b', fontFamily: 'inherit', boxSizing: 'border-box', outline: 'none',
+  transition: 'border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease',
+});
 const label: React.CSSProperties = {
-  display: 'block', fontSize: 12, fontWeight: 700, letterSpacing: '0.04em',
-  color: 'var(--ez-color-text-secondary, #47597a)', margin: '14px 0 6px', textTransform: 'uppercase',
+  display: 'block', fontSize: 12.5, fontWeight: 700,
+  color: '#33475e', margin: '14px 0 6px',
 };
 const primaryBtn: React.CSSProperties = {
-  width: '100%', marginTop: 20, padding: '12px 16px', border: 'none', borderRadius: 10,
-  background: 'var(--ez-color-primary, #2563eb)', color: '#fff', fontSize: 14.5, fontWeight: 700,
+  width: '100%', marginTop: 20, minHeight: 48, padding: '12px 16px', border: 'none', borderRadius: 999,
+  background: 'linear-gradient(180deg, #173d77, #0f2a5c)', color: '#fff', fontSize: 15, fontWeight: 700,
+  boxShadow: '0 10px 22px rgba(15, 42, 92, 0.28)',
   cursor: 'pointer', fontFamily: 'inherit', display: 'inline-flex', alignItems: 'center',
   justifyContent: 'center', gap: 8,
 };
@@ -61,6 +67,9 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // AUTHUI 2026-12-06: ring fokus + tombol mata kata sandi.
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   // Pengerasan privasi (audit fast-track 2026-10-22): token undangan ada
   // di URL halaman ini. Pasang <meta name="referrer" content="no-referrer">
@@ -260,13 +269,46 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
                   </button>
                 </div>
                 <label style={label} htmlFor="inv-email">Email (harus sama dengan email undangan)</label>
-                <input id="inv-email" style={input} type="email" required value={email}
-                  onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="nama@perusahaan.co.id" />
+                <input id="inv-email" style={inputFor(focusedField === 'email')} type="email" required value={email}
+                  onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="nama@perusahaan.co.id"
+                  onFocus={() => setFocusedField('email')} onBlur={() => setFocusedField((cur) => (cur === 'email' ? null : cur))} />
                 <label style={label} htmlFor="inv-pass">{mode === 'signup' ? 'Buat kata sandi Anda' : 'Kata sandi akun Anda'}</label>
-                <input id="inv-pass" style={input} type="password" required value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                  placeholder={mode === 'signup' ? 'Minimal 6 karakter' : 'Kata sandi Anda'} />
+                <span style={{ position: 'relative', display: 'block' }}>
+                  <input id="inv-pass" style={inputFor(focusedField === 'password')} type={showPassword ? 'text' : 'password'} required value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    placeholder={mode === 'signup' ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : 'Kata sandi Anda'}
+                    onFocus={() => setFocusedField('password')} onBlur={() => setFocusedField((cur) => (cur === 'password' ? null : cur))} />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    aria-pressed={showPassword}
+                    style={{
+                      position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)',
+                      width: 38, height: 38, display: 'grid', placeItems: 'center',
+                      background: 'none', border: 'none', color: '#7c8da6', cursor: 'pointer', borderRadius: 9,
+                    }}
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </span>
+                {mode === 'signup' && password.length > 0 && (
+                  <span style={{ display: 'block' }} aria-live="polite">
+                    <span style={{ display: 'block', height: 5, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden', marginTop: 6 }} aria-hidden="true">
+                      <span style={{
+                        display: 'block', height: '100%', borderRadius: 999,
+                        width: `${passwordStrength(password).score * 33.33}%`,
+                        background: passwordStrength(password).score === 1 ? '#e11d48' : passwordStrength(password).score === 2 ? '#d97706' : '#16a34a',
+                        transition: 'width 0.25s ease',
+                      }} />
+                    </span>
+                    <span style={{ display: 'block', marginTop: 4, fontSize: 11.5, color: '#64748b' }}>
+                      Kekuatan kata sandi: {passwordStrength(password).label}
+                      {passwordStrength(password).missing.length > 0 ? ` — tambahkan ${passwordStrength(password).missing.join(' dan ')}` : ''}
+                    </span>
+                  </span>
+                )}
                 {error && <p style={{ color: 'var(--ez-color-danger, #dc2626)', fontSize: 13.5, marginTop: 12 }}>{error}</p>}
                 <button style={primaryBtn} disabled={busy} type="submit">
                   {busy ? <Loader2 size={16} className="spin" /> : <ShieldCheck size={16} />}

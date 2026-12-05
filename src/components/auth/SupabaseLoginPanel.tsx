@@ -4,7 +4,7 @@
  * Rendered INSTEAD of the demo-PIN panel when Supabase is configured.
  */
 import React, { useState } from 'react';
-import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, LogOut, Mail, Lock, User } from 'lucide-react';
+import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, LogOut, Mail, Lock, User } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 import { useRole } from '../../auth/RoleContext';
 import { logoutSessionsOnly } from '../../auth/logoutAll';
@@ -103,6 +103,48 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
   });
   const [newPassword, setNewPassword] = useState('');
   const [newConfirm, setNewConfirm] = useState('');
+  // AUTHUI 2026-12-06: ring fokus input kotak lembut + tombol mata.
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showNewConfirm, setShowNewConfirm] = useState(false);
+  const focusProps = (id: string) => ({
+    onFocus: () => setFocusedField(id),
+    onBlur: () => setFocusedField((cur) => (cur === id ? null : cur)),
+  });
+  const eyeButton = (shown: boolean, toggle: () => void, label: string) => (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-label={shown ? `Sembunyikan ${label}` : `Tampilkan ${label}`}
+      aria-pressed={shown}
+      style={eyeBtn}
+    >
+      {shown ? <EyeOff size={17} /> : <Eye size={17} />}
+    </button>
+  );
+  const strengthBar = (value: string) => {
+    const s = passwordStrength(value);
+    return (
+      <span style={{ display: 'block' }}>
+        <span style={strengthTrack} aria-hidden="true">
+          <span
+            style={{
+              display: 'block', height: '100%', borderRadius: 999,
+              width: `${s.score * 33.33}%`,
+              background: s.score === 1 ? '#e11d48' : s.score === 2 ? '#d97706' : '#16a34a',
+              transition: 'width 0.25s ease',
+            }}
+          />
+        </span>
+        <span style={strengthText}>
+          Kekuatan kata sandi: {s.label}
+          {s.missing.length > 0 ? ` — tambahkan ${s.missing.join(' dan ')}` : ''}
+        </span>
+      </span>
+    );
+  };
 
   if (loading) {
     return (
@@ -159,25 +201,26 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         <form noValidate onSubmit={submitRecovery} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <label style={field}>
             <span style={labelRow}><Lock size={14} /> Kata sandi baru</span>
-            <input
-              type="password" value={newPassword} onChange={(e) => { setNewPassword(e.target.value); if (error) setError(null); }}
-              placeholder={`Min. ${PASSWORD_MIN_LENGTH} karakter`} style={input} autoComplete="new-password"
-            />
-            {newPassword.length > 0 && (
-              <span style={strengthText}>
-                Kekuatan kata sandi: {passwordStrength(newPassword).label}
-                {passwordStrength(newPassword).missing.length > 0
-                  ? ` — tambahkan ${passwordStrength(newPassword).missing.join(' dan ')}`
-                  : ''}
-              </span>
-            )}
+            <span style={inputWrap}>
+              <input
+                type={showNewPassword ? 'text' : 'password'} value={newPassword} onChange={(e) => { setNewPassword(e.target.value); if (error) setError(null); }}
+                placeholder={`Min. ${PASSWORD_MIN_LENGTH} karakter`} style={inputStyle(focusedField === 'newPassword', false)} autoComplete="new-password"
+                {...focusProps('newPassword')}
+              />
+              {eyeButton(showNewPassword, () => setShowNewPassword((v) => !v), 'kata sandi baru')}
+            </span>
+            {newPassword.length > 0 && strengthBar(newPassword)}
           </label>
           <label style={field}>
             <span style={labelRow}><Lock size={14} /> Konfirmasi kata sandi baru</span>
-            <input
-              type="password" value={newConfirm} onChange={(e) => { setNewConfirm(e.target.value); if (error) setError(null); }}
-              placeholder="••••••••" style={input} autoComplete="new-password"
-            />
+            <span style={inputWrap}>
+              <input
+                type={showNewConfirm ? 'text' : 'password'} value={newConfirm} onChange={(e) => { setNewConfirm(e.target.value); if (error) setError(null); }}
+                placeholder="••••••••" style={inputStyle(focusedField === 'newConfirm', false)} autoComplete="new-password"
+                {...focusProps('newConfirm')}
+              />
+              {eyeButton(showNewConfirm, () => setShowNewConfirm((v) => !v), 'konfirmasi kata sandi baru')}
+            </span>
           </label>
           {error && (
             <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', color: '#DC2626', fontSize: 12.5 }}>
@@ -388,8 +431,9 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             <input
               type="text" value={name}
               onChange={(e) => { setName(e.target.value); if (error) setError(null); if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined })); }}
-              onBlur={() => setFieldErrors((p) => ({ ...p, name: !name.trim() ? 'Isi nama Anda.' : undefined }))}
-              placeholder="Nama lengkap" style={input} autoComplete="name"
+              onFocus={() => setFocusedField('name')}
+              onBlur={() => { setFocusedField((cur) => (cur === 'name' ? null : cur)); setFieldErrors((p) => ({ ...p, name: !name.trim() ? 'Isi nama Anda.' : undefined })); }}
+              placeholder="Nama lengkap" style={inputStyle(focusedField === 'name', !!fieldErrors.name)} autoComplete="name"
             />
             {fieldErrors.name && <span style={fieldErrorText} role="alert">{fieldErrors.name}</span>}
           </label>
@@ -399,28 +443,26 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
           <input
             type="email" value={email}
             onChange={(e) => { setEmail(e.target.value); if (error) setError(null); if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined })); }}
-            onBlur={() => setFieldErrors((p) => ({ ...p, email: !email.trim() ? 'Isi email Anda.' : !EMAIL_FORMAT.test(email.trim()) ? 'Format email tidak valid.' : undefined }))}
-            placeholder="nama@perusahaan.id" style={input} autoComplete="email"
+            onFocus={() => setFocusedField('email')}
+            onBlur={() => { setFocusedField((cur) => (cur === 'email' ? null : cur)); setFieldErrors((p) => ({ ...p, email: !email.trim() ? 'Isi email Anda.' : !EMAIL_FORMAT.test(email.trim()) ? 'Format email tidak valid.' : undefined })); }}
+            placeholder="nama@perusahaan.id" style={inputStyle(focusedField === 'email', !!fieldErrors.email)} autoComplete="email"
           />
           {fieldErrors.email && <span style={fieldErrorText} role="alert">{fieldErrors.email}</span>}
         </label>
         <label style={field}>
           <span style={labelRow}><Lock size={14} /> Kata sandi</span>
-          <input
-            type="password" value={password}
-            onChange={(e) => { setPassword(e.target.value); if (error) setError(null); if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined })); }}
-            onBlur={() => setFieldErrors((p) => ({ ...p, password: mode === 'signup' ? (validateNewPassword(password) ?? undefined) : !password ? 'Isi kata sandi Anda.' : undefined }))}
-            placeholder={mode === 'signup' ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : '••••••••'} style={input} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-          />
+          <span style={inputWrap}>
+            <input
+              type={showPassword ? 'text' : 'password'} value={password}
+              onChange={(e) => { setPassword(e.target.value); if (error) setError(null); if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined })); }}
+              onFocus={() => setFocusedField('password')}
+              onBlur={() => { setFocusedField((cur) => (cur === 'password' ? null : cur)); setFieldErrors((p) => ({ ...p, password: mode === 'signup' ? (validateNewPassword(password) ?? undefined) : !password ? 'Isi kata sandi Anda.' : undefined })); }}
+              placeholder={mode === 'signup' ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : '••••••••'} style={inputStyle(focusedField === 'password', !!fieldErrors.password)} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+            />
+            {eyeButton(showPassword, () => setShowPassword((v) => !v), 'kata sandi')}
+          </span>
           {fieldErrors.password && <span style={fieldErrorText} role="alert">{fieldErrors.password}</span>}
-          {mode === 'signup' && password.length > 0 && (
-            <span style={strengthText}>
-              Kekuatan kata sandi: {passwordStrength(password).label}
-              {passwordStrength(password).missing.length > 0
-                ? ` — tambahkan ${passwordStrength(password).missing.join(' dan ')}`
-                : ''}
-            </span>
-          )}
+          {mode === 'signup' && password.length > 0 && strengthBar(password)}
         </label>
         {error && (
           <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', color: '#DC2626', fontSize: 12.5 }}>
@@ -455,12 +497,16 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         {mode === 'signup' && (
           <label style={field}>
             <span style={labelRow}><Lock size={14} /> Konfirmasi kata sandi</span>
-            <input
-              type="password" value={confirmPassword}
-              onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); if (fieldErrors.confirm) setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
-              onBlur={() => setFieldErrors((p) => ({ ...p, confirm: password && password !== confirmPassword ? 'Konfirmasi kata sandi tidak sama.' : undefined }))}
-              placeholder="••••••••" style={input} autoComplete="new-password"
-            />
+            <span style={inputWrap}>
+              <input
+                type={showConfirm ? 'text' : 'password'} value={confirmPassword}
+                onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); if (fieldErrors.confirm) setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
+                onFocus={() => setFocusedField('confirm')}
+                onBlur={() => { setFocusedField((cur) => (cur === 'confirm' ? null : cur)); setFieldErrors((p) => ({ ...p, confirm: password && password !== confirmPassword ? 'Konfirmasi kata sandi tidak sama.' : undefined })); }}
+                placeholder="••••••••" style={inputStyle(focusedField === 'confirm', !!fieldErrors.confirm)} autoComplete="new-password"
+              />
+              {eyeButton(showConfirm, () => setShowConfirm((v) => !v), 'konfirmasi kata sandi')}
+            </span>
             {fieldErrors.confirm && <span style={fieldErrorText} role="alert">{fieldErrors.confirm}</span>}
           </label>
         )}
@@ -485,7 +531,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         </button>
         <button
           type="button"
-          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); }}
+          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setShowPassword(false); setShowConfirm(false); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); }}
           style={linkBtn}
         >
           {mode === 'signin' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}
@@ -497,25 +543,42 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
 
 const primaryBtn: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-  background: '#2563EB', color: '#fff', border: 'none', borderRadius: 10,
-  padding: '11px 16px', fontWeight: 700, fontSize: 14, cursor: 'pointer',
+  background: 'linear-gradient(180deg, #173d77, #0f2a5c)', color: '#fff', border: 'none', borderRadius: 999,
+  minHeight: 48, padding: '11px 20px', fontWeight: 700, fontSize: 15, cursor: 'pointer',
+  boxShadow: '0 10px 22px rgba(15, 42, 92, 0.28)',
 };
 const googleBtn: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-  background: '#fff', color: '#1e293b', border: '1px solid #CBD5E1', borderRadius: 10,
+  background: '#fff', color: '#1e293b', border: '1px solid #CBD5E1', borderRadius: 999,
   padding: '10px 16px', fontWeight: 600, fontSize: 14, cursor: 'pointer',
 };
 const ghostBtn: React.CSSProperties = {
-  ...primaryBtn, background: '#F1F5F9', color: '#334155',
+  ...primaryBtn, background: '#F1F5F9', color: '#334155', boxShadow: 'none',
 };
 const linkBtn: React.CSSProperties = {
-  background: 'none', border: 'none', color: '#2563EB', fontSize: 13,
+  background: 'none', border: 'none', color: '#1D4ED8', fontSize: 13, fontWeight: 600,
   cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
 };
 const field: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 };
-const labelRow: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: '#334155' };
-const input: React.CSSProperties = {
-  border: '1px solid #CBD5E1', borderRadius: 10, padding: '10px 12px', fontSize: 14, outline: 'none',
+const labelRow: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, color: '#33475e' };
+// AUTHUI 2026-12-06: input berkotak lembut — latar abu-biru muda,
+// border tipis, radius 12, ring biru saat fokus, merah muda saat error.
+const inputStyle = (isFocused: boolean, hasError: boolean): React.CSSProperties => ({
+  width: '100%', boxSizing: 'border-box', minHeight: 46,
+  border: `1.5px solid ${hasError ? (isFocused ? '#be123c' : '#f2a9bc') : isFocused ? '#2563eb' : '#d7e0ec'}`,
+  background: hasError ? '#fff1f2' : isFocused ? '#ffffff' : '#f4f7fb',
+  boxShadow: isFocused ? `0 0 0 4px ${hasError ? 'rgba(190,18,60,0.12)' : 'rgba(37,99,235,0.15)'}` : 'none',
+  borderRadius: 12, padding: '0 44px 0 14px', fontSize: 14.5, color: '#16233b', outline: 'none',
+  transition: 'border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease',
+});
+const inputWrap: React.CSSProperties = { position: 'relative', display: 'block' };
+const eyeBtn: React.CSSProperties = {
+  position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)',
+  width: 38, height: 38, display: 'grid', placeItems: 'center',
+  background: 'none', border: 'none', color: '#7c8da6', cursor: 'pointer', borderRadius: 9,
+};
+const strengthTrack: React.CSSProperties = {
+  display: 'block', height: 5, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden', marginTop: 6,
 };
 const divider: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 10 };
 const dividerLine: React.CSSProperties = { flex: 1, height: 1, background: '#E2E8F0' };

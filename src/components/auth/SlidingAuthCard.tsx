@@ -199,6 +199,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
   /* ---- State mesin mood desain ---- */
   const [focusField, setFocusField] = useState<FocusField>(null);
   const [showPassword, setShowPassword] = useState(false);
+  // AUTHUI 2026-12-06: tombol mata Konfirmasi Password punya keadaan
+  // sendiri (sebelumnya mengikuti showPassword tanpa tombolnya).
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [peekToggle, setPeekToggle] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
   const [shaking, setShaking] = useState(false);
@@ -210,7 +213,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
   const focusRef = React.useRef<FocusField>(null);
 
   const mood: Mood =
-    showPassword && password.length > 0
+    (showPassword && password.length > 0) || (showConfirmPassword && confirmPassword.length > 0)
       ? 'exposed'
       : focusField === 'password'
         ? 'shy'
@@ -465,6 +468,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     setPassword('');
     setConfirmPassword('');
     setShowPassword(false);
+    setShowConfirmPassword(false);
     setPeekToggle(false);
     // AUTH-06: di halaman route, pertukaran mode menavigasikan URL agar
     // /masuk dan /daftar selalu cocok dengan mode form + judul halaman.
@@ -759,8 +763,36 @@ export const SlidingAuthCard: React.FC<Props> = ({
 
   const strength = passwordStrength(password);
 
+  // AUTHUI 2026-12-06: entri peran demo kini tombol di DALAM kartu
+  // (sebelumnya tautan melayang di bawah kartu). Perilaku persis sama
+  // dengan tautan lama: entri cepat akun demo pertama + animasi pop,
+  // jatuh ke panel peran bila entri cepat gagal.
+  const handleDemoEntry = () => {
+    if (demoOnly) {
+      const demo = ROLE_ACCOUNTS[0];
+      if (demo && loginWithPin(demo.id, demo.pin).ok) {
+        setLoggingIn(true);
+        successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
+        return;
+      }
+    }
+    onShowRoleLogin?.();
+  };
+
   return (
     <div className="sac-page">
+      {/* Header maskot ringkas khusus HP (≤640px) — menggantikan panel
+          ilustrasi besar; disembunyikan CSS di layar lebih lebar. */}
+      <div className="sac2-mobile-head" aria-hidden="true">
+        <span className="mh-mascot">
+          <img src="/images/ezrab-mascot-greeting.png" alt="" />
+        </span>
+        <img className="mh-logo" src="/images/ez-logo-glossy.png" alt="" />
+        <span>
+          <span className="mh-name">EZRAB</span>
+          <span className="mh-tag">RAB &amp; QTO Digital</span>
+        </span>
+      </div>
       <div
         ref={cardRef}
         className={`sac2-card${loggingIn ? ' is-logging-in' : ''}${shaking ? ' shake' : ''}`}
@@ -847,6 +879,11 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       : 'Kirim ulang email konfirmasi'}
                 </button>
               </div>
+              {/* AUTHUI: jalur demo tetap tersedia di keadaan ini (dulu
+                  tautan di bawah kartu), kini tombol di dalam kartu. */}
+              <button type="button" className="demo-btn demo-btn-state" onClick={handleDemoEntry}>
+                Coba masuk sebagai peran demo
+              </button>
             </div>
           ) : (
             <>
@@ -860,7 +897,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     ? isSignUp
                       ? 'Pendaftaran email belum dibuka — EZRAB masih tahap pengujian. Coba lewat peran demo.'
                       : ownerLogin
-                        ? 'Masuk dengan kata sandi pemilik — atau lewat peran demo di bawah kartu.'
+                        ? 'Masuk dengan kata sandi pemilik — atau lewat tombol peran demo di bawah.'
                         : 'Login email belum diaktifkan — masuk lewat peran demo untuk mencoba EZRAB.'
                     : isSignUp
                       ? 'Daftar gratis dan susun draf RAB pertama Anda dengan bantuan AI'
@@ -874,13 +911,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 {demoOnly && !ownerSignIn && !isSignUp && (
                   <div className="sac2-banner sac2-banner-ok" role="note">
                     Formulir email nonaktif selama tahap pengujian — gunakan
-                    tombol peran demo di bawah kartu untuk masuk.
+                    tombol peran demo di bawah untuk masuk.
                   </div>
                 )}
                 {isSignUp && (
                   <div className="field-group">
                     <label className="field-label" htmlFor="sac2-name">{t('auth.nama_lengkap')}</label>
-                    <div className="input-line">
+                    <div className={`input-line${fieldErrors.name ? ' has-error' : ''}`}>
                       <input
                         ref={nameRef}
                         id="sac2-name"
@@ -912,7 +949,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
 
                 <div className="field-group">
                   <label className="field-label" htmlFor="sac2-email">Email</label>
-                  <div className="input-line">
+                  <div className={`input-line${fieldErrors.email ? ' has-error' : ''}`}>
                     <input
                       ref={emailRef}
                       id="sac2-email"
@@ -946,7 +983,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
 
                 <div className="field-group">
                   <label className="field-label" htmlFor="sac2-password">{t('auth.password')}</label>
-                  <div className="input-line">
+                  <div className={`input-line${fieldErrors.password ? ' has-error' : ''}`}>
                     <input
                       id="sac2-password"
                       type={showPassword ? 'text' : 'password'}
@@ -1002,10 +1039,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 {isSignUp && (
                   <div className="field-group">
                     <label className="field-label" htmlFor="sac2-confirm">{t('auth.konfirmasi_password')}</label>
-                    <div className="input-line">
+                    <div className={`input-line${fieldErrors.confirm ? ' has-error' : ''}`}>
                       <input
                         id="sac2-confirm"
-                        type={showPassword ? 'text' : 'password'}
+                        type={showConfirmPassword ? 'text' : 'password'}
                         className="text-input"
                         value={confirmPassword}
                         disabled={demoOnly}
@@ -1022,6 +1059,20 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         autoComplete="new-password"
                         {...fieldFocus('password', 'confirm')}
                       />
+                      <button
+                        type="button"
+                        className={`eye-btn${showConfirmPassword ? ' is-on' : ''}`}
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        onMouseEnter={() => setPeekToggle(true)}
+                        onMouseLeave={() => setPeekToggle(false)}
+                        onFocus={() => setPeekToggle(true)}
+                        onBlur={() => setPeekToggle(false)}
+                        aria-label={showConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'}
+                        aria-pressed={showConfirmPassword}
+                        title="Tampilkan / sembunyikan konfirmasi kata sandi"
+                      >
+                        {showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                      </button>
                     </div>
                     {fieldErrors.confirm && (
                       <p className="sac2-field-error" id="sac2-confirm-error" role="alert">
@@ -1039,7 +1090,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       onClick={() => void forgotPassword()}
                       disabled={resetBusy || busy || googleBusy}
                     >
-                      {resetBusy ? 'Mengirim…' : `${t('auth.lupa_password')}?`}
+                      {resetBusy ? 'Mengirim…' : t('auth.lupa_password')}
                     </button>
                   </div>
                 )}
@@ -1112,24 +1163,33 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   {busy ? spinner : null} {isSignUp ? t('auth.daftar') : t('auth.masuk')}
                 </button>
 
-                {googleAuthEnabled() && (
-                  <>
-                    <div className="or-divider">
-                      <div className="or-line" />
-                      <span className="or-text">atau</span>
-                    </div>
+                {/* AUTHUI: satu pemisah "atau" untuk jalur alternatif —
+                    Google (bila provider aktif) lalu peran demo, keduanya
+                    di dalam kartu. */}
+                <div className="or-divider">
+                  <div className="or-line" />
+                  <span className="or-text">atau</span>
+                </div>
 
-                    <button
-                      type="button"
-                      className="google-btn"
-                      onClick={() => void googleLogin()}
-                      disabled={demoOnly || googleBusy || busy}
-                    >
-                      {googleBusy ? <Loader2 size={15} className="animate-spin" /> : <GoogleIcon />}
-                      <span>{isSignUp ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
-                    </button>
-                  </>
+                {googleAuthEnabled() && (
+                  <button
+                    type="button"
+                    className="google-btn"
+                    onClick={() => void googleLogin()}
+                    disabled={demoOnly || googleBusy || busy}
+                  >
+                    {googleBusy ? <Loader2 size={15} className="animate-spin" /> : <GoogleIcon />}
+                    <span>{isSignUp ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
+                  </button>
                 )}
+
+                <button
+                  type="button"
+                  className="demo-btn"
+                  onClick={handleDemoEntry}
+                >
+                  Coba masuk sebagai peran demo
+                </button>
                 {ownerSignIn && (
                   <p className="sac2-owner-hint">
                     Kode akses dikelola pemilik di pengaturan server — halaman ini
@@ -1149,33 +1209,6 @@ export const SlidingAuthCard: React.FC<Props> = ({
         </div>
       </div>
 
-      {!checking && !currentUserEmail && (
-        <button
-          type="button"
-          className="sac-role-link"
-          onClick={() => {
-            // Permintaan owner (2026-10-30): tautan demo langsung masuk
-            // ke dashboard — lewati panel pilih peran + PIN. Entri cepat
-            // memakai akun demo pertama pada konfigurasi peran; PIN tetap
-            // bersumber dari roleAccounts (satu-satunya sumber), dan sesi
-            // tetap terverifikasi-di-tab lewat loginWithPin. Bila entri
-            // cepat gagal, jatuh ke panel peran seperti sebelumnya.
-            if (demoOnly) {
-              const demo = ROLE_ACCOUNTS[0];
-              if (demo && loginWithPin(demo.id, demo.pin).ok) {
-                // Pola sukses yang sama seperti jalur login lain: animasi
-                // pop karakter 1,4 dtk dulu, baru masuk workspace.
-                setLoggingIn(true);
-                successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
-                return;
-              }
-            }
-            onShowRoleLogin?.();
-          }}
-        >
-          Coba masuk sebagai peran demo
-        </button>
-      )}
     </div>
   );
 };
