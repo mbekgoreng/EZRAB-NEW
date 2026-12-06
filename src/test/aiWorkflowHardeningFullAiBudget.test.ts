@@ -33,10 +33,12 @@ import {
   executeIntent, continueRabNeeds, continueRabFinalize,
   getLastRabNeeds, setLastRabNeeds, hasActiveRabNeeds,
   buildFullAiPrompt, continueRabChoice, getPendingRabChoice,
+  clearUniversalContext, clearProjectContext, resetRabConversationStateForTest,
 } from '../ai-tools/ezrab-ai/actionRegistry';
 import { getLastDirectRab, buildDirectRab } from '../ai-tools/ezrab-ai/directRab';
 import { buildSpecRab } from '../ai-tools/ezrab-ai/specRab';
 import { clearLastRabIntentSpec, getLastRabIntentSpec, setLastRabIntentSpec } from '../ai-tools/ezrab-ai/rabIntentFlow';
+import { clearBudgetAdvisoryContext } from '../ai-tools/ezrab-ai/budgetAdvisory';
 import { getLastUniversalDraft } from '../ai-tools/ezrab-ai/universalRab';
 
 let passed = 0;
@@ -59,6 +61,24 @@ const ctxFor = (rawText: string) => ({ ...mockCtx, rawText }) as never;
 function reset(): void {
   setLastRabNeeds(null);
   clearLastRabIntentSpec();
+  // Nightly 2026-12-05: percakapan segar juga membersihkan konteks
+  // intake universal — spek intent kini menjembatani budgetCap
+  // universal (uni.budgetCap) sehingga reset lama membiarkan
+  // budget percakapan sebelumnya (Rp300jt §7) menempel ke alur
+  // tanpa budget. Produksi mengisolasi lewat conversationId
+  // (penjaga konteks asing); reset tes meniru percakapan baru.
+  clearUniversalContext();
+  clearProjectContext();
+  // Entri kebutuhan per-percakapan (bucket legacy tes ini) juga
+  // dikosongkan: teks mentah sesi sebelumnya ("dengan anggaran
+  // 300 juta") hidup di entri itu dan ikut terbaca ekstraksi spek
+  // berikutnya — percakapan baru produksi memakai entri baru.
+  resetRabConversationStateForTest();
+  // Konteks advisory budget juga state per-percakapan (produksi
+  // terindeks conversationId): tanpa dibersihkan, follow-up
+  // advisory membaca budget percakapan sebelumnya dan menjawab
+  // "Dengan budget Rp300.000.000" pada alur tanpa budget.
+  clearBudgetAdvisoryContext();
 }
 
 type Awaiting = { concept: boolean; needs: boolean };

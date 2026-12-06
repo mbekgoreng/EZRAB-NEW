@@ -7440,9 +7440,12 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
             if (!s.headerShown && s.rowsShown === 0) return null;
             const b = s.block;
             return (
-              <table key={bi} className="md-table">
+              // FIX36: struktur sama dengan renderMarkdown — bungkus
+              // scroll + kolom angka utuh (lihat markdown.tsx).
+              <div key={bi} className="md-table-wrap">
+              <table className="md-table">
                 <thead>
-                  <tr>{b.headers.map((h, hi) => (<th key={hi} style={{ textAlign: b.aligns[hi] }}>{renderInline(h, `sth${bi}-${hi}`)}</th>))}</tr>
+                  <tr>{b.headers.map((h, hi) => (<th key={hi} className={b.aligns[hi] === 'right' ? 'md-num' : undefined} style={{ textAlign: b.aligns[hi] }}>{renderInline(h, `sth${bi}-${hi}`)}</th>))}</tr>
                 </thead>
                 <tbody>
                   {b.rows.slice(0, s.rowsShown).map((r, ri) => (
@@ -7450,14 +7453,15 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
                       {r.map((c, ci) => {
                         const isTotalCell = b.totalRowIndex === ri && b.totalCellIndex === ci;
                         if (isTotalCell && s.totalAnimated !== null) {
-                          return <td key={ci} style={{ textAlign: b.aligns[ci] }}>{formatRevealRupiah(s.totalAnimated)}</td>;
+                          return <td key={ci} className={b.aligns[ci] === 'right' ? 'md-num' : undefined} style={{ textAlign: b.aligns[ci] }}>{formatRevealRupiah(s.totalAnimated)}</td>;
                         }
-                        return <td key={ci} style={{ textAlign: b.aligns[ci] }}>{renderInline(c, `std${bi}-${ri}-${ci}`)}</td>;
+                        return <td key={ci} className={b.aligns[ci] === 'right' ? 'md-num' : undefined} style={{ textAlign: b.aligns[ci] }}>{renderInline(c, `std${bi}-${ri}-${ci}`)}</td>;
                       })}
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             );
           }
           if (s.lines.length === 0) return null;

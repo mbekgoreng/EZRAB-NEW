@@ -311,6 +311,19 @@ async function main(): Promise<void> {
   // (×1,33). NOL perubahan item/volume/harga/total pada semua kasus;
   // golden terlindungi tidak bergerak. Menunggu ratifikasi owner
   // saat review push (golden di luar repo).
+  // RE-BASELINE nightly 2026-12-05 (salinan lama:
+  // golden-single-building.pre-nightly-2026-12-05.json): diff
+  // --diff-only diverifikasi substansi SEBELUM menulis (evidence
+  // nightly 2026-12-05/5b06-diff.log); 4 dari 12 kasus berubah,
+  // hanya 1 substantif: jalan beton 1 km — spec.footprintM2
+  // 6→6.000, buildingLengthM 1→1.000, areaM2 6→6.000 + baris
+  // pesan "luas 6.000 m²" (Fix29 Push #29: sisi km dikonversi ke
+  // meter; golden lama membawa panjang bangunan 1 m untuk jalan
+  // 1 km). Item/volume/harga/total identik (total jalan tetap
+  // Rp5.851.073.352). Tiga kasus lain hanya drift buildings
+  // (spanText/dims terisi, dipertahankan dari golden lama).
+  // Golden terlindungi tidak bergerak. Menunggu ratifikasi owner
+  // saat review push (golden di luar repo).
   await check('5B-06 single-building: output identik dengan sebelum gate (golden)', () => {
     const goldenPath = `${process.cwd()}/../your_files/EZRAB-PHASE5-WORKFLOW-INTEGRATION-2026-11-12/repro/golden-single-building.json`;
     const golden = JSON.parse(readFileSync(goldenPath, 'utf-8')) as Record<string, any>;

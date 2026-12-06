@@ -207,6 +207,22 @@ function main(): void {
     'tidak ada pesan lama menyalahkan jaringan pengguna',
     !shared.includes('Periksa jaringan Anda')
   );
+  // Nightly 2026-12-06: label "Lupa password??" (tanda tanya ganda) di
+  // Preview #34 — kamus sudah memuat '?' dan template lama menambah satu
+  // lagi. Pin: tidak ada panel yang menempelkan '?' ke lupa_password,
+  // dan setiap nilai kamus lupa_password berakhir tepat satu '?'.
+  check(
+    'label lupa password tanpa tanda tanya ganda (kedua panel)',
+    !card.includes("lupa_password')}?") && !panel.includes("lupa_password')}?")
+  );
+  const dict = readFileSync(new URL('../i18n/dictionaries.ts', import.meta.url), 'utf8');
+  const lupaValues = [...dict.matchAll(/lupa_password:\s*'([^']*)'/g)].map((m) => m[1]);
+  check(
+    'nilai kamus lupa_password tanpa tanda tanya ganda di semua bahasa',
+    lupaValues.length >= 2 &&
+      lupaValues.every((v) => !v.includes('??') && !v.includes('？？')) &&
+      lupaValues.some((v) => v === 'Lupa password?')
+  );
 
   console.log(`authFormFixes: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

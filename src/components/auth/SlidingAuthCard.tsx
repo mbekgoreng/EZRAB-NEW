@@ -60,6 +60,7 @@ import {
   type AuthErrorInfo,
 } from './authFormShared';
 import { TurnstileWidget } from './TurnstileWidget';
+import { StageBackgroundRotator } from './StageBackgroundRotator';
 import { ROLE_ACCOUNTS } from '../../auth/roleAccounts';
 import { logoutSessionsOnly } from '../../auth/logoutAll';
 import './sliding-auth.css';
@@ -146,6 +147,12 @@ export const SlidingAuthCard: React.FC<Props> = ({
   // AUTHFIX2: info error server terklasifikasi (kelas + aksi pemulihan).
   const [errorInfo, setErrorInfo] = useState<AuthErrorInfo | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  // FIX36: validasi blur hanya untuk kolom yang benar-benar diubah
+  // pengguna (atau sesudah submit dicoba). Sebelumnya kolom yang sekadar
+  // dilewati fokusnya (klik/tab ke kolom lain) langsung ditandai merah
+  // "Isi nama Anda." sebelum pengguna sempat mengisinya.
+  const dirtyFieldsRef = React.useRef<Set<'name' | 'email' | 'password' | 'confirm'>>(new Set());
+  const submitAttemptedRef = React.useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submittingRef = React.useRef(false);
@@ -457,6 +464,8 @@ export const SlidingAuthCard: React.FC<Props> = ({
     setError(null);
     setErrorInfo(null);
     setFieldErrors({});
+    dirtyFieldsRef.current.clear();
+    submitAttemptedRef.current = false;
     setNotice(null);
     setAwaitingConfirmation(null);
     setCaptchaError(null);
@@ -506,8 +515,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
     }
   };
 
-  /** Validasi satu kolom saat blur (AUTHFIX2: inline sebelum submit). */
+  /** Validasi satu kolom saat blur (AUTHFIX2: inline sebelum submit).
+   * FIX36: kolom yang belum pernah diubah pengguna tidak ditandai
+   * error hanya karena fokus melewatinya; sesudah submit dicoba,
+   * validasi blur berlaku untuk semua kolom agar koreksi langsung
+   * terverifikasi. */
   const validateFieldOnBlur = (field: 'name' | 'email' | 'password' | 'confirm') => {
+    if (!dirtyFieldsRef.current.has(field) && !submitAttemptedRef.current) return;
     setFieldErrors((prev) => {
       const next = { ...prev };
       if (field === 'name') next.name = isSignUp && !name.trim() ? 'Isi nama Anda.' : undefined;
@@ -536,6 +550,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     e.preventDefault();
     // AUTHFIX2: cegah double-submit (klik ganda / Enter beruntun).
     if (submittingRef.current || busy) return;
+    submitAttemptedRef.current = true;
     setError(null);
     setErrorInfo(null);
     setFieldErrors({});
@@ -805,8 +820,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
           <X size={20} />
         </button>
 
-        {/* ---- Panel panggung maskot ---- */}
-        <div className="stage-panel" role="img" aria-label="Ilustrasi tim konstruksi EZRAB">
+        {/* ---- Panel panggung maskot ----
+            FIX36-ROTASI: 5 background berputar di belakang maskot
+            (StageBackgroundRotator). role="img" lama dilepas karena
+            kini panel memuat tombol indikator interaktif; adegan SVG
+            membawa aria-label-nya sendiri. */}
+        <div className="stage-panel">
+          <StageBackgroundRotator />
           <React.Suspense
             fallback={
               <div className="sac2-scene-loading" aria-hidden="true">
@@ -930,6 +950,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         aria-describedby={fieldErrors.name ? 'sac2-name-error' : undefined}
                         onChange={(e) => {
                           setName(e.target.value);
+                          dirtyFieldsRef.current.add('name');
                           if (error) setError(null);
                           if (fieldErrors.name)
                             setFieldErrors((prev) => ({ ...prev, name: undefined }));
@@ -962,6 +983,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       aria-describedby={fieldErrors.email ? 'sac2-email-error' : undefined}
                       onChange={(e) => {
                         setEmail(e.target.value);
+                        dirtyFieldsRef.current.add('email');
                         if (error) setError(null);
                         if (fieldErrors.email)
                           setFieldErrors((prev) => ({ ...prev, email: undefined }));
@@ -995,6 +1017,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       aria-describedby={fieldErrors.password ? 'sac2-password-error' : undefined}
                       onChange={(e) => {
                         setPassword(e.target.value);
+                        dirtyFieldsRef.current.add('password');
                         if (error) setError(null);
                         if (fieldErrors.password)
                           setFieldErrors((prev) => ({ ...prev, password: undefined }));
@@ -1051,6 +1074,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         aria-describedby={fieldErrors.confirm ? 'sac2-confirm-error' : undefined}
                         onChange={(e) => {
                           setConfirmPassword(e.target.value);
+                          dirtyFieldsRef.current.add('confirm');
                           if (error) setError(null);
                           if (fieldErrors.confirm)
                             setFieldErrors((prev) => ({ ...prev, confirm: undefined }));

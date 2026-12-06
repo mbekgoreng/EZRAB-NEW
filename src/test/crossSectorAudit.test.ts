@@ -462,6 +462,21 @@ const SCENARIOS: Scenario[] = [
     allowedCategories: ['RUMAH_TINGGAL'], expectDraft: true,
     expectFinal: /243\.115\.744/,
   },
+  // Nightly 2026-12-05 (subsistem aula-panggung): finishing villa
+  // tidak boleh memakai template interior aula akustik (panggung/
+  // backstage) — seri skor scope finishing memilihnya sebelum
+  // subsistem mayor aula-panggung ditambahkan.
+  {
+    sector: 'Villa & hospitality', method: 'finishing villa bukan aula akustik',
+    turns: ['buatkan rab villa 2 lantai 500 m2 full finishing mewah', 'langsung susun', 'oke'],
+    allowedCategories: ['HOTEL_HOSPITALITY', 'FINISHING_INTERIOR'], expectDraft: true,
+    forbidFinal: /panggung|backstage|akustik aula/i,
+  },
+  {
+    sector: 'Gedung publik', method: 'aula serbaguna tetap dilayani',
+    turns: ['buatkan rab aula serbaguna 400 m2 dengan panggung dan akustik', 'langsung susun', 'oke'],
+    allowedCategories: ['GEDUNG', 'FINISHING_INTERIOR', 'BANGUNAN_TINGGI'], expectDraft: true,
+  },
   {
     sector: 'Rumah tinggal', method: 'b3. revisi sesudah draft (klaster)',
     turns: [

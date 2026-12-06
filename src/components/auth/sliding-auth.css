@@ -276,7 +276,7 @@
 @media (max-width: 760px) {
   .sac2-card { grid-template-columns: 1fr; max-width: 440px; }
 }
-.sac2-card .stage-panel { background: linear-gradient(180deg, rgba(244, 247, 251, 0.10) 0%, rgba(244, 247, 251, 0) 42%, rgba(244, 247, 251, 0.55) 72%, rgba(229, 238, 248, 0.92) 100%), url("/images/login-stage-motif.webp") center 30% / 100% auto no-repeat, #e5eef8; position: relative; overflow: hidden; min-height: 604px; display: flex; align-items: flex-end; justify-content: center; }
+.sac2-card .stage-panel { background: url("/images/login-stage-motif.webp") center 30% / 100% auto no-repeat, #e5eef8; position: relative; overflow: hidden; min-height: 604px; display: flex; align-items: flex-end; justify-content: center; }
 @media (max-width: 760px) {
   .sac2-card .stage-panel { min-height: 250px; }
 }
@@ -532,29 +532,131 @@
    error, Turnstile fail-safe, Google tergerbang.
    ============================================================ */
 
-/* --- Panel panggung: motif tanpa papan kayu + ruang napas maskot --- */
-.sac2-card .stage-panel {
-  background: linear-gradient(180deg, rgba(244, 247, 251, 0.10) 0%, rgba(244, 247, 251, 0) 42%, rgba(244, 247, 251, 0.55) 72%, rgba(229, 238, 248, 0.92) 100%), url("/images/login-stage-motif-clean.webp") center 30% / 100% auto no-repeat, #e5eef8;
+/* --- Panel panggung: background full + maskot menempel dasar --- */
+/* FIX36-ADJ (penyempurnaan owner 2026-12-06): background default =
+   Kantor Estimator (varian 1 favorit owner), tampil full atas–bawah
+   tanpa overlay/gradasi; maskot menempel persis di dasar panel
+   (ruang napas 28px + gradasi dasar DIBATALKAN owner). Rotasi 5
+   background diterapkan FIX36-ROTASI (ACC owner 2026-12-06 04:20). */
+.sac2-card {
+  /* FIX36-ROTASI: gambar dasar panel = varian A (Kantor Estimator)
+     dari set rotasi 5 background — tampil sebelum lapisan rotator
+     termuat; sesudahnya lapisan .stage-bg-layer menutupinya. */
+  --sac-stage-bg-image: url("/images/login-bg-kantor.webp");
+  /* FIX36-VIGNETTE: satu sumber vignette panel panggung — ubah
+     nilai ini untuk menguatkan/melemahkan, atau hapus blok
+     ::before di bawah untuk menonaktifkannya. */
+  --sac-stage-vignette: radial-gradient(ellipse 112% 112% at 50% 42%, transparent 50%, rgba(11, 30, 63, 0.32) 76%, rgba(8, 20, 46, 0.62) 100%);
 }
-/* Gradasi lembut di dasar panel — maskot tidak terpotong mendadak */
-.sac2-card .stage-panel::after {
+.sac2-card .stage-panel {
+  /* cover: latar mengisi panel sampai puncak, tanpa overlay —
+     background tampil apa adanya dari atas sampai dasar panel. */
+  background: var(--sac-stage-bg-image) 50% 32% / cover no-repeat, #e5eef8;
+}
+/* Maskot menempel persis di dasar panel: adegan SVG penuh
+   (bottom 0, tanpa strip napas; pivot translate(122,510) di
+   koordinat SVG TIDAK berubah — hanya bingkai panelnya). */
+.sac2-card .huddle-svg {
+  bottom: 0;
+  height: 100%;
+  /* FIX36-ROTASI: maskot di atas lapisan background (0) dan
+     vignette (1) — urutan tumpukan panel: bg 0 < vignette 1 <
+     maskot 2 < titik indikator 3. */
+  z-index: 2;
+}
+
+/* FIX36-VIGNETTE (permintaan owner 2026-12-06 04:18: "tambahkan
+   vignette biru tua"): vignette radial biru tua di tepi-tepi
+   panel panggung agar background terasa lebih dalam dan "wah".
+   BUKAN gradasi dasar yang dilarang FIX36-ADJ: radial ini merata
+   di semua tepi (tidak membentuk strip horizontal di dasar),
+   dan lapisannya berada DI BELAKANG maskot (di atas lapisan
+   background, di bawah SVG) sehingga karakter tetap menempel
+   dasar tanpa tertutup dan
+   detail background (meja, monitor, rak) tetap terbaca di
+   zona tengah yang transparan. */
+.sac2-card .stage-panel::before {
   content: '';
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 96px;
-  z-index: 0;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(211, 230, 248, 0), rgba(198, 224, 248, 0.85));
-}
-/* Ruang napas 28px di dasar: adegan SVG diangkat utuh (pivot
-   translate(122,510) di koordinat SVG TIDAK berubah — hanya
-   bingkai panelnya yang diberi ruang). */
-.sac2-card .huddle-svg {
-  bottom: 28px;
-  height: calc(100% - 28px);
+  inset: 0;
+  /* FIX36-ROTASI: vignette di ATAS lapisan background berputar
+     (z-index 0) dan di BAWAH maskot (z-index 2). */
   z-index: 1;
+  pointer-events: none;
+  background: var(--sac-stage-vignette);
+  box-shadow: inset 0 0 100px rgba(5, 13, 32, 0.5);
+}
+
+/* FIX36-ROTASI (ACC owner 2026-12-06 04:20): rotasi otomatis 5
+   background panel panggung — crossfade opacity ±1 detik tiap
+   ±6 detik (timer di StageBackgroundRotator.tsx). Lapisan
+   bertumpuk penuh panel (tinggi panel tidak berubah); hanya
+   lapisan aktif yang terlihat. Indikator 5 titik di pojok kanan
+   atas — jauh dari maskot yang menempel di dasar panel. */
+.sac2-card .stage-bg-rotator {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.sac2-card .stage-bg-layer {
+  position: absolute;
+  inset: 0;
+  background-position: 50% 32%;
+  background-size: cover;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 1s ease;
+  pointer-events: none;
+}
+.sac2-card .stage-bg-layer.is-active {
+  opacity: 1;
+}
+.sac2-card .stage-bg-dots {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(8, 20, 46, 0.38);
+  backdrop-filter: blur(4px);
+}
+.sac2-card .stage-bg-dot {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+.sac2-card .stage-bg-dot::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  transition: width 0.25s ease, background 0.25s ease;
+}
+.sac2-card .stage-bg-dot.is-active::after {
+  width: 18px;
+  background: #ffffff;
+}
+.sac2-card .stage-bg-dot:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sac2-card .stage-bg-layer {
+    transition: none;
+  }
+  .sac2-card .stage-bg-dot::after {
+    transition: none;
+  }
 }
 
 /* --- Panel form: terpusat vertikal, judul & subjudul seimbang --- */
@@ -666,6 +768,34 @@
 .sac2-card .demo-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .sac2-card .demo-btn-state { margin-top: 14px; }
 
+/* FIX36: pemisah "atau" bersih — garis flex dua sisi tanpa kotak
+   latar putih, dan bayangan tombol utama diperkecil agar tidak
+   mengotori area pemisah di bawahnya (laporan owner: kotak
+   bayangan tak cocok menghalangi di bawah tombol Daftar). */
+.sac2-card .primary-btn {
+  box-shadow: 0 6px 14px rgba(15, 42, 92, 0.22);
+}
+.sac2-card .primary-btn:hover { box-shadow: 0 8px 16px rgba(15, 42, 92, 0.24); }
+.sac2-card .or-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+}
+.sac2-card .or-line {
+  position: static;
+  flex: 1;
+  width: auto;
+  border-top: 1px solid #dbe4f0;
+}
+.sac2-card .or-text {
+  background: transparent;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #7c8da6;
+}
+
 /* --- Header maskot ringkas khusus HP (≤640px) --- */
 .sac2-mobile-head { display: none; }
 @media (max-width: 640px) {
@@ -733,4 +863,83 @@
   }
   /* Logo di dalam form digantikan header ringkas di atas kartu */
   .sac2-logo-wrap { display: none; }
+}
+
+/* ============================================================
+   FIX36 — desktop satu layar penuh (umpan balik owner dari
+   tampilan desktop live Push #35 + klarifikasi): halaman
+   terkunci satu layar tanpa scroll; kartu lebih pendek &
+   lebih ke atas (tidak lagi terasa kebesaran/terlalu ke
+   bawah); maskot menempel persis di dasar panel tanpa celah
+   (FIX36-ADJ: strip napas 28px dibatalkan owner; pivot
+   translate(122,510) tidak berubah), latar full mengisi di
+   atasnya sampai puncak panel tanpa overlay/gradasi.
+
+   Pengunci hanya aktif bila tinggi viewport cukup (≥600px):
+   jendela sangat pendek tetap memakai alur lama yang bisa
+   di-scroll, jadi isi tidak pernah terpotong. Panel form punya
+   scroll internal sebagai pengaman terakhir (halaman tetap
+   terkunci). Tingkat ringkas tambahan untuk viewport ≤760px
+   (mis. laptop 1366×768) agar mode Daftar muat tanpa scroll
+   internal.
+   ============================================================ */
+@media (min-width: 761px) and (min-height: 600px) {
+  .sac-page {
+    height: 100dvh;
+    min-height: 100dvh;
+    padding: 26px 20px 20px;
+    justify-content: flex-start;
+    overflow: hidden;
+  }
+  .sac2-card {
+    width: 100%;
+    max-width: 980px;
+    height: auto;
+    min-height: min(600px, calc(100dvh - 46px));
+    max-height: calc(100dvh - 46px);
+  }
+  .sac2-card .stage-panel {
+    min-height: 0;
+    height: 100%;
+  }
+  .sac2-card .form-panel {
+    min-height: 0;
+    max-height: calc(100dvh - 46px);
+    overflow-y: auto;
+    padding: 20px 40px;
+    align-items: center;
+  }
+  /* Isi form dibatasi lebar baca yang nyaman di kolom lebar */
+  .sac2-card .form-panel > * {
+    width: 100%;
+    max-width: 440px;
+  }
+  /* Spasi ringkas agar mode Daftar muat di 768px tanpa scroll */
+  .sac2-logo-wrap { margin-bottom: 6px; }
+  .sac2-form-head { margin-bottom: 10px; }
+  .sac2-form-title { font-size: 21px; }
+  .sac2-card .field-group { margin-bottom: 9px; }
+  .sac2-card .field-label { margin-bottom: 4px; }
+  .sac2-card .text-input { min-height: 44px; }
+  .sac2-card .primary-btn { min-height: 46px; }
+  .sac2-card .demo-btn { min-height: 44px; }
+}
+
+/* Tingkat ringkas viewport pendek (laptop 1366×768): Daftar muat
+   satu layar tanpa scroll internal. Logo memakai style inline
+   46px di JSX, jadi override perlu !important di sini. */
+@media (min-width: 761px) and (min-height: 600px) and (max-height: 760px) {
+  .sac2-card .form-panel { padding: 12px 32px; }
+  .sac2-logo-wrap { margin-bottom: 4px; }
+  .sac2-logo-wrap img { width: 38px !important; height: 38px !important; }
+  .sac2-form-head { margin-bottom: 8px; }
+  .sac2-form-title { font-size: 19px; margin-bottom: 3px; }
+  .sac2-form-subtitle { font-size: 12px; line-height: 1.4; }
+  .sac2-card .field-group { margin-bottom: 7px; }
+  .sac2-card .field-label { font-size: 12px; margin-bottom: 3px; }
+  .sac2-card .text-input { min-height: 40px; font-size: 14px; }
+  .sac2-card .eye-btn { width: 34px; height: 34px; }
+  .sac2-card .primary-btn { min-height: 42px; font-size: 14.5px; }
+  .sac2-card .demo-btn { min-height: 40px; font-size: 13.5px; }
+  .sac2-strength { margin-top: 4px; }
 }

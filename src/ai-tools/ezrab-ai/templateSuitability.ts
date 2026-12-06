@@ -390,12 +390,13 @@ export function templateBuildingFamilies(t: RabTemplate): BuildingFamily[] {
 /* parameter template; permintaan dari kata kunci teks pengguna.      */
 /* ------------------------------------------------------------------ */
 
-export type MajorSubsystem = 'kolam' | 'stp-ipal' | 'ballroom';
+export type MajorSubsystem = 'kolam' | 'stp-ipal' | 'ballroom' | 'aula-panggung';
 
 const SUBSYSTEM_LABELS: Record<MajorSubsystem, string> = {
   kolam: 'kolam renang',
   'stp-ipal': 'STP/IPAL (pengolahan air limbah)',
   ballroom: 'ballroom/venue',
+  'aula-panggung': 'aula/panggung akustik',
 };
 
 /** Subsistem mayor yang dibawa sebuah template. */
@@ -406,6 +407,14 @@ export function templateMajorSubsystems(t: RabTemplate): MajorSubsystem[] {
   if (/kolam renang|private pool|swimming pool/.test(hay) || /\b(pool|kolam)\b/.test(paramHay)) out.push('kolam');
   if (/\bstp\b|\bipal\b|biofilter|pengolahan air limbah|instalasi pengolahan/.test(hay)) out.push('stp-ipal');
   if (/ballroom/.test(hay)) out.push('ballroom');
+  // Nightly 2026-12-05 — aula/panggung akustik adalah subsistem
+  // mayor setara ballroom: template interior aula (panggung kayu,
+  // panel akustik, backstage) terpilih untuk "villa 2 lantai full
+  // finishing mewah" lewat seri skor 16 pada scope finishing,
+  // karena template FINISHING_INTERIOR berkeluarga 'generic'
+  // sehingga filter keluarga tidak menyaringnya. Panggung/aula
+  // tidak boleh ditambahkan diam-diam ke permintaan hunian/villa.
+  if (/\baula\b|panggung|akustik|serbaguna/.test(hay) || /\bhall\b/.test(paramHay)) out.push('aula-panggung');
   return out;
 }
 
@@ -416,6 +425,7 @@ export function requestedMajorSubsystems(spec: UniversalSpec): MajorSubsystem[] 
   if (/\bkolam\b/.test(t)) out.push('kolam');
   if (/\bstp\b|\bipal\b|air limbah|biofilter|pengolahan limbah/.test(t)) out.push('stp-ipal');
   if (/ballroom/.test(t)) out.push('ballroom');
+  if (/\baula\b|panggung|akustik|serbaguna|studio|venue|hall/.test(t)) out.push('aula-panggung');
   return out;
 }
 
@@ -852,6 +862,9 @@ function assessCandidate(
         kolam: ['hospitality-hotel', 'hospitality-villa', 'hospitality-venue'],
         ballroom: ['hospitality-hotel', 'hospitality-villa', 'hospitality-venue'],
         'stp-ipal': [],
+        // Aula/panggung adalah fasilitas standar gedung publik dan
+        // venue — bukan fasilitas standar villa/rumah/hotel.
+        'aula-panggung': ['public', 'hospitality-venue'],
       };
       for (const sub of carried) {
         if (!requested.has(sub) && !(reqFamily != null && SUBSYSTEM_HOME[sub].includes(reqFamily))) {

@@ -81,7 +81,17 @@ function main(): void {
   assert(svc.includes('authEmailRedirectTo()'), 'services signUp/reset memakai redirect bersama');
   assert(ctx.includes('authEmailRedirectTo()'), 'AuthContext signUp memakai redirect bersama');
 
-  console.log('PASS authResetFlow.test.ts: redirect email, pemetaan error reset, format email, kontrak penanda pemulihan');
+  // 5. Alias deep-link /lupa-password (nightly 2026-12-06): URL yang
+  // ditebak pengguna tidak boleh jatuh ke 404 — ia membuka halaman
+  // masuk yang sama (tombol lupa password + pemulihan type=recovery).
+  const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  assert(app.includes("location.pathname === '/lupa-password'"), 'App mengenal route /lupa-password');
+  assert(
+    (app.match(/'\/lupa-password'/g) ?? []).length >= 2,
+    '/lupa-password masuk gerbang auth notice DAN auth route'
+  );
+
+  console.log('PASS authResetFlow.test.ts: redirect email, pemetaan error reset, format email, kontrak penanda pemulihan, alias /lupa-password');
 }
 
 main();

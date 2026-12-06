@@ -248,14 +248,26 @@ console.log('== 6 — Budget-max (villa 50jt) ==');
   // bangunan lintas-cakupan 500 m²; Δ per item menjumlah persis
   // −37.886.883,14. Tahap 1 TIDAK berubah (47.501.176,32). Figs:
   // [50jt, 2546683747.86, 2496683747.86, 47501176.32, 2499182571.54].
-  check('6.3 prompt memuat angka mesin digit-per-digit (cap 50jt, total Rp2.546.683.748, Tahap 1 Rp47.501.176)',
-    replyContainsFigures(live.fullAiPrompt ?? '', [50000000, 2546683748, 47501176]),
+  // RE-PIN nightly 2026-12-05: total 2.546.683.748 → 2.680.953.811
+  // (Δ +134.270.063). Dekomposisi terverifikasi probe-fixes.log:
+  // part gedung kini BLD-VILLA-CLUSTER hospitality (ASELOLE
+  // Push #29) subtotal Rp1.950.925.411 + part finishing
+  // FIN-FACADE-SYSTEM Rp730.028.400. Part finishing sebelumnya
+  // FIN-ACOUSTIC-HALL (panggung/backstage aula untuk villa —
+  // cacat subsistem mayor, diperbaiki nightly ini: subsistem
+  // aula-panggung tidak lagi ditambahkan diam-diam ke villa).
+  // Tahap 1: 47.501.176 → 13.236.120 (urutan prioritas pada
+  // komposisi baru: Pembersihan Rp13.236.120 muat; Galian
+  // Rp70.600.200 melampaui sisa budget → berhenti, tanpa skip).
+  // Figs: [50jt, 2680953811, 2630953811, 13236120, 2667717691].
+  check('6.3 prompt memuat angka mesin digit-per-digit (cap 50jt, total Rp2.680.953.811, Tahap 1 Rp13.236.120)',
+    replyContainsFigures(live.fullAiPrompt ?? '', [50000000, 2680953811, 13236120]),
     (live.fullAiPrompt ?? '').slice(0, 300));
   check('6.4 groundingFigures memuat cap + total + Tahap 1',
-    figs(live).includes(50000000) && figs(live).includes(2546683747.8599997) && figs(live).includes(47501176.32),
+    figs(live).includes(50000000) && figs(live).includes(2680953811) && figs(live).includes(13236120),
     JSON.stringify(figs(live)));
   check('6.5 appendBlock memuat draf Tahap 1 + draf lengkap + pilihan',
-    (live.appendBlock ?? '').includes('Tahap 1') && (live.appendBlock ?? '').includes('Rp2.546.683.748') &&
+    (live.appendBlock ?? '').includes('Tahap 1') && (live.appendBlock ?? '').includes('Rp2.680.953.811') &&
     (live.appendBlock ?? '').includes('perlu keputusan Anda'), (live.appendBlock ?? '').slice(0, 200));
   check('6.6 fallback lengkap: message memuat Tahap 1 + "tidak cukup" + pilihan',
     live.message.includes('Tahap 1') && live.message.includes('tidak cukup untuk membangun proyek ini sampai selesai') &&
@@ -265,10 +277,10 @@ console.log('== 6 — Budget-max (villa 50jt) ==');
   const accepted = answerBudgetDecision('reduce-scope');
   check('6.8 terima Tahap 1: ok + membawa fullAiPrompt',
     accepted != null && accepted.ok === true && typeof accepted.fullAiPrompt === 'string' && accepted.fullAiPrompt.length > 0);
-  check('6.9 prompt penerimaan memuat angka Tahap 1 digit-per-digit (cap 50jt, Tahap 1 Rp47.501.176, lengkap Rp2.546.683.748)',
-    replyContainsFigures(accepted?.fullAiPrompt ?? '', [50000000, 47501176, 2546683748]));
+  check('6.9 prompt penerimaan memuat angka Tahap 1 digit-per-digit (cap 50jt, Tahap 1 Rp13.236.120, lengkap Rp2.680.953.811)',
+    replyContainsFigures(accepted?.fullAiPrompt ?? '', [50000000, 13236120, 2680953811]));
   check('6.10 fallback penerimaan memuat Tahap 1 final + total',
-    (accepted?.message ?? '').includes('draf Tahap 1 sudah final') && (accepted?.message ?? '').includes('Rp47.501.176'));
+    (accepted?.message ?? '').includes('draf Tahap 1 sudah final') && (accepted?.message ?? '').includes('Rp13.236.120'));
   check('6.11 appendBlock penerimaan = tabel Tahap 1', (accepted?.appendBlock ?? '').includes('Tahap 1'));
 }
 

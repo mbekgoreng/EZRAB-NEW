@@ -80,7 +80,12 @@ export const AuthRoutePage: React.FC<AuthRoutePageProps> = ({
             <X size={18} />
           </button>
           <RoleLoginPanel
-            forceDemoRoles={demoOnly}
+            // FIX36: panel ini hanya tampil sesudah klik eksplisit tombol
+            // "Coba masuk sebagai peran demo" — paksa peran demo + PIN.
+            // Sebelumnya pemaksaan mengikuti demoOnly, sehingga mode
+            // real-login jatuh ke SupabaseLoginPanel (kartu login lama)
+            // dan tombol demo tidak pernah membuka demo.
+            forceDemoRoles
             onSuccess={onSuccessLogin}
             onBackToLogin={() => setShowRole(false)}
           />

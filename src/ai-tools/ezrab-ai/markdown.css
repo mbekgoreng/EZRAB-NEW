@@ -32,8 +32,12 @@
 /* Daftar bersarang lebih rapat */
 .md-body li > .md-ul, .md-body li > .md-ol { margin: 4px 0 2px; }
 .md-body .md-hr { border: none; border-top: 1.5px solid var(--ez-color-border); margin: 12px 0; }
-.md-body .md-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12.5px; display: block; overflow-x: auto; max-width: 100%; }
-.md-body .md-table th, .md-body .md-table td { border: 1px solid var(--ez-color-border); padding: 7px 10px; text-align: left; white-space: nowrap; }
+/* FIX36: tabel RAB muat di dalam gelembung — kontainer scroll hanya
+   cadangan layar sempit; kolom teks membungkus, kolom angka utuh. */
+.md-body .md-table-wrap { overflow-x: auto; max-width: 100%; margin: 10px 0; }
+.md-body .md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.md-body .md-table th, .md-body .md-table td { border: 1px solid var(--ez-color-border); padding: 6px 8px; text-align: left; white-space: normal; overflow-wrap: break-word; vertical-align: top; }
+.md-body .md-table th.md-num, .md-body .md-table td.md-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .md-body .md-table th { background: var(--ez-color-primary-soft); font-weight: 700; color: var(--ez-color-primary-hover); }
 .md-body .md-table tr:nth-child(even) td { background: var(--ez-color-surface-secondary); }
 /* Kutipan */

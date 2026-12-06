@@ -2449,7 +2449,17 @@ export function universalIntakeGate(raw: string, fromClarify = false, projectId?
     const lastDraft = resolveConversationUniversalDraft(conversationId, projectId);
     if (lastDraft && lastDraft.spec.classification?.primaryId === p.id) {
       const ds = lastDraft.spec;
-      if (ctx.buildingAreaM2 == null && ds.areaM2 != null) ctx.buildingAreaM2 = ds.areaM2;
+      // Nightly 2026-12-05 — luas bangunan TIDAK diwarisi bila teks
+      // giliran ini menyebut luas yang teratribusi ke cakupan
+      // sekunder (mis. "rumah, kolam renang 85 m2": 85 milik kolam,
+      // luas bangunan memang belum disebut dan wajib ditanyakan).
+      // Tanpa penjaga ini seeding mengisi luas draft sebelumnya
+      // (villa 500 m²) ke intake rumah baru — atribusi luas yang
+      // salah. Koreksi/re-ask tanpa pernyataan luas sekunder tetap
+      // mewarisi fakta terkonfirmasi seperti semula.
+      const hasExplicitSecondaryArea =
+        ctx.secondary.length > 0 && /\b\d+(?:[.,]\d+)?\s*(?:m(?:2|²)|sqm|sq\s*m|square\s*meters?)/.test(t);
+      if (!hasExplicitSecondaryArea && ctx.buildingAreaM2 == null && ds.areaM2 != null) ctx.buildingAreaM2 = ds.areaM2;
       if (ctx.floors == null && ds.floors != null) ctx.floors = ds.floors;
       if (ctx.landAreaM2 == null && ds.landAreaM2 != null) ctx.landAreaM2 = ds.landAreaM2;
       if (ctx.dimensionsText == null && ds.buildingWidthM != null && ds.buildingLengthM != null) {

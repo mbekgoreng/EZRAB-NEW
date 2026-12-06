@@ -246,14 +246,21 @@ export const App: React.FC = () => {
   const isAuthNotice =
     location.pathname === '/masuk' ||
     location.pathname === '/daftar' ||
+    location.pathname === '/lupa-password' ||
     location.pathname.startsWith('/masuk/');
   const authNoticeTab: 'masuk' | 'daftar' = location.pathname === '/daftar' ? 'daftar' : 'masuk';
   // Route login sungguhan: /masuk & /daftar merender halaman login animasi
-  // (AuthRoutePage) selama UI login aktif. Bila UI login mati
-  // (LOGIN_UI.showModal=false, mis. mode 'failsafe-demo'), kedua route
+  // (AuthRoutePage) selama UI login aktif. /lupa-password adalah alias
+  // deep-link ke tab masuk yang sama (tombol "Lupa password?" + alur
+  // pemulihan type=recovery hidup di sana) — tanpa alias ini URL yang
+  // ditebak pengguna jatuh ke 404. Bila UI login mati
+  // (LOGIN_UI.showModal=false, mis. mode 'failsafe-demo'), ketiga route
   // jatuh ke AuthNoticePage seperti sebelumnya — owner tidak terkunci.
   const isAuthRoute =
-    (location.pathname === '/masuk' || location.pathname === '/daftar') && LOGIN_UI.showModal;
+    (location.pathname === '/masuk' ||
+      location.pathname === '/daftar' ||
+      location.pathname === '/lupa-password') &&
+    LOGIN_UI.showModal;
   const isPrivacy = location.pathname === '/privacy';
   const isTerms = location.pathname === '/terms';
   const isFaq = location.pathname === '/faq';
@@ -439,8 +446,12 @@ export const App: React.FC = () => {
   } else if (isAccess) {
     // Halaman gerbang akses (target redirect middleware untuk /app/* tanpa
     // sesi). Validasi kode sepenuhnya di server — lihat src/auth/passcode.ts.
+    // FIX36: halaman ini SELALU mengaktifkan gerbang. Sebelumnya
+    // enabled={AUTH_MODE !== 'real-login'} membuat mode real-login
+    // merender children kosong (halaman putih) padahal middleware tetap
+    // mengarahkan deep-link /app/* ke sini di Preview.
     content = (
-      <PasscodeGate enabled={AUTH_MODE !== 'real-login'} standalone />
+      <PasscodeGate enabled standalone />
     );
   } else if (isWorkspace) {
     // Komposisi gerbang + provider + WorkspaceView hidup di WorkspaceShell

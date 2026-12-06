@@ -612,16 +612,21 @@ export function renderMarkdown(md: string): React.ReactNode[] {
         i++;
       }
       out.push(
-        <table key={K()} className="md-table">
-          <thead>
-            <tr>{headers.map((h, hi) => <th key={hi} style={{ textAlign: aligns[hi] }}>{renderInline(h, `th${key}-${hi}`)}</th>)}</tr>
-          </thead>
-          <tbody>
-            {rows.map((r, ri) => (
-              <tr key={ri}>{r.map((c, ci) => <td key={ci} style={{ textAlign: aligns[ci] }}>{renderInline(c, `td${key}-${ri}-${ci}`)}</td>)}</tr>
-            ))}
-          </tbody>
-        </table>
+        // FIX36: tabel dibungkus kontainer scroll; kolom teks (uraian)
+        // membungkus dan kolom angka (rata kanan) tetap utuh, sehingga
+        // kolom Jumlah tidak lagi terpotong di lebar desktop.
+        <div key={K()} className="md-table-wrap">
+          <table className="md-table">
+            <thead>
+              <tr>{headers.map((h, hi) => <th key={hi} className={aligns[hi] === 'right' ? 'md-num' : undefined} style={{ textAlign: aligns[hi] }}>{renderInline(h, `th${key}-${hi}`)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => (
+                <tr key={ri}>{r.map((c, ci) => <td key={ci} className={aligns[ci] === 'right' ? 'md-num' : undefined} style={{ textAlign: aligns[ci] }}>{renderInline(c, `td${key}-${ri}-${ci}`)}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       );
       continue;
     }

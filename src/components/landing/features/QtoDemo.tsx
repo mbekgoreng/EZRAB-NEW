@@ -65,6 +65,10 @@ export const QtoDemo: React.FC = () => {
     Object.fromEntries(el.dims.map((d) => [d.key, d.def])),
   );
 
+  // Artefak float dari step native input number (0.4 → 0.4000000059604645)
+  // tidak boleh bocor ke nilai input: bulatkan ke 6 desimal saat menyimpan.
+  const roundDim = (v: number): number => Number(v.toFixed(6));
+
   const selectEl = (id: string) => {
     const next = ELEMENTS.find((e) => e.id === id)!;
     setElId(id);
@@ -104,7 +108,10 @@ export const QtoDemo: React.FC = () => {
                 step={d.step}
                 value={dims[d.key]}
                 onChange={(e) =>
-                  setDims((prev) => ({ ...prev, [d.key]: Math.max(0, Number(e.target.value) || 0) }))
+                  setDims((prev) => ({
+                    ...prev,
+                    [d.key]: Math.max(0, roundDim(Number(e.target.value) || 0)),
+                  }))
                 }
                 aria-label={`${d.label} dalam ${d.unit}`}
               />

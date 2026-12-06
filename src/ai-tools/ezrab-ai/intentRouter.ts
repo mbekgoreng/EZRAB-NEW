@@ -710,7 +710,23 @@ export function routeIntent(rawInput: string, advisoryContext?: BudgetAdvisoryCo
         return { intent: 'CREATE_RAB_SUMMARY', confidence: 0.9, needsClarification: false, param: rawInput, localOnly: true };
       }
       if (!cls.primary) {
-        return { intent: 'CREATE_RAB_CLARIFY', confidence: 0.85, needsClarification: false, param: rawInput, localOnly: true };
+        // Nightly 2026-12-05 — taksonomi classifyUniversal berbahasa
+        // Indonesia: permintaan Inggris berspek eksplisit ("i want to
+        // make house type 36... make the estimate", pesan owner
+        // 2026-11-28) menghasilkan primary null dan jatuh CLARIFY di
+        // sini sebelum pola CREATE_RAB_* sempat jalan, padahal blok
+        // ini sendiri menyatakan budget+rumah berspek eksplisit
+        // (tipe/luas) tetap echo-first lewat pola di bawah. Spek
+        // eksplisit (nomor tipe, atau jenis bangunan + luas/dimensi)
+        // menembus ke pola; budget telanjang tanpa spek tetap
+        // klarifikasi deterministik.
+        const hasExplicitSpec =
+          /\btype\s*\d{2,3}\b/.test(input) ||
+          (/\b(rumah|house|home|villa|gedung|building|kantor|office|gudang|warehouse|ruko|hotel|apartemen|apartment|sekolah|school|masjid|mosque)\b/.test(input) &&
+            /\b\d+(?:[.,]\d+)?\s*(?:m(?:2|²)|sqm|sq\s*m|square\s*meters?|\s*[x×]\s*\d)/.test(input));
+        if (!hasExplicitSpec) {
+          return { intent: 'CREATE_RAB_CLARIFY', confidence: 0.85, needsClarification: false, param: rawInput, localOnly: true };
+        }
       }
     }
     // Audit pra-push #31 — imperatif template + pertanyaan biaya tipe

@@ -155,5 +155,12 @@ check(
   existsSync(join(root, 'src/components/landing/PricingSection.tsx')),
 );
 
+console.log('=== QTO-DEMO-01: artefak float tidak bocor ke input demo ===');
+// Nightly 2026-12-06: step native input number menghasilkan
+// 0.4000000059604645 untuk Tinggi 0.4 — nilai tersimpan wajib dibulatkan.
+const qtoDemo = read('src/components/landing/features/QtoDemo.tsx');
+check('QtoDemo membulatkan dimensi (roundDim/toFixed(6))', qtoDemo.includes('roundDim') && qtoDemo.includes('toFixed(6)'));
+check('QtoDemo tidak menyimpan Number mentah tanpa pembulatan', !qtoDemo.includes('Math.max(0, Number(e.target.value) || 0)'));
+
 console.log(`\nHASIL: ${pass} PASS, ${fail} FAIL`);
 if (fail > 0) process.exit(1);
