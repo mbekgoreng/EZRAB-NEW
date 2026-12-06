@@ -138,10 +138,11 @@ export function finalizeCredits(featureKey, usage, providerCost, approvedMax) {
   }
 
   const overageCredits = Math.max(0, metered.credits - cap);
+  const creditsCharged = Math.min(metered.credits, cap);
   return {
     ok: true,
     feature: featureKey,
-    creditsCharged: Math.min(metered.credits, cap),
+    creditsCharged,
     approvedMax: cap,
     policy: 'token-metered-v1.1',
     policyVersion: metered.policyVersion,
@@ -149,6 +150,19 @@ export function finalizeCredits(featureKey, usage, providerCost, approvedMax) {
     meteredCredits: metered.credits,
     requiresReview: overageCredits > 0,
     overageCredits,
+    // Fix41 — deklarasi estimasi-vs-nyata (korespondensi kredit
+    // owner): estimasi yang ditampilkan sebelum jalan, kredit nyata
+    // terukur, yang benar-benar ditagih, dan selisihnya dinyatakan
+    // eksplisit. deltaVsEstimate negatif = nyata di bawah estimasi
+    // (selisih tidak ditagih); overage di atas plafon tidak pernah
+    // auto-debit (requiresReview).
+    estimateVsActual: {
+      estimatedCredits: est.estimate,
+      meteredCredits: metered.credits,
+      creditsCharged,
+      deltaVsEstimate: creditsCharged - est.estimate,
+      overageCredits,
+    },
     providerCost: providerCostShape,
     usage: {
       inputTokens: usage.inputTokens,

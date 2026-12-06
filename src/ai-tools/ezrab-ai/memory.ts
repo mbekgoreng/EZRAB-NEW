@@ -152,7 +152,7 @@ export const MEMORY_MAX_RETRIEVED = 12;
 /** Cap per lapis dalam satu retrieval. */
 export const MEMORY_MAX_PER_LAYER = 4;
 /** Cap seksi MEMORI di blok data kanonis (karakter). */
-export const MEMORY_SECTION_BUDGET = 1_500;
+export const MEMORY_SECTION_BUDGET = 2_500;
 
 /**
  * Kebijakan retensi eksplisit per lapis (Part 4 — versioning/retensi):

@@ -62,31 +62,37 @@ const canonical = EZRAB_AI_SYSTEM_PROMPT;
 /* A. Dua budget: nilai masing-masing + pemisahan perilaku             */
 /* ------------------------------------------------------------------ */
 console.log('\n[A] dua budget prompt — nilai & pemisahan');
-check('budget INTERNAL konteks = 16.000 (dipertahankan, tidak ikut naik)',
-  CANONICAL_TOTAL_PROMPT_BUDGET === 16_000, String(CANONICAL_TOTAL_PROMPT_BUDGET));
+// Fix41 (E-11): budget internal 16.000 → 28.000 dan batas gateway
+// 20.000 → 32.000; pemisahan keduanya dipertahankan (internal <
+// gateway, headroom 4.000).
+check('budget INTERNAL konteks = 28.000 (Fix41, tetap di bawah gateway)',
+  CANONICAL_TOTAL_PROMPT_BUDGET === 28_000, String(CANONICAL_TOTAL_PROMPT_BUDGET));
 {
-  const atLimit = validateAiInput({ prompt: 'halo', systemPrompt: 'y'.repeat(20000) });
-  check('gateway: systemPrompt tepat 20.000 lolos (batas gateway = 20.000)',
-    atLimit.errors.length === 0 && atLimit.input.systemPrompt.length === 20000,
+  const atLimit = validateAiInput({ prompt: 'halo', systemPrompt: 'y'.repeat(32000) });
+  check('gateway: systemPrompt tepat 32.000 lolos (batas gateway = 32.000)',
+    atLimit.errors.length === 0 && atLimit.input.systemPrompt.length === 32000,
     `errors=${atLimit.errors.length}`);
-  const over = validateAiInput({ prompt: 'halo', systemPrompt: 'y'.repeat(20001) });
-  check('gateway: systemPrompt 20.001 DITOLAK PAYLOAD_TOO_LARGE',
+  const over = validateAiInput({ prompt: 'halo', systemPrompt: 'y'.repeat(32001) });
+  check('gateway: systemPrompt 32.001 DITOLAK PAYLOAD_TOO_LARGE',
     over.errors.length > 0 && over.errorCode === 'PAYLOAD_TOO_LARGE' && over.input.systemPrompt === '',
     `errors=${over.errors.length} code=${over.errorCode}`);
-  const between = validateAiInput({ prompt: 'halo', systemPrompt: 'y'.repeat(16001) });
-  check('PEMISAHAN: systemPrompt 16.001 LOLOS gateway (batas gateway > budget konteks 16.000)',
-    between.errors.length === 0 && between.input.systemPrompt.length === 16001,
+  const between = validateAiInput({ prompt: 'halo', systemPrompt: 'y'.repeat(28001) });
+  check('PEMISAHAN: systemPrompt 28.001 LOLOS gateway (batas gateway > budget konteks 28.000)',
+    between.errors.length === 0 && between.input.systemPrompt.length === 28001,
     `errors=${between.errors.length} code=${between.errorCode}`);
 }
 
 /* ------------------------------------------------------------------ */
 /* B. Prompt kanonis duduk DI ANTARA kedua budget                      */
 /* ------------------------------------------------------------------ */
-console.log('\n[B] prompt kanonis v2.3.0 di antara kedua budget');
-check('kanonis 17.003 > budget konteks 16.000 — WAJAR (field systemPrompt, bukan field prompt)',
-  canonical.length > CANONICAL_TOTAL_PROMPT_BUDGET, String(canonical.length));
-check('kanonis 17.003 < batas gateway 20.000',
-  canonical.length < 20000, String(canonical.length));
+console.log('\n[B] prompt kanonis v2.6.0 terhadap kedua budget');
+// Fix41: kanonis kaya 20.487 kini di bawah budget konteks 28.000
+// maupun batas gateway 32.000; pemisahan field tetap terbukti di [A]
+// (systemPrompt 28.001 lolos gateway walau melewati budget konteks).
+check('kanonis 20.487 ≤ budget prompt sistem 30.000 (field systemPrompt, bukan field prompt)',
+  canonical.length <= 30_000, String(canonical.length));
+check('kanonis 20.487 < batas gateway 32.000',
+  canonical.length < 32000, String(canonical.length));
 {
   const r = validateAiInput({ prompt: 'halo', systemPrompt: canonical });
   check('kanonis: lolos validasi gateway UTUH byte-for-byte',
@@ -97,7 +103,7 @@ check('kanonis 17.003 < batas gateway 20.000',
 /* ------------------------------------------------------------------ */
 /* C. Builder tetap mengunci prompt rakitan pada budget internal       */
 /* ------------------------------------------------------------------ */
-console.log('\n[C] builder kanonis — prompt rakitan ≤ 16.000');
+console.log('\n[C] builder kanonis — prompt rakitan ≤ 28.000');
 {
   const built = buildCanonicalContext({
     userId: null,
@@ -110,13 +116,13 @@ console.log('\n[C] builder kanonis — prompt rakitan ≤ 16.000');
     ],
     reservedChars: 1000,
   });
-  check('builder: budget.total yang dilaporkan = 16.000',
-    built.report.budget.total === 16_000, String(built.report.budget.total));
-  check('builder: prompt rakitan (promptChars) ≤ 16.000',
+  check('builder: budget.total yang dilaporkan = 28.000',
+    built.report.budget.total === 28_000, String(built.report.budget.total));
+  check('builder: prompt rakitan (promptChars) ≤ 28.000',
     built.report.promptChars <= CANONICAL_TOTAL_PROMPT_BUDGET,
     `promptChars=${built.report.promptChars}`);
   check('builder: tidak ada pelampauan cap yang tercatat',
-    !built.report.truncations.some((t) => t.startsWith('cap prompt 16000 terlampaui')),
+    !built.report.truncations.some((t) => t.startsWith('cap prompt 28000 terlampaui')),
     built.report.truncations.join(' | '));
 }
 

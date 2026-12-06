@@ -174,7 +174,8 @@ async function main(): Promise<void> {
   check('systemPrompt passes through', withSystem.systemPrompt, 'Be precise.');
 
   checkThrowsKind('empty prompt is invalid_request', () => buildGatewayVisionRequestBody({ imageDataUrl: SMALL_PNG, prompt: '   ' }), 'invalid_request');
-  checkThrowsKind('prompt over 20000 chars is invalid_request', () => buildGatewayVisionRequestBody({ imageDataUrl: SMALL_PNG, prompt: 'x'.repeat(20001) }), 'invalid_request');
+  // Fix41 (E-11): batas pesan gateway 20.000 → 32.000.
+  checkThrowsKind('prompt over 32000 chars is invalid_request', () => buildGatewayVisionRequestBody({ imageDataUrl: SMALL_PNG, prompt: 'x'.repeat(32001) }), 'invalid_request');
   checkThrowsKind('oversize image in body builder is oversize', () => buildGatewayVisionRequestBody({ imageDataUrl: 'A'.repeat(3500001), prompt: 'x' }), 'oversize');
 
   // splitVisionDataUrl
@@ -326,7 +327,7 @@ async function main(): Promise<void> {
     checkContains(`${name} prompt: JSON schema`, prompt, '"detections"');
     checkContains(`${name} prompt: states the page`, prompt, 'page 3');
     checkContains(`${name} prompt: states image size`, prompt, '1240 px wide');
-    checkTrue(`${name} prompt fits the 20000-char gateway message cap`, prompt.length < 20000);
+    checkTrue(`${name} prompt fits the 32000-char gateway message cap`, prompt.length < 32000);
   }
   checkContains('dimension prompt: dimension kinds', prompts[0][1], 'chained');
   checkContains('symbol prompt: door/window marks', prompts[1][1], 'D1');

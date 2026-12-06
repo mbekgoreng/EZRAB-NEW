@@ -404,7 +404,7 @@ export function authTimeoutResult(stage: string): AIToolsStructuredError {
  *  agnostik-skema ("satu objek JSON valid") agar berlaku untuk semua
  *  pemanggil jsonMode — skema spesifik tetap hidup di system prompt
  *  masing-masing. ~270 karakter: jauh di bawah batas prompt gateway
- *  (20000 karakter) untuk prompt Magic AI; pemanggil dengan prompt
+ *  (32000 karakter) untuk prompt Magic AI; pemanggil dengan prompt
  *  mendekati batas tetap berisiko 400 pada percobaan ulang (dicatat di
  *  laporan — kegagalan pertama sudah terjadi, jadi hasil tidak memburuk). */
 export const JSON_ONLY_RETRY_INSTRUCTION =

@@ -760,12 +760,16 @@ export function decideCalculableGate(input: {
 
 /**
  * Sprint 3 (B1) — Anggaran request per pass. Gateway menolak prompt di
- * atas 20.000 karakter (api/_lib/security.js); Sprint 1 menetapkan
- * disiplin ukuran request gabungan (system + prompt) ≤ 19.500 untuk
- * Dokumen AI. Sprint 2 membuktikan pass DED menembus batas itu (klaster
- * 20–40 halaman) sehingga pass gugur PAYLOAD_TOO_LARGE di balik
- * success:true. Anggaran ini ditegakkan SEBELUM pengiriman, dengan
- * mengukur prompt yang benar-benar akan dikirim.
+ * atas batasnya (api/_lib/security.js; 32.000 sejak Fix41 keputusan
+ * owner E-11); Sprint 1 menetapkan disiplin ukuran request gabungan
+ * (system + prompt) ≤ 19.500 untuk Dokumen AI. Sprint 2 membuktikan
+ * pass DED menembus batas itu (klaster 20–40 halaman) sehingga pass
+ * gugur PAYLOAD_TOO_LARGE di balik success:true. Anggaran ini
+ * ditegakkan SEBELUM pengiriman, dengan mengukur prompt yang
+ * benar-benar akan dikirim. Fix41 SENGAJA mempertahankan 19.500:
+ * anggaran ini disiplin subdivisi keandalan timeout rute DED
+ * (terbukti live Push #25/#26), bukan cermin batas gateway — batas
+ * gateway yang lebih longgar hanya menambah headroom pengaman.
  */
 export const DED_PASS_REQUEST_BUDGET_CHARS = 19500;
 

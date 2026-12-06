@@ -15,13 +15,13 @@
  *   with `mode: 'vision'`; `/api/ai/tools/execute` has no vision mapping.
  *
  * REQUEST BODY — validated by `validateAiInput` (`api/_lib/security.js:200-296`):
- *   message          string, required, ≤ 20000 chars (aliases: prompt, input)
+ *   message          string, required, ≤ 32000 chars (aliases: prompt, input)
  *                    — security.js:214-216.
  *   mode             'vision' (only 'advanced'/'vision' pass through; every
  *                    other value is clamped to 'fast') — security.js:219-221.
  *   temperature      0..1, default 0.3 — security.js:223.
  *   maxTokens        100..8000, default 4000 — security.js:223.
- *   systemPrompt     string ≤ 20000 chars — security.js:230-238.
+ *   systemPrompt     string ≤ 32000 chars — security.js (MAX_SYSTEM_PROMPT_CHARS).
  *   jsonMode         boolean — security.js:239.
  *   imageDataBase64  pure base64 OR a data URL (the `data:<mime>;base64,`
  *                    prefix is stripped server-side) — security.js:256-266,
@@ -182,9 +182,9 @@ export class VisionError extends Error {
 export interface VisionRequest {
   /** Full data URL (`data:image/png;base64,…`) or bare base64. */
   imageDataUrl: string;
-  /** The user prompt (sent as `message`). Must be non-empty, ≤ 20000 chars. */
+  /** The user prompt (sent as `message`). Must be non-empty, ≤ 32000 chars. */
   prompt: string;
-  /** Optional system prompt (≤ 20000 chars). The server prepends its own
+  /** Optional system prompt (≤ 32000 chars). The server prepends its own
    *  policy before it — composeSystemPrompt, aiGateway.js. */
   systemPrompt?: string;
   /** 0..1, default 0.3 (gateway default). Low = more deterministic extraction. */
@@ -967,11 +967,11 @@ export function buildGatewayVisionRequestBody(request: VisionRequest): GatewayVi
   if (typeof request.prompt !== 'string' || request.prompt.trim().length === 0) {
     throw new VisionError('invalid_request', 'Vision prompt is empty — the gateway requires message/prompt.');
   }
-  if (request.prompt.length > 20000) {
-    throw new VisionError('invalid_request', `Vision prompt is ${request.prompt.length} chars — the gateway caps message at 20000.`);
+  if (request.prompt.length > 32000) {
+    throw new VisionError('invalid_request', `Vision prompt is ${request.prompt.length} chars — the gateway caps message at 32000.`);
   }
-  if (request.systemPrompt !== undefined && request.systemPrompt.length > 20000) {
-    throw new VisionError('invalid_request', 'Vision systemPrompt exceeds the gateway cap of 20000 chars.');
+  if (request.systemPrompt !== undefined && request.systemPrompt.length > 32000) {
+    throw new VisionError('invalid_request', 'Vision systemPrompt exceeds the gateway cap of 32000 chars.');
   }
   const { mimeType, base64 } = splitVisionDataUrl(request.imageDataUrl);
   if (base64.length > MAX_VISION_BASE64_CHARS) {

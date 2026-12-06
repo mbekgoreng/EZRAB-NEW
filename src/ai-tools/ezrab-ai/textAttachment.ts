@@ -15,7 +15,7 @@
  * ATURAN UKURAN (konsisten, satu sumber kebenaran di sini):
  * - File > MAX_TEXT_ATTACHMENT_BYTES (200 KB) DITOLAK mentah-mentah
  *   dengan pesan jelas — bukan dipotong diam-diam.
- * - Isi yang lolos tapi > MAX_TEXT_ATTACHMENT_CHARS (20.000 karakter)
+ * - Isi yang lolos tapi > MAX_TEXT_ATTACHMENT_CHARS (32.000 karakter)
  *   DIPOTONG ke 20.000 karakter pertama dengan penanda "[dipotong]"
  *   yang menyebut total karakter asli, supaya AI tahu konteksnya parsial.
  */
@@ -34,7 +34,10 @@ export const TEXT_ATTACHMENT_EXTENSIONS = [
 export const TEXT_ATTACHMENT_ACCEPT = TEXT_ATTACHMENT_EXTENSIONS.map((e) => `.${e}`).join(',');
 
 export const MAX_TEXT_ATTACHMENT_BYTES = 200 * 1024;
-export const MAX_TEXT_ATTACHMENT_CHARS = 20_000;
+// Fix41: cap ingesti lampiran mengikuti batas message gateway 32.000
+// (sebelumnya 20.000); anggaran konteks kanonis tetap mengatur berapa
+// banyak yang benar-benar terkirim ke model.
+export const MAX_TEXT_ATTACHMENT_CHARS = 32_000;
 
 export interface TextAttachment {
   name: string;

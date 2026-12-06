@@ -479,8 +479,12 @@ console.log('=== Level HTTP (handleAiRequest + fetch stub deterministik) ===');
   // (penanda finish_reason 'length') kini bagian dari struktur —
   // pin diperbarui bersamaan dengan penambahan field-nya; attempts
   // tetap TIDAK ada (masking utuh).
-  check('HTTP gate OFF: struktur respons persis {success,content,model,provider,mode,requestId,durationMs,usage,usageStatus,truncated} (tanpa attempts)',
-    JSON.stringify(Object.keys(resOff.body).sort()) === JSON.stringify(['content', 'durationMs', 'mode', 'model', 'provider', 'requestId', 'success', 'truncated', 'usage', 'usageStatus'])
+  // Fix41 (2026-12-06, korespondensi kredit): field aditif
+  // usageTotal/usageTotalStatus/attemptsMeasured (total usage semua
+  // attempt terukur, client-safe tanpa identitas) kini bagian dari
+  // struktur — pin diperbarui bersamaan; attempts tetap TIDAK ada.
+  check('HTTP gate OFF: struktur respons persis {success,content,model,provider,mode,requestId,durationMs,usage,usageStatus,usageTotal,usageTotalStatus,attemptsMeasured,truncated} (tanpa attempts)',
+    JSON.stringify(Object.keys(resOff.body).sort()) === JSON.stringify(['attemptsMeasured', 'content', 'durationMs', 'mode', 'model', 'provider', 'requestId', 'success', 'truncated', 'usage', 'usageStatus', 'usageTotal', 'usageTotalStatus'])
     && resOff.body.truncated === false);
   check('HTTP gate OFF: provider dipanggil sekali', fetchCalls.length === 1);
   {

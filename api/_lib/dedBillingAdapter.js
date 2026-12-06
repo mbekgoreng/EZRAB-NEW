@@ -26,7 +26,11 @@
  *   provider (gagal sebelum panggilan) tidak menambah tagihan. Bila
  *   kegagalan berkas mungkin mengonsumsi usage yang TIDAK diketahui
  *   (error.usageKnown === false) → seluruh run ke REQUIRES_REVIEW.
- * - Kegagalan workflow penuh (nol berkas berhasil) → release PENUH.
+ * - Kegagalan workflow penuh (nol berkas berhasil): tanpa bukti
+ *   usage → release PENUH; dengan usage TERverifikasi terpakai →
+ *   settle PARSIAL atas panggilan yang terjadi (Fix41, korespondensi
+ *   kredit owner 2026-12-06) dan sisa reservasi dilepas; bukti tak
+ *   lengkap → REQUIRES_REVIEW.
  * - Timeout provider: tanpa hasil/usage terpakai → release PENUH;
  *   dengan hasil parsial terpakai → REQUIRES_REVIEW (total biaya tak
  *   dapat diketahui pasti).
@@ -154,13 +158,43 @@ export function createDedBillingAdapter(deps) {
       }
     }
 
-    // Kegagalan workflow penuh → release penuh (tidak ada hasil terpakai).
+    // Nol berkas berhasil. Fix41 (korespondensi kredit): bila berkas
+    // gagal membawa usage TERverifikasi terpakai (bukti lengkap),
+    // panggilan itu benar-benar terjadi — settle parsial atas usage
+    // tercatat dan lepas sisanya, bukan release penuh yang
+    // menggratiskan kerja provider nyata. Bukti tidak lengkap →
+    // review. Tanpa bukti usage sama sekali → release penuh
+    // (nol panggilan terukur = nol kredit).
     if (succeeded === 0) {
+      const rec = boundary.getOperationRecord(operationId);
+      const evidence = rec && rec.ok ? rec.record.usageEvidence : null;
+      if (evidence && evidence.calls.length > 0 && evidence.evidenceComplete !== false) {
+        const partial = boundary.settlePartialCredits(
+          operationId,
+          sawTimeout ? 'PROVIDER_TIMEOUT' : 'WORKFLOW_FAILED',
+        );
+        return {
+          ok: false,
+          status: partial.status,
+          partial: true,
+          settledCredits: partial.settledCredits != null ? partial.settledCredits : null,
+          releasedCredits: partial.releasedCredits != null ? partial.releasedCredits : null,
+          estimateVsActual: partial.estimateVsActual || null,
+          perFile,
+          record: partial.record,
+        };
+      }
+      if (evidence && evidence.calls.length > 0) {
+        const rev = boundary.flagForReview(operationId, 'PARTIAL_FAILURE_USAGE_INCOMPLETE');
+        return { ok: false, status: 'REQUIRES_REVIEW', partial: true, perFile, record: rev.record };
+      }
       const rel = boundary.releaseCredits(operationId, sawTimeout ? 'PROVIDER_TIMEOUT' : 'WORKFLOW_FAILED');
       return {
         ok: false,
         status: 'RELEASED',
+        settledCredits: 0,
         releasedCredits: rel.releasedCredits,
+        estimateVsActual: rel.estimateVsActual || null,
         perFile,
         record: rel.record,
       };

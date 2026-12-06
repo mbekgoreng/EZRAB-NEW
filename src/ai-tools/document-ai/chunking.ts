@@ -2,21 +2,24 @@
  * DOKUMEN AI — Chunking & retrieval deterministik (Sprint 1, Workstream B).
  *
  * Masalah asal: service lama menyisipkan sampai 140.000 karakter teks dokumen
- * ke field `prompt`, sedangkan gateway menolak prompt > 20.000 karakter
+ * ke field `prompt`, sedangkan gateway menolak prompt di atas batasnya
  * (validateAiInput) — Analyzer selalu 400 untuk dokumen nyata dan errornya
  * melebur menjadi MODEL_ERROR generik.
  *
  * Modul ini murni (tanpa I/O, tanpa AI) dan menjadi satu-satunya tempat
  * aturan ukuran: potongan dibatasi per teks dokumen, SETIAP permintaan diukur
- * sebagai (systemPrompt + userPrompt) utuh dan ditegakkan ≤ 19.500 karakter
- * — di bawah batas gateway 20.000 dengan ruang aman.
+ * sebagai (systemPrompt + userPrompt) utuh dan ditegakkan ≤ 30.000 karakter
+ * — di bawah batas gateway per-field 32.000 dengan ruang aman (Fix41,
+ * keputusan owner E-11; sebelumnya 19.500 di bawah batas lama 20.000).
+ * DOC_CHUNK_TEXT_BUDGET per potongan TIDAK berubah: ukuran potongan adalah
+ * disiplin koherensi per pass, bukan cermin batas gateway.
  */
 
 /** Batas keras gateway untuk field prompt/message (api/_lib/security.js). */
-export const GATEWAY_MESSAGE_LIMIT = 20_000;
+export const GATEWAY_MESSAGE_LIMIT = 32_000;
 
 /** Batas yang ditegakkan klien untuk request terukur penuh (system + prompt). */
-export const MAX_AI_REQUEST_CHARS = 19_500;
+export const MAX_AI_REQUEST_CHARS = 30_000;
 
 /** Anggaran teks dokumen murni per potongan. */
 export const DOC_CHUNK_TEXT_BUDGET = 14_000;

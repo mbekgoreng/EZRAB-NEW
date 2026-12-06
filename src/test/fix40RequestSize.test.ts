@@ -19,6 +19,12 @@
  * riwayat di service sebelum kirim (bukan jalan buntu
  * CONTEXT_BUDGET_EXCEEDED). Batas gateway TIDAK dinaikkan (E-11).
  *
+ * Fix41 (E-11 diputuskan owner 2026-12-06): batas gateway dinaikkan
+ * 20.000 → 32.000, anggaran prompt sistem 19.500 → 30.000, prompt
+ * kaya v2.6.0 (20.487) dipulihkan. Suite ini tetap membuktikan
+ * pengaman Fix40 (resolver + pemangkasan deterministik) bekerja di
+ * batas baru — pinnya mereferensikan konstanta, bukan angka lama.
+ *
  * Jalankan: npx --yes tsx src/test/fix40RequestSize.test.ts
  */
 import {
@@ -88,14 +94,16 @@ async function main(): Promise<void> {
   const security = await import('../../api/_lib/security.js');
   const validate = (body: Record<string, unknown>) => (security as any).validateAiInput(body);
 
-  console.log('— Akar: prompt sistem vs batas gateway 20.000 —');
-  await check('S1 prompt kanonis ≤ anggaran 19.500 dan headroom ≥1.000 di bawah 20.000', () => {
+  console.log('— Akar: prompt sistem vs batas gateway (Fix41: 32.000) —');
+  await check('S1 prompt kanonis ≤ anggaran 30.000 dan headroom ≥1.000 di bawah 32.000', () => {
     assert(EZRAB_AI_SYSTEM_PROMPT.length <= SYSTEM_PROMPT_BUDGET,
       `prompt ${EZRAB_AI_SYSTEM_PROMPT.length} > anggaran ${SYSTEM_PROMPT_BUDGET}`);
     assert(EZRAB_AI_SYSTEM_PROMPT.length <= SYSTEM_PROMPT_GATEWAY_LIMIT - 1000,
       `headroom <1000: ${EZRAB_AI_SYSTEM_PROMPT.length}`);
-    // Bukti akar: HEAD a7c1d60 = 20.252 (ditolak), Push #39 = 19.815.
-    assert(EZRAB_AI_SYSTEM_PROMPT.length < 19815, 'tidak lebih kecil dari Push #39');
+    // Fix41 (E-11): bukti akar lama (HEAD a7c1d60 = 20.252 ditolak di
+    // batas 20.000) kini terbalik — prompt kaya dipulihkan ≥ ukuran
+    // pra-kompresi 20.252 dan lolos utuh di batas baru 32.000.
+    assert(EZRAB_AI_SYSTEM_PROMPT.length >= 20252, 'prompt kaya tidak dipulihkan (Fix41)');
   });
   await check('S2 validateAiInput gateway ASLI menerima prompt kanonis (0 error)', () => {
     const r = validate({ prompt: 'halo', systemPrompt: EZRAB_AI_SYSTEM_PROMPT });
@@ -117,7 +125,9 @@ async function main(): Promise<void> {
     assert(r.compacted === false && r.text === EZRAB_AI_SYSTEM_PROMPT, 'kanonis tidak utuh');
   });
   await check('G2 resolver: prompt membengkak → inti ringkas ≤ anggaran, identitas+grounding utuh', () => {
-    const r = resolveSystemPromptWithinBudget('x'.repeat(21_000));
+    // Fix41: anggaran naik 19.500 → 30.000; fixture membengkak harus
+    // melewati anggaran BARU (21.000 kini sah di bawah 30.000).
+    const r = resolveSystemPromptWithinBudget('x'.repeat(SYSTEM_PROMPT_BUDGET + 1000));
     assert(r.compacted === true, 'tidak terkompaksi');
     assert(r.text === EZRAB_AI_SYSTEM_PROMPT_COMPACT, 'bukan prompt inti');
     assert(r.text.length <= SYSTEM_PROMPT_BUDGET, `inti ${r.text.length} > anggaran`);

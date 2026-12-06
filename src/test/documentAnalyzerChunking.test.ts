@@ -78,7 +78,8 @@ const okReply = (content: string) => ({
 });
 const allWithinBudget = (calls: RecordedCall[]) =>
   calls.every((c) => measureAiRequestChars(c.systemPrompt || '', c.prompt) <= MAX_AI_REQUEST_CHARS)
-  && calls.every((c) => c.prompt.length <= 20_000);
+  // Fix41 (E-11): batas pesan gateway 20.000 → 32.000.
+  && calls.every((c) => c.prompt.length <= 32_000);
 
 /* ------------------------------------------------------------------ */
 console.log('\n[1] chunking murni: halaman, batas, cakupan');
@@ -127,11 +128,12 @@ console.log('\n[2] gateway validateAiInput: kontrak errorCode');
   const empty = validateAiInput({});
   check('body kosong → INVALID_REQUEST', empty.errors.length > 0 && empty.errorCode === 'INVALID_REQUEST',
     JSON.stringify(empty));
-  const oversize = validateAiInput({ prompt: 'x'.repeat(20_001) });
-  check('prompt 20.001 char → PAYLOAD_TOO_LARGE', oversize.errorCode === 'PAYLOAD_TOO_LARGE'
-    && oversize.errors.join(' ').includes('maksimal 20000'), JSON.stringify(oversize.errorCode));
-  const atLimit = validateAiInput({ prompt: 'x'.repeat(20_000) });
-  check('prompt tepat 20.000 char → lolos, errorCode null', atLimit.errors.length === 0 && atLimit.errorCode === null);
+  // Fix41 (E-11): batas pesan gateway 20.000 → 32.000.
+  const oversize = validateAiInput({ prompt: 'x'.repeat(32_001) });
+  check('prompt 32.001 char → PAYLOAD_TOO_LARGE', oversize.errorCode === 'PAYLOAD_TOO_LARGE'
+    && oversize.errors.join(' ').includes('maksimal 32000'), JSON.stringify(oversize.errorCode));
+  const atLimit = validateAiInput({ prompt: 'x'.repeat(32_000) });
+  check('prompt tepat 32.000 char → lolos, errorCode null', atLimit.errors.length === 0 && atLimit.errorCode === null);
   const mediaBig = validateAiInput({ prompt: 'halo', imageDataBase64: 'A'.repeat(3_600_000), imageMimeType: 'image/png' });
   check('media base64 3,6jt char → PAYLOAD_TOO_LARGE', mediaBig.errorCode === 'PAYLOAD_TOO_LARGE');
   const mediaBad = validateAiInput({ prompt: 'halo', imageDataBase64: '!!!bukan-base64!!!', imageMimeType: 'image/png' });
@@ -172,7 +174,7 @@ console.log('\n[4] SUMMARY berpotongan lewat service (klien AI palsu)');
   check('dokumen 150rb char berhasil diringkas', res.success === true, res.message);
   check('panggilan = potongan + 1 sintesis', client.calls.length === nChunks + 1,
     `${client.calls.length} vs ${nChunks + 1}`);
-  check('SETIAP request terukur ≤ 19.500 (dan prompt ≤ 20.000)', allWithinBudget(client.calls),
+  check('SETIAP request terukur ≤ 30.000 (dan prompt ≤ 32.000)', allWithinBudget(client.calls),
     client.calls.map((c: RecordedCall) => measureAiRequestChars(c.systemPrompt || '', c.prompt)).join(','));
   check('cakupan penuh: 30/30 halaman, tidak parsial',
     res.coverage?.totalPages === 30 && res.coverage?.processedPages === 30 && res.partial === false);

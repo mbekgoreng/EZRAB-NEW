@@ -570,10 +570,31 @@ export function createAiMeteringBoundary(deps) {
   }
 
   /**
+   * Deklarasi estimasi-vs-nyata (Fix41, korespondensi kredit owner
+   * 2026-12-06): setiap penyelesaian operasi menyatakan estimasi yang
+   * ditampilkan sebelum jalan, kredit nyata yang di-settle, kredit
+   * yang dilepas kembali, dan selisihnya — tidak ada selisih yang
+   * harus ditebak konsumen dari field terpisah.
+   */
+  function estimateVsActualOf(record) {
+    const estimatedCredits = record.estimatedCredits != null ? record.estimatedCredits : null;
+    const settledCredits = record.settledCredits != null ? record.settledCredits : null;
+    const releasedCredits = record.releasedCredits != null ? record.releasedCredits : null;
+    return {
+      estimatedCredits,
+      settledCredits,
+      releasedCredits,
+      deltaCredits:
+        estimatedCredits != null && settledCredits != null ? settledCredits - estimatedCredits : null,
+    };
+  }
+
+  /**
    * Langkah 5a: settle dari bukti yang tercatat (pricingPolicy v1.1).
    * Hanya dari SUCCEEDED. Bukti hilang/tidak lengkap atau tarif tak
    * dikenal → REQUIRES_REVIEW. Aktual > reservasi → ledger membuka
    * review (tanpa debit otomatis) dan wrapper mencerminkannya.
+   * Hasil settle selalu membawa estimateVsActual (Fix41).
    */
   function settleCredits(operationId) {
     const gate = gatePaid();
@@ -631,13 +652,52 @@ export function createAiMeteringBoundary(deps) {
     transitionRecord(record, 'SETTLED', nowFn());
     record.settledCredits = settled.settledCredits;
     record.releasedCredits = settled.releasedCredits;
+    record.estimateVsActual = estimateVsActualOf(record);
     return {
       ok: true,
       status: 'SETTLED',
       settledCredits: settled.settledCredits,
       releasedCredits: settled.releasedCredits,
+      estimateVsActual: record.estimateVsActual,
+      partial: record.partialSettlement === true,
       record: publicRecord(record),
     };
+  }
+
+  /**
+   * Settle PARSIAL (Fix41 — aturan owner 2026-12-03/06: kegagalan di
+   * tengah jalan hanya memotong panggilan yang benar-benar terjadi,
+   * sisanya dikembalikan). Dari EXECUTING dengan bukti usage LENGKAP
+   * untuk ≥1 panggilan selesai: transisi ke SUCCEEDED berpenanda
+   * partialSettlement lalu settle biasa — ledger menagih aktual
+   * terbobot dari panggilan selesai dan melepas sisa reservasi.
+   * Bukti tidak lengkap (panggilan mungkin mengonsumsi token tanpa
+   * usage terukur) → REQUIRES_REVIEW, bukan tebakan. Tanpa bukti
+   * sama sekali → bukan settle parsial; pemanggil memakai
+   * releaseCredits (nol panggilan = nol kredit).
+   */
+  function settlePartialCredits(operationId, failureReason) {
+    const gate = gatePaid();
+    if (gate) return gate;
+    const { record, error } = mustRecord(operationId);
+    if (error) return error;
+    if (record.status !== 'EXECUTING') {
+      return { ok: false, error: 'ILLEGAL_TRANSITION', from: record.status, to: 'SETTLED_PARTIAL' };
+    }
+    const evidence = record.usageEvidence;
+    if (!evidence || evidence.calls.length === 0) {
+      return { ok: false, error: 'NO_USAGE_EVIDENCE', record: publicRecord(record) };
+    }
+    if (evidence.evidenceComplete === false) {
+      flagForReview(operationId, 'PARTIAL_FAILURE_USAGE_INCOMPLETE');
+      return { ok: true, status: 'REQUIRES_REVIEW', partial: true, record: publicRecord(record) };
+    }
+    record.partialSettlement = true;
+    record.failureReason = failureReason || record.failureReason || 'PARTIAL_FAILURE';
+    const t = transitionRecord(record, 'SUCCEEDED', nowFn());
+    if (!t.ok) return t;
+    const settled = settleCredits(operationId);
+    return { ...settled, partial: true };
   }
 
   /** Langkah 5b: release PENUH reservasi ke batch asal (kegagalan provider/internal). */
@@ -658,16 +718,37 @@ export function createAiMeteringBoundary(deps) {
     if (!released.ok) return { ok: false, error: released.error, record: publicRecord(record) };
     transitionRecord(record, 'RELEASED', nowFn());
     record.releasedCredits = released.releasedCredits;
+    // Fix41: release = nol kredit ditagih, dinyatakan eksplisit
+    // (bukan null yang ambigu) + deklarasi estimasi-vs-nyata.
+    record.settledCredits = 0;
     record.failureReason = reason || record.failureReason;
-    return { ok: true, status: 'RELEASED', releasedCredits: released.releasedCredits, record: publicRecord(record) };
+    record.estimateVsActual = estimateVsActualOf(record);
+    return {
+      ok: true,
+      status: 'RELEASED',
+      settledCredits: 0,
+      releasedCredits: released.releasedCredits,
+      estimateVsActual: record.estimateVsActual,
+      record: publicRecord(record),
+    };
   }
 
   /**
    * Wrapper satu-panggilan untuk fitur representatif:
    * begin → executing → executor → evidence → succeeded → settle.
-   * Kegagalan executor → release penuh. Replay kunci terminal → hasil
-   * tercatat, executor TIDAK dipanggil ulang.
-   * executor: async (ctx) => { provider, model, usage, result }
+   * Replay kunci terminal → hasil tercatat, executor TIDAK dipanggil
+   * ulang.
+   * executor: async (ctx) => { provider, model, usage, result } ATAU
+   *   { usageCalls: [{ provider, model, usage }, ...], result } untuk
+   *   operasi multi-panggilan (mis. rantai failover gateway: usage
+   *   SETIAP attempt terukur adalah pekerjaan nyata) ATAU
+   *   { callsMade: 0, result } bila executor selesai TANPA satu pun
+   *   panggilan AI (nol kerja AI = nol kredit, aturan owner).
+   * Kegagalan executor (Fix41): bukti usage lengkap dari panggilan
+   * yang selesai (tercatat selama eksekusi atau dibawa error sebagai
+   * e.usageCalls / e.partialEvidence) → settle PARSIAL (tagih yang
+   * terjadi, lepas sisanya); bukti tidak lengkap → REQUIRES_REVIEW;
+   * tanpa bukti → release penuh.
    */
   async function runMeteredOperation(context, request, executor) {
     const begun = beginOperation(context, request);
@@ -683,10 +764,59 @@ export function createAiMeteringBoundary(deps) {
     try {
       outcome = await executor({ operationId: record.operationId, featureKey: record.featureKey });
     } catch (e) {
-      const rel = releaseCredits(record.operationId, (e && e.code) || 'PROVIDER_FAILURE');
-      return { ok: false, error: (e && e.code) || 'PROVIDER_FAILURE', status: 'RELEASED', released: rel, record: publicRecord(record) };
+      const errorCode = (e && e.code) || 'PROVIDER_FAILURE';
+      // Bukti parsial yang dibawa error (panggilan selesai sebelum
+      // gagal) dicatat dulu agar settle parsial jujur.
+      const carried = (e && (e.usageCalls || e.partialEvidence)) || null;
+      if (Array.isArray(carried)) {
+        for (const call of carried) recordUsageEvidence(record.operationId, call || {});
+      } else if (carried && typeof carried === 'object') {
+        recordUsageEvidence(record.operationId, carried);
+      }
+      const evidence = record.usageEvidence;
+      if (evidence && evidence.calls.length > 0 && evidence.evidenceComplete !== false) {
+        const partial = settlePartialCredits(record.operationId, errorCode);
+        return {
+          ok: false,
+          error: errorCode,
+          status: partial.status,
+          partial: true,
+          settledCredits: partial.settledCredits != null ? partial.settledCredits : null,
+          releasedCredits: partial.releasedCredits != null ? partial.releasedCredits : null,
+          estimateVsActual: partial.estimateVsActual || null,
+          record: publicRecord(record),
+        };
+      }
+      if (evidence && evidence.calls.length > 0) {
+        // Panggilan terjadi tetapi usage tidak lengkap → review.
+        flagForReview(record.operationId, 'PARTIAL_FAILURE_USAGE_INCOMPLETE');
+        return {
+          ok: false, error: errorCode, status: 'REQUIRES_REVIEW', partial: true,
+          record: publicRecord(record),
+        };
+      }
+      const rel = releaseCredits(record.operationId, errorCode);
+      return {
+        ok: false, error: errorCode, status: 'RELEASED', released: rel,
+        settledCredits: 0, estimateVsActual: rel.estimateVsActual || null,
+        record: publicRecord(record),
+      };
     }
-    recordUsageEvidence(record.operationId, outcome || {});
+    // Nol panggilan AI yang dinyatakan eksplisit executor → nol kredit.
+    if (outcome && outcome.callsMade === 0 && !outcome.usage && !outcome.usageCalls) {
+      const rel = releaseCredits(record.operationId, 'NO_AI_WORK');
+      return {
+        ok: true, status: 'RELEASED', noAiWork: true,
+        settledCredits: 0, releasedCredits: rel.releasedCredits,
+        estimateVsActual: rel.estimateVsActual || null,
+        result: outcome.result, record: publicRecord(record),
+      };
+    }
+    if (outcome && Array.isArray(outcome.usageCalls)) {
+      for (const call of outcome.usageCalls) recordUsageEvidence(record.operationId, call || {});
+    } else {
+      recordUsageEvidence(record.operationId, outcome || {});
+    }
     markSucceeded(record.operationId);
     const settled = settleCredits(record.operationId);
     return { ...settled, result: outcome ? outcome.result : undefined };
@@ -724,6 +854,7 @@ export function createAiMeteringBoundary(deps) {
     recordUsageEvidence,
     markSucceeded,
     settleCredits,
+    settlePartialCredits,
     releaseCredits,
     flagForReview,
     runMeteredOperation,

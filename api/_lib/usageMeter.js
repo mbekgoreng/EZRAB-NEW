@@ -56,6 +56,12 @@ export function createUsageMeter(adapter) {
       cost_source: cost.status === 'ACTUAL' ? cost.tariffSource : null,
       fx_rate_idr: cost.fx ? cost.fx.usdToIdr : null,
       credits_charged: pricing && pricing.ok ? pricing.creditsCharged : null,
+      // Fix41: deklarasi estimasi-vs-nyata ikut tercatat (aditif) —
+      // estimasi sebelum jalan, kredit terukur, selisihnya.
+      credits_estimated: pricing && pricing.ok ? pricing.estimateVsActual.estimatedCredits : null,
+      credits_metered: pricing && pricing.ok ? pricing.estimateVsActual.meteredCredits : null,
+      credits_delta_vs_estimate: pricing && pricing.ok ? pricing.estimateVsActual.deltaVsEstimate : null,
+      attempts_measured: rec.attemptsMeasured != null ? rec.attemptsMeasured : null,
       status: rec.status || (hasUsage ? 'actual' : cost.status === 'USAGE_UNAVAILABLE' ? 'undetermined' : 'undetermined'),
       cost_status: cost.status,
       cost_reason: cost.reason || null,

@@ -1542,6 +1542,46 @@ export function sanitizeUsageForClient(raw) {
   return { usage, usageStatus: allZero ? 'measured_zero' : 'measured' };
 }
 
+/**
+ * Fix41 (korespondensi kredit owner 2026-12-06) — total usage SEMUA
+ * attempt terukur dalam satu request gateway. Attempt gagal yang
+ * membawa usage terukur (X4) tetap mengonsumsi token provider nyata;
+ * kredit yang sesuai pekerjaan nyata harus menghitungnya, bukan
+ * hanya attempt final yang melayani. Hanya attempt berstatus
+ * measured/measured_zero yang dijumlahkan (field per attempt yang
+ * hilang/null menyumbang 0 pada field itu, attempt-nya tetap
+ * dihitung terukur bila ≥1 field numerik sah). Tak satu pun attempt
+ * terukur → usageTotal null + status 'missing' (bukan nol karangan).
+ * Bentuk hasil client-safe (tanpa identitas provider/model).
+ */
+export function sumAttemptUsageForClient(attempts) {
+  const list = Array.isArray(attempts) ? attempts : [];
+  const totals = { inputTokens: 0, outputTokens: 0, totalTokens: 0, cachedTokens: 0, reasoningTokens: 0 };
+  let attemptsMeasured = 0;
+  let allZero = true;
+  for (const a of list) {
+    if (!a || typeof a !== 'object') continue;
+    const { usage, usageStatus } = sanitizeUsageForClient(a.usage ?? null);
+    if (!usage || (usageStatus !== 'measured' && usageStatus !== 'measured_zero')) continue;
+    attemptsMeasured++;
+    for (const f of USAGE_TOKEN_FIELDS) {
+      const v = usage[f];
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        totals[f] += v;
+        if (v !== 0) allZero = false;
+      }
+    }
+  }
+  if (attemptsMeasured === 0) {
+    return { usageTotal: null, usageTotalStatus: 'missing', attemptsMeasured: 0 };
+  }
+  return {
+    usageTotal: totals,
+    usageTotalStatus: allZero ? 'measured_zero' : 'measured',
+    attemptsMeasured,
+  };
+}
+
 export function sanitizeAttemptForClient(a) {
   if (!a || typeof a !== 'object') return null;
   const { usage, usageStatus } = sanitizeUsageForClient(a.usage ?? null);
@@ -1928,6 +1968,11 @@ export async function handleAiRequest(req, res, opts = {}) {
     const { createUsageMeter } = await import('./usageMeter.js');
     const meter = createUsageMeter(null); // adapter null → no-op storage, tetap hitung
     const failures = attemptLog.filter((a) => !a.ok).map((a) => ({ provider: a.provider, model: a.model, error: a.error, ms: a.ms }));
+    // Fix41: usage meter menghitung TOTAL attempt terukur (termasuk
+    // attempt gagal ber-usage) agar kredit tercatat sesuai pekerjaan
+    // nyata; usage attempt final dipertahankan terpisah sebagai
+    // usageFinal. Tanpa attempt terukur → null (bukan nol karangan).
+    const attemptTotals = sumAttemptUsageForClient(attemptLog);
     await meter.record({
       jobId: input.jobId || null,
       requestId,
@@ -1936,7 +1981,9 @@ export async function handleAiRequest(req, res, opts = {}) {
       feature: featureForMeter,
       provider: r.ok ? r.provider : (attemptLog[attemptLog.length - 1] || {}).provider || null,
       model: r.ok ? r.model : (attemptLog[attemptLog.length - 1] || {}).model || null,
-      usage: r.ok ? r.usage || null : null,
+      usage: attemptTotals.usageTotal,
+      usageFinal: r.ok ? r.usage || null : null,
+      attemptsMeasured: attemptTotals.attemptsMeasured,
       attempts: attemptLog.length,
       failures: failures.length ? failures : null,
       durationMs,
@@ -1993,6 +2040,10 @@ export async function handleAiRequest(req, res, opts = {}) {
     // ke cache replay idempotensi di bawah — replay hanya bisa
     // menyajikan body yang sudah termasking.
     const finalUsage = sanitizeUsageForClient(r.usage ?? null);
+    // Fix41 (aditif): total usage semua attempt terukur — dasar
+    // korespondensi kredit klien (attempt gagal ber-usage tetap
+    // pekerjaan nyata). `usage` final tidak berubah.
+    const attemptTotals = sumAttemptUsageForClient(attemptLog);
     const responseBody = {
       success: true,
       content: r.content,
@@ -2003,6 +2054,9 @@ export async function handleAiRequest(req, res, opts = {}) {
       durationMs,
       usage: finalUsage.usage,
       usageStatus: finalUsage.usageStatus,
+      usageTotal: attemptTotals.usageTotal,
+      usageTotalStatus: attemptTotals.usageTotalStatus,
+      attemptsMeasured: attemptTotals.attemptsMeasured,
       // E-02 (aditif): true bila model berhenti karena plafon token
       // (finish_reason 'length' / Gemini 'MAX_TOKENS') — konten
       // mungkin tidak lengkap. Klien lama mengabaikan field ini;
@@ -2024,6 +2078,9 @@ export async function handleAiRequest(req, res, opts = {}) {
         requestId,
         usage: finalUsage.usage,
         usageStatus: finalUsage.usageStatus,
+        usageTotal: attemptTotals.usageTotal,
+        usageTotalStatus: attemptTotals.usageTotalStatus,
+        attemptsMeasured: attemptTotals.attemptsMeasured,
         durationMs,
         model: modelAliasForMode(mode),
         truncated: r.truncated === true,
@@ -2074,6 +2131,10 @@ export async function handleAiRequest(req, res, opts = {}) {
     chainFailureClass === 'timeout'
       ? 'Model AI tidak merespons dalam batas waktu percobaan (timeout).'
       : 'AI sedang tidak tersedia.';
+  // Fix41 (aditif): kegagalan rantai pun menyatakan total usage
+  // attempt terukur — panggilan yang terjadi sebelum gagal adalah
+  // pekerjaan nyata yang menjadi dasar settle parsial metering.
+  const failureTotals = sumAttemptUsageForClient(r.attempts);
   if (streamingActive) {
     stopSseHeartbeat();
     sseWriter.sendEvent('stream_error', {
@@ -2082,6 +2143,9 @@ export async function handleAiRequest(req, res, opts = {}) {
       ...(chainFailureClass ? { failureClass: chainFailureClass } : {}),
       message: chainFailureMessage,
       retryable: true,
+      usageTotal: failureTotals.usageTotal,
+      usageTotalStatus: failureTotals.usageTotalStatus,
+      attemptsMeasured: failureTotals.attemptsMeasured,
     });
     sseWriter.end();
     detachDisconnectListener();
@@ -2095,5 +2159,8 @@ export async function handleAiRequest(req, res, opts = {}) {
     message: chainFailureMessage,
     requestId,
     durationMs,
+    usageTotal: failureTotals.usageTotal,
+    usageTotalStatus: failureTotals.usageTotalStatus,
+    attemptsMeasured: failureTotals.attemptsMeasured,
   });
 }

@@ -72,7 +72,8 @@ const okReply = (content: string) => ({
   success: true, content, structured: null, requestId: 'test', provider: 'fake', model: 'fake',
 });
 const allWithinBudget = (calls: RecordedCall[]) =>
-  calls.every((c) => measureAiRequestChars(c.systemPrompt || '', c.prompt) <= 19_500);
+  // Fix41 (E-11): anggaran request DocAI 19.500 → 30.000.
+  calls.every((c) => measureAiRequestChars(c.systemPrompt || '', c.prompt) <= 30_000);
 
 /* ------------------------------------------------------------------ */
 describe('pageSegments — pemecahan halaman tanpa kehilangan karakter', () => {
@@ -385,11 +386,23 @@ describe('Document AI EXTRACT / CHECKLIST / DRAFT / TRANSLATE — paginasi', () 
 /* ------------------------------------------------------------------ */
 describe('Document AI QA — kutipan jujur + compareDocuments', () => {
   it('QA kutipan terpotong: batas paragraf + penanda eksplisit + truncated true', async () => {
-    // 4 halaman × 5.000 karakter, semuanya mengandung "bronjong" —
-    // kutipan terpilih melebihi anggaran sehingga potongan terakhir dipotong.
+    // 10 halaman × 5.000 karakter mengandung "bronjong" — kutipan
+    // terpilih melebihi anggaran sehingga potongan terakhir dipotong.
+    // (Fix41: anggaran request 19.500 → 30.000. Pada anggaran baru dua
+    // potongan terpilih muat utuh, jadi fixture dibuat berkepadatan
+    // bervariasi: halaman ganjil-genap berpasangan padat/jarang
+    // sehingga terpilih 2 potongan padat + 1 tetangga = 3 potongan
+    // ±10rb karakter > ruang ±28rb → potongan ketiga dipotong
+    // berpenanda, persis kontrak yang diuji.)
     const pages: string[] = [];
-    for (let p = 1; p <= 4; p++) {
-      const paras = Array.from({ length: 90 }, () => `Paragraf tentang bronjong galvanis dan tebing sungai ${p}.`);
+    for (let p = 1; p <= 10; p++) {
+      const densePair = Math.ceil(p / 2) % 2 === 1;
+      const paras = densePair
+        ? Array.from({ length: 90 }, () => `Paragraf tentang bronjong galvanis dan tebing sungai ${p}.`)
+        : [
+            `Catatan bronjong pada halaman ${p}.`,
+            ...Array.from({ length: 89 }, () => `Paragraf pengisi tentang pekerjaan tanah dan drainase lokasi ${p}.`),
+          ];
       pages.push(`[Halaman ${p}]\n${paras.join('\n\n').slice(0, 5000)}`);
     }
     const client = fakeClient(() => okReply('Jawaban dari kutipan.'));

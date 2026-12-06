@@ -200,15 +200,24 @@ function clampNum(v, min, max, dflt) {
 
 // Batas prompt sistem klien yang diterima gateway (Wave D1, direktif owner
 // 2026-11-12; dinaikkan 16.000 → 20.000 pada re-baseline prompt v2.3.0,
-// audit integritas FASE 1, 2026-11-19). Prompt kanonis EZRAB v2.3.0 =
-// 17.003 karakter dan WAJIB lolos utuh byte-for-byte — batas lama 16.000
-// menolak prompt kanonis HEAD (4c506c5) dengan PAYLOAD_TOO_LARGE sehingga
-// Chat AI gagal 400 sebelum provider dipanggil. Batas 20.000 menyelaraskan
-// dengan batas message/prompt (20.000) dan tetap jauh di bawah plafon body
-// 4 MiB di readJsonBody; fungsi batas sebagai pelindung DoS dipertahankan.
+// audit integritas FASE 1, 2026-11-19; dinaikkan lagi 20.000 → 32.000 pada
+// Fix41, keputusan owner E-11 2026-12-06: "gamasalah banyak karakter yang
+// penting output kredit yang dikeluarkan sesuai. lalu biarkan agar hasilnya
+// maksimal" — jumlah karakter prompt bukan masalah selama kredit sesuai
+// pekerjaan nyata; prompt tidak boleh dikorbankan demi hemat karakter).
+// Prompt kanonis EZRAB v2.6.0 (±20.300 karakter, kaya) WAJIB lolos utuh
+// byte-for-byte. Batas 32.000 menyelaraskan dengan batas message/prompt
+// (32.000) dan tetap jauh di bawah plafon body 4 MiB di readJsonBody;
+// fungsi batas sebagai pelindung DoS dipertahankan — 32.000 karakter per
+// field ≈ 8–11 ribu token, jauh di bawah jendela konteks model rantai
+// Chat AI, sehingga batas ini bukan batas provider melainkan pagar
+// kebijakan. Disiplin anggaran request DED (19.500) dan DocAI TIDAK
+// berubah: keduanya disiplin subdivisi keandalan timeout, bukan cermin
+// batas gateway ini.
 // Melebihi batas ini = penolakan eksplisit (PAYLOAD_TOO_LARGE), BUKAN
 // pemotongan diam-diam seperti perilaku slice(0, 8000) sebelumnya.
-const MAX_SYSTEM_PROMPT_CHARS = 20000;
+export const MAX_SYSTEM_PROMPT_CHARS = 32000;
+export const MAX_MESSAGE_CHARS = 32000;
 
 // D-03 (audit DED 2026-11-30, diperbaiki 2026-11-30): plafon output-token
 // PER PRODUK. Satu plafon global 8.000 untuk semua pemanggil memotong
@@ -264,7 +273,7 @@ export function validateAiInput(body) {
   };
   const message = String(body.message ?? body.prompt ?? body.input ?? '');
   if (!message.trim()) fail('message/prompt wajib diisi', 'invalid');
-  if (message.length > 20000) fail('message/prompt maksimal 20000 karakter', 'size');
+  if (message.length > MAX_MESSAGE_CHARS) fail('message/prompt maksimal 32000 karakter', 'size');
   const rawMode = String(body.mode || body.capabilityMode || 'fast').toLowerCase();
   // 'vision' = multimodal (gambar/PDF ikut dikirim ke provider). Nilai lain
   // yang tak dikenal tetap di-clamp ke 'fast' agar tak jadi mode liar.
@@ -285,7 +294,7 @@ export function validateAiInput(body) {
     if (typeof body.systemPrompt !== 'string') {
       fail('systemPrompt harus berupa teks', 'invalid');
     } else if (body.systemPrompt.length > MAX_SYSTEM_PROMPT_CHARS) {
-      fail('systemPrompt maksimal 20000 karakter', 'size');
+      fail('systemPrompt maksimal 32000 karakter', 'size');
     } else {
       systemPrompt = body.systemPrompt;
     }

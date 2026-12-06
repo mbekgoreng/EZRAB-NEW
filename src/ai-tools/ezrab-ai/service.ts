@@ -14,6 +14,7 @@ import type { ExecutionStage } from './executionRuntime';
 import {
   assembleChatPrompt,
   buildCanonicalContext,
+  CANONICAL_LAST_MESSAGE_CAP,
   CANONICAL_TOTAL_PROMPT_BUDGET,
 } from './canonicalContext';
 import { EzrabAiRequest, EzrabAiResponse, EzrabAiToolCall, EzrabAiToolResult } from './types';
@@ -223,7 +224,7 @@ export class EzrabAiService {
     // scope (snapshot lintas proyek) tidak membocorkan snapshot lama.
     const toolSectionProbe = assembleChatPrompt('', getToolListText());
     // Panjang seksi di luar blok data (alat + aturan bahasa) — dicadangkan
-    // dari anggaran total agar prompt rakitan ≤ 16.000 karakter.
+    // dari anggaran total agar prompt rakitan ≤ CANONICAL_TOTAL_PROMPT_BUDGET.
     const reservedChars = toolSectionProbe.length;
     const buildWith = (messages: NonNullable<EzrabAiRequest['messages']>) =>
       buildCanonicalContext({
@@ -250,12 +251,14 @@ export class EzrabAiService {
     let prompt = assembleChatPrompt(built.dataBlock, getToolListText());
     // Fix40 — pemangkasan deterministik sebelum kirim: builder kanonis
     // menjamin ≤ anggaran KECUALI baris pesan terakhir yang selalu ikut
-    // utuh (kasus tepi terukur prompt 23.201 > batas gateway 20.000).
-    // Alih-alih gagal CONTEXT_BUDGET_EXCEEDED (jalan buntu retry),
-    // bangun ulang dengan riwayat yang dipangkas bertahap — fakta
-    // terstruktur (snapshot/intake/spek) TIDAK ikut dipangkas karena
-    // ia masuk builder sebagai state, bukan riwayat. Langkah terakhir:
-    // pesan berjalan dipotong berpenanda sebatas ruang yang tersisa.
+    // utuh (kasus tepi terukur prompt 23.201 > batas gateway lama
+    // 20.000). Alih-alih gagal CONTEXT_BUDGET_EXCEEDED (jalan buntu
+    // retry), bangun ulang dengan riwayat yang dipangkas bertahap —
+    // fakta terstruktur (snapshot/intake/spek) TIDAK ikut dipangkas
+    // karena ia masuk builder sebagai state, bukan riwayat. Langkah
+    // terakhir: pesan berjalan dipotong berpenanda sebatas ruang yang
+    // tersisa. Fix41: anggaran naik ke 28.000 (batas gateway 32.000)
+    // sehingga konteks wajar tidak mencapai pemangkasan ini.
     if (prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET) {
       const all = request.messages ?? [];
       const lastMsg = all.length > 0 ? all[all.length - 1] : null;
@@ -272,13 +275,14 @@ export class EzrabAiService {
       if (prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET && lastMsg?.role === 'user') {
         // Potong pesan berjalan berpenanda sebatas ruang tersisa.
         // Basis hitung = panjang EFEKTIF di builder (cap pesan
-        // terakhir 6.000 + penanda builder), bukan panjang mentah —
-        // memotong konten 28.000 → 27.000 tidak mengubah hasil
-        // builder. Iterasi terbatas sampai muat; fakta tetap utuh.
+        // terakhir CANONICAL_LAST_MESSAGE_CAP + penanda builder),
+        // bukan panjang mentah — memotong konten mentah di atas cap
+        // builder tidak mengubah hasil builder. Iterasi terbatas
+        // sampai muat; fakta tetap utuh.
         let content = lastMsg.content ?? '';
         for (let attempt = 0; attempt < 4 && prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET; attempt++) {
           const overflow = prompt.length - CANONICAL_TOTAL_PROMPT_BUDGET;
-          const effective = Math.min(content.length, 6_000);
+          const effective = Math.min(content.length, CANONICAL_LAST_MESSAGE_CAP);
           const room = Math.max(200, effective - overflow - 160);
           content = `${content.slice(0, room)}\n…[pesan dipotong demi batas konteks — fakta kebutuhan tetap di state aplikasi]`;
           built = buildWith([{ ...lastMsg, content }]);
@@ -308,7 +312,8 @@ export class EzrabAiService {
     }
     // Fix40: prompt sistem melewati anggaran gateway = penolakan
     // PAYLOAD_TOO_LARGE sebelum provider dipanggil (akar verifikasi
-    // live Push #40). Resolver menjamin yang dikirim ≤ 19.500.
+    // live Push #40). Resolver menjamin yang dikirim ≤
+    // SYSTEM_PROMPT_BUDGET (30.000 sejak Fix41; batas gateway 32.000).
     const systemPromptResolved = resolveSystemPromptWithinBudget();
     if (systemPromptResolved.compacted) {
       try {

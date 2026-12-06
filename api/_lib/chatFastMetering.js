@@ -213,12 +213,30 @@ export async function runChatFastWithMetering(args) {
     },
     async () => {
       const result = await a.execute();
+      // Fix41 (korespondensi kredit): usage SETIAP attempt terukur
+      // adalah pekerjaan provider nyata — attempt gagal yang membawa
+      // usage terukur (X4) tetap mengonsumsi token. Bukti dikirim
+      // per attempt (usageCalls) agar boundary menagih tepat yang
+      // terjadi, bukan hanya attempt final.
+      const usageCalls = usageCallsFromGatewayResult(result);
       if (!result || result.ok !== true) {
-        // Kegagalan provider: lempar agar boundary melepas reservasi PENUH.
+        // Kegagalan provider: lempar dengan bukti parsial attempt
+        // terukur (bila ada) — boundary men-settle parsial panggilan
+        // yang terjadi dan melepas sisanya; tanpa bukti terukur,
+        // release penuh seperti sebelumnya.
         failedGatewayResult = result || null;
         const err = new Error((result && result.error) || 'PROVIDER_FAILURE');
         err.code = (result && result.errorCode) || 'PROVIDER_FAILURE';
+        if (usageCalls.length > 0) err.usageCalls = usageCalls;
         throw err;
+      }
+      if (usageCalls.length > 0) {
+        return {
+          provider: result.provider || null,
+          model: result.model || null,
+          usageCalls,
+          result,
+        };
       }
       const u = result.usage || null;
       const usage =
@@ -233,11 +251,17 @@ export async function runChatFastWithMetering(args) {
     },
   );
 
-  if (!run.ok && run.status === 'RELEASED' && failedGatewayResult) {
-    // Provider gagal dan reservasi sudah dilepas penuh: teruskan hasil
-    // gateway yang gagal agar handler menjawab seperti kegagalan biasa.
+  if (!run.ok && failedGatewayResult && (run.status === 'RELEASED' || run.partial)) {
+    // Provider gagal: teruskan hasil gateway yang gagal agar handler
+    // menjawab seperti kegagalan biasa. Metering sudah selesai jujur
+    // di boundary — RELEASED penuh (tanpa usage terukur) atau settle
+    // PARSIAL atas attempt terukur (Fix41) / REQUIRES_REVIEW.
     return {
-      metered: true, ok: false, status: 'RELEASED',
+      metered: true, ok: false, status: run.status,
+      partial: run.partial === true,
+      settledCredits: run.settledCredits != null ? run.settledCredits : null,
+      releasedCredits: run.releasedCredits != null ? run.releasedCredits : null,
+      estimateVsActual: run.estimateVsActual || null,
       error: run.error, record: run.record || null, result: failedGatewayResult,
     };
   }
@@ -260,6 +284,47 @@ export async function runChatFastWithMetering(args) {
     metered: true, ok: true, status: run.status, record: run.record || null,
     settledCredits: run.settledCredits != null ? run.settledCredits : null,
     releasedCredits: run.releasedCredits != null ? run.releasedCredits : null,
+    estimateVsActual: run.estimateVsActual || null,
     result: run.result !== undefined ? run.result : null,
   };
+}
+
+/**
+ * Fix41 — bukti usage per attempt dari hasil gateway executeAI
+ * (server-side, sebelum masking klien): setiap attempt dengan usage
+ * terukur (inputTokens+outputTokens integer aman) menjadi satu
+ * panggilan bukti. Attempt tanpa usage terukur TIDAK dikarang
+ * menjadi bukti — ia tidak menyumbang tagihan (dan bila attempt
+ * final tak terukur, jalur usage tunggal lama mengarah ke review).
+ * Hasil kosong → pemanggil memakai jalur usage final lama.
+ */
+export function usageCallsFromGatewayResult(result) {
+  const attempts = result && Array.isArray(result.attempts) ? result.attempts : [];
+  const measured = (u) =>
+    Boolean(u && Number.isSafeInteger(u.inputTokens) && Number.isSafeInteger(u.outputTokens));
+  // Attempt yang melayani (sukses) WAJIB terukur: bila ia tidak
+  // terukur, bukti per-attempt akan tampak "lengkap" padahal panggilan
+  // utama tak terhitung — kembalikan [] agar pemanggil jatuh ke jalur
+  // usage tunggal yang mengarah ke REQUIRES_REVIEW (jujur).
+  if (result && result.ok === true) {
+    const serving = [...attempts].reverse().find((a) => a && a.ok === true);
+    if (serving && !measured(serving.usage)) return [];
+    if (!serving && !measured(result.usage)) return [];
+  }
+  const calls = [];
+  for (const a of attempts) {
+    const u = a && a.usage ? a.usage : null;
+    if (measured(u)) {
+      calls.push({
+        provider: a.provider || null,
+        model: a.model || null,
+        usage: {
+          tokensIn: u.inputTokens,
+          tokensOut: u.outputTokens,
+          tokensCached: u.cachedTokens == null ? 0 : u.cachedTokens,
+        },
+      });
+    }
+  }
+  return calls;
 }

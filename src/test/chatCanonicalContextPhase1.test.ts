@@ -32,7 +32,7 @@ import { aiToolsProviderClient, type AiToolsResult } from '../ai-tools/providerC
 import type { UniversalIntakeContext } from '../ai-tools/ezrab-ai/universalIntake';
 import type { StructuredSpec } from '../ai-tools/ezrab-ai/structuredSpec';
 
-const CANONICAL_SHA256 = '6acd9d2f0d5cf61997b93dc43d935accbaf310bc413e51e11e54e8e08e6b6b08'; // re-baseline 2026-12-06 Fix40: prompt dikompres 20.252 → 15.700 karakter agar di bawah batas gateway systemPrompt 20.000 (aturan LOKASI Fix39 mendorongnya melewati batas → PAYLOAD_TOO_LARGE di semua giliran LLM, verifikasi live Push #40); isi normatif dipertahankan, versi tetap 2.5.0 (was 62e3edbc…; hash HEAD a7c1d60 1c107e9f…)
+const CANONICAL_SHA256 = 'db0d139770a9adacb15f245cc36cac0aeba6b5eae0accba8612177fdccc51d8f'; // re-baseline 2026-12-06 Fix41 (E-11): batas gateway 20.000 → 32.000, prompt kaya v2.6.0 (20.487) dipulihkan dari kompresi Fix40 15.700 (6acd9d2f…); seluruh safeguard + aturan LOKASI utuh
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 /* ------------------------------------------------------------------ */
@@ -214,7 +214,9 @@ describe('P1-02 fakta proyek hadir penuh saat riwayat dipotong', () => {
 /* ------------------------------------------------------------------ */
 describe('P1-03 blok proyek ber-cap & pemotongan observable', () => {
   it('snapshot raksasa: seksi fakta ≤ cap + penanda; nama & total tetap ada', () => {
-    const snap = makeSnapshot('P-BIG', 'Proyek Raksasa', 25, 'Pekerjaan dengan uraian yang sangat panjang '.repeat(4));
+    // Fix41: anggaran fakta 3.500 → 6.000; fixture diperbesar agar
+    // tetap melewati cap BARU (bukti cap + penanda tetap jujur).
+    const snap = makeSnapshot('P-BIG', 'Proyek Raksasa', 40, 'Pekerjaan dengan uraian yang sangat panjang '.repeat(6));
     const built = buildCanonicalContext({
       projectId: 'P-BIG',
       messages: [{ role: 'user', content: 'berapa totalnya?' }],
@@ -391,8 +393,10 @@ describe('P1-08 anggaran total + headroom gateway', () => {
     const prompt = assembleChatPrompt(built.dataBlock, getToolListText());
     expect(prompt.length).toBeLessThanOrEqual(CANONICAL_TOTAL_PROMPT_BUDGET);
     expect(built.report.promptChars).toBeLessThanOrEqual(CANONICAL_TOTAL_PROMPT_BUDGET);
-    // Headroom di bawah batas gateway 20.000 (api/_lib/security.js).
-    expect(prompt.length).toBeLessThanOrEqual(20000 - 4000);
+    // Headroom di bawah batas gateway 32.000 (api/_lib/security.js;
+    // Fix41 E-11: 20.000 → 32.000, anggaran total 16.000 → 28.000,
+    // headroom 4.000 dipertahankan).
+    expect(prompt.length).toBeLessThanOrEqual(32000 - 4000);
     // Fakta tetap hadir meski anggaran ketat.
     expect(built.dataBlock).toContain('Proyek Raksasa');
     // Gateway menerima prompt rakitan ini (validasi asli, bukan tiruan).
@@ -440,8 +444,8 @@ describe('P1-09 regresi: 8 seksi kanonis tetap hadir (Wave D)', () => {
     { id: 'I05', messages: [{ role: 'user', content: 'Jelaskan perbedaan subtotal langsung dan total akhir' }], projectId: 'P-I01', name: 'Proyek I01' },
   ];
 
-  it('system prompt kanonis v2.5.0 tidak berubah (hash + 8 seksi sistem)', () => {
-    expect(EZRAB_AI_PROMPT_VERSION).toBe('2.5.0');
+  it('system prompt kanonis v2.6.0 tidak berubah (hash + 8 seksi sistem)', () => {
+    expect(EZRAB_AI_PROMPT_VERSION).toBe('2.6.0');
     expect(sha256(EZRAB_AI_SYSTEM_PROMPT)).toBe(CANONICAL_SHA256);
     for (const s of ['KEPRIBADIAN', 'BAHASA JAWABAN', 'BATASAN PENTING', 'GROUNDING DATA PROYEK', 'KEJUJURAN SUMBER & KEAMANAN DATA', 'PEMAHAMAN DOMAIN KONSTRUKSI UNIVERSAL', 'ALUR PERCAKAPAN', 'FORMAT JAWABAN']) {
       expect(EZRAB_AI_SYSTEM_PROMPT).toContain(s);

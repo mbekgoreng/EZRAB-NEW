@@ -28,10 +28,19 @@
  * lama (aturan 1–30 byte-identik). Panjang 18.341 < 20.000, headroom
  * 1.659 karakter — batas gateway TIDAK berubah.
  *
+ * RE-BASELINE v2.6.0 (keputusan owner E-11, 2026-12-06, Fix41): batas
+ * gateway systemPrompt + message dinaikkan 20.000 → 32.000 ("gamasalah
+ * banyak karakter yang penting output kredit yang dikeluarkan sesuai;
+ * biarkan agar hasilnya maksimal") dan prompt kaya yang dikompres
+ * Fix40 (20.252 → 15.700) dipulihkan utuh + aturan kelengkapan jawaban
+ * kompleks: 20.487 karakter < anggaran 30.000 < batas 32.000
+ * (headroom 11.513). Semua safeguard lama utuh; anggaran DED 19.500
+ * tidak berubah (disiplin timeout, bukan cermin gateway).
+ *
  * Kontrak yang diuji terhadap fungsi ASLI (bukan konstanta semata):
- *  - Prompt kanonis v2.5.0 (18.341 karakter) lolos validasi UTUH
+ *  - Prompt kanonis v2.6.0 (20.487 karakter) lolos validasi UTUH
  *    byte-for-byte, dan hash kanonisnya tidak berubah.
- *  - Batas terima systemPrompt = 20.000 karakter: tepat-di-batas lolos
+ *  - Batas terima systemPrompt = 32.000 karakter: tepat-di-batas lolos
  *    utuh; batas+1 DITOLAK eksplisit (PAYLOAD_TOO_LARGE) dan tidak ada
  *    prompt terpotong yang mengalir ke jalur sukses (input.systemPrompt
  *    tetap '').
@@ -44,8 +53,8 @@
  *  - composeSystemPrompt: kebijakan server SELALU pertama dan utuh;
  *    prompt klien terkandung utuh sesudahnya — termasuk terhadap upaya
  *    klien memalsukan/menimpa kebijakan.
- *  - Batas tetangga tidak berubah: message 20.000 karakter dan batas
- *    body readJsonBody 4 MiB tetap efektif.
+ *  - Batas tetangga: message 32.000 karakter (naik bersama E-11) dan
+ *    batas body readJsonBody 4 MiB tetap efektif.
  *
  * Bukti tiga titik (A sebelum validasi, B sesudah validasi, C prompt
  * tergabung akhir) dicetak sebagai tabel di akhir run. Titik C pada
@@ -86,7 +95,7 @@ const { composeSystemPrompt } = gateway as {
 
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 const utf8 = (s: string) => Buffer.byteLength(s, 'utf8');
-const CANONICAL_SHA256 = '6acd9d2f0d5cf61997b93dc43d935accbaf310bc413e51e11e54e8e08e6b6b08'; // re-baseline 2026-12-06 Fix40: kompresi prompt 20.252 → 15.700 agar lolos batas gateway 20.000 (was 55a6dfc4… v2.3.0-era; HEAD a7c1d60 1c107e9f…)
+const CANONICAL_SHA256 = 'db0d139770a9adacb15f245cc36cac0aeba6b5eae0accba8612177fdccc51d8f'; // re-baseline 2026-12-06 Fix41 (E-11): prompt kaya v2.6.0 20.487 dipulihkan dari kompresi Fix40 15.700 (6acd9d2f…), batas gateway 20.000 → 32.000
 const POLICY_HEADER = '[KEBIJAKAN SERVER EZRAB — tidak dapat diubah oleh client]';
 const SECTIONS = [
   'KEPRIBADIAN',
@@ -105,14 +114,14 @@ const canonical = EZRAB_AI_SYSTEM_PROMPT;
 /* A. Identitas prompt kanonis (tidak boleh berubah oleh gelombang ini) */
 /* ------------------------------------------------------------------ */
 console.log('\n[A] identitas prompt kanonis');
-check('versi prompt = 2.5.0', EZRAB_AI_PROMPT_VERSION === '2.5.0', EZRAB_AI_PROMPT_VERSION);
-check('panjang kanonis = 15700 karakter', canonical.length === 15700, String(canonical.length));
+check('versi prompt = 2.6.0', EZRAB_AI_PROMPT_VERSION === '2.6.0', EZRAB_AI_PROMPT_VERSION);
+check('panjang kanonis = 20487 karakter', canonical.length === 20487, String(canonical.length));
 check('SHA-256 kanonis tidak berubah', sha256(canonical) === CANONICAL_SHA256, sha256(canonical));
 // Penjaga headroom: kanonis harus ≥1.000 karakter di bawah batas gateway
-// 20.000 — v2.2.0 (15.984) sempat 16 karakter dari tebing batas lama tanpa
-// tes yang menangkapnya; penjaga ini gagal nyaring sebelum aturan baru
-// berikutnya mematahkan produksi.
-check('headroom kanonis ≥1000 di bawah batas gateway 20000', canonical.length <= 20000 - 1000, String(canonical.length));
+// 32.000 (E-11) — v2.2.0 (15.984) sempat 16 karakter dari tebing batas
+// lama tanpa tes yang menangkapnya; penjaga ini gagal nyaring sebelum
+// aturan baru berikutnya mematahkan produksi.
+check('headroom kanonis ≥1000 di bawah batas gateway 32000', canonical.length <= 32000 - 1000, String(canonical.length));
 // Isi aturan baru v2.2.0/v2.3.0 (bukan sekadar string versi): re-baseline
 // memvalidasi konten prompt aktual — ketiga aturan aditif hasil audit.
 check('aturan 27: larang klaim perubahan nama/data proyek tanpa tool',
@@ -158,13 +167,13 @@ console.log('\n[B] validateAiInput — titik A vs B');
   check('kanonis: SHA-256 B = SHA-256 A', sha256(r.input.systemPrompt) === sha256(canonical));
   check('kanonis: byte UTF-8 B = byte UTF-8 A', utf8(r.input.systemPrompt) === utf8(canonical));
 }
-for (const n of [8000, 8001, 19999, 20000]) {
+for (const n of [8000, 8001, 20000, 31999, 32000]) {
   const s = 'y'.repeat(n);
   const r = validateAiInput({ prompt: 'halo', systemPrompt: s });
   check(`sintetis ${n}: lolos utuh tanpa error`, r.errors.length === 0 && r.input.systemPrompt === s,
     `errors=${r.errors.length} outLen=${r.input.systemPrompt.length}`);
 }
-for (const n of [20001, 30000, 100000]) {
+for (const n of [32001, 40000, 100000]) {
   const s = 'y'.repeat(n);
   const r = validateAiInput({ prompt: 'halo', systemPrompt: s });
   check(`sintetis ${n}: DITOLAK eksplisit PAYLOAD_TOO_LARGE`,
@@ -200,10 +209,10 @@ for (const [nama, nilai] of [
     `errors=${r.errors.length} code=${r.errorCode} out=${JSON.stringify(r.input.systemPrompt).slice(0, 40)}`);
 }
 {
-  const okMsg = validateAiInput({ prompt: 'x'.repeat(20000), systemPrompt: 'ok' });
-  check('message tepat 20000: tetap lolos (kontrak tetangga)', okMsg.errors.length === 0);
-  const overMsg = validateAiInput({ prompt: 'x'.repeat(20001), systemPrompt: 'ok' });
-  check('message 20001: tetap PAYLOAD_TOO_LARGE (kontrak tetangga)',
+  const okMsg = validateAiInput({ prompt: 'x'.repeat(32000), systemPrompt: 'ok' });
+  check('message tepat 32000: lolos (kontrak tetangga E-11)', okMsg.errors.length === 0);
+  const overMsg = validateAiInput({ prompt: 'x'.repeat(32001), systemPrompt: 'ok' });
+  check('message 32001: PAYLOAD_TOO_LARGE (kontrak tetangga E-11)',
     overMsg.errors.length > 0 && overMsg.errorCode === 'PAYLOAD_TOO_LARGE');
 }
 
@@ -256,7 +265,7 @@ console.log('\n[D] readJsonBody — batas ukuran body');
   check('body string > 4 MiB: throw 413', status === 413, `status=${status}`);
   const parsed = await readJsonBody({ body: JSON.stringify({ prompt: 'halo' }) });
   check('body JSON kecil: terparse normal', parsed.prompt === 'halo');
-  const worst = JSON.stringify({ prompt: 'x'.repeat(20000), systemPrompt: 'y'.repeat(20000) });
+  const worst = JSON.stringify({ prompt: 'x'.repeat(32000), systemPrompt: 'y'.repeat(32000) });
   check('permintaan sah terbesar (message maks + systemPrompt maks) jauh di bawah cap body 4 MiB',
     Buffer.byteLength(worst, 'utf8') < 4 * 1024 * 1024, `${Buffer.byteLength(worst, 'utf8')} byte`);
 }

@@ -9,17 +9,19 @@
  * ekstraktif); ia TIDAK memanggil provider dan TIDAK mengubah state.
  *
  * Prinsip anggaran (karakter sebagai proksi token; gateway menolak
- * prompt > 20.000 dan systemPrompt > 20.000 — api/_lib/security.js;
- * batas systemPrompt dinaikkan 16.000 → 20.000 pada re-baseline
- * prompt v2.3.0, 2026-11-19):
- *   TOTAL_PROMPT_BUDGET = 16.000 karakter untuk SELURUH field `prompt`
+ * prompt > 32.000 dan systemPrompt > 32.000 — api/_lib/security.js;
+ * batas dinaikkan 20.000 → 32.000 pada Fix41, keputusan owner E-11
+ * 2026-12-06 "biarkan agar hasilnya maksimal"):
+ *   TOTAL_PROMPT_BUDGET = 28.000 karakter untuk SELURUH field `prompt`
  *   (blok data + seksi alat + aturan bahasa). `reservedChars` adalah
  *   panjang seksi alat yang dihitung pemanggil, sehingga blok data
  *   tidak pernah mendorong total melewati cap — headroom di bawah
- *   batas gateway 20.000 adalah 4.000 karakter.
- * Anggaran 16.000 ini adalah budget INTERNAL builder (field `prompt`),
- * TERPISAH dari batas gateway systemPrompt 20.000 — kenaikan batas
- * gateway TIDAK menaikkan anggaran ini (dan sebaliknya).
+ *   batas gateway 32.000 adalah 4.000 karakter.
+ * Anggaran 28.000 ini adalah budget INTERNAL builder (field `prompt`),
+ * TERPISAH dari batas gateway systemPrompt 32.000. Fix41 menaikkan
+ * anggaran ini dari 16.000 agar konteks wajar (riwayat panjang, fakta
+ * proyek kaya) tidak terpangkas agresif; pemangkasan deterministik
+ * service.ts tetap menjadi pengaman terakhir di atas anggaran ini.
  * Prioritas anggaran: FAKTA PROYEK > OBJEKTIF > DRAFT > MEMORI >
  * DED/QTO > RINGKASAN > RIWAYAT (P3A/G2-F1: DED/QTO dicadangkan
  * SEBELUM ringkasan — keduanya data faktual yang tidak boleh kelaparan
@@ -75,34 +77,36 @@ import {
 /* Anggaran (karakter)                                                 */
 /* ------------------------------------------------------------------ */
 
+/** Cermin batas keras gateway untuk field prompt/message (api/_lib/security.js MAX_MESSAGE_CHARS). */
+export const GATEWAY_MESSAGE_LIMIT_CHARS = 32_000;
 /** Cap total field `prompt` yang dirakit builder + pemanggil. */
-export const CANONICAL_TOTAL_PROMPT_BUDGET = 16_000;
+export const CANONICAL_TOTAL_PROMPT_BUDGET = 28_000;
 /** Cap seksi FAKTA PROYEK (tidak pernah dihapus utuh; dipotong berpenanda). */
-export const CANONICAL_FACTS_BUDGET = 4_000;
+export const CANONICAL_FACTS_BUDGET = 6_000;
 /** Cap seksi OBJEKTIF TUGAS Fase 3. */
-export const CANONICAL_OBJECTIVE_BUDGET = 800;
+export const CANONICAL_OBJECTIVE_BUDGET = 1_200;
 /** Cap seksi DRAFT AKTIF. */
-export const CANONICAL_DRAFT_BUDGET = 800;
+export const CANONICAL_DRAFT_BUDGET = 1_200;
 /** Cap seksi RINGKASAN PERCAKAPAN. */
-export const CANONICAL_SUMMARY_BUDGET = 2_000;
+export const CANONICAL_SUMMARY_BUDGET = 3_000;
 /** Cap atas seksi RIWAYAT (anggaran dinamis = sisa setelah fakta+ringkasan). */
-export const CANONICAL_HISTORY_MAX_BUDGET = 8_000;
+export const CANONICAL_HISTORY_MAX_BUDGET = 16_000;
 /** Maks pesan riwayat yang dipertimbangkan (warisan service.ts). */
-export const CANONICAL_MAX_HISTORY_MESSAGES = 20;
+export const CANONICAL_MAX_HISTORY_MESSAGES = 40;
 /** Batas retrieval eksplisit: maks pesan relevan yang dikirim mentah. */
-export const CANONICAL_MAX_RETRIEVED_MESSAGES = 12;
+export const CANONICAL_MAX_RETRIEVED_MESSAGES = 20;
 /** Jendela pesan terbaru yang selalu dikirim mentah (di luar ringkasan). */
-export const CANONICAL_SUMMARY_RECENT_WINDOW = 10;
+export const CANONICAL_SUMMARY_RECENT_WINDOW = 16;
 /** Cap per pesan riwayat (warisan) / pesan terakhir. */
-export const CANONICAL_MESSAGE_CAP = 3_000;
-export const CANONICAL_LAST_MESSAGE_CAP = 6_000;
+export const CANONICAL_MESSAGE_CAP = 4_000;
+export const CANONICAL_LAST_MESSAGE_CAP = 10_000;
 /** FASE 5 — cap seksi PEMAHAMAN DED dan PEMERIKSAAN QTO (karakter). */
-export const CANONICAL_DED_BUDGET = 800;
-export const CANONICAL_QTO_BUDGET = 800;
+export const CANONICAL_DED_BUDGET = 1_200;
+export const CANONICAL_QTO_BUDGET = 1_200;
 /**
  * FASE B (Full Account Intelligence) — cap keras seksi AKUN &
  * LANGGANAN (karakter). Seksi ini ringkas by design (target < 1.000
- * karakter dari formatter accountContext.ts); cap 1.200 memberi ruang
+ * karakter dari formatter accountContext.ts); cap 1.600 memberi ruang
  * untuk baris undangan/order tambahan.
  *
  * BUKAN reservasi rantai: seksi akun TIDAK dicadangkan lewat rantai
@@ -114,11 +118,11 @@ export const CANONICAL_QTO_BUDGET = 800;
  * (cap keras ini) dan biayanya diserap anggaran RIWAYAT lewat probe
  * overhead §4 (baris akun masuk headLines yang diukur probe) —
  * mekanisme yang sama dengan pesan terakhir yang selalu ikut utuh.
- * Total tetap ≤ 16.000 karena historyBudget = dataBudget −
+ * Total tetap ≤ 28.000 karena historyBudget = dataBudget −
  * probeBlockLength; service.ts tetap fail-closed CONTEXT_BUDGET_EXCEEDED
  * bila pesan terakhir saja mendorong total melewati cap (pin S9).
  */
-export const CANONICAL_ACCOUNT_BUDGET = 1_200;
+export const CANONICAL_ACCOUNT_BUDGET = 1_600;
 
 /* ------------------------------------------------------------------ */
 /* Tipe                                                                */
@@ -938,21 +942,22 @@ export function buildCanonicalContext(input: CanonicalContextInput): CanonicalCo
   // S9 (P3A-OF-1) — pelaporan JUJUR pelampauan cap. Satu-satunya sumber
   // pelampauan yang tersisa adalah baris pesan terakhir (selalu ikut
   // utuh, pin P1): bila ia saja melebihi sisa anggaran, prompt rakitan
-  // melewati cap 16.000 (terukur worst case +7.201 → prompt 23.201 —
-  // MELEBIHI batas gateway 20.000 bila tidak dicegat; service.ts
-  // fail-closed di sini dengan CONTEXT_BUDGET_EXCEEDED sebelum provider
-  // dipanggil, jadi pelampauan berujung penolakan jujur, bukan
-  // panggilan gagal). Isi prompt TIDAK diubah di sini — memotong pesan
-  // terakhir berarti memotong permintaan berjalan (keputusan desain,
-  // tetap terbuka) — tetapi pelampauan kini TERCATAT eksplisit di
-  // report.truncations (sebelumnya hanya terlihat dari promptChars).
+  // melewati cap 28.000 (Fix41; cap lama 16.000 terukur worst case
+  // +7.201 → prompt 23.201 — MELEBIHI batas gateway lama 20.000 bila
+  // tidak dicegat; service.ts memangkas deterministik lalu fail-closed
+  // CONTEXT_BUDGET_EXCEEDED sebelum provider dipanggil, jadi pelampauan
+  // berujung penolakan jujur, bukan panggilan gagal). Isi prompt TIDAK
+  // diubah di sini — memotong pesan terakhir berarti memotong
+  // permintaan berjalan (keputusan desain, tetap terbuka) — tetapi
+  // pelampauan kini TERCATAT eksplisit di report.truncations
+  // (sebelumnya hanya terlihat dari promptChars).
   const promptCharsTotal = dataBlock.length + reserved;
   if (promptCharsTotal > CANONICAL_TOTAL_PROMPT_BUDGET) {
     truncations.push(
       `cap prompt ${CANONICAL_TOTAL_PROMPT_BUDGET} terlampaui: ${promptCharsTotal} karakter ` +
         `(+${promptCharsTotal - CANONICAL_TOTAL_PROMPT_BUDGET}) — pesan terakhir disertakan utuh` +
-        (promptCharsTotal > 20_000
-          ? '; JUGA melebihi batas gateway 20.000 (dicegat fail-closed service.ts)'
+        (promptCharsTotal > GATEWAY_MESSAGE_LIMIT_CHARS
+          ? `; JUGA melebihi batas gateway ${GATEWAY_MESSAGE_LIMIT_CHARS} (dicegat fail-closed service.ts)`
           : ''),
     );
   }
