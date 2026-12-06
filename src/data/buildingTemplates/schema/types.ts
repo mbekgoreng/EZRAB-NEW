@@ -33,7 +33,16 @@ export type WorkItemValidationStatus =
   | 'user_input_required'
   | 'needs_review'
   | 'blocked'
-  | 'verified';
+  | 'verified'
+  /**
+   * FIX37-8: item TIDAK BERLAKU untuk parameter saat ini (mis. pelat
+   * lantai 2 / balok lantai / tangga pada rumah 1 lantai). Engine
+   * MENGELUARKAN item ini dari hasil generate — bukan item bervolume
+   * 0 berharga Rp0, dan bukan item tak berharga: pekerjaannya memang
+   * tidak ada pada spesifikasi ini. Alasan eksklusi dinyatakan di
+   * assumptionsUsed/warnings hasil quantityRule.
+   */
+  | 'not_applicable';
 
 /**
  * REMEDIASI INTEGRITAS (S1–S4 + Fase 8): status harga per item yang dapat
@@ -63,6 +72,19 @@ export interface UnpricedItemInfo {
   name: string;
   ahspCode?: string;
   priceStatus: ItemPriceStatus;
+  reason: string;
+}
+
+/**
+ * FIX37-8: item yang dikeluarkan engine karena tidak berlaku untuk
+ * parameter saat ini (quantityRule berstatus 'not_applicable').
+ * Dicatat agar permukaan hasil dapat menyatakannya secara jujur —
+ * item ini BUKAN bagian RAB dan BUKAN item tak berharga.
+ */
+export interface ExcludedItemInfo {
+  workItemId: string;
+  wbsCode: string;
+  name: string;
   reason: string;
 }
 
@@ -301,6 +323,13 @@ export interface TemplateGenerationResult {
    */
   unpricedItems?: UnpricedItemInfo[];
   unpricedItemCount?: number;
+  /**
+   * FIX37-8: item yang dikeluarkan karena tidak berlaku untuk
+   * parameter saat ini (mis. struktur lantai 2 pada rumah 1
+   * lantai). Tidak masuk workItems/total; dicatat untuk dinyatakan
+   * apa adanya di permukaan hasil.
+   */
+  excludedItems?: ExcludedItemInfo[];
   /**
    * REMEDIASI (Fase 5/S5): keterbatasan cakupan — dari template.limitations
    * ditambah catatan cakupan yang diturunkan engine (mis. kategori wajib

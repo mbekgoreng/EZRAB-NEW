@@ -762,10 +762,11 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
   // 04. PEKERJAAN STRUKTUR BETON BERTULANG — LANTAI 2 (G1 2026-11-30)
   // Tiga item ini HILANG dari daftar bersama (temuan audit §3.1): pelat
   // lantai 2, balok lantai, dan tangga. Ketiganya hanya berlaku pada rumah
-  // ≥2 lantai — pada 1 lantai volumenya 0 (item tetap tercantum agar daftar
-  // bersama konsisten di ke-8 template; engine tidak punya mekanisme
-  // eksklusi kondisional per template, sama seperti patokan katalog yang
-  // mengunci kedua item ini di balik condition num_floors >= 2).
+  // ≥2 lantai. FIX37-8 (kegagalan live Push #37): pada 1 lantai ketiganya
+  // dulu tampil sebagai baris volume 0 / Rp0 di RAB 1 lantai — kini
+  // quantityRule-nya berstatus 'not_applicable' dan engine MENGELUARKAN
+  // item tidak berlaku dari hasil generate (mekanisme eksklusi
+  // kondisional engine; daftar bersama tetap konsisten di ke-8 template).
   // Harga: kode A.4.1.1.6/7/8 adalah kode patokan katalog — TIDAK ada tarif
   // resmi di katalog AHSP resmi 2026 (katalog resmi hanya punya komponen
   // bekisting/tuang pelat/balok/tangga, bukan analisis komposit per m³-nya).
@@ -816,7 +817,9 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
           `Penampang balok ${bw}×${bh} m dari asumsi balok_lantai template (ruko 20/40 cm, rumah 2 lantai 20/30 cm); fallback 20/30 cm bila template tidak mendeklarasikannya.`,
           'Panjang balok mengikuti pola sloof/ring balok (keliling luar + partisi dalam).',
         ],
-        status: 'calculated',
+        // FIX37-8: pada 1 lantai item ini TIDAK BERLAKU — engine
+        // mengeluarkannya dari RAB (bukan baris volume 0 / Rp0).
+        status: floors >= 2 ? 'calculated' : 'not_applicable',
         confidence: floors >= 2 ? 0.92 : 1.0,
         requiresReview: false,
         warnings: [],
@@ -871,7 +874,9 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
           `Tebal pelat ${tebal} m dari asumsi slab_thickness template (fallback 0,12 m SNI 2847).`,
           'Tidak ada pelat lantai 2 pada rumah 1 lantai — volume 0.',
         ],
-        status: 'calculated',
+        // FIX37-8: pada 1 lantai item ini TIDAK BERLAKU — engine
+        // mengeluarkannya dari RAB (bukan baris volume 0 / Rp0).
+        status: floors >= 2 ? 'calculated' : 'not_applicable',
         confidence: floors >= 2 ? 0.94 : 1.0,
         requiresReview: false,
         warnings: [],
@@ -921,7 +926,9 @@ export const HOUSE_TYPE_36_WORK_ITEMS: TemplateWorkItem[] = [
           'Volume tipikal 1 unit tangga beton bertulang 2,5 m³ mengikuti patokan katalog (1 flight + bordes, lebar ±1 m) — belum diturunkan dari tinggi lantai karena template tidak punya parameter anak tangga.',
           'Tidak ada tangga pada rumah 1 lantai — volume 0.',
         ],
-        status: 'calculated',
+        // FIX37-8: pada 1 lantai item ini TIDAK BERLAKU — engine
+        // mengeluarkannya dari RAB (bukan baris volume 0 / Rp0).
+        status: floors >= 2 ? 'calculated' : 'not_applicable',
         confidence: floors >= 2 ? 0.90 : 1.0,
         requiresReview: false,
         warnings: [],

@@ -223,7 +223,11 @@ async function main(): Promise<void> {
   const r = buildDirectRab('buatkan rab rumah type 36');
   check('1a buildDirectRab T36 menghasilkan hasil', r !== null);
   const direct = r!;
-  eq('1b draft: 38 item', direct.calc.items.length, 38);
+  // FIX37-8: 38 → 35 — balok lantai, pelat lantai 2, dan tangga
+  // (item lantai-2 bervolume 0/Rp0) kini dikeluarkan engine dari
+  // rumah 1 lantai dan dinyatakan terpisah; total golden tidak
+  // bergerak (ketiganya menyumbang 0).
+  eq('1b draft: 35 item', direct.calc.items.length, 35);
   const unpriced = direct.calc.items.filter((i) => !(i.unitPrice > 0));
   eq('1c draft: 0 item tak berharga (MP-B1: kloset + 7 item baru berharga benchmark; draf LENGKAP)', unpriced.length, 0);
   check('1d kloset berharga benchmark Rp518.338 (INA C2 terpasang, bukan 0)',

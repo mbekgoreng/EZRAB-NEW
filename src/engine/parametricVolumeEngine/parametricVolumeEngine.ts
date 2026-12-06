@@ -7,6 +7,7 @@ import {
   WorkItemValidationStatus,
   ItemPriceStatus,
   UnpricedItemInfo,
+  ExcludedItemInfo,
 } from '../../data/buildingTemplates/schema/types';
 import { masterBuildingTemplateRegistry } from '../../data/buildingTemplates/masterTemplateRegistry';
 import { ALL_OFFICIAL_AHSP_ITEMS } from '../../data/nationalCostDatabase/masterRegistry';
@@ -541,6 +542,9 @@ export class ParametricVolumeEngine {
     let ambiguousItemCount = 0;
     // REMEDIASI Fase 8: item yang tidak dapat dihargai secara sah.
     const unpricedItems: UnpricedItemInfo[] = [];
+    // FIX37-8: item tidak berlaku (dikeluarkan) + hitungan volume nol.
+    const excludedItems: ExcludedItemInfo[] = [];
+    let zeroQuantityCount = 0;
     const allWarnings: string[] = [...valResult.warnings];
     const allErrors: string[] = [];
 
@@ -572,6 +576,30 @@ export class ParametricVolumeEngine {
         volRes.errors.push(`Invalid quantity: ${quantity}`);
         volRes.status = 'blocked';
         quantity = 0;
+      }
+
+      // FIX37-8 — EKSKLUSI KONDISIONAL: quantityRule berstatus
+      // 'not_applicable' berarti pekerjaan ini tidak ada pada
+      // parameter saat ini (mis. pelat lantai 2 / balok lantai /
+      // tangga pada rumah 1 lantai — kegagalan live Push #37:
+      // ketiganya tampil sebagai baris volume 0 / Rp0). Item
+      // dikeluarkan dari hasil generate: bukan baris Rp0 senyap
+      // dan bukan item tak berharga. Alasan dinyatakan dari
+      // warnings/assumptionsUsed rule agar permukaan hasil dapat
+      // menyatakannya apa adanya.
+      if (volRes.status === 'not_applicable') {
+        const reason =
+          (volRes.warnings && volRes.warnings[0]) ||
+          (volRes.assumptionsUsed && volRes.assumptionsUsed[0]) ||
+          'Tidak berlaku untuk parameter saat ini.';
+        excludedItems.push({
+          workItemId: item.stableId,
+          wbsCode: item.wbsCode,
+          name: item.name,
+          reason,
+        });
+        allWarnings.push(`TIDAK BERLAKU: "${item.name}" dikeluarkan dari RAB — ${reason}`);
+        continue;
       }
 
       // Resolve AHSP and Unit Price
@@ -653,6 +681,20 @@ export class ParametricVolumeEngine {
         allWarnings.push(`${priceStatus}: "${item.name}" — ${reason} Item TIDAK dihitung ke total.`);
       }
 
+      // FIX37-8 — GERBANG VOLUME NOL: item bervolume 0 yang BUKAN
+      // 'not_applicable' (dan bukan blocked/error) tidak boleh
+      // tampil senyap sebagai Rp0. Volumenya belum dapat dihitung
+      // dari parameter saat ini: item ditandai perlu review,
+      // dinyatakan di peringatan, dan total menjadi INCOMPLETE
+      // (PARSIAL) sampai spesifikasinya dilengkapi.
+      const zeroQuantity = quantity === 0 && volRes.status !== 'blocked';
+      if (zeroQuantity) {
+        zeroQuantityCount++;
+        allWarnings.push(
+          `VOLUME_NOL: "${item.name}" volume terhitung 0 dari parameter saat ini — item belum dapat dihitung dan tidak menyumbang total; lengkapi spesifikasinya.`
+        );
+      }
+
       if (volRes.warnings && volRes.warnings.length > 0) {
         allWarnings.push(...volRes.warnings);
       }
@@ -686,6 +728,7 @@ export class ParametricVolumeEngine {
         confidence: volRes.confidence,
         requiresReview:
           volRes.requiresReview ||
+          zeroQuantity ||
           priceStatus === 'PRICE_UNAVAILABLE' ||
           priceStatus === 'UNIT_MISMATCH' ||
           priceStatus === 'AHSP_UNRESOLVED',
@@ -718,7 +761,8 @@ export class ParametricVolumeEngine {
     const hasBlockedOrError = generatedWorkItems.some(
       (w) => w.status === 'blocked' || (w.errors && w.errors.length > 0)
     );
-    const hasUnresolvedTotal = hasBlockedOrError || ambiguousItemCount > 0 || unpricedItems.length > 0;
+    const hasUnresolvedTotal =
+      hasBlockedOrError || ambiguousItemCount > 0 || unpricedItems.length > 0 || zeroQuantityCount > 0;
     const totalStatus: 'VERIFIED' | 'INDICATIVE' | 'INCOMPLETE' = hasUnresolvedTotal
       ? 'INCOMPLETE'
       : fabricatedDirectCost > 0
@@ -802,11 +846,13 @@ export class ParametricVolumeEngine {
       errors: Array.from(new Set(allErrors)),
       // REMEDIASI Fase 8: hasil parsial (ada item tak berharga) tidak boleh
       // dinyatakan siap final untuk spreadsheet.
-      isReadyForSpreadsheet: allErrors.length === 0 && unpricedItems.length === 0,
+      isReadyForSpreadsheet: allErrors.length === 0 && unpricedItems.length === 0 && zeroQuantityCount === 0,
       calculationTimestamp: new Date().toISOString(),
       // REMEDIASI Fase 8: daftar item tak berharga + hitungannya.
       unpricedItems,
       unpricedItemCount: unpricedItems.length,
+      // FIX37-8: item tidak berlaku yang dikeluarkan engine.
+      excludedItems,
       // REMEDIASI Fase 5: keterbatasan cakupan (template + turunan engine).
       limitations,
     };

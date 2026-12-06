@@ -413,8 +413,50 @@ export function isRevisionStallText(text: string): boolean {
 const REVISION_VERBS_RE =
   /\b(ubah|ganti|gantikan|turunkan|naikkan|kurangi|tambah|tambahkan|jadi|menjadi|revisi|perbaiki|hilangkan|hapus|kecilkan|besarkan|murahkan|naikin|turunin|gantiin|kurangin|tambahin|change|replace|reduce|increase|decrease|add|make|revise|update|fix|remove|drop|shrink|enlarge)\b/;
 
-/** Permintaan RAB BARU ("buatkan ... rab") — BUKAN revisi. */
-const NEW_RAB_RE = /\b(buatkan|bikin|buat|buatlah|make|create|build)\b[^.!?]{0,60}\brab\b/i;
+/**
+ * Permintaan RAB/estimasi BARU — BUKAN revisi (FIX37-7, kegagalan
+ * live Push #37: "i want to make house type 36, make the estimate"
+ * dijawab pesan "tidak ada draft untuk direvisi" karena pola lama
+ * hanya mengenal objek "rab" dan kata kerja lemah "make" + angka
+ * tipe terbaca revisi). Objek estimasi Inggris ("estimate", "boq",
+ * "cost plan") sama sahnya dengan "rab", dan pembuatan bangunan
+ * berspek ("make house type 36") adalah permintaan baru. Kata
+ * revisi EKSPLISIT (change/revise/ubah/ganti...) membatalkan
+ * klasifikasi baru — "change the house type to 45" tetap revisi,
+ * "estimate the cost to replace the roof" tetap revisi.
+ */
+const NEW_ESTIMATE_OBJECT_RE =
+  /\b(buatkan|bikin|buat|buatlah|susun|make|create|build|prepare|generate|calculate|estimate|hitung|hitungkan)\b[^.!?]{0,60}\b(rab|estimate|estimation|boq|bill of quantities|cost plan|budget plan)\b/i;
+const NEW_BUILDING_ESTIMATE_RE =
+  /\b(buatkan|bikin|buat|susun|make|create|build|generate)\b[^.!?]{0,60}\b(house|home|rumah|building|gedung|villa|kantor|office|gudang|warehouse|ruko|hotel|apartemen|apartment|sekolah|school|masjid|mosque)\b[^.!?]{0,40}(\b(?:type|tipe)\s*\d+|\d+\s*(?:m2|m²|sqm|sq\s*m|square\s*meters?)|\d+\s*(?:lantai|floors?|storeys?|stories)\b|\bestimate\b)/i;
+/** Kata revisi eksplisit (ID + EN) — penanda perubahan yang tegas. */
+const EXPLICIT_REVISION_RE =
+  /\b(revise|change|replace|update|modify|adjust|remove|drop|reduce|increase|decrease|shrink|enlarge|bigger|smaller|cheaper|ubah|ganti|gantikan|revisi|perbaiki|hapus|hilangkan|turunkan|naikkan|kurangi|tambah|tambahkan|murahkan|kecilkan|besarkan|lebih\s+(?:besar|kecil|murah|mahal))\b/i;
+
+/** Permintaan membuat RAB/estimasi baru (ID + EN) — bukan revisi. */
+export function looksLikeNewEstimateRequest(text: string): boolean {
+  const t = (text ?? '').toLowerCase();
+  if (!t.trim()) return false;
+  if (EXPLICIT_REVISION_RE.test(t)) return false;
+  return NEW_ESTIMATE_OBJECT_RE.test(t) || NEW_BUILDING_ESTIMATE_RE.test(t);
+}
+
+/**
+ * Penanda revisi EKSPLISIT: kata revisi tegas, penyebutan draft,
+ * atau instruksi ubah komponen berangka ("make the pool 40m2",
+ * "kolam jadi 40m2" — kata kerjanya lemah tetapi sasarannya
+ * perubahan komponen yang pasti). Dipakai gerbang view: pesan
+ * "belum ada draft" hanya untuk revisi eksplisit; permintaan
+ * pembuatan baru tanpa draft masuk jalur pembuatan draft/brief.
+ */
+export function hasExplicitRevisionMarker(text: string): boolean {
+  const t = (text ?? '').toLowerCase();
+  if (!t.trim()) return false;
+  if (EXPLICIT_REVISION_RE.test(t)) return true;
+  if (/\b(draft|draf)\b/.test(t)) return true;
+  if (COMPONENT_NOUN_RE.test(t) && /\d/.test(t)) return true;
+  return false;
+}
 
 /** Kata benda komponen/item — konteks bahwa pesan menyangkut draft. */
 const COMPONENT_NOUN_RE =
@@ -434,7 +476,7 @@ const COMPONENT_NOUN_RE =
  */
 export function looksLikeNeedsSpecCorrection(t: string): boolean {
   if (/\b(?:luas(?:\s+bangunan)?|lb)\s*(?:=|sekitar|kurang lebih|jadi|menjadi)?\s*\d/.test(t)) return true;
-  if (/\b\d+\s*lantai\b|\blantai\s*\d/.test(t)) return true;
+  if (/\b\d+\s*(?:lantai|floors?|storeys?|stories)\b|\b(?:lantai|floors?)\s*\d/.test(t)) return true;
   if (
     /\b(kamar\s*tidur|kamar\s*mandi|bedrooms?|bathrooms?)\b[^.!?]{0,24}\d|\b\d+\s*kamar\b/.test(
       t,
@@ -454,7 +496,7 @@ export function looksLikeNeedsSpecCorrection(t: string): boolean {
 export function looksLikeDraftRevisionRequest(text: string): boolean {  const t = (text ?? '').toLowerCase();
   if (!t.trim()) return false;
   if (isRabFinalizeText(text)) return false;
-  if (NEW_RAB_RE.test(t)) return false;
+  if (looksLikeNewEstimateRequest(t)) return false;
   if (!REVISION_VERBS_RE.test(t)) return false;
   if (looksLikeNeedsSpecCorrection(t)) return false;
   // Konteks draft: kata "draft"/"item", nama komponen/item, angka
@@ -491,9 +533,9 @@ export function hasRevisionComponentNoun(text: string): boolean {
   return COMPONENT_NOUN_RE.test((text ?? '').toLowerCase());
 }
 
-/** Apakah pesan berbentuk permintaan RAB BARU ("buatkan ... rab"). */
+/** Apakah pesan berbentuk permintaan RAB/estimasi BARU (ID + EN). */
 export function looksLikeNewRabRequest(text: string): boolean {
-  return NEW_RAB_RE.test((text ?? '').toLowerCase());
+  return looksLikeNewEstimateRequest(text);
 }
 
 /* ------------------------------------------------------------------ */

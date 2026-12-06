@@ -965,7 +965,11 @@ if (t36Grade) {
   const shownRows = countItemsAtConcreteGrade(t36Grade.calc.items.map((it) => it.name), target250);
   const disclosure = (t36Grade.warnings ?? []).find((w) => w.includes('Mutu beton K-250')) ?? '';
   const disclosed = Number(disclosure.match(/diterapkan ke (\d+) item/)?.[1] ?? -1);
-  check('L18 minor: pengungkapan direct = baris tabel K-250', disclosed === shownRows && shownRows === 5);
+  // FIX37-8: balok lantai + tangga kini dikeluarkan dari rumah
+  // 1 lantai (eksklusi kondisional engine) — baris bermutu K-250
+  // tinggal 3 (sloof, kolom, ring balok). Invarian yang dijaga
+  // tetap: pengungkapan == baris tabel tampil (3 == 3 terverifikasi).
+  check('L18 minor: pengungkapan direct = baris tabel K-250', disclosed === shownRows && shownRows === 3);
 }
 
 /* ================================================================== */

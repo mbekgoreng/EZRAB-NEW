@@ -16,7 +16,7 @@
  * background z-index 0, vignette biru tua ::before z-index 1,
  * adegan SVG maskot z-index 2, titik z-index 3 (sliding-auth.css).
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export const STAGE_BACKGROUNDS = [
   { src: '/images/login-bg-kantor.webp', name: 'Kantor Estimator' },
@@ -43,6 +43,7 @@ function useMediaQuery(query: string): boolean {
 }
 
 export const StageBackgroundRotator: React.FC = () => {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [active, setActive] = useState(0);
   const [hoverPaused, setHoverPaused] = useState(false);
   const [docHidden, setDocHidden] = useState(
@@ -67,6 +68,32 @@ export const StageBackgroundRotator: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
+  // FIX37-5b (kegagalan live Push #37: hover panel tidak menghentikan
+  // rotasi). Handler lama menempel di kontainer rotator, tetapi SVG
+  // maskot adalah SAUDARA rotator yang menutupi panel — mouseenter
+  // tidak pernah terpicu di rotator saat kursor di atas SVG. Jeda
+  // kini didengarkan di level .stage-panel (pointerenter/leave
+  // mempertimbangkan seluruh keturunan panel, termasuk SVG dan
+  // titik indikator); fokus keyboard di dalam panel juga menjeda
+  // agar rotasi tidak berganti saat pengguna menavigasi titik.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const panel: HTMLElement = root.closest('.stage-panel') ?? root;
+    const pause = () => setHoverPaused(true);
+    const resume = () => setHoverPaused(false);
+    panel.addEventListener('pointerenter', pause);
+    panel.addEventListener('pointerleave', resume);
+    panel.addEventListener('focusin', pause);
+    panel.addEventListener('focusout', resume);
+    return () => {
+      panel.removeEventListener('pointerenter', pause);
+      panel.removeEventListener('pointerleave', resume);
+      panel.removeEventListener('focusin', pause);
+      panel.removeEventListener('focusout', resume);
+    };
+  }, []);
+
   const rotating = !reducedMotion && stageVisible && !hoverPaused && !docHidden;
 
   useEffect(() => {
@@ -84,10 +111,11 @@ export const StageBackgroundRotator: React.FC = () => {
 
   return (
     <div
+      ref={rootRef}
       className="stage-bg-rotator"
       data-active-bg={active}
-      onMouseEnter={() => setHoverPaused(true)}
-      onMouseLeave={() => setHoverPaused(false)}
+      data-hover-paused={hoverPaused ? 'true' : 'false'}
+      data-rotating={rotating ? 'true' : 'false'}
     >
       {STAGE_BACKGROUNDS.map((bg, i) => (
         <div

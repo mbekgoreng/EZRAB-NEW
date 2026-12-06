@@ -596,11 +596,20 @@
 .sac2-card .stage-bg-rotator {
   position: absolute;
   inset: 0;
-  z-index: 0;
+  /* FIX37-5a (kegagalan live Push #37): TANPA z-index di sini.
+     z-index: 0 pada kontainer ini membuat konteks stacking yang
+     memerangkap titik indikator (z-index 3) di BAWAH SVG maskot
+     (z-index 2) — klik mouse kena SVG, titik tidak bisa diklik
+     (keyboard tetap bisa). Dengan z-index auto, lapisan anak
+     bersaing di konteks panel: layer 0 < vignette 1 < maskot 2
+     < titik 3, dan klik maskot (bounce) tetap bekerja karena
+     SVG tidak diberi pointer-events: none. */
+  z-index: auto;
 }
 .sac2-card .stage-bg-layer {
   position: absolute;
   inset: 0;
+  z-index: 0;
   background-position: 50% 32%;
   background-size: cover;
   background-repeat: no-repeat;
@@ -615,7 +624,10 @@
   position: absolute;
   top: 12px;
   right: 12px;
+  /* FIX37-5a: z-index 3 kini efektif di konteks panel (di atas
+     SVG maskot z-index 2) — titik menerima klik mouse. */
   z-index: 3;
+  pointer-events: auto;
   display: flex;
   gap: 2px;
   padding: 4px 6px;

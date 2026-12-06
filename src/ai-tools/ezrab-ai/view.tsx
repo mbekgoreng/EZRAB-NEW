@@ -179,6 +179,7 @@ import { detectChatLanguage, type ChatLanguage } from './chatLanguage';
  * chatDraftRevision.ts (BUKAN draftRevision.ts universal). */
 import {
   looksLikeDraftRevisionRequest,
+  hasExplicitRevisionMarker,
   shouldRouteToDraftRevision,
   buildDraftRevisionPrompt,
   parseDraftRevisionPlan,
@@ -3690,7 +3691,12 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
      * Finalisasi ("oke"/"itu aja") TIDAK PERNAH masuk sini
      * (looksLike/shouldRoute mengecualikannya) sehingga blok finalisasi
      * di bawah tetap menang. */
-    if (!forcedAi && looksLikeDraftRevisionRequest(msg) && !convDraft) {
+    // FIX37-7 (kegagalan live Push #37): pesan "belum ada draft"
+    // hanya untuk revisi EKSPLISIT. Permintaan pembuatan estimasi
+    // baru ("i want to make house type 36, make the estimate")
+    // tanpa draft harus masuk jalur pembuatan draft/brief di bawah,
+    // bukan dijawab sebagai revisi yang gagal.
+    if (!forcedAi && looksLikeDraftRevisionRequest(msg) && hasExplicitRevisionMarker(msg) && !convDraft) {
       if (!awaitingNeeds && !hasActiveRabNeeds(effProject?.id ?? null, convIdRef.current)) {
         try {
           await postAssistant(draftRevisionNoDraftMessage(msg, detectChatLanguage(msg)));

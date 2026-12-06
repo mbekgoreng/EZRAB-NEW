@@ -693,7 +693,9 @@ function formatDirectRabMessageEn(r: DirectRabResult): string {
   let unpricedRows = 0;
   for (const [categoryName, groupItems] of groups) {
     const subtotal = groupItems.reduce((s, it) => s + lineTotal(it), 0);
-    const groupUnpriced = groupItems.filter((it) => !hasPrice(it.unitPrice)).length;
+    const groupUnpriced = groupItems.filter(
+      (it) => !hasPrice(it.unitPrice) || !(typeof it.volume === 'number' && it.volume > 0)
+    ).length;
     lines.push(`**${prettyCategory(categoryName)}**`);
     lines.push('| No | Description | Volume | Unit | Unit Price | Amount |');
     lines.push('|---:|---|---:|---|---:|---:|');
@@ -703,11 +705,15 @@ function formatDirectRabMessageEn(r: DirectRabResult): string {
         (w) => w.name === it.name && w.wbsCode === it.wbsCode
       );
       const fabricated = Boolean(wi?.isPriceFabricated);
-      const priced = hasPrice(it.unitPrice);
+      // FIX37-8: zero-volume rows must not render silently as Rp0.
+      const zeroVolume = !(typeof it.volume === 'number' && it.volume > 0);
+      const priced = hasPrice(it.unitPrice) && !zeroVolume;
       if (!priced) unpricedRows++;
-      const price = priced
-        ? formatRupiah(it.unitPrice) + (fabricated ? ' (est.)' : '') + (aiFilledRows.has(it) ? ' (est. AI)' : '')
-        : 'Price not available';
+      const price = zeroVolume
+        ? 'Volume not computable yet'
+        : priced
+          ? formatRupiah(it.unitPrice) + (fabricated ? ' (est.)' : '') + (aiFilledRows.has(it) ? ' (est. AI)' : '')
+          : 'Price not available';
       const total = priced && typeof it.totalPrice === 'number' ? formatRupiah(it.totalPrice) : '—';
       lines.push(
         `| ${no} | ${it.name} | ${fmtVol(it.volume)} | ${it.unit} | ${price} | ${total} |`
@@ -771,6 +777,13 @@ function formatDirectRabMessageEn(r: DirectRabResult): string {
   }
   if (unpricedCount > 0) {
     lines.push(`• ${unpricedCount} items have no price yet and are not counted in the total — items show "Price not available"; the total above is PARTIAL, not a final figure.`);
+  }
+  // FIX37-8: inapplicable items excluded by the engine are stated openly.
+  const excludedItemsEn = g.excludedItems ?? [];
+  if (excludedItemsEn.length > 0) {
+    lines.push(
+      `• ${excludedItemsEn.length} items do not apply to this specification and were excluded from the RAB: ${excludedItemsEn.map((e) => e.name).join('; ')}.`
+    );
   }
   if (reviewCount > 0) {
     lines.push(`• ${reviewCount} items need review (template assumptions) before being used for a contract.`);
@@ -858,11 +871,18 @@ export function formatDirectRabMessage(r: DirectRabResult, language: ChatLanguag
         (w) => w.name === it.name && w.wbsCode === it.wbsCode
       );
       const fabricated = Boolean(wi?.isPriceFabricated);
-      const priced = hasPrice(it.unitPrice);
+      // FIX37-8: baris bervolume 0 tidak boleh tampil senyap sebagai
+      // Rp0 — volumenya belum dapat dihitung dari parameter saat
+      // ini (item tidak berlaku sudah dikeluarkan engine; sisa
+      // volume 0 dinyatakan apa adanya dan dihitung belum terhitung).
+      const zeroVolume = !(typeof it.volume === 'number' && it.volume > 0);
+      const priced = hasPrice(it.unitPrice) && !zeroVolume;
       if (!priced) unpricedRows++;
-      const price = priced
-        ? formatRupiah(it.unitPrice) + (fabricated ? ' (est.)' : '') + (aiFilledRows.has(it) ? ' (est. AI)' : '')
-        : 'Harga belum tersedia';
+      const price = zeroVolume
+        ? 'Volume belum dapat dihitung'
+        : priced
+          ? formatRupiah(it.unitPrice) + (fabricated ? ' (est.)' : '') + (aiFilledRows.has(it) ? ' (est. AI)' : '')
+          : 'Harga belum tersedia';
       const total = priced && typeof it.totalPrice === 'number' ? formatRupiah(it.totalPrice) : '—';
       lines.push(
         `| ${no} | ${it.name} | ${fmtVol(it.volume)} | ${it.unit} | ${price} | ${total} |`
@@ -940,6 +960,15 @@ export function formatDirectRabMessage(r: DirectRabResult, language: ChatLanguag
   }
   if (unpricedCount > 0) {
     lines.push(`• ${unpricedCount} item belum ada harga dan tidak dihitung ke total — item tampil "Harga belum tersedia"; total di atas bersifat PARSIAL, bukan angka final.`);
+  }
+  // FIX37-8: item tidak berlaku yang dikeluarkan engine dinyatakan
+  // apa adanya (mis. struktur lantai 2 pada rumah 1 lantai) —
+  // bukan disembunyikan dan bukan baris Rp0.
+  const excludedItems = g.excludedItems ?? [];
+  if (excludedItems.length > 0) {
+    lines.push(
+      `• ${excludedItems.length} item tidak berlaku untuk spesifikasi ini dan dikeluarkan dari RAB: ${excludedItems.map((e) => e.name).join('; ')}.`
+    );
   }
   if (reviewCount > 0) {
     lines.push(`• ${reviewCount} item perlu review (asumsi template) sebelum dipakai untuk kontrak.`);

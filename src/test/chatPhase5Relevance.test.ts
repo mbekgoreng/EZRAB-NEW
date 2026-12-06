@@ -126,7 +126,7 @@ async function main(): Promise<void> {
       'frasa lantai kerja saja lolos',
     );
   });
-  await check('5E-03 matriks RAB rumah: 11 RAB, 418 item — NOL REJECTED/LOW', () => {
+  await check('5E-03 matriks RAB rumah: 11 RAB, 397 item — NOL REJECTED/LOW', () => {
     // DIPERBARUI TERBUKA (Gelombang 2 §17.11, 2026-11-13): T54/T60/T90
     // kini terdaftar di master registry → jalur direct tersusun 4→7
     // (36-1FL, 36-2FL, 45, 54, 60, 70, 90); 'type 54' pindah dari
@@ -138,6 +138,10 @@ async function main(): Promise<void> {
     // PEMBARUAN MP-B1 (2026-12-01): daftar kerja bersama 31→38 item
     // (+7 perintilan: keran ×3, shower set, jet shower, kitchen sink,
     // hardware pintu) → 341→418 item.
+    // PEMBARUAN FIX37-8 (2026-12-06): engine kini mengeluarkan 3 item
+    // lantai-2 (balok lantai, pelat lantai 2, tangga) dari RAB
+    // 1 lantai — 7 RAB 1 lantai × 3 → 418→397 item. Substansi
+    // (nol REJECTED/LOW) tidak berubah.
     const directTexts: string[] = [];
     for (const h of HouseTypeCatalog.getAll()) {
       if (!h.templateId || h.area == null) continue;
@@ -179,7 +183,7 @@ async function main(): Promise<void> {
       scan(`spec ${t}`, r!.calc.items);
     }
     eq(built, 11, 'harus 11 RAB rumah tersusun (7 direct + 4 spec)');
-    eq(total, 418, 'harus 418 item diklasifikasi');
+    eq(total, 397, 'harus 397 item diklasifikasi');
     eq(bad, [], `tidak boleh ada item rumah yang REJECTED/LOW: ${bad.slice(0, 3).join(' | ')}`);
   });
   await check('5E-04 panen katalog LIVE: nol item sendiri REJECTED/LOW (invarian Wave E)', () => {

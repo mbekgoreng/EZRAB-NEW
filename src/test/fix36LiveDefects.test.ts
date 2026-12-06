@@ -247,7 +247,12 @@ function main(): void {
   );
   check(
     'Rotasi berhenti: hover panel, tab tidak aktif, reduced-motion, layar HP',
-    rotator.includes('onMouseEnter') &&
+    // FIX37-5b: jeda hover pindah dari onMouseEnter kontainer rotator
+    // (tidak pernah terpicu — tertutup SVG saudara; kegagalan live
+    // Push #37) ke pointerenter/leave level .stage-panel. Perilaku
+    // yang dipin sama: hover panel menghentikan rotasi.
+    rotator.includes("closest('.stage-panel')") &&
+      rotator.includes("addEventListener('pointerenter'") &&
       rotator.includes('visibilitychange') &&
       rotator.includes('(prefers-reduced-motion: reduce)') &&
       rotator.includes('(min-width: 641px)') &&
@@ -270,7 +275,13 @@ function main(): void {
   );
   check(
     'Urutan tumpukan panel: background 0 < vignette 1 < maskot 2 < titik 3',
-    authCss.includes('.sac2-card .stage-bg-rotator {\n  position: absolute;\n  inset: 0;\n  z-index: 0;') &&
+    // FIX37-5a: z-index 0 pindah dari kontainer rotator ke layer
+    // background. z-index pada kontainer membuat konteks stacking
+    // yang memerangkap titik (z3) di bawah SVG maskot (z2) —
+    // titik tidak bisa diklik mouse (kegagalan live Push #37).
+    // Urutan tumpukan yang dipin tetap sama.
+    authCss.includes('.sac2-card .stage-bg-layer {\n  position: absolute;\n  inset: 0;\n  z-index: 0;') &&
+      authCss.includes('.sac2-card .stage-bg-rotator {\n  position: absolute;\n  inset: 0;') &&
       authCss.includes('z-index: 1;\n  pointer-events: none;\n  background: var(--sac-stage-vignette);') &&
       authCss.includes('z-index: 2;\n}') &&
       authCss.includes('.sac2-card .stage-bg-dots {')
