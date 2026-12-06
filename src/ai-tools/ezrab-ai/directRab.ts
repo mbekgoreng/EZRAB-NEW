@@ -19,7 +19,7 @@
  * - Total mengikuti status engine (VERIFIED / INDICATIVE / INCOMPLETE).
  */
 
-import { extractRabNeeds, parseBudgetMentions, stripLandPhrases } from './rabNeeds';
+import { extractRabNeeds, parseBudgetMentions, parseExplicitUnitCount, stripLandPhrases } from './rabNeeds';
 import type { RabNeeds } from './rabNeeds';
 import { HouseTypeCatalog } from '../../data/houseTypeCatalog';
 import type { HouseTypeCatalogItem } from '../../data/houseTypeCatalog';
@@ -88,6 +88,14 @@ export interface DirectRabResult {
    * sama; harga engine asli tidak pernah ditimpa isian.
    */
   fullAiCompletion?: DirectRabFullAiCompletion;
+  /**
+   * Klaster unit identik (FIX38): jumlah unit eksplisit dari brief
+   * ("10 unit rumah identik"). RAB dihitung per unit tipikal; total
+   * klaster = total per unit × unitCount, ditampilkan formatter di
+   * samping total per unit. null/absen = brief satu unit (perilaku
+   * lama byte-identical).
+   */
+  cluster?: { unitCount: number } | null;
 }
 
 /** Hasil completion Full AI untuk satu hasil RAB langsung (parametrik/spec). */
@@ -464,6 +472,13 @@ export function buildDirectRab(rawText: string, needsOverride?: RabNeeds, budget
     value: needs.location ? `${needs.location} → ${region}` : `${region} (default)`,
     source: needs.location ? 'user' : 'assumption',
   });
+  // FIX38: jumlah unit klaster eksplisit (dari kebutuhan percakapan
+  // atau teks brief ini) — RAB tetap per unit tipikal; formatter
+  // menampilkan total klaster = per unit × N.
+  const clusterUnitCount = needs.unitCount ?? parseExplicitUnitCount(text);
+  if (clusterUnitCount != null && clusterUnitCount > 1) {
+    provenance.push({ label: 'Jumlah unit', value: `${clusterUnitCount} unit identik`, source: 'user' });
+  }
 
   const result: DirectRabResult = {
     houseType: found.item.area,
@@ -486,7 +501,11 @@ export function buildDirectRab(rawText: string, needsOverride?: RabNeeds, budget
       : areaAdapted
         ? `Rumah Type ${found.item.area} — dihitung ${totalArea} m²`
         : `Rumah Type ${found.item.area}`,
-    assumptions: [],
+    assumptions:
+      clusterUnitCount != null && clusterUnitCount > 1
+        ? [`RAB dihitung per unit tipikal; total klaster = total per unit × ${clusterUnitCount} unit identik (dinyatakan sesudah Total RAB).`]
+        : [],
+    cluster: clusterUnitCount != null && clusterUnitCount > 1 ? { unitCount: clusterUnitCount } : null,
   };
   setLastDirectRab(result);
   return result;
@@ -754,11 +773,32 @@ function formatDirectRabMessageEn(r: DirectRabResult): string {
       `**Total RAB${formatTotalComponents(g, 'en')}: ${formatRupiah(g.totalRabCost)}**`
     );
   }
+  // FIX38: identical-unit cluster brief — state the cluster total
+  // (per unit × N) beside the per-unit total; the cluster figure is
+  // a pure multiplication of the engine per-unit total.
+  const clusterN = r.cluster?.unitCount ?? 0;
+  if (clusterN > 1) {
+    lines.push('');
+    if (completion) {
+      lines.push(
+        `**Total for ${clusterN} units — Provisional Estimate (AI assumptions): ${formatRupiah(completion.summary.estimatedTotal * clusterN)}** (per unit ${formatRupiah(completion.summary.estimatedTotal)} × ${clusterN} identical units)`
+      );
+    } else if (isPartial) {
+      lines.push(
+        `**Total for ${clusterN} units PARTIAL — NOT FINAL: ${formatRupiah(g.totalRabCost * clusterN)}** (per unit ${formatRupiah(g.totalRabCost)} × ${clusterN} identical units)`
+      );
+    } else {
+      lines.push(
+        `**Total for ${clusterN} units: ${formatRupiah(g.totalRabCost * clusterN)}** (per unit ${formatRupiah(g.totalRabCost)} × ${clusterN} identical units)`
+      );
+    }
+  }
   if (!completion && r.budgetIdr != null) {
     lines.push(
       formatBudgetFeasibilityLine(
         assessBudgetFeasibility({
-          totalPriced: g.totalDirectCost,
+          // FIX38: cluster budget compares against cluster direct cost.
+          totalPriced: clusterN > 1 ? g.totalDirectCost * clusterN : g.totalDirectCost,
           unpricedCount,
           budgetCap: r.budgetIdr,
         }),
@@ -795,9 +835,15 @@ function formatDirectRabMessageEn(r: DirectRabResult): string {
     for (const a of r.assumptions) lines.push(`• ${a}`);
   }
   lines.push('');
-  lines.push(
-    'This is an initial parametric estimate — not a substitute for a DED. Click **Push to RAB Spreadsheet** to move all these items into your active project RAB, then adjust them there.'
-  );
+  if (clusterN > 1) {
+    lines.push(
+      `This is an initial parametric estimate per typical unit (${clusterN} identical units) — not a substitute for a DED. Click **Push to RAB Spreadsheet** to move these per-unit items into your active project RAB, then adjust them there (multiply volumes × ${clusterN} for a cluster RAB).`
+    );
+  } else {
+    lines.push(
+      'This is an initial parametric estimate — not a substitute for a DED. Click **Push to RAB Spreadsheet** to move all these items into your active project RAB, then adjust them there.'
+    );
+  }
   return lines.join('\n');
 }
 
@@ -932,17 +978,42 @@ export function formatDirectRabMessage(r: DirectRabResult, language: ChatLanguag
       `**Total RAB${formatTotalComponents(g)}: ${formatRupiah(g.totalRabCost)}**`
     );
   }
+  // FIX38: brief klaster unit identik — total klaster (per unit × N)
+  // dinyatakan di samping total per unit; tanpa ini jawaban hanya
+  // menampilkan satu unit dan jumlah unit pengguna hilang. Angka
+  // klaster murni perkalian total engine per unit — tidak ada angka
+  // baru. Status PARSIAL/Estimasi Sementara mengikuti total per unit.
+  const clusterN = r.cluster?.unitCount ?? 0;
+  if (clusterN > 1) {
+    lines.push('');
+    if (completion) {
+      lines.push(
+        `**Total ${clusterN} unit — Estimasi Sementara (asumsi AI): ${formatRupiah(completion.summary.estimatedTotal * clusterN)}** (per unit ${formatRupiah(completion.summary.estimatedTotal)} × ${clusterN} unit identik)`
+      );
+    } else if (isPartial) {
+      lines.push(
+        `**Total ${clusterN} unit PARSIAL — BELUM FINAL: ${formatRupiah(g.totalRabCost * clusterN)}** (per unit ${formatRupiah(g.totalRabCost)} × ${clusterN} unit identik)`
+      );
+    } else {
+      lines.push(
+        `**Total ${clusterN} unit: ${formatRupiah(g.totalRabCost * clusterN)}** (per unit ${formatRupiah(g.totalRabCost)} × ${clusterN} unit identik)`
+      );
+    }
+  }
   // Verdict anggaran (sprint 2026-11-26, Worker F — B-gap-2 / D-G1):
   // hanya bila budget disebut; tanpa budget pesan byte-identical.
   // Pembanding adalah biaya langsung (g.totalDirectCost), selaras jalur
   // universal yang membandingkan estimatedTotal (biaya langsung).
   // Bila completion Full AI terisi, blok completion SUDAH merender
   // verdict atas total recomputed-nya — jangan dobel.
+  // FIX38: pada brief klaster, anggaran pengguna adalah anggaran
+  // klaster — pembandingnya biaya langsung klaster (per unit × N),
+  // bukan satu unit (verdict satu unit akan menyesatkan).
   if (!completion && r.budgetIdr != null) {
     lines.push(
       formatBudgetFeasibilityLine(
         assessBudgetFeasibility({
-          totalPriced: g.totalDirectCost,
+          totalPriced: clusterN > 1 ? g.totalDirectCost * clusterN : g.totalDirectCost,
           unpricedCount,
           budgetCap: r.budgetIdr,
         }),
@@ -980,8 +1051,17 @@ export function formatDirectRabMessage(r: DirectRabResult, language: ChatLanguag
     for (const a of r.assumptions) lines.push(`• ${a}`);
   }
   lines.push('');
-  lines.push(
-    'Ini estimasi awal parametrik — bukan pengganti DED. Klik **Push ke Spreadsheet RAB** untuk memasukkan seluruh item ini ke RAB proyek aktif Anda, lalu sesuaikan di sana.'
-  );
+  if (clusterN > 1) {
+    // FIX38: push memasukkan item PER UNIT (volume per unit tipikal)
+    // — dinyatakan apa adanya agar total spreadsheet tidak disangka
+    // total klaster.
+    lines.push(
+      `Ini estimasi awal parametrik per unit tipikal (${clusterN} unit identik) — bukan pengganti DED. Klik **Push ke Spreadsheet RAB** untuk memasukkan item per unit ini ke RAB proyek aktif Anda, lalu sesuaikan di sana (gandakan volume × ${clusterN} bila yang diinginkan RAB klaster).`
+    );
+  } else {
+    lines.push(
+      'Ini estimasi awal parametrik — bukan pengganti DED. Klik **Push ke Spreadsheet RAB** untuk memasukkan seluruh item ini ke RAB proyek aktif Anda, lalu sesuaikan di sana.'
+    );
+  }
   return lines.join('\n');
 }

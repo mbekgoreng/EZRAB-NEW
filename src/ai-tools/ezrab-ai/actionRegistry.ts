@@ -3759,9 +3759,12 @@ function buildDirectRabComposedPrompt(
   const pricedRows = totalItems - unpricedCount;
   const isPartial = unpricedCount > 0 || (g.totalStatus ?? 'INDICATIVE') === 'INCOMPLETE';
   const completion = built.fullAiCompletion;
+  // FIX38: brief klaster — verdict budget memakai biaya langsung
+  // klaster (per unit × N), selaras formatter deterministik.
+  const clusterN = built.cluster?.unitCount ?? 0;
   const feasibility =
     built.budgetIdr != null
-      ? assessBudgetFeasibility({ totalPriced: g.totalDirectCost, unpricedCount, budgetCap: built.budgetIdr })
+      ? assessBudgetFeasibility({ totalPriced: clusterN > 1 ? g.totalDirectCost * clusterN : g.totalDirectCost, unpricedCount, budgetCap: built.budgetIdr })
       : null;
   const en = language === 'en';
   const dataLines: string[] = [
@@ -3770,6 +3773,17 @@ function buildDirectRabComposedPrompt(
     `Total biaya langsung: ${formatRupiah(g.totalDirectCost)}`,
     `Total RAB${isPartial ? ` (PARSIAL — ${pricedRows} dari ${totalItems} item berharga)` : ''}: ${formatRupiah(g.totalRabCost)}`,
   ];
+  if (clusterN > 1) {
+    // FIX38: pengantar tersusun wajib bisa menyebut jumlah unit +
+    // total klaster — keduanya data engine (per unit × N), dan
+    // groundingFigures di bawah memuat angka klaster agar gerbang
+    // kualitas menerima penyebutannya.
+    dataLines.push(
+      completion
+        ? `Klaster: ${clusterN} unit identik — total per unit (Estimasi Sementara) ${formatRupiah(completion.summary.estimatedTotal)} × ${clusterN} = total klaster ${formatRupiah(completion.summary.estimatedTotal * clusterN)}`
+        : `Klaster: ${clusterN} unit identik — total per unit ${formatRupiah(g.totalRabCost)} × ${clusterN} = total klaster ${formatRupiah(g.totalRabCost * clusterN)}${isPartial ? ' (PARSIAL — BELUM FINAL)' : ''}`,
+    );
+  }
   if (completion) {
     dataLines.push(`Total biaya langsung sesudah lengkapan AI (Estimasi Sementara, asumsi AI): ${formatRupiah(completion.summary.estimatedTotal)}`);
   }
@@ -3792,13 +3806,23 @@ function buildDirectRabComposedPrompt(
     ? `The user asked for a RAB and the engine has computed it from the EZRAB parametric template. What this turn needs: a composed introduction to the RAB — what it is, the totals, the budget verdict, the partial status, and the assumptions. The item table is attached after this answer and must NOT be rewritten.${prefixNote ? ` Context to state first: ${prefixNote}` : ''}`
     : `Pengguna meminta RAB dan mesin sudah menghitungnya dari template parametrik EZRAB. Yang dibutuhkan giliran ini: pengantar tersusun untuk RAB — apa RAB-nya, totalnya, verdict budget, status PARSIAL, dan asumsinya. Tabel item dilampirkan sesudah jawaban ini dan TIDAK BOLEH ditulis ulang.${prefixNote ? ` Konteks yang dinyatakan dulu: ${prefixNote}` : ''}`;
   const instructions = en
-    ? '1. Introduce the RAB: what it is (label, floors, total area), the total direct cost and the Total RAB — figures exactly as in the data.\n2. State the budget verdict when a budget is in the data, and the PARTIAL status when items are unpriced.\n3. State the key assumptions briefly.\n4. Do NOT rewrite the item table — it is attached after this answer. Do NOT add any other figures.'
-    : '1. Perkenalkan RAB-nya: apa RAB-nya (label, lantai, luas total), total biaya langsung dan Total RAB — angka persis seperti di data.\n2. Sebutkan verdict budget bila ada budget di data, dan status PARSIAL bila ada item belum berharga.\n3. Sebutkan asumsi penting secara singkat.\n4. JANGAN menulis ulang tabel item — tabel sudah dilampirkan sesudah jawaban ini. Jangan menambah angka lain.';
+    ? `1. Introduce the RAB: what it is (label, floors, total area), the total direct cost and the Total RAB — figures exactly as in the data.${clusterN > 1 ? ` This is a cluster of ${clusterN} identical units: state the unit count, the per-unit total, and the cluster total.` : ''}\n2. State the budget verdict when a budget is in the data, and the PARTIAL status when items are unpriced.\n3. State the key assumptions briefly.\n4. Do NOT rewrite the item table — it is attached after this answer. Do NOT add any other figures.`
+    : `1. Perkenalkan RAB-nya: apa RAB-nya (label, lantai, luas total), total biaya langsung dan Total RAB — angka persis seperti di data.${clusterN > 1 ? ` Ini klaster ${clusterN} unit identik: sebutkan jumlah unitnya, total per unit, dan total klaster.` : ''}\n2. Sebutkan verdict budget bila ada budget di data, dan status PARSIAL bila ada item belum berharga.\n3. Sebutkan asumsi penting secara singkat.\n4. JANGAN menulis ulang tabel item — tabel sudah dilampirkan sesudah jawaban ini. Jangan menambah angka lain.`;
   return {
     fullAiPrompt: buildComposedReplyPrompt({ userText: rawText, language, reading, dataBlock: dataLines.join('\n'), instructions }),
     groundingFigures: [
       g.totalRabCost,
       g.totalDirectCost,
+      // FIX38: angka klaster (per unit × N) adalah bukti sah untuk
+      // pengantar tersusun — tanpa ini gerbang kualitas menolak
+      // penyebutan total klaster sebagai angka tak berdasar.
+      ...(clusterN > 1
+        ? [
+            g.totalRabCost * clusterN,
+            g.totalDirectCost * clusterN,
+            ...(completion ? [completion.summary.estimatedTotal * clusterN] : []),
+          ]
+        : []),
       ...(completion ? [completion.summary.estimatedTotal] : []),
       ...(built.budgetIdr != null ? [built.budgetIdr] : []),
     ],

@@ -42,7 +42,7 @@ import type { RabIntentSpec } from './rabIntentSpec';
 import { findDirectTemplate, buildDirectRab } from './directRab';
 import type { DirectRabResult, TypedTemplateMatch } from './directRab';
 import { buildSpecRab } from './specRab';
-import { extractRabNeeds, stripLandPhrases, emptyRabNeeds } from './rabNeeds';
+import { extractRabNeeds, parseExplicitUnitCount, stripLandPhrases, emptyRabNeeds } from './rabNeeds';
 import type { RabNeeds } from './rabNeeds';
 import { HouseTypeCatalog } from '../../data/houseTypeCatalog';
 import {
@@ -483,6 +483,13 @@ export function specToRabNeeds(spec: RabIntentSpec, base?: RabNeeds): RabNeeds {
   if (spec.floors != null) {
     n.floors = spec.floors;
     n.floorsMentioned = true;
+  }
+  // FIX38: jumlah unit klaster dari teks spek — tanpa ini konversi
+  // spek→kebutuhan membuang "10 unit" dan finalisasi kehilangan
+  // total klaster.
+  if (n.unitCount == null && spec.rawText) {
+    const uc = parseExplicitUnitCount(spec.rawText);
+    if (uc != null) n.unitCount = uc;
   }
   if (spec.buildingAreaM2 != null) n.buildingArea = spec.buildingAreaM2;
   if (spec.landAreaM2 != null) n.landAreaM2 = spec.landAreaM2;

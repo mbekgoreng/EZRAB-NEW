@@ -29,6 +29,7 @@
 import {
   extractRabNeeds,
   parseBudgetMentions,
+  parseExplicitUnitCount,
   parseLandDims,
   resolveLandAreaM2,
   stripLandPhrases,
@@ -94,6 +95,10 @@ export interface FreeSpec {
    *  selaras budgetCap universal. Jalur kebutuhan mengisi dari spek
    *  intent aktif (buildSpecRabFromNeeds). */
   budgetIdr?: number | null;
+  /** Jumlah unit identik eksplisit dari brief klaster (FIX38) — null
+   *  bila tidak disebut. RAB tetap dihitung per unit tipikal; total
+   *  klaster = total per unit × unitCount (dinyatakan formatter). */
+  unitCount: number | null;
 }
 
 /**
@@ -202,6 +207,9 @@ export function parseFreeSpec(
     location: needs.location,
     typeNumber,
     budgetIdr,
+    // FIX38: jumlah unit klaster eksplisit dari teks brief (needs
+    // hasil extractRabNeeds pada teks yang sama membawanya juga).
+    unitCount: needs.unitCount ?? parseExplicitUnitCount(text),
   };
 }
 
@@ -299,6 +307,10 @@ export function buildSpecRabFromNeeds(needs: RabNeeds, budgetCap?: number | null
       location: needs.location,
       typeNumber: null,
       budgetIdr: budgetCap ?? null,
+      // FIX38: jumlah unit klaster dari state kebutuhan ikut terbawa
+      // ke finalisasi — sebelumnya hilang sehingga draft finalisasi
+      // hanya menampilkan total satu unit.
+      unitCount: needs.unitCount,
     };
   } else if (dims) {
     spec = {
@@ -316,6 +328,7 @@ export function buildSpecRabFromNeeds(needs: RabNeeds, budgetCap?: number | null
       location: needs.location,
       typeNumber: null,
       budgetIdr: budgetCap ?? null,
+      unitCount: needs.unitCount,
     };
   } else {
     return null;
@@ -549,6 +562,15 @@ function buildFromFreeSpec(
   else if (typeof template.parameters?.bathroomCount?.defaultValue === 'number') provenance.push({ label: 'Kamar mandi', value: `${template.parameters.bathroomCount.defaultValue}`, source: 'template' });
   const landForProvenance = spec.landAreaM2 ?? intentSpec?.landAreaM2 ?? null;
   if (landForProvenance) provenance.push({ label: 'Luas lahan', value: `${fmtArea(landForProvenance)} m² (dicatat)`, source: 'user' });
+  // FIX38: jumlah unit klaster dinyatakan sebagai asal nilai dari
+  // pengguna — jawaban wajib menyebut jumlah unitnya, bukan hanya
+  // menampilkan total satu unit.
+  if (spec.unitCount != null && spec.unitCount > 1) {
+    provenance.push({ label: 'Jumlah unit', value: `${spec.unitCount} unit identik`, source: 'user' });
+    assumptions.push(
+      `RAB dihitung per unit tipikal; total klaster = total per unit × ${spec.unitCount} unit identik (dinyatakan sesudah Total RAB).`
+    );
+  }
   if (intentSpec && intentSpec.roofSystem.length > 0) provenance.push({ label: 'Atap', value: intentSpec.roofSystem.join(', '), source: 'user' });
   if (intentSpec && intentSpec.scope.length > 0) provenance.push({ label: 'Lingkup', value: intentSpec.scope.join(', '), source: 'user' });
   if (gradeTarget) provenance.push({ label: 'Mutu beton', value: `${gradeTarget.pair.kLabel} (f'c ${fmtConcreteFc(gradeTarget.pair.fc)} MPa)`, source: 'user' });
@@ -579,6 +601,9 @@ function buildFromFreeSpec(
     areaFallback: null,
     areaAdaptation: null,
     provenance,
+    // FIX38: klaster unit identik — formatter menampilkan total
+    // klaster (per unit × N) di samping total per unit.
+    cluster: spec.unitCount != null && spec.unitCount > 1 ? { unitCount: spec.unitCount } : null,
   };
   setLastDirectRab(result);
   return result;

@@ -54,6 +54,11 @@ export interface RabNeeds {
   location: string | null;
   /** Material atap yang disebut eksplisit ("atapnya baja ringan") — null bila tak disebut. */
   roofMaterial: string | null;
+  /** Jumlah unit identik eksplisit dari brief klaster ("10 unit rumah
+   *  identik") — null bila tidak disebut / bukan klaster. FIX38:
+   *  sebelumnya jumlah unit hilang di intake sehingga jalur
+   *  direct/template hanya menampilkan total per unit. */
+  unitCount: number | null;
 }
 
 export const emptyRabNeeds = (): RabNeeds => ({
@@ -79,6 +84,7 @@ export const emptyRabNeeds = (): RabNeeds => ({
   carport: null,
   location: null,
   roofMaterial: null,
+  unitCount: null,
 });
 
 /* ------------------------------------------------------------------ */
@@ -253,6 +259,59 @@ const WORD_COUNTS: Record<string, number> = {
  * Lalu kata bilangan ("dua lantai" / "lantai dua") dan "bertingkat" (= 2,
  * konvensi katalog). Null bila tidak disebut.
  */
+/**
+ * Jumlah unit identik eksplisit dari teks brief (FIX38) — inti hitung
+ * yang sama dengan detectHousingCluster universalIntake, versi teks
+ * murni untuk jalur kebutuhan/direct/template yang tidak membawa
+ * konteks intake universal: konteks hunian (kata kunci perumahan
+ * ATAU pola hitung berobjek rumah/bangunan/kavling) + "N unit/rumah/
+ * bangunan/kavling" / rentang "bangunan 1-10" / "sebanyak N".
+ * Sinyal perbedaan (berbeda, masing-masing, gedung A/B bernama)
+ * menonaktifkan klaster — bangunan berbeda bukan unit identik.
+ * `hasClusterContext` (klaster sudah terbentuk giliran sebelumnya)
+ * membuka pola revisi jumlah ("unitnya jadi 8", "total 8").
+ * Mengembalikan null bila tidak ada jumlah unit eksplisit yang sah
+ * (2–500) — brief tanpa jumlah unit tidak berubah perilakunya.
+ */
+export function parseExplicitUnitCount(
+  text: string,
+  opts?: { hasClusterContext?: boolean },
+): number | null {
+  const t = ` ${(text || '').toLowerCase().replace(/\s+/g, ' ')} `;
+  const housingKeyword = /\b(perumahan|klaster|cluster|komplek|kawasan hunian|estate)\b/.test(t);
+  const differenceSignal =
+    /\b(berbeda|beda ukuran|ukuran berbeda|tipe berbeda|masing-masing|tidak sama)\b/.test(t) ||
+    /\bgedung\s+[a-z]\b[^.]{0,60}\bgedung\s+[a-z]\b/.test(t);
+  if (differenceSignal) return null;
+  const range = t.match(/\b(?:bangunan|unit|rumah)\s+1\s*[-–]\s*(\d+)\b/);
+  const counted =
+    // "10 unit rumah" / "10 rumah" / "10 bangunan" / "10 kavling"
+    t.match(/\b(\d+)\s*(?:unit\s+)?(?:rumah|bangunan|kavling)\b/) ??
+    // "10 unit identik/sama/hunian"
+    t.match(/\b(\d+)\s*unit\b(?=\s+(?:rumah|bangunan|hunian|identik|sama)\b)/) ??
+    // kata kunci perumahan + "N unit" ("perumahan 10 unit ...")
+    (housingKeyword ? t.match(/\b(\d+)\s*unit\b/) : null) ??
+    // "sebanyak 10 bangunan" tertangkap pola pertama; "sebanyak 10"
+    // telanjang hanya sah dalam konteks perumahan/klaster.
+    (housingKeyword || opts?.hasClusterContext ? t.match(/\bsebanyak\s+(\d+)\b/) : null) ??
+    // Revisi jumlah sesudah klaster terbentuk ("unitnya jadi 8").
+    (opts?.hasClusterContext || /\b(unit|klaster|cluster)\b/.test(t)
+      ? t.match(/\b(?:jadi|menjadi|ubah(?:kan)?(?:\s+jadi)?|total(?:nya)?|unitnya)\s*(?:jadi\s*)?(\d{1,3})\b/)
+      : null);
+  const n = range ? Number(range[1]) : counted ? Number(counted[1]) : null;
+  if (n == null || !Number.isFinite(n) || n < 2 || n > 500) return null;
+  // Konteks hunian wajib: pola hitung berobjek rumah/bangunan/kavling
+  // sudah membuktikannya sendiri; cabang lain menuntut kata kunci
+  // perumahan atau objek hunian pada teks. Revisi jumlah ("unitnya
+  // jadi 8") sah tanpa kata hunian bila klaster sudah terbentuk.
+  const housingProven =
+    housingKeyword ||
+    opts?.hasClusterContext === true ||
+    /\b(rumah|bangunan|kavling|hunian)\b/.test(t);
+  if (!housingProven) return null;
+  return n;
+}
+
 export function parseFloorsMention(text: string): number | null {
   const t = ` ${(text || '').toLowerCase()} `;
   // Negasi lantai (audit ekstrem 2026-11-08; KEPUTUSAN OWNER FINAL
@@ -1010,6 +1069,15 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
     n.floorsMentioned = true;
   }
 
+  // Jumlah unit klaster eksplisit (FIX38): penyebutan pada teks INI
+  // menang; tanpa penyebutan, nilai base antar-giliran dipertahankan
+  // (pola yang sama dengan lantai). Klaster yang sudah ada membuka
+  // pola revisi jumlah ("unitnya jadi 8").
+  const unitCountHere = parseExplicitUnitCount(text, {
+    hasClusterContext: base?.unitCount != null,
+  });
+  if (unitCountHere != null) n.unitCount = unitCountHere;
+
   // Luas lahan pada teks yang sama (2026-11-08): diisi dari frasa lahan
   // eksplisit agar state kebutuhan ikut menyimpannya antar-giliran
   // (sebelumnya kolom ini dideklarasikan tapi tidak pernah diisi).
@@ -1300,6 +1368,11 @@ export function summarizeRabNeeds(
     // F-080…F-083): keduanya data pengguna yang harus bertahan lintas
     // giliran dan terlihat untuk dikoreksi, bukan hilang dari state.
     if (n.landAreaM2) row('Luas lahan', `${n.landAreaM2} m²`);
+    // FIX38: jumlah unit klaster tampil di ringkasan agar pengguna
+    // bisa mengoreksinya sebelum finalisasi (sebelumnya hilang).
+    if (n.unitCount != null && n.unitCount > 1) {
+      row('Jumlah unit', `${n.unitCount} unit identik (RAB per unit × ${n.unitCount})`);
+    }
     row('Atap', n.roofMaterial);
     if (n.kind === 'rumah' || !n.kind) {
       row('Kamar tidur', n.bedrooms ? `${n.bedrooms}` : null);
