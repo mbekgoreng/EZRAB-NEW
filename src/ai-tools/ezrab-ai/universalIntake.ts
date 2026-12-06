@@ -1393,11 +1393,18 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
   }
   // ASELOLE (2026-12-04): "tinggi 3,5" tanpa satuan m pada konteks
   // rumah adalah tinggi dinding (parser ukuran umum menuntut "m").
-  if (ctx.customSpec.wallHeightM == null && (ctx.primary?.id === 'rumah' || ctx.cluster)) {
-    const bareHeight = t.match(/\btinggi\s*(\d+(?:[.,]\d+)?)\b/);
-    if (bareHeight) {
-      const hv = parseAreaNumber(bareHeight[1]);
-      if (hv != null && hv >= 2 && hv <= 6) ctx.customSpec.wallHeightM = hv;
+  // Fix39: frasa gabungan "tinggi ke plafon 3,5" (satu giliran live
+  // Push #39) tidak tertangkap pola "tinggi <angka>" — kata penjelas
+  // di antara "tinggi" dan angka ikut dilompati; frasa plafon
+  // eksplisit juga menimpa nilai lama (koreksi pengguna).
+  if (ctx.primary?.id === 'rumah' || ctx.cluster) {
+    const explicitCeiling = /\btinggi ke plafon\b|\btinggi dinding\b/.test(t);
+    if (ctx.customSpec.wallHeightM == null || explicitCeiling) {
+      const bareHeight = t.match(/\b(?:tinggi|plafon)\b[^.\d]{0,20}?(\d+(?:[.,]\d+)?)\b/);
+      if (bareHeight) {
+        const hv = parseAreaNumber(bareHeight[1]);
+        if (hv != null && hv >= 2 && hv <= 6) ctx.customSpec.wallHeightM = hv;
+      }
     }
   }
 
@@ -2271,7 +2278,17 @@ export function buildUniversalBriefLines(ctx: UniversalIntakeContext): string[] 
     for (const m of ctx.missingCritical) lines.push(`• (kritis) ${m} — draft dapat gagal disusun atau memakai parameter template untuk bagian ini; dinyatakan terbuka pada draft.`);
   }
   if (ctx.unresolved.length) {
-    for (const u of ctx.unresolved) lines.push(`• ${u}`);
+    for (const u of ctx.unresolved) {
+      // Fix39: lokasi yang tidak disebut BUKAN penghambat — brief
+      // menyatakannya sebagai asumsi basis harga berlabel, bukan
+      // tuntutan data (di live, bullet polos "lokasi proyek" dibaca
+      // lapisan penyusun jawaban sebagai gerbang harga).
+      if (u === 'lokasi proyek') {
+        lines.push('• lokasi proyek — tidak disebutkan; RAB tetap disusun dengan basis harga default/nasional yang dilabeli terbuka (sebutkan kota/kabupaten bila ingin penyesuaian wilayah).');
+      } else {
+        lines.push(`• ${u}`);
+      }
+    }
   }
   if (!ctx.missingCritical.length && !ctx.unresolved.length) {
     lines.push('• Tidak ada kekurangan inti. Harga per item tetap mengikuti status provenans pada draft (resmi/estimasi/belum tersedia).');

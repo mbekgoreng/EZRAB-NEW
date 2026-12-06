@@ -21,6 +21,7 @@
  */
 import { extractUniversalContext } from './universalIntake';
 import { extractProjectContext, isLandscapeFamily } from './projectIntake';
+import { cutProjectNameClause } from './commands/projectCommands';
 import type { SubcategoryDef } from './universalIntake';
 import type { BuildingType } from '../../types';
 
@@ -185,7 +186,10 @@ function extractExplicitName(text: string): string | null {
   for (const re of patterns) {
     const m = text.match(re);
     if (m) {
-      const name = m[1].trim().replace(/\s+/g, ' ');
+      // Fix39: ekor klausa instruksi ("… Resident, lalu buatkan RAB
+      // untuk …") bukan bagian nama — potong dengan helper bersama
+      // yang sama seperti parser CREATE_PROJECT.
+      const name = cutProjectNameClause(m[1].trim().replace(/\s+/g, ' '));
       if (name.length >= 3) return name;
     }
   }

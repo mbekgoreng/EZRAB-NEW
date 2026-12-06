@@ -755,13 +755,28 @@ export interface TableSumCheck {
 }
 
 /**
- * Pemeriksaan konsistensi internal (G1): blok ≥2 baris berurutan yang
- * masing-masing memuat angka Rp (baris tabel/daftar; angka Rp TERAKHIR
- * tiap baris = jumlah baris — "10 m³ × Rp 72.500 = Rp 725.000" memakai
- * 725.000), diikuti ≤3 baris kemudian oleh baris total. Hanya struktur
- * eksplisit ini yang diperiksa — prosa ("semen Rp X, pasir Rp Y")
- * TIDAK, karena harga satuan tidak dapat dibedakan dari jumlah baris.
+ * Pemeriksaan konsistensi internal (G1): blok ≥2 baris RINCIAN
+ * berurutan (angka Rp TERAKHIR tiap baris = jumlah baris — "10 m³ ×
+ * Rp 72.500 = Rp 725.000" memakai 725.000), diikuti ≤3 baris kemudian
+ * oleh baris total.
+ *
+ * Fix39 (kegagalan live Push #39): baris ber-Rp apa pun dulu membentuk
+ * blok, sehingga prosa tanpa tabel rincian ("Harga satuan … Rp
+ * 111.538/m²" + "Item … Rp 0 (belum tersedia)" lalu "Total RAB: …")
+ * ditahan "total tidak konsisten" padahal tidak ada rincian yang
+ * dapat dijumlah. Kini hanya baris berbentuk rincian yang membentuk
+ * blok: baris tabel markdown (| … |), baris hitungan berjumlah
+ * (× … = Rp …), atau baris item bernomor/berbutir. Blok yang jumlahnya
+ * 0 (semua baris Rp0/belum tersedia) bukan rincian berjumlah —
+ * tidak diperiksa.
  */
+function isRincianRow(line: string): boolean {
+  if (line.includes('|')) return true;
+  if (/[×x*]/.test(line) && line.includes('=')) return true;
+  if (/^\s*(?:\d+[.)]|[-•*])\s/.test(line)) return true;
+  return false;
+}
+
 export function extractTableSumChecks(text: string): TableSumCheck[] {
   const lines = text.split('\n');
   const out: TableSumCheck[] = [];
@@ -769,6 +784,11 @@ export function extractTableSumChecks(text: string): TableSumCheck[] {
   const budgetLineRe = /\b(anggaran|budget|dana)\b/i;
   let block: number[] = [];
   let blockEnd = -1;
+  const pushCheck = (total: { value: number; raw: string }, line: string) => {
+    const itemSum = block.reduce((a, b) => a + b, 0);
+    if (itemSum <= 0) return;
+    out.push({ itemSum, total: total.value, totalRaw: total.raw, labeled: hasLabel(line) });
+  };
   const flush = (uptoLine: number) => {
     if (block.length < 2) {
       block = [];
@@ -780,13 +800,7 @@ export function extractTableSumChecks(text: string): TableSumCheck[] {
       if (!totalLineRe.test(line) || budgetLineRe.test(line)) continue;
       const figs = extractRupiahFigures(line);
       if (figs.length === 0) continue;
-      const total = figs[figs.length - 1];
-      out.push({
-        itemSum: block.reduce((a, b) => a + b, 0),
-        total: total.value,
-        totalRaw: total.raw,
-        labeled: hasLabel(line),
-      });
+      pushCheck(figs[figs.length - 1], line);
       break;
     }
     block = [];
@@ -795,21 +809,14 @@ export function extractTableSumChecks(text: string): TableSumCheck[] {
     const line = lines[i];
     const figs = extractRupiahFigures(line);
     const isTotalLine = totalLineRe.test(line) && !budgetLineRe.test(line);
-    if (figs.length > 0 && !isTotalLine && !budgetLineRe.test(line)) {
+    if (figs.length > 0 && !isTotalLine && !budgetLineRe.test(line) && isRincianRow(line)) {
       block.push(figs[figs.length - 1].value);
       blockEnd = i;
     } else {
       if (block.length >= 2 && isTotalLine) {
         // Baris total langsung sesudah blok — flush memakai baris ini.
         const total = figs[figs.length - 1];
-        if (total) {
-          out.push({
-            itemSum: block.reduce((a, b) => a + b, 0),
-            total: total.value,
-            totalRaw: total.raw,
-            labeled: hasLabel(line),
-          });
-        }
+        if (total) pushCheck(total, line);
         block = [];
       } else if (block.length > 0) {
         flush(i - 1);
@@ -1583,43 +1590,180 @@ function checkTotals(
   }
 }
 
-/** Jumlah eksplisit "A + B = C" pada baris ber-Rp (G1). */
-export function extractExplicitSums(text: string): Array<{ sum: number; result: number; raw: string; labeled: boolean }> {
-  const out: Array<{ sum: number; result: number; raw: string; labeled: boolean }> = [];
-  for (const line of text.split('\n')) {
-    if (!line.includes('Rp') || !line.includes('+') || !line.includes('=')) continue;
-    const [left, right] = line.split('=');
-    if (!left || !right) continue;
-    const operands = left.split('+');
-    if (operands.length < 2) continue;
-    const values: number[] = [];
-    let ok = true;
-    for (const op of operands) {
-      const m = op.match(/([\d.,]+)\s*(miliar|milyar|juta|jt|ribu|rb)?/);
-      if (!m) {
-        ok = false;
-        break;
-      }
+/* ------------------------------------------------------------------ */
+/* Evaluator ekspresi aritmetika eksplisit (G1)                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Fix39 (kegagalan live Push #39 skenario 2) — evaluator lama memecah
+ * sisi kiri pada × lalu mengambil angka PERTAMA tiap potongan:
+ * "2 × (6 + 13,5) = 39" terbaca 2 × 6 = 12 (kurung + penjumlahan di
+ * dalamnya tidak dievaluasi) dan "Dinding 1 lantai: 39 × 3,5 = 136,5"
+ * terbaca 1 × 3,5 = 3,5 (angka label "1 lantai" ikut jadi operan) —
+ * dua-duanya menahan jawaban yang BENAR. Evaluator ini mem-parse
+ * ekspresi sungguhan: kurung, desimal koma Indonesia (parseIdNumber),
+ * rantai ×/÷ sebelum +/−, persen & pengali rupiah sebagai postfix,
+ * satuan sesudah angka diabaikan. Ekspresi dicari sebagai sufiks
+ * sah terpanjang pada segmen sebelum "=" terakhir (label di depan —
+ * "Keliling dinding =", "Dinding 1 lantai:" — tidak ikut dinilai).
+ * Ekspresi yang tidak ter-parse utuh TIDAK dinilai (bukan bukti
+ * salah); ekspresi sah yang hasilnya meleset tetap ditahan.
+ */
+
+type ArithToken =
+  | { kind: 'num'; value: number }
+  | { kind: 'op'; op: '+' | '-' | '*' | '/' }
+  | { kind: 'lparen' }
+  | { kind: 'rparen' }
+  | { kind: 'invalid' };
+
+const ARITH_UNIT_WORDS = new Set([
+  'm', 'm2', 'm²', 'm3', 'm³', 'cm', 'mm', 'km', 'kg', 'liter', 'l',
+  'unit', 'buah', 'titik', 'lembar', 'batang', 'set', 'rp', 'rupiah',
+]);
+
+function tokenizeArith(segment: string): ArithToken[] {
+  const tokens: ArithToken[] = [];
+  // '-' hanya minus bila didahului spasi/kurung-tutup — rentang
+  // "bangunan 1-10" bukan pengurangan dan tidak boleh jadi klaim.
+  const re = /\s*(?:([\d][\d.,]*\d|[\d])\s*(%|miliar|milyar|juta|jt|ribu|rb)?|([×*÷/+]|(?<=[\s)])-(?=[\s\d(]))|([()])|([A-Za-zÀ-ÿ]+[23²³]?)|(\S))/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(segment)) !== null) {
+    if (m[1] !== undefined) {
       const v = parseIdNumber(m[1]);
-      if (v == null) {
-        ok = false;
-        break;
-      }
-      values.push(v * rupiahMultiplier(m[2]));
+      if (v == null) tokens.push({ kind: 'invalid' });
+      else tokens.push({ kind: 'num', value: m[2] === '%' ? v / 100 : v * rupiahMultiplier(m[2]) });
+    } else if (m[3] !== undefined) {
+      const op = m[3] === '×' || m[3] === '*' ? '*' : m[3] === '÷' || m[3] === '/' ? '/' : m[3] === '+' ? '+' : '-';
+      tokens.push({ kind: 'op', op });
+    } else if (m[4] !== undefined) {
+      tokens.push(m[4] === '(' ? { kind: 'lparen' } : { kind: 'rparen' });
+    } else if (m[5] !== undefined) {
+      const w = m[5].toLowerCase();
+      if (w === 'x') tokens.push({ kind: 'op', op: '*' });
+      else if (ARITH_UNIT_WORDS.has(w)) continue; // satuan sesudah angka — bukan operan
+      else tokens.push({ kind: 'invalid' });
+    } else {
+      tokens.push({ kind: 'invalid' });
     }
-    if (!ok) continue;
-    const rm = right.match(/([\d.,]+)\s*(miliar|milyar|juta|jt|ribu|rb)?/);
-    if (!rm) continue;
-    const resultBase = parseIdNumber(rm[1]);
-    if (resultBase == null) continue;
-    out.push({
-      sum: values.reduce((a, b) => a + b, 0),
-      result: resultBase * rupiahMultiplier(rm[2]),
-      raw: line,
-      labeled: hasLabel(line),
-    });
+  }
+  return tokens;
+}
+
+/** Parse ekspresi dari token[start..]; sah bila mengonsumsi SEMUA token
+ *  sisa dan memuat ≥1 operator biner. Mengembalikan nilai + operator
+ *  yang dipakai, atau null. */
+function parseArithFrom(tokens: ArithToken[], start: number): { value: number; ops: Set<string> } | null {
+  let pos = start;
+  const ops = new Set<string>();
+  const peek = () => tokens[pos];
+  function parseExpr(): number | null {
+    let left = parseTerm();
+    if (left == null) return null;
+    while (peek()?.kind === 'op' && (peek() as { op: string }).op !== '*' && (peek() as { op: string }).op !== '/') {
+      const op = (tokens[pos++] as { op: string }).op;
+      ops.add(op);
+      const right = parseTerm();
+      if (right == null) return null;
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  }
+  function parseTerm(): number | null {
+    let left = parseFactor();
+    if (left == null) return null;
+    while (peek()?.kind === 'op' && ((peek() as { op: string }).op === '*' || (peek() as { op: string }).op === '/')) {
+      const op = (tokens[pos++] as { op: string }).op;
+      ops.add(op);
+      const right = parseFactor();
+      if (right == null) return null;
+      if (op === '/' && right === 0) return null;
+      left = op === '*' ? left * right : left / right;
+    }
+    return left;
+  }
+  function parseFactor(): number | null {
+    const t = peek();
+    if (!t) return null;
+    if (t.kind === 'op' && t.op === '-') {
+      pos++;
+      const v = parseFactor();
+      return v == null ? null : -v;
+    }
+    if (t.kind === 'num') {
+      pos++;
+      return t.value;
+    }
+    if (t.kind === 'lparen') {
+      pos++;
+      const v = parseExpr();
+      if (v == null || peek()?.kind !== 'rparen') return null;
+      pos++;
+      return v;
+    }
+    return null;
+  }
+  const value = parseExpr();
+  if (value == null || pos !== tokens.length || ops.size === 0) return null;
+  if (!Number.isFinite(value)) return null;
+  return { value, ops };
+}
+
+interface ArithClaim {
+  value: number;
+  result: number;
+  raw: string;
+  labeled: boolean;
+  hasProductOp: boolean;
+  hasSumOp: boolean;
+}
+
+/** Klaim aritmetika eksplisit "ekspresi = hasil" per bagian baris. */
+function extractArithClaims(text: string): ArithClaim[] {
+  const out: ArithClaim[] = [];
+  for (const line of text.split('\n')) {
+    if (!line.includes('=')) continue;
+    for (const part of line.split(';')) {
+      const segments = part.split('=');
+      if (segments.length < 2) continue;
+      const resultSeg = segments[segments.length - 1];
+      const exprSeg = segments[segments.length - 2];
+      const rm = resultSeg.match(/([\d][\d.,]*\d|[\d])\s*(%|miliar|milyar|juta|jt|ribu|rb)?/);
+      if (!rm) continue;
+      const resultBase = parseIdNumber(rm[1]);
+      if (resultBase == null) continue;
+      const result = rm[2] === '%' ? resultBase / 100 : resultBase * rupiahMultiplier(rm[2]);
+      const tokens = tokenizeArith(exprSeg);
+      // Sufiks sah TERPANJANG: coba tiap awal angka/kurung dari kiri;
+      // parse yang mengonsumsi semua token sisa menang.
+      let claim: { value: number; ops: Set<string> } | null = null;
+      for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].kind !== 'num' && tokens[i].kind !== 'lparen') continue;
+        const parsed = parseArithFrom(tokens, i);
+        if (parsed) {
+          claim = parsed;
+          break;
+        }
+      }
+      if (!claim) continue;
+      out.push({
+        value: claim.value,
+        result,
+        raw: line,
+        labeled: hasLabel(line),
+        hasProductOp: claim.ops.has('*') || claim.ops.has('/'),
+        hasSumOp: claim.ops.has('+') || claim.ops.has('-'),
+      });
+    }
   }
   return out;
+}
+
+/** Jumlah eksplisit "A + B = C" pada baris ber-Rp (G1). */
+export function extractExplicitSums(text: string): Array<{ sum: number; result: number; raw: string; labeled: boolean }> {
+  return extractArithClaims(text)
+    .filter((c) => c.hasSumOp && !c.hasProductOp && c.raw.includes('Rp'))
+    .map((c) => ({ sum: c.value, result: c.result, raw: c.raw, labeled: c.labeled }));
 }
 
 /**
@@ -1632,39 +1776,9 @@ export function extractExplicitSums(text: string): Array<{ sum: number; result: 
  * Toleransi 1% relatif (pembulatan tampilan yang wajar).
  */
 export function extractExplicitProducts(text: string): Array<{ product: number; result: number; raw: string; labeled: boolean }> {
-  const out: Array<{ product: number; result: number; raw: string; labeled: boolean }> = [];
-  for (const line of text.split('\n')) {
-    if (!line.includes('=') || !/[×x*]/.test(line)) continue;
-    // "=" TERAKHIR: baris "Volume = 0,3 × 0,3 × 3,5 × 12 = 3,78"
-    // memuat "=" penanda definisi di depan hasil kalinya.
-    const eq = line.lastIndexOf('=');
-    const left = line.slice(0, eq);
-    const right = line.slice(eq + 1);
-    const operands = left.split(/[×x*]/);
-    if (operands.length < 2) continue;
-    const values: number[] = [];
-    let ok = true;
-    for (const op of operands) {
-      const m = op.match(/([\d.,]+)\s*(%|miliar|milyar|juta|jt|ribu|rb)?/);
-      if (!m) { ok = false; break; }
-      const v = parseIdNumber(m[1]);
-      if (v == null) { ok = false; break; }
-      values.push(m[2] === '%' ? v / 100 : v * rupiahMultiplier(m[2]));
-    }
-    if (!ok) continue;
-    const rm = right.match(/([\d.,]+)\s*(%|miliar|milyar|juta|jt|ribu|rb)?/);
-    if (!rm) continue;
-    const resultBase = parseIdNumber(rm[1]);
-    if (resultBase == null) continue;
-    const result = rm[2] === '%' ? resultBase / 100 : resultBase * rupiahMultiplier(rm[2]);
-    out.push({
-      product: values.reduce((a, b) => a * b, 1),
-      result,
-      raw: line,
-      labeled: hasLabel(line),
-    });
-  }
-  return out;
+  return extractArithClaims(text)
+    .filter((c) => c.hasProductOp)
+    .map((c) => ({ product: c.value, result: c.result, raw: c.raw, labeled: c.labeled }));
 }
 
 /* ------------------------------------------------------------------ */

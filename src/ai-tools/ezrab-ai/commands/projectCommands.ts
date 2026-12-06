@@ -244,6 +244,29 @@ function quotedCreateProjectName(s: string): string | null {
   return null;
 }
 
+/**
+ * Batas klausa instruksi sesudah nama (Fix39, kegagalan live Push #39
+ * skenario 2): pesan gabungan "buatkan proyek dengan nama perumahan
+ * Permata Aselole Resident, lalu buatkan RAB untuk …" membuat param
+ * menelan ekor instruksi RAB sehingga nama terhitung 130 karakter dan
+ * ditolak batas 120 — padahal nama sahnya hanya 35 karakter. Nama
+ * berhenti di pemisah klausa pertama: koma/titik-koma + kata sambung
+ * urutan (lalu/kemudian/terus/selanjutnya), atau kata kerja instruksi
+ * berikutnya (buatkan/buat/susun/hitung + objek RAB/estimasi/anggaran),
+ * dengan atau tanpa koma. Nama berkutip tidak pernah dipotong di sini
+ * (jalur kutip kembali lebih dulu).
+ */
+const CREATE_PROJECT_NAME_CLAUSE_CUT_RE =
+  /(?:,\s*(?:lalu|kemudian|terus|selanjutnya)\b|;\s*|\s+(?:lalu|kemudian|terus)\s+(?:buatkan|buat|bikin|susunkan|susun|hitung|lanjutkan|lanjut)\b|,\s*(?:dan\s+)?(?:buatkan|buat|bikin|susunkan|susun|hitung)\s+(?:rab|anggaran|estimasi|perhitungan)\b)/i;
+
+/** Potong ekor klausa instruksi dari calon nama proyek (satu sumber
+ *  kebenaran — dipakai cleanCreateProjectName + extractExplicitName
+ *  di projectCreationIntent yang punya kelas cacat yang sama). */
+export function cutProjectNameClause(name: string): string {
+  const cutAt = name.search(CREATE_PROJECT_NAME_CLAUSE_CUT_RE);
+  return (cutAt > 0 ? name.slice(0, cutAt) : name).replace(/,+$/u, '').trim();
+}
+
 export function cleanCreateProjectName(param: string | undefined): string {
   const raw = (param ?? '').trim();
   if (!raw) return '';
@@ -252,7 +275,7 @@ export function cleanCreateProjectName(param: string | undefined): string {
   const rest = raw.replace(CREATE_PROJECT_NAME_INTRODUCER_RE, '').trim();
   const quotedRest = quotedCreateProjectName(rest);
   if (quotedRest !== null) return quotedRest.trim().replace(/\s+/g, ' ');
-  return rest.replace(/[?.!…]+$/u, '').trim().replace(/\s+/g, ' ');
+  return cutProjectNameClause(rest).replace(/[?.!…]+$/u, '').trim().replace(/\s+/g, ' ');
 }
 
 const BULK_WORD_RE = /\b(semua|seluruh|setiap)\b/i;

@@ -3005,8 +3005,8 @@ function buildRabSummaryComposedPrompt(
       : `Pengguna meminta RAB. Fakta yang sudah disebut: ${facts.length > 0 ? facts.join('; ') : 'belum ada'}. Data yang masih kurang: ${missingText}. Yang dibutuhkan giliran ini: gema fakta yang disebut + tanyakan SATU data inti yang kurang.`;
   const instructions =
     language === 'en'
-      ? '1. Echo the facts the user stated (type, size, floors, rooms, location, budget) — only what is in the data.\n2. Ask for exactly ONE missing core basis (the first item in the missing list) — do not ask for data already stated.\n3. If the kind is a house and the number of floors is not stated, ask how many floors (it may be skipped; the labelled 1-floor assumption still applies).\n4. If nothing is missing, say the data is complete and offer to build the draft.\n5. Do not invent any fact.'
-      : '1. Gema fakta yang disebut pengguna (jenis, ukuran, lantai, ruangan, lokasi, anggaran) — hanya yang ada di data.\n2. Tanyakan SATU data inti yang kurang (yang pertama dari daftar) — jangan meminta data yang sudah disebut.\n3. Bila jenisnya rumah dan jumlah lantai belum disebut, tanyakan jumlah lantai (boleh dilewati; asumsi 1 lantai yang terlabel tetap berlaku).\n4. Bila tidak ada yang kurang, katakan data sudah cukup dan tawarkan menyusun draft.\n5. Jangan mengarang fakta.';
+      ? '1. Echo the facts the user stated (type, size, floors, rooms, location, budget) — only what is in the data.\n2. Ask for exactly ONE missing core basis (the first item in the missing list) — do not ask for data already stated.\n3. If the kind is a house and the number of floors is not stated, ask how many floors (it may be skipped; the labelled 1-floor assumption still applies).\n4. If nothing is missing, say the data is complete and offer to build the draft.\n5. Location is never a requirement: if it is not stated, do not demand it and do not withhold the RAB — state the labelled default/national price-basis assumption instead.\n6. Do not invent any fact.'
+      : '1. Gema fakta yang disebut pengguna (jenis, ukuran, lantai, ruangan, lokasi, anggaran) — hanya yang ada di data.\n2. Tanyakan SATU data inti yang kurang (yang pertama dari daftar) — jangan meminta data yang sudah disebut.\n3. Bila jenisnya rumah dan jumlah lantai belum disebut, tanyakan jumlah lantai (boleh dilewati; asumsi 1 lantai yang terlabel tetap berlaku).\n4. Bila tidak ada yang kurang, katakan data sudah cukup dan tawarkan menyusun draft.\n5. Lokasi bukan syarat: bila tidak disebut, jangan menuntutnya dan jangan menahan RAB — nyatakan asumsi basis harga default/nasional yang terlabel.\n6. Jangan mengarang fakta.';
   return buildComposedReplyPrompt({ userText: raw, language, reading, dataBlock, instructions });
 }
 
@@ -3029,9 +3029,55 @@ function buildRabRefinementComposedPrompt(
       : `Pengguna mengoreksi kebutuhan RAB: "${(raw ?? '').trim()}". Perubahan yang ditangkap: ${changesText}. Data yang masih kurang: ${missingText}. Yang dibutuhkan giliran ini: konfirmasi hanya kolom yang berubah, lalu tanyakan satu data yang kurang bila ada.`;
   const instructions =
     language === 'en'
-      ? '1. Confirm the changes briefly — only the changed columns; do not repeat the full summary.\n2. If data is still missing, ask for exactly ONE of them (the first in the list) — do not ask for data already stated.\n3. If the data is complete, say so and offer to build the draft when the user writes "itu aja".\n4. Do not add any figures or facts beyond the data above.'
-      : '1. Konfirmasi perubahan secara singkat — hanya kolom yang berubah; jangan mengulang ringkasan penuh.\n2. Bila ada data yang masih kurang, tanyakan SATU saja (yang pertama dari daftar) — jangan meminta data yang sudah disebut.\n3. Bila data sudah cukup, katakan data sudah cukup dan tawarkan menyusun draft bila pengguna menulis "itu aja".\n4. Jangan menambah angka atau fakta di luar data di atas.';
+      ? '1. Confirm the changes briefly — only the changed columns; do not repeat the full summary.\n2. If data is still missing, ask for exactly ONE of them (the first in the list) — do not ask for data already stated.\n3. If the data is complete, say so and offer to build the draft when the user writes "itu aja".\n4. Location is never a requirement: if it is not stated, do not demand it and do not withhold the RAB — state the labelled default/national price-basis assumption instead.\n5. Do not add any figures or facts beyond the data above.'
+      : '1. Konfirmasi perubahan secara singkat — hanya kolom yang berubah; jangan mengulang ringkasan penuh.\n2. Bila ada data yang masih kurang, tanyakan SATU saja (yang pertama dari daftar) — jangan meminta data yang sudah disebut.\n3. Bila data sudah cukup, katakan data sudah cukup dan tawarkan menyusun draft bila pengguna menulis "itu aja".\n4. Lokasi bukan syarat: bila tidak disebut, jangan menuntutnya dan jangan menahan RAB — nyatakan asumsi basis harga default/nasional yang terlabel.\n5. Jangan menambah angka atau fakta di luar data di atas.';
   return buildComposedReplyPrompt({ userText: raw, language, reading, dataBlock, instructions });
+}
+
+/** Sinyal niat komposisi kustom pada giliran ini: preferensi tanpa
+ *  template eksplisit, atau klaster perumahan yang memberi dimensi
+ *  denah (A × B) per unit. */
+function compositionIntentInRaw(raw: string, needs: RabNeeds): boolean {
+  const t = (raw ?? '').toLowerCase();
+  if (/\b(tanpa (memakai )?template|tanpa template|jangan pakai template|tidak pakai template|susun dari spesifikasi|komposisi kustom)\b/.test(t)) return true;
+  if (needs.unitCount != null && needs.unitCount > 1 && /\d+(?:[.,]\d+)?\s*[x×]\s*\d+(?:[.,]\d+)?/.test(t)) return true;
+  return false;
+}
+
+/**
+ * Serah-terima sesi kebutuhan rumah ke intake universal untuk
+ * komposisi kustom: fakta kebutuhan yang SUDAH disebut pengguna
+ * dinyatakan ulang sebagai teks benih (nilai dari ekstraksi teks
+ * pengguna sendiri — bukan angka baru), lalu giliran ini digabung
+ * lewat ekstraktor universal yang sama seperti intake multi-giliran.
+ * Sesudah ini tryContinueUniversalContext memiliki percakapan.
+ */
+function handoverToUniversalComposition(
+  needs: RabNeeds,
+  raw: string,
+  projectId?: string | null,
+  conversationId?: string | null,
+): ActionResult {
+  const parts: string[] = ['rumah perumahan'];
+  if (needs.landAreaM2) parts.push(`lahan ${needs.landAreaM2} m2`);
+  if (needs.buildingArea) parts.push(`bangunan ${needs.buildingArea} m2`);
+  if (needs.floors) parts.push(`${needs.floors} lantai`);
+  if (needs.unitCount != null && needs.unitCount > 1) parts.push(`sebanyak ${needs.unitCount} bangunan`);
+  if (needs.bedrooms) parts.push(`${needs.bedrooms} kamar tidur`);
+  if (needs.bathrooms) parts.push(`${needs.bathrooms} kamar mandi`);
+  if (needs.roofMaterial) parts.push(`atap ${needs.roofMaterial}`);
+  if (needs.location) parts.push(`di ${needs.location}`);
+  const seed = extractUniversalContext(parts.join(' '));
+  const merged = extractUniversalContext(raw, seed);
+  if (conversationId !== undefined) merged.conversationId = conversationId;
+  if (projectId) merged.projectId = projectId;
+  universalCtx = merged;
+  projectCtx = null; // topik diambil alih intake universal
+  return universalNextStep(
+    merged,
+    ['Spesifikasi komposisi dicatat — RAB disusun dari spesifikasi Anda, bukan template katalog'],
+    conversationId,
+  );
 }
 
 function rabSummaryResult(
@@ -3067,6 +3113,20 @@ function rabSummaryResult(
   if (base && prevSpec) continueRabIntent(raw);
   else if (!base) setLastRabIntentSpec(extractRabIntentSpec(raw));
 
+  /* Fix39 (kegagalan live Push #39 skenario 2) — serah-terima ke
+   * komposisi universal: brief rumah yang secara eksplisit meminta
+   * penyusunan TANPA template, atau klaster perumahan yang memberi
+   * dimensi denah per unit, dimiliki mesin komposisi kustom intake
+   * universal (pertanyaan terkonsolidasi → komposisi dari
+   * spesifikasi). Jalur ringkasan kebutuhan tidak punya mesin itu —
+   * tanpa serah-terima, giliran koreksi berikutnya ("no 1 aja",
+   * "6 x 13,5", "langsung susun") tidak pernah mencapai komposisi.
+   * Klaster tanpa sinyal komposisi tetap di jalur ringkasan/template
+   * (perilaku Push #38/#39 skenario 1 tidak berubah). */
+  if (needs.kind === 'rumah' && compositionIntentInRaw(raw, needs)) {
+    return handoverToUniversalComposition(needs, raw, projectId, conversationId);
+  }
+
   /* Refinement (perbaikan overhaul 2026-11-06): bila ini lanjutan dari
    * ringkasan yang sudah tampil (base ada), jawab RINGKAS — hanya kolom
    * yang berubah + kekurangan inti — JANGAN mengulang ringkasan penuh.
@@ -3088,6 +3148,7 @@ function rabSummaryResult(
       (needs.landLength !== base.landLength || needs.landWidth !== base.landWidth) &&
       needs.landLength && needs.landWidth
     ) changes.push(`Ukuran tanah: ${num(needs.landLength)} × ${num(needs.landWidth)} m`);
+    if (needs.unitCount !== base.unitCount && needs.unitCount != null && needs.unitCount > 1) changes.push(`Jumlah unit: ${needs.unitCount} unit identik`);
     if (needs.bedrooms !== base.bedrooms && needs.bedrooms) changes.push(`Kamar tidur: ${needs.bedrooms}`);
     if (needs.bathrooms !== base.bathrooms && needs.bathrooms) changes.push(`Kamar mandi: ${needs.bathrooms}`);
     if (needs.carport !== base.carport && needs.carport !== null) changes.push(`Carport: ${needs.carport ? 'ada' : 'tidak ada'}`);
@@ -5556,6 +5617,40 @@ function directConfirmActions(label: string, intent: string, param: string): Cha
  * diklaim, ATAU input tidak valid sehingga handler sendiri yang
  * menjawab jujur tanpa mengeksekusi).
  */
+/**
+ * Fix39 (kegagalan live Push #39 skenario 2) — pesan gabungan
+ * "buatkan proyek dengan nama X, lalu buatkan RAB untuk …" dirutekan
+ * CREATE_PROJECT; sebelumnya bagian RAB-nya hilang total: intake
+ * tidak pernah tersemai, sehingga koreksi berikutnya ("bangunan 1-10
+ * sama…", "6 x 13,5", …) jatuh UNKNOWN → jalur LLM (tuntutan lokasi,
+ * dump pencarian AHSP) dan komposisi tidak pernah tercapai. Bila
+ * pesan CREATE_PROJECT yang sama memuat permintaan RAB terklasifikasi
+ * (kata "rab" + kategori universal teridentifikasi), jalankan pipeline
+ * CREATE_RAB_SUMMARY atas teks yang sama dan gabungkan hasilnya:
+ * konfirmasi/penolakan proyek tetap tampil, brief/intake RAB tersemai
+ * sehingga tryContinueUniversalContext melanjutkan percakapan.
+ * ARCHIVE/DUPLICATE tidak pernah digabung.
+ */
+function withCompoundRabContinuation(
+  intent: 'CREATE_PROJECT' | 'ARCHIVE_PROJECT' | 'DUPLICATE_PROJECT',
+  projectRes: ActionResult,
+  ctx: ChatActionContext,
+): ActionResult {
+  if (intent !== 'CREATE_PROJECT') return projectRes;
+  const raw = ctx.rawText ?? '';
+  if (!/\brab\b/i.test(raw)) return projectRes;
+  if (!classifyUniversal(raw).primary) return projectRes;
+  const rabRes = executeIntent('CREATE_RAB_SUMMARY', undefined, ctx);
+  if (!rabRes) return projectRes;
+  return {
+    ...rabRes,
+    ok: projectRes.ok && rabRes.ok,
+    navigated: projectRes.navigated ?? rabRes.navigated,
+    message: `${projectRes.message}\n\n${rabRes.message}`,
+    actions: [...(projectRes.actions ?? []), ...(rabRes.actions ?? [])],
+  };
+}
+
 function gateProjectCommandConfirmation(
   intent: 'CREATE_PROJECT' | 'ARCHIVE_PROJECT' | 'DUPLICATE_PROJECT',
   param: string | undefined,
@@ -6046,7 +6141,7 @@ export function executeIntent(
     case 'ARCHIVE_PROJECT':
     case 'DUPLICATE_PROJECT': {
       const gated = gateProjectCommandConfirmation(intent, param, ctx);
-      if (gated) return gated;
+      if (gated) return withCompoundRabContinuation(intent, gated, ctx);
       const res = handleProjectCommand(intent, param, ctx)
         ?? { ok: false, message: 'Perintah proyek tidak dikenali.' };
       // P1-E: record audit — HANYA bila gerbang mengklaim konfirmasi
@@ -6072,7 +6167,7 @@ export function executeIntent(
           message: res.message,
         });
       }
-      return res;
+      return withCompoundRabContinuation(intent, res, ctx);
     }
     case 'DELETE_PROJECT': {
       const res = handleProjectCommand(intent, param, ctx)

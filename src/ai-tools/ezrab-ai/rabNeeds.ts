@@ -127,7 +127,7 @@ const KIND_PATTERNS: Array<{ kind: RabKind; label: string; re: RegExp }> = [
   { kind: 'jalan', label: 'jalan / perkerasan', re: /\b(jalan|perkerasan|paving|rabat beton|aspal|road)\b/ },
   { kind: 'renovasi', label: 'renovasi', re: /\b(renovasi|rehab|perbaikan rumah|perbaikan gedung|renovation)\b/ },
   { kind: 'gedung', label: 'gedung', re: /\b(gedung|kantor|ruko|villa|gudang|sekolah|masjid|kos|kontrakan|apartemen|hotel|toko|pabrik|bengkel|workshop|warehouse|aula|pasar|klinik|puskesmas|rumah sakit|gedung olahraga|minimarket|restoran|kafe|showroom|apotek|laundry|kios|warung|musholla|mushola|vihara|klenteng|gereja|madrasah|perpustakaan|rumah makan|tempat ibadah|building)\b/ },
-  { kind: 'rumah', label: 'rumah tinggal', re: /\b(rumah|house)\b/ },
+  { kind: 'rumah', label: 'rumah tinggal', re: /\b(rumah|perumahan|house)\b/ },
 ];
 
 
@@ -1050,8 +1050,13 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
   // ikut salah walau fungsi tipologi sudah benar. Daftar kata
   // fungsinya sama dengan koreksi negasi di buildingTypology; teks
   // asli tetap dipakai seluruh ekstraksi lain.
+  // Fix39: negasi disiplin bentuk lain ikut dinetralkan — "tidak ada
+  // gedung hanya perumahan" / "bukan pekerjaan gedung" sebelumnya
+  // membalik jenis sesi rumah menjadi 'gedung' (kegagalan live
+  // Push #39 skenario 2, giliran 3), yang lalu memblokir finalisasi
+  // dan serah-terima komposisi.
   const tKind = t.replace(
-    /\b(?:bukan|jangan)\s+(?:gudang|rumah|ruko|kantor|pabrik|toko|sekolah|klinik|workshop|bengkel|masjid|gedung|bangunan)\b/g,
+    /\b(?:bukan|jangan|tidak ada|tanpa)\s+(?:pekerjaan\s+)?(?:gudang|rumah|ruko|kantor|pabrik|toko|sekolah|klinik|workshop|bengkel|masjid|gedung|bangunan)\b/g,
     ' '
   );
   for (const k of KIND_PATTERNS) {
@@ -1306,7 +1311,19 @@ export function extractRabNeeds(text: string, base?: RabNeeds): RabNeeds {
 export function looksLikeNeedsAnswer(text: string): boolean {
   const t = text.toLowerCase();
   if (/\b(buka|buatkan|bikin|tampilkan|lihat|cari|hitung total|berapa)\b/.test(t) && !/^\s*\d/.test(t)) return false;
-  return /(\d+\s*lantai|lantai\s*\d+|\d+\s*[x×]\s*\d+|\d+\s*m2|\d+\s*m²|luas\s*\d+|\d+\s*kamar|\d+\s*kt\b|\d+\s*km\b|carport|\d+\s*floors?\b|\d+\s*bedrooms?\b|\d+\s*bathrooms?\b)/.test(t);
+  if (/(\d+\s*lantai|lantai\s*\d+|\d+\s*[x×]\s*\d+|\d+\s*m2|\d+\s*m²|luas\s*\d+|\d+\s*kamar|\d+\s*kt\b|\d+\s*km\b|carport|\d+\s*floors?\b|\d+\s*bedrooms?\b|\d+\s*bathrooms?\b)/.test(t)) return true;
+  // Fix39 (kegagalan live Push #39 skenario 2): koreksi spesifikasi
+  // tanpa angka inti — identitas klaster, negasi disiplin, preferensi
+  // tanpa template, tinggi plafon, teras, afirmasi ber-isi — adalah
+  // jawaban sesi kebutuhan, bukan perintah baru. Tanpa ini giliran
+  // koreksi jatuh UNKNOWN → jalur LLM dan komposisi tidak tercapai.
+  if (/\b(sama ukurannya|desain sama|identik|seragam|sama semua)\b/.test(t)) return true;
+  if (/\b(tanpa (memakai |pakai )?template|jangan (pakai|memakai) template|tidak pakai template|susun dari spesifikasi|komposisi kustom)\b/.test(t)) return true;
+  if (/\b(tidak ada|bukan|hanya)\b[^.]{0,50}\b(gedung|perumahan|rumah tinggal)\b/.test(t)) return true;
+  if (/\b(tinggi|plafon)\b[^.]{0,25}\d/.test(t)) return true;
+  if (/\bteras\b/.test(t)) return true;
+  if (/^\s*(iya|ya|benar|betul|oke)\b[^.]{0,60}\b(luas|per unit|benar|betul|sesuai)\b/.test(t)) return true;
+  return false;
 }
 
 /** Kolom penting yang belum terisi — untuk pertanyaan "Lengkapi kebutuhan". */
@@ -1381,6 +1398,9 @@ export function summarizeRabNeeds(
     }
   }
   if (n.location) row('Lokasi', n.location);
+  // Fix39: lokasi tidak disebut bukan penghambat — nyatakan asumsi
+  // basis harga default secara terbuka (bukan menuntut lokasi).
+  else row('Lokasi', 'tidak disebutkan — basis harga default/nasional (sebutkan kota/kabupaten bila ingin penyesuaian wilayah)');
   if (opts?.hints === false) {
     /* Blok petunjuk diserahkan ke pemanggil (alur subtipe/jalur). */
   } else if (missing.length > 0) {
