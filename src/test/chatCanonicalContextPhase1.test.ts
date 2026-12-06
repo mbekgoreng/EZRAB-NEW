@@ -32,7 +32,7 @@ import { aiToolsProviderClient, type AiToolsResult } from '../ai-tools/providerC
 import type { UniversalIntakeContext } from '../ai-tools/ezrab-ai/universalIntake';
 import type { StructuredSpec } from '../ai-tools/ezrab-ai/structuredSpec';
 
-const CANONICAL_SHA256 = '62e3edbc302313dd3ffecfff204c076f559d56c87e4f467afdf925167dda845d'; // re-baseline 2026-11-28: aturan 17 kontrak baru — hasil tool DATA untuk disusun, daftar katalog mentah dilarang (keputusan owner 21:09), versi tetap 2.5.0 (was 55a6dfc4…)
+const CANONICAL_SHA256 = '6acd9d2f0d5cf61997b93dc43d935accbaf310bc413e51e11e54e8e08e6b6b08'; // re-baseline 2026-12-06 Fix40: prompt dikompres 20.252 → 15.700 karakter agar di bawah batas gateway systemPrompt 20.000 (aturan LOKASI Fix39 mendorongnya melewati batas → PAYLOAD_TOO_LARGE di semua giliran LLM, verifikasi live Push #40); isi normatif dipertahankan, versi tetap 2.5.0 (was 62e3edbc…; hash HEAD a7c1d60 1c107e9f…)
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
 /* ------------------------------------------------------------------ */

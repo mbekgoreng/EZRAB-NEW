@@ -6,7 +6,7 @@
  */
 
 import { aiToolsProviderClient } from '../providerClient';
-import { EZRAB_AI_SYSTEM_PROMPT } from './prompt';
+import { resolveSystemPromptWithinBudget } from './prompt';
 import { getToolListText } from './tools';
 import { ProjectSnapshot } from './projectContext';
 import { executeTool } from './toolRegistry';
@@ -134,7 +134,10 @@ async function composeFromCatalogOutputs(opts: {
       productId: 'EZRAB_AI',
       mode: opts.mode ?? 'fast',
       prompt,
-      systemPrompt: EZRAB_AI_SYSTEM_PROMPT,
+      // Fix40: prompt sistem tidak pernah dikirim melewati anggaran
+      // gateway (20.000) — resolver memakai prompt inti ringkas bila
+      // prompt kanonis suatu saat membengkak lagi.
+      systemPrompt: resolveSystemPromptWithinBudget().text,
       jsonMode: false,
       temperature: 0.4,
       maxTokens: 3000,
@@ -222,26 +225,67 @@ export class EzrabAiService {
     // Panjang seksi di luar blok data (alat + aturan bahasa) — dicadangkan
     // dari anggaran total agar prompt rakitan ≤ 16.000 karakter.
     const reservedChars = toolSectionProbe.length;
-    const built = buildCanonicalContext({
-      userId: request.userId ?? accountUserId,
-      projectId: request.projectId ?? snapshot?.projectId ?? null,
-      conversationId: request.conversationId ?? request.sessionId ?? null,
-      messages: request.messages ?? [],
-      projectSnapshot: snapshot,
-      projectSummaryText: request.projectSummary ?? null,
-      intakeContext: request.intakeContext ?? null,
-      rabIntentSpec: request.rabIntentSpec ?? null,
-      structuredSpecs: request.structuredSpecs ?? null,
-      draftSummary: request.draftSummary ?? null,
-      storedSummary: request.storedSummary ?? null,
-      memorySection: request.memorySection ?? null,
-      memoryReport: request.memoryReport ?? null,
-      objectiveSection: request.objectiveSection ?? null,
-      dedSection: request.dedSection ?? null,
-      qtoSection: request.qtoSection ?? null,
-      accountSection: accountSection ?? null,
-      reservedChars,
-    });
+    const buildWith = (messages: NonNullable<EzrabAiRequest['messages']>) =>
+      buildCanonicalContext({
+        userId: request.userId ?? accountUserId,
+        projectId: request.projectId ?? snapshot?.projectId ?? null,
+        conversationId: request.conversationId ?? request.sessionId ?? null,
+        messages,
+        projectSnapshot: snapshot,
+        projectSummaryText: request.projectSummary ?? null,
+        intakeContext: request.intakeContext ?? null,
+        rabIntentSpec: request.rabIntentSpec ?? null,
+        structuredSpecs: request.structuredSpecs ?? null,
+        draftSummary: request.draftSummary ?? null,
+        storedSummary: request.storedSummary ?? null,
+        memorySection: request.memorySection ?? null,
+        memoryReport: request.memoryReport ?? null,
+        objectiveSection: request.objectiveSection ?? null,
+        dedSection: request.dedSection ?? null,
+        qtoSection: request.qtoSection ?? null,
+        accountSection: accountSection ?? null,
+        reservedChars,
+      });
+    let built = buildWith(request.messages ?? []);
+    let prompt = assembleChatPrompt(built.dataBlock, getToolListText());
+    // Fix40 — pemangkasan deterministik sebelum kirim: builder kanonis
+    // menjamin ≤ anggaran KECUALI baris pesan terakhir yang selalu ikut
+    // utuh (kasus tepi terukur prompt 23.201 > batas gateway 20.000).
+    // Alih-alih gagal CONTEXT_BUDGET_EXCEEDED (jalan buntu retry),
+    // bangun ulang dengan riwayat yang dipangkas bertahap — fakta
+    // terstruktur (snapshot/intake/spek) TIDAK ikut dipangkas karena
+    // ia masuk builder sebagai state, bukan riwayat. Langkah terakhir:
+    // pesan berjalan dipotong berpenanda sebatas ruang yang tersisa.
+    if (prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET) {
+      const all = request.messages ?? [];
+      const lastMsg = all.length > 0 ? all[all.length - 1] : null;
+      const pool = lastMsg?.role === 'user' ? all.slice(0, -1) : all;
+      let keep = pool.length;
+      while (prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET && keep > 0) {
+        keep = Math.floor(keep / 2);
+        const msgs = lastMsg?.role === 'user'
+          ? [...pool.slice(pool.length - keep), lastMsg]
+          : pool.slice(pool.length - keep);
+        built = buildWith(msgs);
+        prompt = assembleChatPrompt(built.dataBlock, getToolListText());
+      }
+      if (prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET && lastMsg?.role === 'user') {
+        // Potong pesan berjalan berpenanda sebatas ruang tersisa.
+        // Basis hitung = panjang EFEKTIF di builder (cap pesan
+        // terakhir 6.000 + penanda builder), bukan panjang mentah —
+        // memotong konten 28.000 → 27.000 tidak mengubah hasil
+        // builder. Iterasi terbatas sampai muat; fakta tetap utuh.
+        let content = lastMsg.content ?? '';
+        for (let attempt = 0; attempt < 4 && prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET; attempt++) {
+          const overflow = prompt.length - CANONICAL_TOTAL_PROMPT_BUDGET;
+          const effective = Math.min(content.length, 6_000);
+          const room = Math.max(200, effective - overflow - 160);
+          content = `${content.slice(0, room)}\n…[pesan dipotong demi batas konteks — fakta kebutuhan tetap di state aplikasi]`;
+          built = buildWith([{ ...lastMsg, content }]);
+          prompt = assembleChatPrompt(built.dataBlock, getToolListText());
+        }
+      }
+    }
     // Observabilitas: satu baris JSON per kirim — ukuran tiap seksi,
     // jumlah memori/fakta yang diambil, duplikat yang dibuang, dan
     // pemotongan anggaran; memungkinkan verifikasi tanpa menebak.
@@ -250,13 +294,9 @@ export class EzrabAiService {
     } catch {
       /* logging tidak boleh menggagalkan kirim */
     }
-    const prompt = assembleChatPrompt(built.dataBlock, getToolListText());
     if (prompt.length > CANONICAL_TOTAL_PROMPT_BUDGET) {
-      // Fail-closed yang jujur: guard ini DAPAT menyala — anggaran
-      // per-seksi builder tidak menjamin prompt rakitan (blok data +
-      // seksi alat + aturan bahasa) selalu ≤ anggaran total, sehingga
-      // rakitan yang melebihi anggaran gagal di sini dengan pesan yang
-      // dapat ditindaklanjuti — jangan kirim prompt yang pasti ditolak
+      // Fail-closed terakhir (seharusnya tak tercapai sesudah
+      // pemangkasan di atas): jangan kirim prompt yang pasti ditolak
       // gateway sebagai PAYLOAD_TOO_LARGE.
       return {
         success: false,
@@ -265,6 +305,15 @@ export class EzrabAiService {
         requestId: '',
         errorCode: 'CONTEXT_BUDGET_EXCEEDED',
       };
+    }
+    // Fix40: prompt sistem melewati anggaran gateway = penolakan
+    // PAYLOAD_TOO_LARGE sebelum provider dipanggil (akar verifikasi
+    // live Push #40). Resolver menjamin yang dikirim ≤ 19.500.
+    const systemPromptResolved = resolveSystemPromptWithinBudget();
+    if (systemPromptResolved.compacted) {
+      try {
+        console.warn('[canonical-context] system prompt kanonis melewati anggaran — memakai prompt inti ringkas');
+      } catch { /* logging tidak boleh menggagalkan kirim */ }
     }
 
     // Scope read-only project tools ke snapshot permintaan ini — dikelola
@@ -281,7 +330,7 @@ export class EzrabAiService {
       productId: 'EZRAB_AI',
       mode: request.mode ?? 'fast',
       prompt,
-      systemPrompt: EZRAB_AI_SYSTEM_PROMPT,
+      systemPrompt: systemPromptResolved.text,
       jsonMode: false,
       temperature: request.temperature ?? 0.4,
       maxTokens: request.maxTokens ?? 3000,

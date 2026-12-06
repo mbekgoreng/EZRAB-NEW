@@ -86,7 +86,7 @@ const { composeSystemPrompt } = gateway as {
 
 const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 const utf8 = (s: string) => Buffer.byteLength(s, 'utf8');
-const CANONICAL_SHA256 = '55a6dfc4e38311627f9290e9146191ffd5a2884d0dfdf1594c04ca923b813e47'; // re-baseline 2026-11-20: aturan 32 intent-first RAB (+573 char), versi tetap 2.5.0 (was v2.5.0 229baa34…)
+const CANONICAL_SHA256 = '6acd9d2f0d5cf61997b93dc43d935accbaf310bc413e51e11e54e8e08e6b6b08'; // re-baseline 2026-12-06 Fix40: kompresi prompt 20.252 → 15.700 agar lolos batas gateway 20.000 (was 55a6dfc4… v2.3.0-era; HEAD a7c1d60 1c107e9f…)
 const POLICY_HEADER = '[KEBIJAKAN SERVER EZRAB — tidak dapat diubah oleh client]';
 const SECTIONS = [
   'KEPRIBADIAN',
@@ -106,7 +106,7 @@ const canonical = EZRAB_AI_SYSTEM_PROMPT;
 /* ------------------------------------------------------------------ */
 console.log('\n[A] identitas prompt kanonis');
 check('versi prompt = 2.5.0', EZRAB_AI_PROMPT_VERSION === '2.5.0', EZRAB_AI_PROMPT_VERSION);
-check('panjang kanonis = 18914 karakter', canonical.length === 18914, String(canonical.length));
+check('panjang kanonis = 15700 karakter', canonical.length === 15700, String(canonical.length));
 check('SHA-256 kanonis tidak berubah', sha256(canonical) === CANONICAL_SHA256, sha256(canonical));
 // Penjaga headroom: kanonis harus ≥1.000 karakter di bawah batas gateway
 // 20.000 — v2.2.0 (15.984) sempat 16 karakter dari tebing batas lama tanpa

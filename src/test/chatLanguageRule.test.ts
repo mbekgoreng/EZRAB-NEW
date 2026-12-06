@@ -55,8 +55,21 @@ const canonSrc = readFileSync('src/ai-tools/ezrab-ai/canonicalContext.ts', 'utf8
 // memin RANTAI pemakaiannya (2 cek konjungsi, 5 syarat) — lebih kuat
 // daripada 1 substring, karena memverifikasi wiring-nya, bukan hanya
 // kemunculan teks.
+// Fix40 (2026-12-06): service tidak lagi mengirim literal
+// EZRAB_AI_SYSTEM_PROMPT — ia mengirim hasil
+// resolveSystemPromptWithinBudget() (anggaran gateway 20.000;
+// prompt kanonis 20.252 ditolak PAYLOAD_TOO_LARGE). Rantai yang
+// dipin kini: service memakai resolver untuk systemPrompt, resolver
+// ber-default prompt kanonis, dan prompt inti ringkas cadangannya
+// juga menyematkan RESPONSE_LANGUAGE_RULE — aturan bahasa terkirim
+// di kedua jalur.
+const promptSrc = readFileSync('src/ai-tools/ezrab-ai/prompt.ts', 'utf8');
 check('service EZRAB AI memakai RESPONSE_LANGUAGE_RULE bersama (system prompt)',
-  svcSrc.includes('EZRAB_AI_SYSTEM_PROMPT') && svcSrc.includes('systemPrompt: EZRAB_AI_SYSTEM_PROMPT'));
+  svcSrc.includes('resolveSystemPromptWithinBudget')
+  && svcSrc.includes('systemPrompt: systemPromptResolved.text')
+  && promptSrc.includes('full: string = EZRAB_AI_SYSTEM_PROMPT')
+  && promptSrc.includes('EZRAB_AI_SYSTEM_PROMPT_COMPACT')
+  && (promptSrc.match(/\$\{RESPONSE_LANGUAGE_RULE\}/g) ?? []).length >= 2);
 check('service EZRAB AI memakai RESPONSE_LANGUAGE_RULE bersama (prompt rakitan)',
   svcSrc.includes('assembleChatPrompt(')
   && canonSrc.includes('export function assembleChatPrompt')
