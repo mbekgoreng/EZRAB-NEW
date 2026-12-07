@@ -193,7 +193,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     };
   }, [demoOnly]);
   // Form Masuk terbuka hanya pada tab Masuk; tab Daftar tetap terkunci
-  // selama demoOnly karena pendaftaran memang belum dibuka.
+  // selama demoOnly karena pendaftaran email tidak tersedia di mode itu.
   const ownerSignIn = demoOnly && ownerLogin && !isSignUp;
   const fieldsLocked = demoOnly && !ownerSignIn;
   const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
@@ -605,7 +605,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     // AUTH-02: selama demo-only formulir email nonaktif — jangan pernah
     // mengirim kredensial ke provider yang tidak terkonfigurasi.
     if (demoOnly) {
-      failValidation('Login email belum diaktifkan. Gunakan peran demo untuk masuk.');
+      failValidation('Login email sedang tidak tersedia. Gunakan peran demo untuk masuk.');
       return;
     }
     if (!isSupabaseConfigured()) {
@@ -684,7 +684,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     // Urutan pagar sama seperti submit: demo-only tidak pernah mengirim
     // email reset (provider tidak terkonfigurasi / pendaftaran tertutup).
     if (demoOnly) {
-      setError('Login email belum diaktifkan. Gunakan peran demo untuk masuk.');
+      setError('Login email sedang tidak tersedia. Gunakan peran demo untuk masuk.');
       triggerShake();
       return;
     }
@@ -736,7 +736,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
       return;
     }
     if (demoOnly) {
-      setError('Login email belum diaktifkan. Gunakan peran demo untuk masuk.');
+      setError('Login email sedang tidak tersedia. Gunakan peran demo untuk masuk.');
       return;
     }
     setGoogleBusy(true);
@@ -915,10 +915,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 <p className="sac2-form-subtitle">
                   {demoOnly
                     ? isSignUp
-                      ? 'Pendaftaran email belum dibuka — EZRAB masih tahap pengujian. Coba lewat peran demo.'
+                      ? 'Pendaftaran email sedang tidak tersedia — EZRAB masih tahap pengujian. Coba lewat peran demo.'
                       : ownerLogin
                         ? 'Masuk dengan kata sandi pemilik — atau lewat tombol peran demo di bawah.'
-                        : 'Login email belum diaktifkan — masuk lewat peran demo untuk mencoba EZRAB.'
+                        : 'Login email sedang tidak tersedia — masuk lewat peran demo untuk mencoba EZRAB.'
                     : isSignUp
                       ? 'Daftar gratis dan susun draf RAB pertama Anda dengan bantuan AI'
                       : 'Masuk untuk melanjutkan proyek, QTO, dan RAB Anda'}

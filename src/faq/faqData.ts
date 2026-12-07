@@ -556,21 +556,21 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'akun',
     question: 'Apakah EZRAB sudah dapat digunakan oleh publik?',
     answer:
-      'Belum sepenuhnya. Saat ini situs EZRAB berfungsi sebagai showcase publik — Anda dapat mempelajari fitur dan melihat cara kerjanya — sementara aplikasi utama masih disiapkan: sistem akun, penagihan, dan keamanan akses sedang diselesaikan sebelum dibuka bertahap. Kami tidak mengumumkan tanggal rilis sebelum semuanya siap.',
+      'Belum sepenuhnya. Sistem akun EZRAB sudah siap dan sedang diuji bertahap — pendaftaran dan login email sudah berjalan pada tahap pengujian terbatas — sementara penagihan belum aktif dan pembukaan untuk publik dilakukan bertahap. Situs ini berfungsi sebagai showcase publik: Anda dapat mempelajari fitur dan melihat cara kerjanya. Kami tidak mengumumkan tanggal rilis sebelum semuanya siap.',
     keywords: ['publik', 'dibuka', 'kapan rilis', 'akses', 'daftar'],
     status: 'PLANNED',
     featured: true,
-    lastReviewedAt: REVIEWED,
+    lastReviewedAt: '2026-12-07',
   },
   {
     id: 'akun-gratis',
     category: 'akun',
     question: 'Apakah EZRAB menyediakan akun gratis?',
     answer:
-      'Paket Gratis termasuk dalam rencana paket EZRAB — tanpa biaya, dengan 100 kredit AI awal dan 1 proyek aktif, sebagaimana tercantum di halaman harga. Namun pendaftaran publiknya belum dibuka; halaman harga saat ini masih berstatus mode simulasi dan belum ada penagihan nyata.',
+      'Paket Gratis termasuk dalam rencana paket EZRAB — tanpa biaya, dengan 100 kredit AI awal dan 1 proyek aktif, sebagaimana tercantum di halaman harga. Pendaftaran dibuka bertahap selama masa pengujian; halaman harga saat ini masih berstatus mode simulasi dan belum ada penagihan nyata.',
     keywords: ['gratis', 'akun gratis', 'free', 'coba gratis', 'kredit'],
     status: 'PLANNED',
-    lastReviewedAt: REVIEWED,
+    lastReviewedAt: '2026-12-07',
   },
   {
     id: 'akun-berlangganan',

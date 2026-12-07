@@ -58,7 +58,9 @@ check('showcase berlabel ilustrasi antarmuka', showcase.includes('Ilustrasi anta
 
 console.log('=== AUTH-02: pesan demo-only eksplisit di kartu ===');
 const card = read('src/components/auth/SlidingAuthCard.tsx');
-check('subjudul daftar menyebut pendaftaran email belum dibuka', card.includes('Pendaftaran email belum dibuka'));
+// Pin diperbarui 2026-12-07: sistem akun siap & diuji bertahap (Fase 0), frasa
+// jujur di mode demoOnly kini "sedang tidak tersedia", bukan "belum dibuka".
+check('subjudul daftar menyebut pendaftaran email sedang tidak tersedia', card.includes('Pendaftaran email sedang tidak tersedia'));
 check('catatan formulir nonaktif selama demo tampil', card.includes('Formulir email nonaktif selama tahap pengujian'));
 check('submit ter-guard demoOnly', card.includes("if (demoOnly) {"));
 check('input dinonaktifkan saat demoOnly', card.includes('disabled={demoOnly}'));

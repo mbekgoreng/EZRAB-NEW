@@ -60,6 +60,12 @@ const readNorm = (rel: string): string =>
 
 const appSrc = readNorm('../App.tsx');
 const infoPagesSrc = readNorm('../components/public/PublicInfoPages.tsx');
+// Copy AuthNoticePage kini tinggal di kamus i18n (ekstraksi i18n memindahkan
+// string dari komponen); asersi isi copy membaca kamus, asersi struktur
+// komponen tetap membaca PublicInfoPages.tsx. (Perbaikan harness 2026-12-07:
+// tiga asersi isi copy gagal identik di HEAD pristine karena menunjuk berkas
+// lama.)
+const dictSrc = readNorm('../i18n/dictionaries.ts');
 
 console.log('D-12b — Copy jujur soal akses (banner fail-safe + /masuk & /daftar):');
 
@@ -100,9 +106,9 @@ test('kalimat tombol menyebut pembukaan dengan kode akses', () => {
   // NB: asersi source-level — tag <strong> di sekitar "Buka Aplikasi"
   // memecah kalimat, jadi cek per fragmen, bukan satu string utuh.
   ok(
-    infoPagesSrc.includes('Workspace tetap dapat dibuka tanpa akun lewat tombol') &&
-      infoPagesSrc.includes('"Buka Aplikasi"') &&
-      infoPagesSrc.includes('di bawah, lalu masukkan kode akses'),
+    dictSrc.includes('Workspace tetap dapat dibuka tanpa akun lewat tombol') &&
+      dictSrc.includes("info_open_app: 'Buka Aplikasi'") &&
+      dictSrc.includes('di bawah, lalu masukkan kode akses'),
     'kalimat tombol tidak menjelaskan jalur Buka Aplikasi -> kode akses'
   );
 });
@@ -112,15 +118,18 @@ test('tanpa janji peran demo (Opsi A — tidak ada entri peran demo di mode fail
     'janji peran demo masih ada di AuthNoticePage padahal kartu login tidak di-render di mode failsafe-demo'
   );
 });
-test('menyebut login/pendaftaran email belum dibuka', () => {
+test('menyebut login/pendaftaran email sedang tidak tersedia', () => {
+  // Pin diperbarui 2026-12-07: sistem akun sudah siap & diuji bertahap (Fase 0),
+  // jadi frasa lama "belum dibuka" tidak lagi jujur di mode failsafe; yang harus
+  // tetap dinyatakan adalah akun email belum dapat dipakai untuk masuk saat ini.
   ok(
-    infoPagesSrc.includes('belum dibuka, jadi belum ada akun yang bisa dipakai untuk masuk'),
-    'penjelasan bahwa belum ada akun untuk masuk hilang'
+    dictSrc.includes('sedang tidak tersedia, jadi akun email belum dapat dipakai untuk masuk'),
+    'penjelasan bahwa akun email belum dapat dipakai untuk masuk hilang'
   );
 });
 test('paragraf gerbang kode akses tetap ada', () => {
   ok(
-    infoPagesSrc.includes('Akses ke area aplikasi sementara dilindungi kode akses'),
+    dictSrc.includes('Akses ke area aplikasi sementara dilindungi kode akses'),
     'paragraf gerbang kode akses hilang'
   );
 });

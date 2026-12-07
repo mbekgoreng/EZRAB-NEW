@@ -71,7 +71,11 @@ describe('FAQ content integrity', () => {
       expect(item.question.endsWith('?')).toBe(true);
       expect(item.answer.length).toBeGreaterThanOrEqual(100);
       expect(item.keywords.length).toBeGreaterThanOrEqual(2);
-      expect(item.lastReviewedAt).toBe('2026-11-02');
+      // Tanggal review per entri boleh lebih baru dari baseline 2026-11-02
+      // bila entri itu memang ditinjau ulang (mis. penyelarasan Fase 0
+      // 2026-12-07); yang dijaga: format tanggal sah & tidak mundur.
+      expect(item.lastReviewedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(item.lastReviewedAt >= '2026-11-02').toBe(true);
     }
   });
 
