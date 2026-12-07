@@ -1362,6 +1362,43 @@ export function isUniversalContextForeign(
   return activeProjectId != null;
 }
 
+/**
+ * Fix44 (regresi live Push #43 Skenario 2) — ADOPSI scope percakapan
+ * saat proyek dibuat DI TENGAH percakapan yang sama. Pesan gabungan
+ * "buatkan proyek …, lalu buatkan RAB …" menyemai intake/kebutuhan
+ * tanpa cap proyek (gerbang konfirmasi belum diklik); sesudah klik,
+ * proyek baru menjadi aktif dan isolasi B-gap-3 menganggap konteks
+ * tanpa cap itu asing — fakta yang sudah dinyatakan user yatim dan
+ * giliran berikutnya jatuh ke klarifikasi LLM yang menanyakan ulang.
+ *
+ * Adopsi BUKAN pelonggaran isolasi: ia hanya mencap konteks yang
+ * kepemilikannya TERBUKTI milik percakapan ini (entri kebutuhan
+ * ber-kunci percakapan ini / cermin legacy ber-owner percakapan ini /
+ * konteks ber-cap conversationId yang sama) ke proyek yang baru
+ * dibuat oleh perintah terkonfirmasi percakapan ini sendiri.
+ * Konteks percakapan lain, konteks tercap proyek lain, dan konteks
+ * tanpa cap percakapan (kepemilikan tak terbukti) TIDAK diadopsi —
+ * B-gap-3 tetap utuh untuk mereka.
+ */
+export function adoptConversationScopeForProject(
+  conversationId: string | null | undefined,
+  projectId: string | null | undefined,
+): void {
+  if (!conversationId || !projectId) return;
+  const own = peekNeedsEntry(conversationKey(conversationId));
+  if (own?.needs && own.projectId === null) own.projectId = projectId;
+  const legacy = peekNeedsEntry(LEGACY_CONVERSATION_KEY);
+  if (legacy?.needs && legacy.projectId === null && legacy.ownerConversationId === conversationId) {
+    legacy.projectId = projectId;
+  }
+  if (universalCtx && (universalCtx.projectId ?? null) === null && universalCtx.conversationId === conversationId) {
+    universalCtx.projectId = projectId;
+  }
+  if (projectCtx && (projectCtx.projectId ?? null) === null && projectCtx.conversationId === conversationId) {
+    projectCtx.projectId = projectId;
+  }
+}
+
 const numID = (v: number): string => v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
 
 /** Kalimat pembuka yang mengakui SEMUA yang sudah diketahui (§3 prompt). */
@@ -1659,7 +1696,7 @@ function intakeNextStep(
  * percakapan (kasus owner: kategori+luas sudah jelas tetapi draft
  * langsung disusun dari angka yang salah baca).
  */
-export function projectIntakeGate(raw: string, projectId?: string | null): ActionResult | null {
+export function projectIntakeGate(raw: string, projectId?: string | null, conversationId?: string | null): ActionResult | null {
   // S3-B: konteks yang hidup milik scope lain TIDAK BOLEH menjadi base —
   // permintaan baru di proyek ini mulai segar (tanpa fakta proyek lama
   // di combinedText). projectId undefined (pemanggil lama/tes) = tanpa
@@ -1670,6 +1707,9 @@ export function projectIntakeGate(raw: string, projectId?: string | null): Actio
   const foreignBase = hasScope && isProjectContextForeign(projectCtx, projectId ?? null);
   const extracted = extractProjectContext(raw, foreignBase ? undefined : (projectCtx ?? undefined));
   if (hasScope) extracted.projectId = projectId ?? null;
+  // Fix44: cap percakapan pemilik (bukti kepemilikan untuk adopsi
+  // scope saat proyek dibuat di tengah percakapan yang sama).
+  if (conversationId !== undefined) extracted.conversationId = conversationId ?? null;
   if (!isLandscapeFamily(extracted.category)) {
     // Bukan keluarga landscape: hanya perbarui konteks bila memang
     // sedang ada konteks landscape aktif? Tidak — topik berganti,
@@ -3016,10 +3056,16 @@ function buildRabRefinementComposedPrompt(
   changes: string[],
   missing: string[],
   language: ChatLanguage,
+  knownFacts: string[] = [],
 ): string {
   const changesText = changes.length > 0 ? changes.join('; ') : (language === 'en' ? 'no change from the previous data' : 'tidak ada perubahan dari data sebelumnya');
   const missingText = missing.length > 0 ? missing.join('; ') : (language === 'en' ? 'none — the data is complete' : 'tidak ada — data sudah cukup');
+  // Fix44: fakta yang SUDAH dinyatakan user ikut ke prompt — tanpa ini
+  // pembaca LLM hanya melihat "tidak ada perubahan" dan menanyakan
+  // ulang data yang jawabannya sudah ada di percakapan.
+  const knownText = knownFacts.length > 0 ? knownFacts.join(' · ') : (language === 'en' ? '—' : '—');
   const dataBlock = [
+    `${language === 'en' ? 'Recorded data (already stated by the user — never ask again)' : 'Data tercatat (sudah dinyatakan pengguna — jangan ditanyakan ulang)'}: ${knownText}`,
     `${language === 'en' ? 'Changes captured' : 'Perubahan yang ditangkap'}: ${changesText}`,
     `${language === 'en' ? 'Still missing' : 'Data yang masih kurang'}: ${missingText}`,
   ].join('\n');
@@ -3164,11 +3210,24 @@ function rabSummaryResult(
     if (changes.length > 0) {
       captureFeedback('user-correction', raw, { changes: [...changes] });
     }
+    // Fix44: gema fakta tercatat — user harus melihat data yang sudah
+    // dinyatakan tetap hidup (terutama sesudah proyek dibuat di tengah
+    // percakapan), dan pembaca LLM menerima fakta yang sama agar
+    // tidak menanyakan ulang.
+    const knownFacts: string[] = [];
+    if (needs.landAreaM2) knownFacts.push(`lahan ${num(needs.landAreaM2)} m²`);
+    if (needs.buildingArea) knownFacts.push(`bangunan ${num(needs.buildingArea)} m²`);
+    if (needs.buildingLength && needs.buildingWidth) knownFacts.push(`denah ${num(needs.buildingWidth)} × ${num(needs.buildingLength)} m`);
+    if (needs.floors) knownFacts.push(`${needs.floors} lantai`);
+    if (needs.unitCount != null && needs.unitCount > 1) knownFacts.push(`${needs.unitCount} unit identik`);
+    if (needs.bedrooms) knownFacts.push(`${needs.bedrooms} kamar tidur`);
+    if (needs.bathrooms) knownFacts.push(`${needs.bathrooms} kamar mandi`);
     const lines: string[] = [
       changes.length
         ? `Siap, saya perbarui: ${changes.join('; ')}. Data lainnya tetap sama.`
         : 'Siap — tidak ada perubahan dari data sebelumnya.',
     ];
+    if (knownFacts.length > 0) lines.push(`Data tercatat: ${knownFacts.join(' · ')}.`);
     if (missing.length > 0) {
       lines.push(`Satu data inti lagi: ${missing.join('; ')}. Tulis jawabannya langsung di chat, contoh: "2 lantai, 6x15, 3 kamar tidur".`);
     } else {
@@ -3179,7 +3238,7 @@ function rabSummaryResult(
       message: lines.join('\n'),
       // LLM SEBAGAI PEMBACA (2026-11-29): konfirmasi perubahan disusun
       // AI dari data di atas; pesan lama tinggal sebagai fallback.
-      fullAiPrompt: buildRabRefinementComposedPrompt(raw, changes, missing, detectChatLanguage(raw)),
+      fullAiPrompt: buildRabRefinementComposedPrompt(raw, changes, missing, detectChatLanguage(raw), knownFacts),
       groundingFigures: [],
       awaitRabNeeds: missing.length > 0,
       actions: [
@@ -6142,8 +6201,27 @@ export function executeIntent(
     case 'DUPLICATE_PROJECT': {
       const gated = gateProjectCommandConfirmation(intent, param, ctx);
       if (gated) return withCompoundRabContinuation(intent, gated, ctx);
-      const res = handleProjectCommand(intent, param, ctx)
+      // Fix44: tangkap id proyek yang benar-benar dibuat agar scope
+      // percakapan ini (intake/kebutuhan tanpa cap proyek) dapat
+      // diadopsi ke proyek baru — tanpa ini isolasi B-gap-3
+      // mengyatimkan fakta yang sudah dinyatakan user begitu proyek
+      // menjadi aktif (regresi live Push #43 Skenario 2).
+      let createdProjectId: string | null = null;
+      const commandCtx = intent === 'CREATE_PROJECT' && ctx.createProject
+        ? {
+            ...ctx,
+            createProject: (name: string) => {
+              const created = ctx.createProject!(name);
+              if (created) createdProjectId = created.id;
+              return created;
+            },
+          }
+        : ctx;
+      const res = handleProjectCommand(intent, param, commandCtx)
         ?? { ok: false, message: 'Perintah proyek tidak dikenali.' };
+      if (intent === 'CREATE_PROJECT' && res.ok && createdProjectId) {
+        adoptConversationScopeForProject(ctx.conversationId, createdProjectId);
+      }
       // P1-E: record audit — HANYA bila gerbang mengklaim konfirmasi
       // (takeClaimedConfirmationRef mengembalikan sidik). Bila gerbang
       // mengembalikan null karena input tak valid / tanpa callback,
@@ -6974,7 +7052,7 @@ export function executeIntent(
       if (uniRes) return uniRes;
       // S3-B: teruskan proyek aktif agar konteks landscape dicap pemiliknya
       // (null eksplisit = global — konteks tanpa cap, bukan tanpa info).
-      const intakeRes = projectIntakeGate(rawSummary, ctx.activeProject?.id ?? null);
+      const intakeRes = projectIntakeGate(rawSummary, ctx.activeProject?.id ?? null, ctx.conversationId ?? null);
       if (intakeRes) return intakeRes;
       // Universal (2026-10-26): permintaan non-rumah yang terukur langsung
       // dicoba menjadi draft katalog; rumah tetap ringkasan dulu (desain

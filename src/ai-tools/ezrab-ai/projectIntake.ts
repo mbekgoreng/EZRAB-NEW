@@ -113,6 +113,13 @@ export interface ProjectIntakeContext {
    * konteks proyek sebelumnya (kontaminasi S1–S3 discovery S3-B).
    */
   projectId?: string | null;
+  /**
+   * Fix44 — percakapan pemilik konteks ini (cermin
+   * `UniversalIntakeContext.conversationId`). Bukti kepemilikan untuk
+   * adopsi scope saat proyek dibuat di tengah percakapan yang sama;
+   * null/absen = kepemilikan tak terbukti (tidak pernah diadopsi).
+   */
+  conversationId?: string | null;
   category: ProjectCategory | null;
   categoryLabel: string | null;
   /** Kata kategori apa adanya dari teks ("landscape", "taman kota", …). */
