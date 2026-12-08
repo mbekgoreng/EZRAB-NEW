@@ -3,6 +3,7 @@ import { isSupabaseReadyForAuth, readAuthEnv } from '../auth/authMode';
 import {
   AuthFormError,
   authEmailRedirectTo,
+  classifyOtpError,
   toAuthFormError,
 } from '../components/auth/authFormShared';
 
@@ -160,9 +161,46 @@ export async function signUpWithEmailPassword(
 }
 
 /**
- * Kirim ulang email konfirmasi pendaftaran (AUTHFIX2). Dipakai keadaan
- * "periksa email" sesudah daftar dan error email_not_confirmed saat
- * masuk. Tidak pernah melempar.
+ * Verifikasi kode konfirmasi pendaftaran (OTP 6 digit dari email —
+ * keputusan owner 2026-12-08: konfirmasi pakai kode, bukan tautan).
+ * Sukses membentuk sesi (onAuthStateChange AuthContext menjalankan
+ * bootstrap workspace/SUPER_ADMIN yang sudah ada). Kode salah atau
+ * kedaluwarsa diklasifikasikan classifyOtpError — pesan jujur +
+ * aksi kirim ulang. Tidak pernah melempar.
+ */
+export async function verifySignupOtp(
+  email: string,
+  token: string
+): Promise<{
+  user: User | null;
+  session: Session | null;
+  error: AuthFormError | null;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { user: null, session: null, error: toAuthFormError(NOT_CONFIGURED) };
+  }
+  try {
+    const { data, error } = await client.auth.verifyOtp({
+      email: email.trim(),
+      token: token.trim(),
+      type: 'signup',
+    });
+    return {
+      user: data.user,
+      session: data.session,
+      error: error ? new AuthFormError(classifyOtpError(error)) : null,
+    };
+  } catch (e) {
+    return { user: null, session: null, error: new AuthFormError(classifyOtpError(e as Error)) };
+  }
+}
+
+/**
+ * Kirim ulang kode konfirmasi pendaftaran (AUTHFIX2; sejak keputusan
+ * owner 2026-12-08 konfirmasi memakai KODE OTP, bukan tautan).
+ * Dipakai panel kode sesudah daftar dan error email_not_confirmed
+ * saat masuk. Tidak pernah melempar.
  */
 export async function resendSignupConfirmation(
   email: string,

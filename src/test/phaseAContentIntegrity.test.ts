@@ -63,7 +63,11 @@ const card = read('src/components/auth/SlidingAuthCard.tsx');
 check('subjudul daftar menyebut pendaftaran email sedang tidak tersedia', card.includes('Pendaftaran email sedang tidak tersedia'));
 check('catatan formulir nonaktif selama demo tampil', card.includes('Formulir email nonaktif selama tahap pengujian'));
 check('submit ter-guard demoOnly', card.includes("if (demoOnly) {"));
-check('input dinonaktifkan saat demoOnly', card.includes('disabled={demoOnly}'));
+// AUTHOTP 2026-12-08: kolom Nama/Konfirmasi kini tetap terpasang
+// (animasi mengembang mode) dengan disabled={demoOnly || !isSignUp}
+// — lebih ketat dari disabled={demoOnly} lama (juga nonaktif saat
+// mode Masuk). Pin menerima bentuk baru itu.
+check('input dinonaktifkan saat demoOnly', card.includes('disabled={demoOnly || !isSignUp}'));
 
 console.log('=== AUTH-06/AUTH-05/AUTH-09/AUTH-10/A11Y-01/PERF-01 di kartu & route ===');
 check('kartu punya callback onModeChange', card.includes('onModeChange'));

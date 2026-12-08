@@ -183,11 +183,14 @@ function main(): void {
     card.includes('submittingRef.current || busy') && panel.includes('submittingRef.current || busy')
   );
   check(
+    // AUTHOTP 2026-12-08: konfirmasi kini KODE (keputusan owner) —
+    // label kirim ulang berubah 'Kirim ulang email konfirmasi' →
+    // 'Kirim ulang kode'; pin mengikuti label baru.
     'keadaan menunggu konfirmasi + kirim ulang di kedua panel',
     card.includes('awaitingConfirmation') &&
       panel.includes('awaitingConfirmation') &&
-      card.includes('Kirim ulang email konfirmasi') &&
-      panel.includes('Kirim ulang email konfirmasi')
+      card.includes('Kirim ulang kode') &&
+      panel.includes('Kirim ulang kode')
   );
   check(
     'aksi error terklasifikasi tampil (retry/resend/switch)',

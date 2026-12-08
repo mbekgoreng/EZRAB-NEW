@@ -14,6 +14,7 @@ import { getSupabaseClient, isSupabaseAuthEnabled } from '../lib/supabase';
 import {
   authEmailRedirectTo,
   classifyAuthError,
+  classifyOtpError,
   type AuthErrorKind,
 } from '../components/auth/authFormShared';
 import { ensureWorkspaceBootstrap } from '../services/workspaceBootstrap';
@@ -39,8 +40,10 @@ interface AuthState {
   signUp: (email: string, password: string, name?: string, captchaToken?: string) => Promise<AuthCallResult>;
   /** Kirim email reset kata sandi (tautan mendarat di /masuk, type=recovery). */
   resetPassword: (email: string, captchaToken?: string) => Promise<AuthCallResult>;
-  /** Kirim ulang email konfirmasi pendaftaran. */
+  /** Kirim ulang kode konfirmasi pendaftaran. */
   resendConfirmation: (email: string, captchaToken?: string) => Promise<AuthCallResult>;
+  /** Verifikasi kode konfirmasi pendaftaran (OTP email) → sesi terbentuk. */
+  verifySignupOtp: (email: string, token: string) => Promise<AuthCallResult>;
   /** Pasang kata sandi baru pada sesi pemulihan yang aktif. */
   updatePassword: (newPassword: string) => Promise<AuthCallResult>;
   /** Redirects the browser to Google; resolves false only when the redirect cannot start. */
@@ -59,6 +62,7 @@ const AuthContext = createContext<AuthState>({
   signUp: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   resetPassword: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   resendConfirmation: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
+  verifySignupOtp: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   updatePassword: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   signInWithGoogle: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   signOut: async () => {},
@@ -215,6 +219,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const verifySignupOtp = useCallback(async (email: string, token: string): Promise<AuthCallResult> => {
+    const sb = getSupabaseClient();
+    if (!sb) return { ok: false, error: 'Auth tidak dikonfigurasi' };
+    try {
+      const { error } = await sb.auth.verifyOtp({
+        email: email.trim(),
+        token: token.trim(),
+        type: 'signup',
+      });
+      if (error) {
+        const info = classifyOtpError(error);
+        return { ok: false, error: info.message, kind: info.kind };
+      }
+      // Sesi terbentuk → onAuthStateChange memasang user dan efek
+      // bootstrap workspace/SUPER_ADMIN yang sudah ada berjalan.
+      return { ok: true };
+    } catch (e) {
+      const info = classifyOtpError(e as Error);
+      return { ok: false, error: info.message, kind: info.kind };
+    }
+  }, []);
+
   const updatePassword = useCallback(async (newPassword: string): Promise<AuthCallResult> => {
     const sb = getSupabaseClient();
     if (!sb) return { ok: false, error: 'Auth tidak dikonfigurasi' };
@@ -265,8 +291,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const value = useMemo(
-    () => ({ enabled, user, session, loading, signIn, signUp, resetPassword, resendConfirmation, updatePassword, signInWithGoogle, signOut, getAccessToken }),
-    [enabled, user, session, loading, signIn, signUp, resetPassword, resendConfirmation, updatePassword, signInWithGoogle, signOut, getAccessToken]
+    () => ({ enabled, user, session, loading, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken }),
+    [enabled, user, session, loading, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken]
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

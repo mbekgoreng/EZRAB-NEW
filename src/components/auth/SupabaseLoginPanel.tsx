@@ -10,8 +10,13 @@ import { useRole } from '../../auth/RoleContext';
 import { logoutSessionsOnly } from '../../auth/logoutAll';
 import {
   EMAIL_FORMAT,
+  OTP_CODE_LENGTH,
+  OTP_RESEND_COOLDOWN_SECONDS,
+  OTP_VALIDITY_LABEL,
   PASSWORD_MIN_LENGTH,
   googleAuthEnabled,
+  isCompleteOtp,
+  normalizeOtpInput,
   passwordStrength,
   turnstileSiteKey,
   validateNewPassword,
@@ -38,7 +43,7 @@ function GoogleIcon() {
 }
 
 export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, initialMode = 'signin' }) => {
-  const { user, loading, signIn, signUp, signInWithGoogle, signOut, updatePassword, resendConfirmation } = useAuth();
+  const { user, loading, signIn, signUp, signInWithGoogle, signOut, updatePassword, resendConfirmation, verifySignupOtp } = useAuth();
   const { logoutRole } = useRole();
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [name, setName] = useState('');
@@ -58,7 +63,12 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
   const [captchaReset, setCaptchaReset] = useState(0);
   const [captchaError, setCaptchaError] = useState<string | null>(null);
   // AUTHFIX2: keadaan menunggu konfirmasi email sesudah daftar.
+  // AUTHOTP 2026-12-08: konfirmasi memakai KODE 6 digit (keputusan
+  // owner), bukan tautan — panel kode menggantikan panel tautan.
   const [awaitingConfirmation, setAwaitingConfirmation] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpFieldError, setOtpFieldError] = useState<string | null>(null);
   const [resendBusy, setResendBusy] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   React.useEffect(() => {
@@ -80,8 +90,8 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       if (r.ok) {
         setError(null);
         setErrorKind(null);
-        setNotice('Email konfirmasi sudah dikirim ulang. Periksa kotak masuk Anda.');
-        setResendCooldown(60);
+        setNotice('Kode konfirmasi baru sudah dikirim. Periksa kotak masuk Anda.');
+        setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
       } else {
         showResultError(r);
       }
@@ -90,6 +100,55 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       if (siteKey) setCaptchaReset((v) => v + 1);
     }
   };
+
+  /** Verifikasi kode konfirmasi (OTP) — sukses membentuk sesi;
+   *  panel menampilkan status login lewat `user` (bootstrap
+   *  workspace/SUPER_ADMIN berjalan di AuthContext). */
+  const verifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpBusy || !awaitingConfirmation) return;
+    const code = normalizeOtpInput(otpCode);
+    if (!isCompleteOtp(code)) {
+      setOtpFieldError(`Masukkan ${OTP_CODE_LENGTH} digit kode dari email Anda.`);
+      return;
+    }
+    setOtpFieldError(null);
+    setError(null);
+    setErrorKind(null);
+    setNotice(null);
+    setOtpBusy(true);
+    const r = await verifySignupOtp(awaitingConfirmation, code);
+    setOtpBusy(false);
+    if (!r.ok) {
+      showResultError(r);
+      return;
+    }
+    setAwaitingConfirmation(null);
+    setOtpCode('');
+    setNotice('Email terkonfirmasi. Anda sudah masuk.');
+  };
+
+  /** AUTHOTP: isi tombol dengan spinner berjangkar di kiri label —
+   *  label tidak pernah bergerak; spinner hanya memudar/membesar. */
+  const busyContent = (isBusy: boolean, label: string) => (
+    <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+      <span style={{ position: 'relative' }}>
+        <span
+          aria-hidden="true"
+          style={{
+            position: 'absolute', left: -24, top: '50%', width: 16, height: 16,
+            display: 'grid', placeItems: 'center',
+            opacity: isBusy ? 1 : 0,
+            transform: isBusy ? 'translateY(-50%) scale(1)' : 'translateY(-50%) scale(0.6)',
+            transition: 'opacity 0.18s ease, transform 0.18s ease',
+          }}
+        >
+          <Loader2 size={16} className="animate-spin" />
+        </span>
+        {label}
+      </span>
+    </span>
+  );
   // WS-A (2026-11-08): mode PEMULIHAN — terpicu penanda sesi pemulihan
   // yang dipasang SlidingAuthCard saat event PASSWORD_RECOVERY (tautan
   // reset dari email). Selama mode ini, panel menampilkan form kata
@@ -113,10 +172,11 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     onFocus: () => setFocusedField(id),
     onBlur: () => setFocusedField((cur) => (cur === id ? null : cur)),
   });
-  const eyeButton = (shown: boolean, toggle: () => void, label: string) => (
+  const eyeButton = (shown: boolean, toggle: () => void, label: string, tabIndex?: number) => (
     <button
       type="button"
       onClick={toggle}
+      tabIndex={tabIndex}
       aria-label={shown ? `Sembunyikan ${label}` : `Tampilkan ${label}`}
       aria-pressed={shown}
       style={eyeBtn}
@@ -232,8 +292,8 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
               <CheckCircle2 size={14} /> {notice}
             </div>
           )}
-          <button type="submit" disabled={busy} style={primaryBtn}>
-            {busy ? <Loader2 size={16} className="animate-spin" /> : 'Simpan kata sandi baru'}
+          <button type="submit" disabled={busy} aria-busy={busy} style={primaryBtn}>
+            {busyContent(busy, 'Simpan kata sandi baru')}
           </button>
         </form>
         <div>
@@ -291,16 +351,26 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div>
           <h3 style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
-            Periksa email Anda
+            Masukkan kode konfirmasi
           </h3>
           <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
-            Akun untuk <strong>{awaitingConfirmation}</strong> sudah dibuat. Kami mengirim tautan
-            konfirmasi ke email itu — klik tautannya, lalu masuk dengan akun Anda.
+            Akun untuk <strong>{awaitingConfirmation}</strong> sudah dibuat. Kami mengirim kode{' '}
+            {OTP_CODE_LENGTH} digit ke email itu — masukkan kodenya untuk mengaktifkan akun.
+            Kode berlaku {OTP_VALIDITY_LABEL}.
           </p>
         </div>
         {error && (
-          <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', color: '#DC2626', fontSize: 12.5 }}>
+          <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', color: '#DC2626', fontSize: 12.5 }}>
             <AlertCircle size={14} /> {error}
+            {(errorKind === 'otp_expired' || errorKind === 'email_not_confirmed') && (
+              <button
+                type="button" style={actionBtn}
+                disabled={resendBusy || resendCooldown > 0}
+                onClick={() => void doResendConfirmation(awaitingConfirmation)}
+              >
+                {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang kode'}
+              </button>
+            )}
           </div>
         )}
         {notice && (
@@ -308,21 +378,45 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             <CheckCircle2 size={14} /> {notice}
           </div>
         )}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            style={primaryBtn}
-            onClick={() => { setAwaitingConfirmation(null); setMode('signin'); setError(null); setErrorKind(null); setNotice(null); }}
-          >
-            Sudah konfirmasi? Masuk
+        <form noValidate onSubmit={(e) => void verifyOtp(e)} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <label style={field}>
+            <span style={labelRow}><Mail size={14} /> Kode konfirmasi</span>
+            <input
+              type="text" value={otpCode} autoFocus
+              inputMode="numeric" autoComplete="one-time-code"
+              aria-label={`Kode konfirmasi ${OTP_CODE_LENGTH} digit`}
+              aria-invalid={otpFieldError ? true : undefined}
+              disabled={otpBusy}
+              onChange={(e) => { setOtpCode(normalizeOtpInput(e.target.value)); if (otpFieldError) setOtpFieldError(null); if (error) setError(null); }}
+              onFocus={() => setFocusedField('otp')}
+              onBlur={() => setFocusedField((cur) => (cur === 'otp' ? null : cur))}
+              placeholder="••••••"
+              style={{ ...inputStyle(focusedField === 'otp', !!otpFieldError), textAlign: 'center', fontSize: 22, fontWeight: 800, letterSpacing: '0.45em', textIndent: '0.45em', color: '#0f2a5c', padding: '0 14px' }}
+            />
+            {otpFieldError && <span style={fieldErrorText} role="alert">{otpFieldError}</span>}
+          </label>
+          <button type="submit" disabled={otpBusy} aria-busy={otpBusy} style={primaryBtn}>
+            {busyContent(otpBusy, 'Verifikasi Kode')}
           </button>
+          <span style={{ fontSize: 11.5, color: '#64748b', textAlign: 'center' }}>
+            Belum menerima kode? Periksa folder spam, atau kirim ulang.
+          </span>
+        </form>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
             style={ghostBtn}
             disabled={resendBusy || resendCooldown > 0}
             onClick={() => void doResendConfirmation(awaitingConfirmation)}
           >
-            {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang email konfirmasi'}
+            {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang kode'}
+          </button>
+          <button
+            type="button"
+            style={linkBtn}
+            onClick={() => { setAwaitingConfirmation(null); setMode('signin'); setError(null); setErrorKind(null); setNotice(null); setOtpCode(''); setOtpFieldError(null); }}
+          >
+            Sudah konfirmasi? Masuk
           </button>
         </div>
       </div>
@@ -374,6 +468,13 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         } else {
           onSuccess();
         }
+      } else if (mode === 'signin' && r.kind === 'email_not_confirmed') {
+        // AUTHOTP: masuk dengan email belum terkonfirmasi diarahkan
+        // ke panel kode yang sama seperti sesudah daftar.
+        setAwaitingConfirmation(email.trim());
+        setOtpCode('');
+        setOtpFieldError(null);
+        setNotice('Email belum dikonfirmasi. Masukkan kode konfirmasi dari email Anda, atau kirim ulang kode.');
       } else {
         showResultError(r);
       }
@@ -411,8 +512,15 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
 
       {googleAuthEnabled() && (
         <>
-          <button type="button" onClick={googleLogin} disabled={googleBusy || busy} style={googleBtn}>
-            {googleBusy ? <Loader2 size={18} className="animate-spin" /> : <GoogleIcon />}
+          <button type="button" onClick={googleLogin} disabled={googleBusy || busy} aria-busy={googleBusy} style={googleBtn}>
+            <span style={{ position: 'relative', width: 18, height: 18, flex: 'none', display: 'grid', placeItems: 'center' }} aria-hidden="true">
+              <span style={{ gridArea: '1 / 1', display: 'grid', placeItems: 'center', opacity: googleBusy ? 0 : 1, transform: googleBusy ? 'scale(0.6)' : 'scale(1)', transition: 'opacity 0.18s ease, transform 0.18s ease' }}>
+                <GoogleIcon />
+              </span>
+              <span style={{ gridArea: '1 / 1', display: 'grid', placeItems: 'center', opacity: googleBusy ? 1 : 0, transform: googleBusy ? 'scale(1)' : 'scale(0.6)', transition: 'opacity 0.18s ease, transform 0.18s ease' }}>
+                <Loader2 size={18} className="animate-spin" />
+              </span>
+            </span>
             <span>Lanjutkan dengan Google</span>
           </button>
 
@@ -425,11 +533,15 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       )}
 
       <form noValidate onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {mode === 'signup' && (
+        {/* AUTHOTP: kolom khusus Daftar mengembang/menyusut halus
+            (grid-rows) agar tombol meluncur, bukan melompat. */}
+        <div style={collapseStyle(mode === 'signup')} aria-hidden={mode !== 'signup'}>
+          <div style={collapseInner}>
           <label style={field}>
             <span style={labelRow}><User size={14} /> Nama</span>
             <input
               type="text" value={name}
+              disabled={mode !== 'signup'} tabIndex={mode === 'signup' ? 0 : -1}
               onChange={(e) => { setName(e.target.value); if (error) setError(null); if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined })); }}
               onFocus={() => setFocusedField('name')}
               onBlur={() => { setFocusedField((cur) => (cur === 'name' ? null : cur)); setFieldErrors((p) => ({ ...p, name: !name.trim() ? 'Isi nama Anda.' : undefined })); }}
@@ -437,7 +549,8 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             />
             {fieldErrors.name && <span style={fieldErrorText} role="alert">{fieldErrors.name}</span>}
           </label>
-        )}
+          </div>
+        </div>
         <label style={field}>
           <span style={labelRow}><Mail size={14} /> Email</span>
           <input
@@ -473,10 +586,9 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             {errorKind === 'email_not_confirmed' && (
               <button
                 type="button" style={actionBtn}
-                disabled={resendBusy || resendCooldown > 0}
-                onClick={() => void doResendConfirmation(email.trim())}
+                onClick={() => { setAwaitingConfirmation(email.trim()); setOtpCode(''); setOtpFieldError(null); setError(null); setErrorKind(null); }}
               >
-                {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang email konfirmasi'}
+                Masukkan kode konfirmasi
               </button>
             )}
             {errorKind === 'already_registered' && mode === 'signup' && (
@@ -494,22 +606,25 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             <CheckCircle2 size={14} /> {notice}
           </div>
         )}
-        {mode === 'signup' && (
+        <div style={collapseStyle(mode === 'signup')} aria-hidden={mode !== 'signup'}>
+          <div style={collapseInner}>
           <label style={field}>
             <span style={labelRow}><Lock size={14} /> Konfirmasi kata sandi</span>
             <span style={inputWrap}>
               <input
                 type={showConfirm ? 'text' : 'password'} value={confirmPassword}
+                disabled={mode !== 'signup'} tabIndex={mode === 'signup' ? 0 : -1}
                 onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); if (fieldErrors.confirm) setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
                 onFocus={() => setFocusedField('confirm')}
                 onBlur={() => { setFocusedField((cur) => (cur === 'confirm' ? null : cur)); setFieldErrors((p) => ({ ...p, confirm: password && password !== confirmPassword ? 'Konfirmasi kata sandi tidak sama.' : undefined })); }}
                 placeholder="••••••••" style={inputStyle(focusedField === 'confirm', !!fieldErrors.confirm)} autoComplete="new-password"
               />
-              {eyeButton(showConfirm, () => setShowConfirm((v) => !v), 'konfirmasi kata sandi')}
+              {eyeButton(showConfirm, () => setShowConfirm((v) => !v), 'konfirmasi kata sandi', mode === 'signup' ? 0 : -1)}
             </span>
             {fieldErrors.confirm && <span style={fieldErrorText} role="alert">{fieldErrors.confirm}</span>}
           </label>
-        )}
+          </div>
+        </div>
         {siteKey && (
           <div>
             <TurnstileWidget
@@ -521,8 +636,8 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             {captchaError && <span style={fieldErrorText} role="alert">{captchaError}</span>}
           </div>
         )}
-        <button type="submit" disabled={busy || googleBusy} style={primaryBtn}>
-          {busy ? <Loader2 size={16} className="animate-spin" /> : mode === 'signin' ? 'Masuk' : 'Daftar'}
+        <button type="submit" disabled={busy || googleBusy} aria-busy={busy} style={primaryBtn}>
+          {busyContent(busy, mode === 'signin' ? 'Masuk' : 'Daftar')}
         </button>
       </form>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -531,7 +646,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         </button>
         <button
           type="button"
-          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setShowPassword(false); setShowConfirm(false); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); }}
+          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setShowPassword(false); setShowConfirm(false); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); setOtpCode(''); setOtpFieldError(null); }}
           style={linkBtn}
         >
           {mode === 'signin' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}
@@ -546,7 +661,19 @@ const primaryBtn: React.CSSProperties = {
   background: 'linear-gradient(180deg, #173d77, #0f2a5c)', color: '#fff', border: 'none', borderRadius: 999,
   minHeight: 48, padding: '11px 20px', fontWeight: 700, fontSize: 15, cursor: 'pointer',
   boxShadow: '0 10px 22px rgba(15, 42, 92, 0.28)',
+  // AUTHOTP: keadaan busy/disabled bertransisi halus (transform/
+  // opacity/box-shadow), bukan berubah seketika.
+  transition: 'transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease',
 };
+// AUTHOTP: pembungkus kolom khusus mode — mengembang/menyusut halus
+// (grid-rows) agar tombol meluncur saat mode Masuk↔Daftar berganti.
+const collapseStyle = (open: boolean): React.CSSProperties => ({
+  display: 'grid',
+  gridTemplateRows: open ? '1fr' : '0fr',
+  opacity: open ? 1 : 0,
+  transition: 'grid-template-rows 0.32s ease, opacity 0.25s ease',
+});
+const collapseInner: React.CSSProperties = { overflow: 'hidden', minHeight: 0 };
 const googleBtn: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10,
   background: '#fff', color: '#1e293b', border: '1px solid #CBD5E1', borderRadius: 999,

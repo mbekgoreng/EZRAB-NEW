@@ -13,12 +13,15 @@
 export const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
- * Tujuan redirect sesudah tautan email Supabase diklik (konfirmasi
- * pendaftaran & reset kata sandi). Supabase menambahkan hash sesi-nya
- * sendiri ke URL ini; rute /masuk yang menerimanya (klien mendeteksi
- * sesi dari URL). Path relatif terhadap origin aplikasi, SATU definisi
- * untuk kedua wrapper Supabase — tanpa ini Supabase jatuh ke Site URL
- * mentah dan alur reset tidak punya halaman tujuan.
+ * Tujuan redirect sesudah tautan email Supabase diklik (reset kata
+ * sandi; konfirmasi pendaftaran kini memakai KODE OTP — keputusan
+ * owner 2026-12-08 — jadi redirect ini tidak lagi menentukan alur
+ * konfirmasi, tetapi tetap dikirim agar tautan cadangan provider
+ * mendarat di tempat yang benar). Supabase menambahkan hash
+ * sesi-nya sendiri ke URL ini; rute /masuk yang menerimanya (klien
+ * mendeteksi sesi dari URL). Path relatif terhadap origin aplikasi,
+ * SATU definisi untuk kedua wrapper Supabase — tanpa ini Supabase
+ * jatuh ke Site URL mentah dan alur reset tidak punya halaman tujuan.
  */
 export const AUTH_EMAIL_REDIRECT_PATH = '/masuk';
 
@@ -118,6 +121,8 @@ export type AuthErrorKind =
   | 'invalid_credentials'
   | 'rate_limited'
   | 'email_not_confirmed'
+  | 'otp_invalid'
+  | 'otp_expired'
   | 'weak_password'
   | 'captcha_failed'
   | 'provider_disabled'
@@ -159,7 +164,15 @@ const KIND_MESSAGES: Record<AuthErrorKind, { message: string; action: AuthErrorI
     action: 'retry',
   },
   email_not_confirmed: {
-    message: 'Email belum dikonfirmasi. Cek kotak masuk Anda, atau kirim ulang email konfirmasi.',
+    message: 'Email belum dikonfirmasi. Masukkan kode konfirmasi dari email Anda, atau kirim ulang kode.',
+    action: 'resend_confirmation',
+  },
+  otp_invalid: {
+    message: 'Kode konfirmasi salah. Periksa kode 6 digit di email Anda, lalu coba lagi.',
+    action: 'none',
+  },
+  otp_expired: {
+    message: 'Kode salah atau sudah kedaluwarsa. Masukkan kode terbaru dari email Anda, atau kirim ulang kode.',
     action: 'resend_confirmation',
   },
   weak_password: {
@@ -291,4 +304,63 @@ export function authErrorInfoOf(error: unknown): AuthErrorInfo {
   }
   if (error instanceof Error) return classifyAuthError({ message: error.message, name: error.name });
   return classifyAuthError(typeof error === 'string' ? error : undefined);
+}
+
+/* ------------------------------------------------------------------ */
+/* Konfirmasi email dengan KODE (keputusan owner 2026-12-08)           */
+/* ------------------------------------------------------------------ */
+
+/** Jumlah digit kode konfirmasi email (OTP Supabase). */
+export const OTP_CODE_LENGTH = 6;
+
+/** Masa berlaku kode konfirmasi — teks UI & templat email. Nilai
+ *  sebenarnya diatur owner di dashboard Supabase (Email OTP
+ *  expiration 86400 detik); konstanta ini hanya label jujurnya. */
+export const OTP_VALIDITY_LABEL = '1 hari';
+
+/** Jeda kirim ulang kode (detik) — pola cooldown yang sudah ada. */
+export const OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+/** Bersihkan masukan kode: hanya digit, maksimal OTP_CODE_LENGTH. */
+export function normalizeOtpInput(raw: string): string {
+  return (raw || '').replace(/\D/g, '').slice(0, OTP_CODE_LENGTH);
+}
+
+/** True bila kode sudah lengkap OTP_CODE_LENGTH digit. */
+export function isCompleteOtp(code: string): boolean {
+  return normalizeOtpInput(code).length === OTP_CODE_LENGTH;
+}
+
+/**
+ * Klasifikasikan error verifikasi kode (verifyOtp). Provider
+ * menggabungkan kode salah & kedaluwarsa dalam satu kode
+ * 'otp_expired' ("Token has expired or is invalid"), jadi pesan
+ * kelas otp_expired menyebut keduanya secara jujur dan menawarkan
+ * kirim ulang; pola "invalid" murni tanpa "expired" = otp_invalid.
+ * Error non-kode (rate limit, server tak terjangkau) diteruskan ke
+ * klasifikasi umum agar pesannya tetap jujur.
+ */
+export function classifyOtpError(input: string | AuthErrorLike | null | undefined): AuthErrorInfo {
+  const err: AuthErrorLike = typeof input === 'string' ? { message: input } : input ?? {};
+  const code = (err.code || '').toLowerCase();
+  const status = typeof err.status === 'number' ? err.status : undefined;
+  const m = (err.message || '').toLowerCase();
+
+  const pick = (kind: AuthErrorKind): AuthErrorInfo => ({
+    kind,
+    message: KIND_MESSAGES[kind].message,
+    action: KIND_MESSAGES[kind].action,
+    ...(code ? { code } : {}),
+    ...(status !== undefined ? { status } : {}),
+  });
+
+  if (code === 'otp_expired' || m.includes('expired')) return pick('otp_expired');
+  if (
+    m.includes('invalid') &&
+    (m.includes('token') || m.includes('otp') || m.includes('code') || m.includes('kode'))
+  ) {
+    return pick('otp_invalid');
+  }
+  if (code === 'otp_invalid' || code === 'invalid_otp') return pick('otp_invalid');
+  return classifyAuthError(err);
 }

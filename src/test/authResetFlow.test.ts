@@ -43,9 +43,12 @@ function main(): void {
     friendlyAuthError('Invalid login credentials') === 'Email atau kata sandi salah.',
     'kredensial salah terpetakan'
   );
+  // AUTHOTP (2026-12-08): konfirmasi kini KODE 6 digit (keputusan
+  // owner) — pesan email belum konfirmasi menyebut kode, bukan
+  // tautan; pin mengikuti pesan baru.
   assert(
     friendlyAuthError('Email not confirmed') ===
-      'Email belum dikonfirmasi. Cek kotak masuk Anda, atau kirim ulang email konfirmasi.',
+      'Email belum dikonfirmasi. Masukkan kode konfirmasi dari email Anda, atau kirim ulang kode.',
     'email belum konfirmasi terpetakan + aksi kirim ulang'
   );
   assert(

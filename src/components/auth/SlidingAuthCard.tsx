@@ -46,14 +46,20 @@ import {
   signInWithGoogleOAuth,
   signOutSupabase,
   signUpWithEmailPassword,
+  verifySignupOtp,
 } from '../../services/supabaseClient';
 import { useRole } from '../../auth/RoleContext';
 import { useI18n } from '../../i18n/I18nContext';
 import {
   EMAIL_FORMAT,
+  OTP_CODE_LENGTH,
+  OTP_RESEND_COOLDOWN_SECONDS,
+  OTP_VALIDITY_LABEL,
   PASSWORD_MIN_LENGTH,
   authErrorInfoOf,
   googleAuthEnabled,
+  isCompleteOtp,
+  normalizeOtpInput,
   passwordStrength,
   turnstileSiteKey,
   validateNewPassword,
@@ -162,7 +168,12 @@ export const SlidingAuthCard: React.FC<Props> = ({
   const [captchaReset, setCaptchaReset] = useState(0);
   const [captchaError, setCaptchaError] = useState<string | null>(null);
   // AUTHFIX2: keadaan menunggu konfirmasi email sesudah daftar.
+  // AUTHOTP 2026-12-08: konfirmasi memakai KODE 6 digit (keputusan
+  // owner), bukan tautan — panel kode menggantikan panel tautan.
   const [awaitingConfirmation, setAwaitingConfirmation] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpFieldError, setOtpFieldError] = useState<string | null>(null);
   const [resendBusy, setResendBusy] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   React.useEffect(() => {
@@ -468,6 +479,8 @@ export const SlidingAuthCard: React.FC<Props> = ({
     submitAttemptedRef.current = false;
     setNotice(null);
     setAwaitingConfirmation(null);
+    setOtpCode('');
+    setOtpFieldError(null);
     setCaptchaError(null);
     setCaptchaToken(null);
     setCaptchaReset((v) => v + 1);
@@ -493,7 +506,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     triggerShake();
   };
 
-  /** Kirim ulang email konfirmasi (keadaan menunggu + email_not_confirmed). */
+  /** Kirim ulang kode konfirmasi (panel kode + email_not_confirmed). */
   const resendConfirmation = async (targetEmail: string) => {
     if (resendBusy || resendCooldown > 0) return;
     setResendBusy(true);
@@ -506,13 +519,41 @@ export const SlidingAuthCard: React.FC<Props> = ({
       } else {
         setError(null);
         setErrorInfo(null);
-        setNotice('Email konfirmasi sudah dikirim ulang. Periksa kotak masuk Anda.');
-        setResendCooldown(60);
+        setNotice('Kode konfirmasi baru sudah dikirim. Periksa kotak masuk Anda.');
+        setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
       }
     } finally {
       setResendBusy(false);
       if (siteKey) setCaptchaReset((v) => v + 1);
     }
+  };
+
+  /** Verifikasi kode konfirmasi (OTP) — sukses membentuk sesi dan
+   *  melanjutkan seperti login berhasil (animasi pop 1,4 dtk). */
+  const verifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpBusy || !awaitingConfirmation) return;
+    const code = normalizeOtpInput(otpCode);
+    if (!isCompleteOtp(code)) {
+      setOtpFieldError(`Masukkan ${OTP_CODE_LENGTH} digit kode dari email Anda.`);
+      triggerShake();
+      return;
+    }
+    setOtpFieldError(null);
+    setError(null);
+    setErrorInfo(null);
+    setNotice(null);
+    triggerPop();
+    setOtpBusy(true);
+    const r = await verifySignupOtp(awaitingConfirmation, code);
+    if (r.error) {
+      setOtpBusy(false);
+      showServerError(authErrorInfoOf(r.error));
+      return;
+    }
+    // Sesi terbentuk; bootstrap workspace/SUPER_ADMIN berjalan lewat
+    // listener sesi AuthContext. busy dibiarkan selama animasi sukses.
+    successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
   };
 
   /** Validasi satu kolom saat blur (AUTHFIX2: inline sebelum submit).
@@ -651,7 +692,17 @@ export const SlidingAuthCard: React.FC<Props> = ({
             captchaToken: captchaToken ?? undefined,
           });
       if (r.error) {
-        showServerError(authErrorInfoOf(r.error));
+        const info = authErrorInfoOf(r.error);
+        // AUTHOTP: masuk dengan email belum terkonfirmasi diarahkan
+        // ke panel kode yang sama seperti sesudah daftar.
+        if (!forSignUp && info.kind === 'email_not_confirmed') {
+          setAwaitingConfirmation(email.trim());
+          setOtpCode('');
+          setOtpFieldError(null);
+          setNotice('Email belum dikonfirmasi. Masukkan kode konfirmasi dari email Anda, atau kirim ulang kode.');
+        } else {
+          showServerError(info);
+        }
       } else if (forSignUp && 'alreadyRegistered' in r && r.alreadyRegistered) {
         showServerError(authErrorInfoOf(r.error ?? { code: 'user_already_exists' }));
       } else if (forSignUp) {
@@ -661,9 +712,11 @@ export const SlidingAuthCard: React.FC<Props> = ({
           successShown = true;
           successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
         } else {
-          // AUTHFIX2: keadaan menunggu konfirmasi — tampilkan panel
-          // periksa-email dengan tombol kirim ulang, bukan sekadar notice.
+          // AUTHFIX2/AUTHOTP: keadaan menunggu konfirmasi — tampilkan
+          // panel kode konfirmasi (OTP), bukan sekadar notice.
           setAwaitingConfirmation(email.trim());
+          setOtpCode('');
+          setOtpFieldError(null);
         }
       } else {
         // Animasi pop login dulu (1,4 dtk) baru lanjut ke workspace.
@@ -863,14 +916,29 @@ export const SlidingAuthCard: React.FC<Props> = ({
             </div>
           ) : awaitingConfirmation ? (
             <div className="sac2-state">
-              <h2>Periksa email Anda</h2>
+              <h2>Masukkan kode konfirmasi</h2>
               <p>
                 Akun untuk <strong>{awaitingConfirmation}</strong> sudah dibuat. Kami mengirim
-                tautan konfirmasi ke email itu — klik tautannya, lalu masuk dengan akun Anda.
+                kode {OTP_CODE_LENGTH} digit ke email itu — masukkan kodenya untuk mengaktifkan
+                akun. Kode berlaku {OTP_VALIDITY_LABEL}.
               </p>
               {error && (
                 <div className="sac2-banner sac2-banner-error" role="alert">
                   <AlertCircle size={14} /> {error}
+                  {errorInfo?.action === 'resend_confirmation' && (
+                    <button
+                      type="button"
+                      className="sac2-banner-action"
+                      disabled={resendBusy || resendCooldown > 0}
+                      onClick={() => void resendConfirmation(awaitingConfirmation)}
+                    >
+                      {resendBusy
+                        ? 'Mengirim…'
+                        : resendCooldown > 0
+                          ? `Kirim ulang (${resendCooldown} dtk)`
+                          : 'Kirim ulang kode'}
+                    </button>
+                  )}
                 </div>
               )}
               {notice && (
@@ -878,14 +946,50 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   <CheckCircle2 size={14} /> {notice}
                 </div>
               )}
-              <div className="sac2-state-row">
+              <form className="sac2-otp-form" noValidate onSubmit={(e) => void verifyOtp(e)}>
+                <div className={`input-line sac2-otp-line${otpFieldError ? ' has-error' : ''}`}>
+                  <input
+                    type="text"
+                    className="text-input sac2-otp-input"
+                    value={otpCode}
+                    autoFocus
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    placeholder="••••••"
+                    aria-label={`Kode konfirmasi ${OTP_CODE_LENGTH} digit`}
+                    aria-invalid={otpFieldError ? true : undefined}
+                    aria-describedby={otpFieldError ? 'sac2-otp-error' : undefined}
+                    disabled={otpBusy}
+                    onChange={(e) => {
+                      setOtpCode(normalizeOtpInput(e.target.value));
+                      if (otpFieldError) setOtpFieldError(null);
+                      if (error) setError(null);
+                    }}
+                  />
+                </div>
+                {otpFieldError && (
+                  <p className="sac2-field-error" id="sac2-otp-error" role="alert">
+                    {otpFieldError}
+                  </p>
+                )}
                 <button
-                  type="button"
-                  className="primary-btn sac2-btn-auto"
-                  onClick={() => switchMode(false)}
+                  type="submit"
+                  className={`primary-btn${otpBusy ? ' is-busy' : ''}`}
+                  disabled={otpBusy}
+                  aria-busy={otpBusy}
                 >
-                  Sudah konfirmasi? Masuk
+                  <span className="btn-content">
+                    <span className="btn-label">
+                      <span className="btn-spinner" aria-hidden="true">{spinner}</span>
+                      Verifikasi Kode
+                    </span>
+                  </span>
                 </button>
+                <p className="sac2-otp-hint">
+                  Belum menerima kode? Periksa folder spam, atau kirim ulang.
+                </p>
+              </form>
+              <div className="sac2-state-row">
                 <button
                   type="button"
                   className="sac2-btn-secondary"
@@ -896,7 +1000,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     ? 'Mengirim…'
                     : resendCooldown > 0
                       ? `Kirim ulang (${resendCooldown} dtk)`
-                      : 'Kirim ulang email konfirmasi'}
+                      : 'Kirim ulang kode'}
+                </button>
+                <button type="button" className="sac2-otp-back" onClick={() => switchMode(false)}>
+                  Sudah konfirmasi? Masuk
                 </button>
               </div>
               {/* AUTHUI: jalur demo tetap tersedia di keadaan ini (dulu
@@ -934,7 +1041,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     tombol peran demo di bawah untuk masuk.
                   </div>
                 )}
-                {isSignUp && (
+                {/* AUTHOTP: kolom khusus Daftar mengembang/menyusut
+                    halus (grid-rows) agar tombol meluncur, bukan
+                    melompat, saat mode berganti. Kolom tetap
+                    terpasang tetapi nonaktif + tak terjangkau Tab
+                    saat tertutup. */}
+                <div className={`sac2-collapse${isSignUp ? ' is-open' : ''}`} aria-hidden={!isSignUp}>
+                  <div className="sac2-collapse-inner">
                   <div className="field-group">
                     <label className="field-label" htmlFor="sac2-name">{t('auth.nama_lengkap')}</label>
                     <div className={`input-line${fieldErrors.name ? ' has-error' : ''}`}>
@@ -944,7 +1057,8 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         type="text"
                         className="text-input"
                         value={name}
-                        disabled={demoOnly}
+                        disabled={demoOnly || !isSignUp}
+                        tabIndex={isSignUp ? 0 : -1}
                         required
                         aria-invalid={fieldErrors.name ? true : undefined}
                         aria-describedby={fieldErrors.name ? 'sac2-name-error' : undefined}
@@ -966,7 +1080,8 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       </p>
                     )}
                   </div>
-                )}
+                  </div>
+                </div>
 
                 <div className="field-group">
                   <label className="field-label" htmlFor="sac2-email">Email</label>
@@ -1046,7 +1161,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       {fieldErrors.password}
                     </p>
                   )}
-                  {isSignUp && password.length > 0 && (
+                  {/* AUTHOTP: meter kekuatan ikut mengembang halus. */}
+                  <div className={`sac2-collapse${isSignUp && password.length > 0 ? ' is-open' : ''}`} aria-hidden={!(isSignUp && password.length > 0)}>
+                    <div className="sac2-collapse-inner">
                     <div className="sac2-strength" aria-live="polite">
                       <div className="sac2-strength-bar" data-score={strength.score}>
                         <span style={{ width: `${strength.score * 33.33}%` }} />
@@ -1056,10 +1173,12 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         {strength.missing.length > 0 ? ` — tambahkan ${strength.missing.join(' dan ')}` : ''}
                       </span>
                     </div>
-                  )}
+                    </div>
+                  </div>
                 </div>
 
-                {isSignUp && (
+                <div className={`sac2-collapse${isSignUp ? ' is-open' : ''}`} aria-hidden={!isSignUp}>
+                  <div className="sac2-collapse-inner">
                   <div className="field-group">
                     <label className="field-label" htmlFor="sac2-confirm">{t('auth.konfirmasi_password')}</label>
                     <div className={`input-line${fieldErrors.confirm ? ' has-error' : ''}`}>
@@ -1068,7 +1187,8 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         type={showConfirmPassword ? 'text' : 'password'}
                         className="text-input"
                         value={confirmPassword}
-                        disabled={demoOnly}
+                        disabled={demoOnly || !isSignUp}
+                        tabIndex={isSignUp ? 0 : -1}
                         required
                         aria-invalid={fieldErrors.confirm ? true : undefined}
                         aria-describedby={fieldErrors.confirm ? 'sac2-confirm-error' : undefined}
@@ -1086,6 +1206,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       <button
                         type="button"
                         className={`eye-btn${showConfirmPassword ? ' is-on' : ''}`}
+                        tabIndex={isSignUp ? 0 : -1}
                         onClick={() => setShowConfirmPassword((v) => !v)}
                         onMouseEnter={() => setPeekToggle(true)}
                         onMouseLeave={() => setPeekToggle(false)}
@@ -1104,20 +1225,24 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       </p>
                     )}
                   </div>
-                )}
+                  </div>
+                </div>
 
-                {!isSignUp && !demoOnly && (
+                <div className={`sac2-collapse${!isSignUp && !demoOnly ? ' is-open' : ''}`} aria-hidden={isSignUp || demoOnly}>
+                  <div className="sac2-collapse-inner">
                   <div style={{ textAlign: 'right', marginTop: -4 }}>
                     <button
                       type="button"
                       className="signup-link"
+                      tabIndex={!isSignUp && !demoOnly ? 0 : -1}
                       onClick={() => void forgotPassword()}
                       disabled={resetBusy || busy || googleBusy}
                     >
                       {resetBusy ? 'Mengirim…' : t('auth.lupa_password')}
                     </button>
                   </div>
-                )}
+                  </div>
+                </div>
 
                 {error && (
                   <div className="sac2-banner sac2-banner-error" role="alert">
@@ -1142,7 +1267,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                           ? 'Mengirim…'
                           : resendCooldown > 0
                             ? `Kirim ulang (${resendCooldown} dtk)`
-                            : 'Kirim ulang email konfirmasi'}
+                            : 'Kirim ulang kode'}
                       </button>
                     )}
                     {errorInfo?.action === 'switch_to_signin' && (
@@ -1183,8 +1308,20 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   </div>
                 )}
 
-                <button type="submit" className="primary-btn" disabled={fieldsLocked || busy || googleBusy}>
-                  {busy ? spinner : null} {isSignUp ? t('auth.daftar') : t('auth.masuk')}
+                {/* AUTHOTP: spinner menempati slot tetap; label
+                    bergeser dengan transform — tanpa lompatan teks. */}
+                <button
+                  type="submit"
+                  className={`primary-btn${busy ? ' is-busy' : ''}`}
+                  disabled={fieldsLocked || busy || googleBusy}
+                  aria-busy={busy}
+                >
+                  <span className="btn-content">
+                    <span className="btn-label">
+                      <span className="btn-spinner" aria-hidden="true">{spinner}</span>
+                      {isSignUp ? t('auth.daftar') : t('auth.masuk')}
+                    </span>
+                  </span>
                 </button>
 
                 {/* AUTHUI: satu pemisah "atau" untuk jalur alternatif —
@@ -1198,11 +1335,15 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 {googleAuthEnabled() && (
                   <button
                     type="button"
-                    className="google-btn"
+                    className={`google-btn${googleBusy ? ' is-busy' : ''}`}
                     onClick={() => void googleLogin()}
                     disabled={demoOnly || googleBusy || busy}
+                    aria-busy={googleBusy}
                   >
-                    {googleBusy ? <Loader2 size={15} className="animate-spin" /> : <GoogleIcon />}
+                    <span className="btn-icon-slot" aria-hidden="true">
+                      <span className="btn-icon"><GoogleIcon /></span>
+                      <span className="btn-spinner">{spinner}</span>
+                    </span>
                     <span>{isSignUp ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
                   </button>
                 )}
