@@ -149,6 +149,10 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
+    // Tanpa-scroll (2026-12-08): kunci gulir halaman belakang selama
+    // modal terbuka; pulihkan nilai semula saat ditutup.
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const focusTimer = window.setTimeout(() => {
       nameInputRef.current?.focus();
     }, 0);
@@ -181,6 +185,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener('keydown', onKeyDown, true);
+      document.body.style.overflow = previousBodyOverflow;
       previouslyFocused?.focus?.();
     };
   }, [isOpen]);
@@ -620,23 +625,25 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
 
   const fieldLabelStyle: React.CSSProperties = {
     display: 'block',
-    fontSize: '12.5px',
+    fontSize: '11.5px',
     fontWeight: 650,
     color: 'var(--ez-color-text-body)',
-    marginBottom: '5px',
+    marginBottom: '3px',
+    lineHeight: 1.25,
   };
   const fieldInputStyle = (invalid: boolean): React.CSSProperties => ({
     width: '100%',
-    padding: '9px 12px',
+    padding: '6px 10px',
     borderRadius: '8px',
     border: invalid ? '1px solid #DC2626' : '1px solid var(--ez-hue-slate-border)',
-    fontSize: '13px',
+    fontSize: '12.5px',
+    lineHeight: 1.35,
     outline: 'none',
     boxSizing: 'border-box',
   });
   const fieldError = (message?: string) =>
     message ? (
-      <p role="alert" style={{ fontSize: '12px', color: '#DC2626', margin: '5px 0 0 0' }}>
+      <p role="alert" style={{ fontSize: '11px', color: '#DC2626', margin: '3px 0 0 0' }}>
         {message}
       </p>
     ) : null;
@@ -658,11 +665,14 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
         justifyContent: 'center',
         // M-09: di atas bottom nav (9985), launcher (9990), menu sheet (10005).
         zIndex: 10020,
-        padding: '20px',
+        padding: '12px',
         // B6 (2026-12-03): ruang atas memperhitungkan banner demo
         // (--ez-failsafe-banner-h) agar judul dialog tidak terpotong
         // banner di layar pendek.
-        paddingTop: 'calc(20px + var(--ez-failsafe-banner-h, 0px))',
+        paddingTop: 'calc(12px + var(--ez-failsafe-banner-h, 0px))',
+        // Tanpa-scroll (2026-12-08): roda/geser di atas veil tidak
+        // menggulir halaman di belakang modal.
+        overscrollBehavior: 'contain',
       }}
       onClick={requestClose}
     >
@@ -673,12 +683,19 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
           background: 'var(--ez-color-surface)',
           borderRadius: 'var(--ez-radius-card)',
           width: '100%',
-          maxWidth: activeStep === 'magic_ai' || activeStep === 'volume_calculation' ? '540px' : '680px',
+          maxWidth: activeStep === 'magic_ai' || activeStep === 'volume_calculation' ? '540px' : '700px',
           // M-19/M-20: dvh mengikuti keyboard; header sticky di dalam kartu.
           // B6: tinggi banner demo ikut dikurangkan agar kartu tidak
           // meluber ke bawah banner.
-          maxHeight: 'calc(100dvh - 40px - var(--ez-failsafe-banner-h, 0px))',
-          overflowY: 'auto',
+          maxHeight: 'calc(100dvh - 24px - var(--ez-failsafe-banner-h, 0px))',
+          // Tanpa-scroll (2026-12-08): kartu tidak menggulir di dalam —
+          // seluruh langkah tampil utuh; pemadatan di layar sangat
+          // pendek diatur media query max-height di
+          // workspace-mobile-fixes.css.
+          overflowY: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          overscrollBehavior: 'contain',
           padding: '0',
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
           position: 'relative',
@@ -697,9 +714,10 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
             top: 0,
             zIndex: 3,
             background: 'var(--ez-color-surface)',
-            padding: '20px 28px 12px',
+            padding: '12px 20px 8px',
             borderBottom: '1px solid var(--ez-color-border-line)',
             marginBottom: 0,
+            flexShrink: 0,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -727,19 +745,19 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               </button>
             )}
             <div>
-              <h2 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--ez-color-text-primary)', margin: 0 }}>
+              <h2 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--ez-color-text-primary)', margin: 0 }}>
                 {activeStep === 'select' && t('proj.create.title_method')}
                 {activeStep === 'manual' && t('proj.create.title_form')}
                 {activeStep === 'magic_ai' && t('proj.create.title_ai')}
                 {activeStep === 'volume_calculation' && t('proj.create.title_volume')}
               </h2>
-              <p style={{ fontSize: '12.5px', color: 'var(--ez-color-text-muted)', margin: '2px 0 0 0' }}>
+              <p style={{ fontSize: '11.5px', color: 'var(--ez-color-text-muted)', margin: '1px 0 0 0', lineHeight: 1.3 }}>
                 {activeStep === 'select' && t('proj.create.sub_method')}
                 {activeStep === 'manual' && t('proj.create.sub_form')}
                 {activeStep === 'magic_ai' && t('proj.create.sub_ai')}
                 {activeStep === 'volume_calculation' && t('proj.create.sub_volume')}
               </p>
-              <p style={{ fontSize: '11px', fontWeight: 700, color: 'var(--ez-color-primary)', margin: '4px 0 0 0' }}>
+              <p style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--ez-color-primary)', margin: '2px 0 0 0' }}>
                 {stepLabel}
               </p>
             </div>
@@ -767,12 +785,13 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
           <div
             role="alert"
             style={{
-              margin: '12px 28px 0',
+              margin: '10px 20px 0',
               background: '#FFFBEB',
               border: '1px solid #FDE68A',
               color: '#92400E',
-              padding: '12px',
+              padding: '10px',
               borderRadius: '8px',
+              flexShrink: 0,
             }}
           >
             <p style={{ fontSize: '12.5px', margin: '0 0 10px', lineHeight: 1.45 }}>
@@ -797,7 +816,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
           </div>
         )}
 
-        <div className="ez-create-modal-body" style={{ padding: '16px 28px 28px' }}>
+        <div className="ez-create-modal-body" style={{ padding: '10px 20px 14px', flex: '1 1 auto', minHeight: 0 }}>
         {/* =========================================================================
             STEP 2: METHOD SELECTION (THE 4 PATHWAYS)
             Kartu Manual membuat proyek langsung dari form Step 1
@@ -805,7 +824,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
             kartu adalah <button> agar bisa dioperasikan keyboard (M-13).
            ========================================================================= */}
         {activeStep === 'select' && (
-          <div data-tutorial="proyek-method" className="ez-create-modal-methods" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
+          <div data-tutorial="proyek-method" className="ez-create-modal-methods" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
             {/* 1. MAGIC AI */}
             <button
               type="button"
@@ -814,7 +833,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 background: 'var(--ez-pastel-sky)',
                 border: '1.5px solid var(--ez-hue-blue-border)',
                 borderRadius: 'var(--ez-radius-control)',
-                padding: '16px',
+                padding: '12px',
                 cursor: 'pointer',
                 display: 'flex',
                 flexDirection: 'column',
@@ -834,7 +853,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <div
                     style={{
                       width: '38px',
@@ -860,7 +879,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   {t('proj.create.card1_b')}
                 </p>
               </div>
-              <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-blue-text-deep)' }}>
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-blue-text-deep)' }}>
                 <span>{t('proj.create.card1_cta')}</span>
                 <ArrowRight size={14} />
               </div>
@@ -874,7 +893,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 background: 'var(--ez-color-surface)',
                 border: '1.5px solid var(--ez-color-border-line)',
                 borderRadius: 'var(--ez-radius-control)',
-                padding: '16px',
+                padding: '12px',
                 cursor: 'pointer',
                 display: 'flex',
                 flexDirection: 'column',
@@ -894,7 +913,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <div
                     style={{
                       width: '38px',
@@ -921,7 +940,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   {t('proj.create.card2_b')}
                 </p>
               </div>
-              <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-color-primary)' }}>
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-color-primary)' }}>
                 <span>{t('proj.create.card2_cta')}</span>
                 <ArrowRight size={14} />
               </div>
@@ -935,7 +954,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 background: 'var(--ez-color-surface)',
                 border: '1.5px solid var(--ez-color-border-line)',
                 borderRadius: 'var(--ez-radius-control)',
-                padding: '16px',
+                padding: '12px',
                 cursor: 'pointer',
                 display: 'flex',
                 flexDirection: 'column',
@@ -955,7 +974,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <div
                     style={{
                       width: '38px',
@@ -982,7 +1001,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   {t('proj.create.card3_b')}
                 </p>
               </div>
-              <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-green-text)' }}>
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-green-text)' }}>
                 <span>{t('proj.create.card3_cta')}</span>
                 <ArrowRight size={14} />
               </div>
@@ -996,7 +1015,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 background: 'var(--ez-color-surface)',
                 border: '1.5px solid var(--ez-color-border-line)',
                 borderRadius: 'var(--ez-radius-control)',
-                padding: '16px',
+                padding: '12px',
                 cursor: 'pointer',
                 display: 'flex',
                 flexDirection: 'column',
@@ -1016,7 +1035,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <div
                     style={{
                       width: '38px',
@@ -1043,7 +1062,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   {t('proj.create.card4_b')}
                 </p>
               </div>
-              <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-amber-text-deep)' }}>
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-amber-text-deep)' }}>
                 <span>{t('proj.create.card4_cta')}</span>
                 <ArrowRight size={14} />
               </div>
@@ -1057,7 +1076,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                 background: 'var(--ez-color-surface)',
                 border: '1.5px solid var(--ez-color-border-line)',
                 borderRadius: 'var(--ez-radius-control)',
-                padding: '16px',
+                padding: '12px',
                 cursor: 'pointer',
                 display: 'flex',
                 flexDirection: 'column',
@@ -1077,7 +1096,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <div
                     style={{
                       width: '38px',
@@ -1104,7 +1123,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   {t('proj.create.card5_b')}
                 </p>
               </div>
-              <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-purple-text)' }}>
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-purple-text)' }}>
                 <span>{t('proj.create.card5_cta')}</span>
                 <ArrowRight size={14} />
               </div>
@@ -1120,7 +1139,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
             (validateStep1) yang berlaku di kedua jalur (M-08).
            ========================================================================= */}
         {activeStep === 'manual' && (
-          <form noValidate onSubmit={handleManualSubmit} onKeyDown={handleFormEnterKey} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <form className="ez-create-modal-form" noValidate onSubmit={handleManualSubmit} onKeyDown={handleFormEnterKey} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div data-tutorial="proyek-form-name">
               <label htmlFor="cpm-name" style={fieldLabelStyle}>
                 {t('proj.create.f_name').replace(/\s*\*$/, '')} <span style={{ color: '#DC2626' }}>*</span>
@@ -1145,7 +1164,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               )}
             </div>
 
-            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 10px' }}>
               <div>
                 <label htmlFor="cpm-type" style={fieldLabelStyle}>
                   {t('proj.create.f_type')}{optionalSuffix}
@@ -1157,10 +1176,11 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   onFocus={scrollInputIntoView}
                   style={{
                     width: '100%',
-                    padding: '9px 12px',
+                    padding: '6px 10px',
                     borderRadius: '8px',
                     border: '1px solid var(--ez-hue-slate-border)',
-                    fontSize: '13px',
+                    fontSize: '12.5px',
+                    lineHeight: 1.35,
                     background: 'var(--ez-color-surface)',
                     outline: 'none',
                     boxSizing: 'border-box',
@@ -1220,7 +1240,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               </div>
             </div>
 
-            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 10px' }}>
               <div>
                 <label htmlFor="cpm-area" style={fieldLabelStyle}>
                   {t('proj.create.f_area')}{optionalSuffix}
@@ -1258,7 +1278,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               </div>
             </div>
 
-            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 10px' }}>
               <div>
                 <label htmlFor="cpm-floors" style={fieldLabelStyle}>
                   {t('proj.create.f_floors')}{optionalSuffix}
@@ -1291,7 +1311,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               </div>
             </div>
 
-            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div className="ez-create-modal-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 10px' }}>
               <div>
                 <label htmlFor="cpm-client" style={fieldLabelStyle}>
                   {t('proj.create.f_client')}{optionalSuffix}
@@ -1331,17 +1351,19 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               </label>
               <textarea
                 id="cpm-notes"
-                rows={2}
+                className="ez-create-modal-notes"
+                rows={1}
                 placeholder={t('proj.create.f_notes_ph')}
                 value={manualNotes}
                 onChange={(e) => setManualNotes(e.target.value)}
                 onFocus={scrollInputIntoView}
                 style={{
                   width: '100%',
-                  padding: '9px 12px',
+                  padding: '6px 10px',
                   borderRadius: '8px',
                   border: '1px solid var(--ez-hue-slate-border)',
-                  fontSize: '13px',
+                  fontSize: '12.5px',
+                  lineHeight: 1.35,
                   outline: 'none',
                   resize: 'vertical',
                   boxSizing: 'border-box',
@@ -1360,12 +1382,10 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               style={{
                 display: 'flex',
                 justifyContent: 'flex-end',
-                gap: '10px',
-                marginTop: '10px',
-                position: 'sticky',
-                bottom: 0,
+                gap: '8px',
+                marginTop: '2px',
                 background: 'var(--ez-color-surface)',
-                paddingTop: '10px',
+                paddingTop: '8px',
               }}
             >
               {/* B5 (2026-12-03, bukti live): dua aksi maju Step 1 kini
@@ -1384,12 +1404,12 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
-                  padding: '9px 16px',
+                  padding: '7px 14px',
                   borderRadius: '8px',
                   background: 'var(--ez-color-surface)',
                   color: 'var(--ez-color-text-primary)',
                   border: '1px solid var(--ez-color-border-line)',
-                  fontSize: '13px',
+                  fontSize: '12.5px',
                   fontWeight: 600,
                   cursor: isSubmitting ? 'wait' : 'pointer',
                 }}
@@ -1404,7 +1424,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
-                  padding: '9px 20px',
+                  padding: '7px 16px',
                   borderRadius: '8px',
                   background: 'var(--ez-color-primary)',
                   color: '#FFFFFF',
@@ -1428,7 +1448,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
             termasuk teks kosong (m-16).
            ========================================================================= */}
         {activeStep === 'magic_ai' && (
-          <form onSubmit={handleMagicAiSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <form onSubmit={handleMagicAiSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div style={{ background: 'var(--ez-color-surface-secondary)', padding: '12px', borderRadius: '8px', border: '1px solid var(--ez-color-border-line)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--ez-hue-blue-text-deep)', marginBottom: '4px' }}>
                 <Sparkles size={14} />
@@ -1445,7 +1465,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               </label>
               <textarea
                 id="cpm-desc"
-                rows={4}
+                rows={3}
                 required
                 placeholder={t('proj.create.f_desc_ph')}
                 value={effectiveAiPrompt}
@@ -1503,24 +1523,22 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               style={{
                 display: 'flex',
                 justifyContent: 'flex-end',
-                gap: '10px',
-                marginTop: '10px',
-                position: 'sticky',
-                bottom: 0,
+                gap: '8px',
+                marginTop: '2px',
                 background: 'var(--ez-color-surface)',
-                paddingTop: '10px',
+                paddingTop: '8px',
               }}
             >
               <button
                 type="button"
                 onClick={() => setActiveStep('select')}
                 style={{
-                  padding: '9px 16px',
+                  padding: '7px 14px',
                   borderRadius: '8px',
                   border: '1px solid var(--ez-color-border-line)',
                   background: 'var(--ez-color-surface)',
                   color: 'var(--ez-color-text-muted)',
-                  fontSize: '13px',
+                  fontSize: '12.5px',
                   fontWeight: 600,
                   cursor: 'pointer',
                 }}
@@ -1534,7 +1552,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
-                  padding: '9px 20px',
+                  padding: '7px 16px',
                   borderRadius: '8px',
                   background: 'var(--ez-color-primary)',
                   color: '#FFFFFF',
@@ -1562,7 +1580,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
             dibuat.
            ========================================================================= */}
         {activeStep === 'volume_calculation' && (
-          <form onSubmit={handleVolumeSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <form onSubmit={handleVolumeSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {volumeAskChoice && activeProject && (
               <div style={{ background: 'var(--ez-color-surface-secondary)', border: '1px solid var(--ez-color-border-line)', padding: '12px', borderRadius: '8px' }}>
                 <p style={{ fontSize: '12.5px', color: 'var(--ez-color-text-body)', margin: '0 0 4px', lineHeight: 1.5 }}>
@@ -1619,24 +1637,22 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
               style={{
                 display: 'flex',
                 justifyContent: 'flex-end',
-                gap: '10px',
-                marginTop: '10px',
-                position: 'sticky',
-                bottom: 0,
+                gap: '8px',
+                marginTop: '2px',
                 background: 'var(--ez-color-surface)',
-                paddingTop: '10px',
+                paddingTop: '8px',
               }}
             >
               <button
                 type="button"
                 onClick={() => setActiveStep('select')}
                 style={{
-                  padding: '9px 16px',
+                  padding: '7px 14px',
                   borderRadius: '8px',
                   border: '1px solid var(--ez-color-border-line)',
                   background: 'var(--ez-color-surface)',
                   color: 'var(--ez-color-text-muted)',
-                  fontSize: '13px',
+                  fontSize: '12.5px',
                   fontWeight: 600,
                   cursor: 'pointer',
                 }}
@@ -1651,7 +1667,7 @@ export const CreateProjectModal: React.FC<CreateProjectModalProps> = ({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: '6px',
-                    padding: '9px 20px',
+                    padding: '7px 16px',
                     borderRadius: '8px',
                     background: 'var(--ez-color-primary)',
                     color: '#FFFFFF',
