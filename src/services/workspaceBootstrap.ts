@@ -16,6 +16,15 @@
  *
  * Tidak ada panggilan jaringan bila Supabase tidak dikonfigurasi atau
  * tidak ada sesi (mode demo / belum login).
+ *
+ * PERBAIKAN 2026-12-09 (bootstrap owner tidak pernah tertulis): pemicu
+ * lama hanya mendengar state `user` AuthContext dari instance klien lib,
+ * sedangkan login terjadi di instance services/supabaseClient — dua
+ * singleton createClient. Event storage tidak menyala di tab asal,
+ * sehingga pasca-login SPA pemicu tidak pernah berjalan. Kini klien
+ * TUNGGAL (services mendelegasikan ke lib/supabase) dan AuthContext
+ * menyinkronkan ulang sesi pada event storage/fokus; keputusan pemicu
+ * murni ada di shouldTriggerBootstrap().
  */
 import { getSupabaseClient, isSupabaseAuthEnabled } from '../lib/supabase';
 
@@ -48,13 +57,50 @@ interface BootstrapResponseBody {
 
 let inFlight: Promise<WorkspaceBootstrapResult> | null = null;
 
+/**
+ * Keputusan pemicu bootstrap (murni, teruji): picu hanya bila ada pengguna
+ * terautentikasi yang belum berhasil di-bootstrap pada sesi ini. Tamu/demo
+ * (user null) tidak pernah memicu; kegagalan tidak menandai ref sehingga
+ * resync berikutnya mencoba lagi.
+ */
+export function shouldTriggerBootstrap(
+  user: { id: string } | null | undefined,
+  bootstrappedUserId: string | null,
+): boolean {
+  if (!user || !user.id) return false;
+  return bootstrappedUserId !== user.id;
+}
+
+/**
+ * Apakah kunci storage ini kunci sesi Supabase Auth (sb-<ref>-auth-token)?
+ * Kunci null berarti storage dibersihkan (clear) — tetap resync agar
+ * keadaan logout terbaca jujur.
+ */
+export function isAuthStorageKey(key: string | null): boolean {
+  if (key === null) return true;
+  return /^sb-.+-auth-token$/.test(key);
+}
+
+let lastResult: WorkspaceBootstrapResult | null = null;
+
+/**
+ * Hasil bootstrap terakhir (peran + workspace dari SERVER) untuk pembaca
+ * non-React. Null sebelum percobaan pertama selesai — pembaca wajib
+ * memperlakukannya sebagai "belum diketahui", bukan asumsi peran.
+ */
+export function getLastBootstrapResult(): WorkspaceBootstrapResult | null {
+  return lastResult;
+}
+
 /** Pastikan workspace pengguna terautentikasi ada (idempoten, dedup in-flight). */
 export async function ensureWorkspaceBootstrap(): Promise<WorkspaceBootstrapResult> {
   if (inFlight) return inFlight;
   const run = runBootstrap();
   inFlight = run;
   try {
-    return await run;
+    const result = await run;
+    lastResult = result;
+    return result;
   } finally {
     if (inFlight === run) inFlight = null;
   }
