@@ -46,6 +46,12 @@ export interface RoleContextValue {
    *   dari localStorage (termasuk yang dipalsukan) tidak mendapatkannya.
    */
   hasCapability: (capability: RoleCapability) => boolean;
+  /**
+   * True hanya bila PIN dimasukkan di tab ini (R1). Diekspos baca-saja
+   * agar jalur edit resmi (model role 2026-12-08) dapat membedakan sesi
+   * PIN sungguhan dari sesi pulihan localStorage lewat resolveCapability.
+   */
+  pinVerifiedInTab: boolean;
 }
 
 /**
@@ -82,6 +88,7 @@ const defaultRoleValue: RoleContextValue = {
   // Tanpa provider: default-deny (R1). Sebelumnya true — celah yang sama
   // dengan perilaku tanpa-sesi di provider.
   hasCapability: () => false,
+  pinVerifiedInTab: false,
 };
 
 const RoleContext = createContext<RoleContextValue | undefined>(undefined);
@@ -144,8 +151,8 @@ export const RoleProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const value = useMemo<RoleContextValue>(
-    () => ({ activeRole, session, loginWithPin, logoutRole, hasCapability }),
-    [activeRole, session, loginWithPin, logoutRole, hasCapability]
+    () => ({ activeRole, session, loginWithPin, logoutRole, hasCapability, pinVerifiedInTab }),
+    [activeRole, session, loginWithPin, logoutRole, hasCapability, pinVerifiedInTab]
   );
 
   return <RoleContext.Provider value={value}>{children}</RoleContext.Provider>;

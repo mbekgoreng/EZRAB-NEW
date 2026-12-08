@@ -24,6 +24,17 @@ import {
   WorkItemAuditEntry,
 } from '../../types';
 import { useProject } from '../../context/ProjectContext';
+import { useRole } from '../../auth/RoleContext';
+import {
+  addProposals,
+  applyChangeToItems,
+  buildProposalsFromUpdates,
+  computeItemsTotal,
+  decideOfficialEdit,
+  loadRoleModelState,
+  recordHistory,
+  saveRoleModelState,
+} from '../../roles/roleProposals';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
 import { SafeDecimalEngine } from '../../engine/safeDecimalEngine';
 import { honestVolume } from '../../engine/honestVolume';
@@ -138,6 +149,10 @@ export const WorkItemInspectorDrawer: React.FC<WorkItemInspectorDrawerProps> = (
 
   // Success Notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Model role 2026-12-08: simpan analisa AHSP mengubah harga resmi —
+  // hanya Estimator langsung; role pengusul menjadi usulan harga.
+  const { session: roleSession, pinVerifiedInTab } = useRole();
 
   // Responsive mobile state
   const [isMobile, setIsMobile] = useState<boolean>(() => {
@@ -485,7 +500,45 @@ export const WorkItemInspectorDrawer: React.FC<WorkItemInspectorDrawerProps> = (
         auditTrail: updatedAuditTrail,
       };
 
+      const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
+      if (decision === 'ditolak') {
+        setToastMessage('Role Direksi tidak mengedit RAB — gunakan persetujuan akhir.');
+        return;
+      }
+      if (decision === 'usulan' && roleSession && currentProject) {
+        const proposals = buildProposalsFromUpdates({
+          projectId: currentProject.id,
+          item: rabItem,
+          updates: { unitPrice: calculatedUnitPrice },
+          proposedBy: roleSession.roleId as Parameters<typeof buildProposalsFromUpdates>[0]['proposedBy'],
+        });
+        if (proposals.length === 0) {
+          setToastMessage('Tidak ada perubahan harga pada analisa ini.');
+          return;
+        }
+        saveRoleModelState(addProposals(loadRoleModelState(), proposals));
+        setToastMessage('Harga analisa menjadi usulan — menunggu persetujuan Estimator. Harga resmi tidak berubah.');
+        return;
+      }
       updateRabItemFull(rabItem.id, updatedRabItem);
+      if (decision === 'langsung' && currentProject && rabItem.unitPrice !== calculatedUnitPrice) {
+        const totalBefore = computeItemsTotal(projectRabItems);
+        const totalAfter = computeItemsTotal(
+          applyChangeToItems(projectRabItems, { itemId: rabItem.id, field: 'unitPrice', value: calculatedUnitPrice }),
+        );
+        saveRoleModelState(recordHistory(loadRoleModelState(), {
+          projectId: currentProject.id,
+          itemId: rabItem.id,
+          itemLabel: rabItem.description?.trim() || rabItem.id,
+          field: 'unitPrice',
+          before: rabItem.unitPrice ?? 0,
+          after: calculatedUnitPrice,
+          totalBefore,
+          totalAfter,
+          approvedBy: 'estimator',
+          source: 'langsung-estimator',
+        }));
+      }
       if (onItemUpdated) {
         onItemUpdated({ ...rabItem, ...updatedRabItem });
       }

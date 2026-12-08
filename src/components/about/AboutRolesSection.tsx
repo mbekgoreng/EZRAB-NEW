@@ -22,7 +22,7 @@ const ROLES: RoleItem[] = [
     id: 'estimator',
     title: 'Estimator',
     subtitle: 'Analisa AHSP Cepat',
-    desc: 'Penyesuaian koefisien bahan, upah tenaga kerja lokal, dan simulasi harga penawaran proyek secara instan.',
+    desc: 'Penyesuaian koefisien bahan, upah tenaga kerja lokal, dan simulasi harga penawaran proyek dalam satu alur kerja terstruktur.',
     icon: <Calculator size={20} />,
   },
   {

@@ -26,7 +26,7 @@ export const STAGE_BACKGROUNDS = [
   { src: '/images/login-bg-studio.webp', name: 'Studio Maket & Blueprint' },
 ] as const;
 
-export const STAGE_ROTATE_MS = 6000;
+export const STAGE_ROTATE_MS = 3000;
 
 function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState<boolean>(

@@ -8,17 +8,57 @@ import {
 } from 'lucide-react';
 import { ROLE_ACCOUNTS, type RoleId } from '../../auth/roleAccounts';
 import { useRole } from '../../auth/RoleContext';
+import { storeTryoutRole } from '../../roles/serverRoleTryout';
 import { useI18n } from '../../i18n';
 import { isSupabaseReadyForAuth } from '../../auth/authMode';
 import { SupabaseLoginPanel } from './SupabaseLoginPanel';
 
 /** Gambar peran (generate AI, gaya seragam: helm putih + rompi biru). */
-const ROLE_IMAGES: Record<RoleId, string> = {
+const ROLE_IMAGES: Partial<Record<RoleId, string>> = {
   qs: '/images/roles/role-qs.webp',
   estimator: '/images/roles/role-estimator.webp',
   kontraktor: '/images/roles/role-kontraktor.webp',
   konsultan: '/images/roles/role-konsultan.webp',
   team: '/images/roles/role-team.webp',
+  // Direksi (2026-12-08) belum punya aset gambar — kartu memakai ubin
+  // inisial, bukan gambar karangan.
+};
+
+const ROLE_INITIALS: Record<RoleId, string> = {
+  qs: 'QS',
+  estimator: 'ES',
+  kontraktor: 'KT',
+  konsultan: 'KP',
+  team: 'PT',
+  direksi: 'DR',
+};
+
+const RoleAvatar: React.FC<{ roleId: RoleId; size: number }> = ({ roleId, size }) => {
+  const src = ROLE_IMAGES[roleId];
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt=""
+        style={{
+          width: `${size}px`, height: `${size}px`, borderRadius: '10px', flexShrink: 0,
+          objectFit: 'cover', objectPosition: 'top center', background: '#eef2f7',
+        }}
+      />
+    );
+  }
+  return (
+    <div
+      aria-hidden
+      style={{
+        width: `${size}px`, height: `${size}px`, borderRadius: '10px', flexShrink: 0,
+        display: 'grid', placeItems: 'center', background: '#fef3c7', color: '#b45309',
+        fontWeight: 800, fontSize: `${Math.round(size * 0.34)}px`,
+      }}
+    >
+      {ROLE_INITIALS[roleId]}
+    </div>
+  );
 };
 
 /** Satu aksen biru login untuk semua kartu role (bahasa desain login EZRAB). */
@@ -55,6 +95,14 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
   if (isSupabaseReadyForAuth() && !forceDemoRoles) {
     return <SupabaseLoginPanel onSuccess={onSuccess} onBackToLogin={onBackToLogin} initialMode={initialMode} />;
   }
+
+  // Klien bukan role PIN demo (keputusan owner 2026-12-08): jalur
+  // terpisah lewat undangan proyek. Di demo, masuk sebagai peran
+  // try-out CLIENT (lihat-saja) pada proyek contoh yang ada.
+  const handleEnterAsClient = () => {
+    storeTryoutRole('CLIENT');
+    onSuccess();
+  };
 
   const handleSelectRole = (roleId: RoleId) => {
     setSelectedRole(roleId);
@@ -154,8 +202,15 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
 
       {!selectedRole ? (
         <>
-          {/* Role selection grid */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          {/* Role selection grid — model role 2026-12-08: desktop 2
+              kolom lebar (6 kartu), HP 1 kolom lewat auto-fit. */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))',
+              gap: '10px',
+            }}
+          >
             {ROLE_ACCOUNTS.map((role) => {
               const color = ROLE_BLUE;
               return (
@@ -180,19 +235,15 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
                     e.currentTarget.style.transform = 'translateY(0)';
                   }}
                 >
-                  <img
-                    src={ROLE_IMAGES[role.id]}
-                    alt=""
-                    style={{
-                      width: '56px', height: '56px', borderRadius: '10px', flexShrink: 0,
-                      objectFit: 'cover', objectPosition: 'top center', background: '#eef2f7',
-                    }}
-                  />
+                  <RoleAvatar roleId={role.id} size={56} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{role.name}</div>
                     <div style={{ fontSize: '11.5px', fontWeight: 600, color }}>{role.title}</div>
                     <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', lineHeight: 1.4 }}>
                       {role.description}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#475569', marginTop: '6px', lineHeight: 1.4 }}>
+                      {role.capabilityLine} · PIN demo
                     </div>
                   </div>
                 </button>
@@ -202,6 +253,31 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
           <p style={{ fontSize: '11px', color: '#94a3b8', margin: 0, lineHeight: 1.5 }}>
             {t('auth.pilih_role_desc')}
           </p>
+
+          {/* Strip klien terpisah — bukan kartu PIN demo. */}
+          <div
+            style={{
+              border: '1px dashed #cbd5e1', borderRadius: '14px', padding: '14px 16px',
+              display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ flex: 1, minWidth: '220px' }}>
+              <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{t('auth.klien_judul')}</div>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', lineHeight: 1.5 }}>
+                {t('auth.klien_desc')}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleEnterAsClient}
+              style={{
+                padding: '10px 18px', borderRadius: '999px', border: 'none',
+                background: '#2563eb', color: '#ffffff', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
+              }}
+            >
+              {t('auth.masuk_klien')}
+            </button>
+          </div>
         </>
       ) : (
         <>
@@ -217,14 +293,7 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
                   background: '#eff6ff', border: '1px solid #bfdbfe',
                 }}
               >
-                <img
-                  src={ROLE_IMAGES[role.id]}
-                  alt=""
-                  style={{
-                    width: '40px', height: '40px', borderRadius: '10px',
-                    objectFit: 'cover', objectPosition: 'top center', background: '#eef2f7', flexShrink: 0,
-                  }}
-                />
+                <RoleAvatar roleId={role.id} size={40} />
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{role.name}</div>
                   <div style={{ fontSize: '11.5px', color: '#64748b' }}>{role.title}</div>

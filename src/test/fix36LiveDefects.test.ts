@@ -236,8 +236,8 @@ function main(): void {
       rotator.indexOf('login-bg-kantor.webp') < rotator.indexOf('login-bg-malam.webp')
   );
   check(
-    'Rotasi: default varian A (state awal 0) + interval 6 detik',
-    rotator.includes('useState(0)') && rotator.includes('STAGE_ROTATE_MS = 6000')
+    'Rotasi: default varian A (state awal 0) + interval 3 detik (keputusan owner 2026-12-08)',
+    rotator.includes('useState(0)') && rotator.includes('STAGE_ROTATE_MS = 3000')
   );
   check(
     'Rotasi: crossfade opacity 1 detik, hanya lapisan aktif terlihat',

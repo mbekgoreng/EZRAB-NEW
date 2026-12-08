@@ -47,6 +47,20 @@ import type { ExportPresetId } from '../../export/types';
 import { cloneProvenance } from '../../engine/rab/rabItemFactory';
 import { countVerifiedAhspLinks } from '../../engine/ahsp/ahspCounting';
 import { useProject } from '../../context/ProjectContext';
+import { useRole } from '../../auth/RoleContext';
+import { RoleProposalPanel } from '../roles/RoleProposalPanel';
+import {
+  addProposals,
+  applyChangeToItems,
+  buildProposalsFromUpdates,
+  computeItemsTotal,
+  decideOfficialEdit,
+  loadRoleModelState,
+  recordHistory,
+  saveRoleModelState,
+  type ProposalField,
+  type RoleProposal,
+} from '../../roles/roleProposals';
 import { openEzrabAI } from '../../ai-tools/aiNavigation';
 import { ProjectHistory } from '../../lib/projectHistory';
 import {
@@ -303,6 +317,39 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
     }, 3200);
   };
 
+  // Model role owner 2026-12-08: Estimator editor resmi; role demo lain
+  // mengusulkan; Direksi tanpa jalur edit. Tanpa sesi role demo
+  // (auth nyata / mode tes Tamu) perilaku lama tidak berubah.
+  const { session: roleSession, pinVerifiedInTab } = useRole();
+
+  const handleApplyApprovedChange = useCallback((
+    change: { itemId: string; field: ProposalField; value: number | string },
+    proposal: RoleProposal,
+  ) => {
+    const item = projectRabItems.find((i) => i.id === change.itemId);
+    if (!item || !currentProjectId) return;
+    const totalBefore = computeItemsTotal(projectRabItems);
+    const updates = buildRabCellUpdates(item, change.field, String(change.value));
+    updateRabItemFull(change.itemId, updates);
+    const totalAfter = computeItemsTotal(applyChangeToItems(projectRabItems, change));
+    const before = change.field === 'description'
+      ? item.description ?? ''
+      : (item[change.field] as number | null | undefined) ?? 0;
+    saveRoleModelState(recordHistory(loadRoleModelState(), {
+      projectId: currentProjectId,
+      proposalId: proposal.id,
+      itemId: change.itemId,
+      itemLabel: proposal.itemLabel,
+      field: change.field,
+      before,
+      after: change.value,
+      totalBefore,
+      totalAfter,
+      approvedBy: 'estimator',
+      source: 'usulan',
+    }));
+  }, [projectRabItems, currentProjectId, updateRabItemFull]);
+
   const openExportModal = (preset: ExportPresetId = 'COMPLETE_PACKAGE') => {
     // m-05: paket ekspor proyek tanpa item RAB tidak dibuka — beri tahu dulu.
     if (projectRabItems.length === 0) {
@@ -401,7 +448,22 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   // Open Smart Add Modal with specific mode & WBS category context
+  // Model role 2026-12-08: tambah/hapus item RAB resmi hanya
+  // Estimator. Role pengusul mengubah harga/volume/deskripsi item
+  // yang ada lewat usulan; Direksi tanpa jalur edit.
+  const guardOfficialItemChange = (actionLabel: string): boolean => {
+    const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
+    if (decision === 'langsung' || decision === 'tanpa-sesi') return false;
+    showToast(
+      decision === 'ditolak'
+        ? `Role Direksi tidak mengedit RAB — ${actionLabel} hanya untuk Estimator.`
+        : `${actionLabel} RAB resmi hanya untuk Estimator — usulkan perubahan harga/volume item yang ada di panel Usulan & Persetujuan.`,
+    );
+    return true;
+  };
+
   const handleOpenSmartAdd = (mode: AddItemMode = 'selector', categoryContext?: string) => {
+    if (guardOfficialItemChange('Menambah item')) return;
     setSmartAddInitialMode(mode);
     // Lane C (C3): kelompok awal picker = konteks eksplisit header
     // kelompok, else kelompok terakhir dipakai proyek ini (persisten),
@@ -892,7 +954,69 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
       ([key, value]) => (targetItem as any)[key] !== value
     );
     if (changed) {
+      // Model role 2026-12-08: edit resmi hanya Estimator (sesi PIN).
+      // Role pengusul → perubahan menjadi usulan menunggu persetujuan
+      // Estimator, total resmi tidak bergerak. Direksi → tanpa jalur
+      // edit. Tanpa sesi role demo → perilaku lama.
+      const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
+      if (decision === 'ditolak') {
+        showToast('Role Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.');
+        setEditingCell(null);
+        return;
+      }
+      if (decision === 'usulan' && roleSession && currentProjectId) {
+        const proposalUpdates: Partial<Record<ProposalField, number | string>> = {};
+        if ('unitPrice' in updates) proposalUpdates.unitPrice = (updates as any).unitPrice;
+        if ('volume' in updates) proposalUpdates.volume = (updates as any).volume;
+        if ('description' in updates) proposalUpdates.description = (updates as any).description;
+        const proposals = buildProposalsFromUpdates({
+          projectId: currentProjectId,
+          item: targetItem,
+          updates: proposalUpdates,
+          proposedBy: roleSession.roleId as RoleProposal['proposedBy'],
+        });
+        if (proposals.length === 0) {
+          showToast('Perubahan kode/satuan hanya dapat dilakukan Estimator langsung — usulan berlaku untuk harga, volume, dan deskripsi.');
+          setEditingCell(null);
+          return;
+        }
+        saveRoleModelState(addProposals(loadRoleModelState(), proposals));
+        showToast('Perubahan menjadi usulan — menunggu persetujuan Estimator. Total resmi tidak berubah.');
+        setEditingCell(null);
+        return;
+      }
       updateRabItemFull(itemId, updates);
+      if (decision === 'langsung' && currentProjectId) {
+        // Edit langsung Estimator tetap tercatat sebelum → sesudah:
+        // tidak ada perubahan diam-diam.
+        const totalBefore = computeItemsTotal(projectRabItems);
+        let state = loadRoleModelState();
+        const fields: ProposalField[] = ['unitPrice', 'volume', 'description'];
+        for (const field of fields) {
+          if (!(field in updates)) continue;
+          const after = (updates as any)[field] as number | string;
+          const before = field === 'description'
+            ? targetItem.description ?? ''
+            : (targetItem[field] as number | null | undefined) ?? 0;
+          if (before === after) continue;
+          const totalAfter = computeItemsTotal(
+            applyChangeToItems(projectRabItems, { itemId, field, value: after }),
+          );
+          state = recordHistory(state, {
+            projectId: currentProjectId,
+            itemId,
+            itemLabel: targetItem.description?.trim() || itemId,
+            field,
+            before,
+            after,
+            totalBefore,
+            totalAfter,
+            approvedBy: 'estimator',
+            source: 'langsung-estimator',
+          });
+        }
+        saveRoleModelState(state);
+      }
       showToast('Perubahan sel disimpan');
     } else {
       showToast('Tidak ada perubahan pada sel');
@@ -981,6 +1105,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // pola yang sama dengan hapus massal D-84). Mutasi hanya terjadi di
   // konfirmasi dialog; Undo (Ctrl+Z) tetap tersedia lewat history engine.
   const handleDeleteItem = (itemId: string) => {
+    if (guardOfficialItemChange('Menghapus item')) return;
     const item = projectRabItems.find((i) => i.id === itemId);
     if (!item) return;
     setPendingDeleteItem(item);
@@ -1260,7 +1385,15 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
         )}
 
         {activeEstimatorTab === 'spreadsheet' && (
-          isNarrowMobile ? (
+          <>
+          {currentProjectId && (
+            <RoleProposalPanel
+              projectId={currentProjectId}
+              onApplyApprovedChange={handleApplyApprovedChange}
+              showToast={showToast}
+            />
+          )}
+          {isNarrowMobile ? (
             <>
               {taxToggleBlock}
               <MobileSpreadsheetRab
@@ -1411,7 +1544,8 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
               isSaving={saveStatus === 'saving'}
             />
           </>
-          )
+          )}
+          </>
         )}
 
         {/* 3E. REKAPITULASI VIEW */}
@@ -1595,6 +1729,10 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
               </button>
               <button
                 onClick={() => {
+                  if (guardOfficialItemChange('Menghapus item')) {
+                    setShowBulkDeleteConfirm(false);
+                    return;
+                  }
                   bulkDeleteRabItems(Array.from(selectedItemIds));
                   setSelectedItemIds(new Set());
                   setShowBulkDeleteConfirm(false);

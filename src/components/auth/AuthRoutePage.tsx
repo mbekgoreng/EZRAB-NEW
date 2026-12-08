@@ -32,7 +32,9 @@ interface AuthRoutePageProps {
 }
 
 const ROLE_CARD: React.CSSProperties = {
-  width: 'min(460px, 100%)',
+  // Model role 2026-12-08: panel role lebih lebar — grid 2 kolom di
+  // desktop (6 kartu + strip klien), 1 kolom di HP.
+  width: 'min(880px, 100%)',
   background: 'var(--ez-color-surface)',
   borderRadius: '18px',
   boxShadow: '0 24px 70px -18px rgba(37, 99, 235, 0.35), 0 10px 24px rgba(15, 23, 42, 0.12)',

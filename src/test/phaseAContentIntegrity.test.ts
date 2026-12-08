@@ -157,6 +157,22 @@ check(
   existsSync(join(root, 'src/components/landing/PricingSection.tsx')),
 );
 
+console.log('=== NIGHTLY-2026-12-08: copy publik jujur (instan/privasi/gerbang) ===');
+// Audit Preview publik Push #44: /about menjanjikan hasil "secara
+// instan", /privacy masih menyatakan EZRAB berjalan tanpa akun
+// (usang di samping form auth Fase 0), /keunggulan tanpa
+// pengungkapan gerbang kode akses di CTA akhir.
+const aboutRoles = read('src/components/about/AboutRolesSection.tsx');
+check('AboutRolesSection tanpa klaim hasil instan', !aboutRoles.includes('secara instan'));
+const dictionariesAll = read('src/i18n/dictionaries.ts');
+check('privasi ID tidak lagi menyatakan berjalan tanpa akun', !dictionariesAll.includes('berjalan tanpa akun'));
+check('privasi EN tidak lagi menyatakan runs without accounts', !dictionariesAll.includes('runs without accounts'));
+check('privasi ZH tidak lagi menyatakan tanpa akaun', !dictionariesAll.includes('目前无需账号即可运行'));
+check('privasi MS tidak lagi menyatakan beroperasi tanpa akaun', !dictionariesAll.includes('beroperasi tanpa akaun'));
+check('privasi ID menyatakan akun dibuka bertahap', dictionariesAll.includes('Akun EZRAB dibuka bertahap selama masa pengujian'));
+const advantageSections = read('src/components/landing/advantages/AdvantageSections.tsx');
+check('CTA akhir /keunggulan mengungkap gerbang kode akses', advantageSections.includes('Demo dibuka dengan kode akses selama masa pratinjau'));
+
 console.log('=== QTO-DEMO-01: artefak float tidak bocor ke input demo ===');
 // Nightly 2026-12-06: step native input number menghasilkan
 // 0.4000000059604645 untuk Tinggi 0.4 — nilai tersimpan wajib dibulatkan.

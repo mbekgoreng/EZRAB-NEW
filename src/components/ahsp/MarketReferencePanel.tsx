@@ -73,7 +73,9 @@ export const MarketReferencePanel: React.FC<Props> = ({
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const { hasCapability } = useRole();
-  const canVerify = hasCapability('verify-prices');
+  // Model role 2026-12-08: persetujuan harga (termasuk verifikasi
+  // referensi pasar) hanya Estimator — role lain mengusulkan.
+  const canVerify = hasCapability('approve-proposals');
 
   const refs = useMemo(() => relevantRefs(componentName), [componentName, tick]);
   const refresh = () => { setTick((t) => t + 1); onChanged(); };

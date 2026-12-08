@@ -4059,6 +4059,18 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           // untuk CREATE/DELETE/ARCHIVE/DUPLICATE_PROJECT.
           createProject: (name: string) => {
             const p = createProject({ name, status: 'draft' });
+            // Fix45: proyek baru menjadi aktif → efek muat-percakapan
+            // membuka percakapan proyek baru; tanpa migrasi B5-3
+            // tampilan chat ter-reset dan riwayat percakapan ini
+            // hilang dari layar. Pasang migrasi seperti ensurer agar
+            // pesan percakapan ini ikut ke proyek barunya.
+            if (convIdRef.current) {
+              pendingConversationMigrationRef.current = {
+                fromProjectId: storeProjectIdRef.current,
+                fromConversationId: convIdRef.current,
+                toProjectId: p.id,
+              };
+            }
             return { id: p.id, name: p.name };
           },
           deleteProject: (projectId: string) => {
@@ -7070,6 +7082,18 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         },
         createProject: (name: string) => {
           const p = createProject({ name, status: 'draft' });
+          // Fix45: pasang migrasi percakapan B5-3 (cermin ensurer +
+          // ctx submit) — klik "Buat proyek …" menjadikan proyek
+          // baru aktif dan efek muat-percakapan me-reset tampilan
+          // chat; migrasi membawa pesan percakapan ini ke proyek
+          // barunya alih-alih membuka percakapan kosong.
+          if (convIdRef.current) {
+            pendingConversationMigrationRef.current = {
+              fromProjectId: storeProjectIdRef.current,
+              fromConversationId: convIdRef.current,
+              toProjectId: p.id,
+            };
+          }
           return { id: p.id, name: p.name };
         },
         archiveProject: (projectId: string) => {

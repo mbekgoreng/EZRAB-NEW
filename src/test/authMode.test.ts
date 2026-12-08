@@ -89,7 +89,8 @@ export async function runAuthModeTests(): Promise<void> {
 export async function runDemoPinTraceTests(): Promise<void> {
   // Trace jalur demo login: RoleLoginPanel → useRole().loginWithPin →
   // verifyRolePin(roleAccounts.ts). PIN diverifikasi sungguhan, bukan pajangan.
-  assert(ROLE_ACCOUNTS.length === 5, 'harus ada 5 akun role demo');
+  // 6 akun sejak model role owner 2026-12-08 (Direksi ditambah, PIN 666666).
+  assert(ROLE_ACCOUNTS.length === 6, 'harus ada 6 akun role demo');
 
   const expectedPins: Record<string, string> = {
     qs: '111111',
@@ -97,6 +98,7 @@ export async function runDemoPinTraceTests(): Promise<void> {
     kontraktor: '333333',
     konsultan: '444444',
     team: '555555',
+    direksi: '666666',
   };
   for (const account of ROLE_ACCOUNTS) {
     const pin = expectedPins[account.id];

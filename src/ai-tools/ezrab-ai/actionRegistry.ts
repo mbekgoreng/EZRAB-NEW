@@ -567,6 +567,13 @@ interface RabNeedsEntry {
   /** Hanya bermakna pada entri legacy: percakapan penulis cermin
    *  terakhir (null = terhidrasi / penulisan legacy langsung). */
   ownerConversationId: string | null;
+  /** Nightly 2026-12-08 (F30-L3): true hanya bila entri ini
+   *  diadopsi Fix44 dari tanpa-cap ke proyek buatan percakapannya
+   *  sendiri. Hanya entri berpenanda ini yang boleh diklaim
+   *  tampilan chat baru proyek itu (Fix45); entri lahir-tercap
+   *  tetap milik percakapannya. Dibersihkan pada penulisan segar
+   *  dan saat klaim dipakai. */
+  adoptedForProjectView?: boolean;
 }
 
 const rabNeedsEntries = new Map<string, RabNeedsEntry>();
@@ -592,6 +599,9 @@ function mirrorLegacyNeeds(conversationId: string, needs: RabNeeds | null, proje
   legacy.projectId = needs ? (projectId ?? null) : null;
   if (!needs) legacy.raw = '';
   legacy.ownerConversationId = conversationId;
+  // Penulisan segar = garis keturunan tegak di percakapan penulis;
+  // cermin hasil tulisan bukan lagi entri adopsi yang bisa diklaim.
+  legacy.adoptedForProjectView = false;
 }
 
 /** Tulis teks mentah sesi kebutuhan entri ini (+ cermin legacy bila
@@ -616,6 +626,7 @@ function clearNeedsEntryOnly(key: string): void {
     entry.needs = null;
     entry.projectId = null;
     entry.raw = '';
+    entry.adoptedForProjectView = false;
   }
 }
 
@@ -676,15 +687,64 @@ function resolveNeedsState(
   if (own) return own;
   if (!conversationId) return null;
   const legacy = peekNeedsEntry(LEGACY_CONVERSATION_KEY);
-  if (!legacy?.needs) return null;
-  if (legacy.ownerConversationId !== null && legacy.ownerConversationId !== conversationId) return null;
-  const visibility = entryVisibilityForProject(legacy, projectId);
-  if (visibility === 'stale') {
-    clearNeedsEntryOnly(LEGACY_CONVERSATION_KEY);
-    return null;
+  if (legacy?.needs && (legacy.ownerConversationId === null || legacy.ownerConversationId === conversationId)) {
+    const visibility = entryVisibilityForProject(legacy, projectId);
+    if (visibility === 'stale') {
+      clearNeedsEntryOnly(LEGACY_CONVERSATION_KEY);
+      return null;
+    }
+    if (visibility === 'visible') return { needs: legacy.needs, raw: legacy.raw };
   }
-  if (visibility === 'hidden') return null;
-  return { needs: legacy.needs, raw: legacy.raw };
+  return claimProjectNeedsState(projectId, conversationId);
+}
+
+/**
+ * Fix45 (regresi live Push #44) — KLAIM kebutuhan berkunci proyek.
+ * Sesudah klik "Buat proyek …", proyek baru menjadi aktif dan efek
+ * muat-percakapan view membuka percakapan proyek baru dengan
+ * conversationId BARU (tampilan chat ter-reset). Adopsi Fix44 sudah
+ * mencap sesi kebutuhan percakapan lama ke proyek itu, tetapi
+ * registry berkunci conversationId lama sehingga tampilan baru
+ * tidak membacanya — fakta user yatim lagi. Klaim memindahkan
+ * entri kebutuhan ADOPSI (adoptedForProjectView — dicap Fix44 dari
+ * tanpa-cap ke proyek buatan percakapannya sendiri) ke percakapan
+ * pemanggil. Nightly 2026-12-08 (F30-L3): entri lahir-tercap
+ * (kebutuhan ditulis saat proyek sudah aktif) TIDAK diklaim —
+ * percakapan lain proyek yang sama tidak mewarisi sesi kebutuhan
+ * percakapan ini (isolasi percakapan Fix30-L). Isolasi B-gap-3
+ * utuh: entri tercap proyek lain tidak pernah cocok, chat global
+ * (projectId null) tidak pernah mengklaim entri proyek, dan
+ * kebutuhan percakapan pemanggil sendiri tidak ditimpa. Penanda
+ * dibersihkan saat klaim dipakai — klaim adalah jaring pengaman
+ * satu kali untuk reset tampilan sesudah klik buat-proyek;
+ * kontinuitas sesudahnya dijaga migrasi percakapan view (B5-3).
+ */
+function claimProjectNeedsState(
+  projectId?: string | null,
+  conversationId?: string | null,
+): ResolvedRabNeedsState | null {
+  if (!projectId || !conversationId) return null;
+  const targetKey = conversationKey(conversationId);
+  const target = peekNeedsEntry(targetKey);
+  if (target?.needs) return null;
+  for (const [key, entry] of rabNeedsEntries) {
+    if (key === targetKey) continue;
+    if (!entry.needs || entry.projectId !== projectId) continue;
+    if (entry.adoptedForProjectView !== true) continue;
+    const needs = entry.needs;
+    const raw = entry.raw;
+    clearNeedsEntryOnly(key);
+    const dest = needsEntryFor(targetKey);
+    dest.needs = needs;
+    dest.projectId = projectId;
+    dest.raw = raw;
+    dest.adoptedForProjectView = false;
+    mirrorLegacyNeeds(conversationId, needs, projectId);
+    const legacy = needsEntryFor(LEGACY_CONVERSATION_KEY);
+    legacy.raw = raw;
+    return { needs, raw };
+  }
+  return null;
 }
 
 /**
@@ -725,6 +785,12 @@ function scopedRepeatBasis(
   projectId?: string | null,
   conversationId?: string | null,
 ): ConversationRepeatBasis | null {
+  // Basis repeat ber-scope PER-PERCAKAPAN (keputusan owner
+  // 2026-12-02): hanya basis percakapan ini sendiri. Nightly
+  // 2026-12-08 (F30-L3): klaim basis proyek Fix45 dicabut —
+  // basis lahir dari build sukses percakapan penghasilnya, dan
+  // kontinuitas tampilan sesudah klik buat-proyek dijaga migrasi
+  // percakapan view (B5-3), bukan klaim lintas percakapan.
   return getConversationRepeatBasis(conversationKey(conversationId), projectId);
 }
 
@@ -834,6 +900,10 @@ export function setLastRabNeeds(
     (projectId ?? null) === basis.projectId;
   entry.needs = needs;
   entry.projectId = needs ? (projectId ?? null) : null;
+  // Penulisan segar percakapan ini menegakkan garis keturunannya:
+  // entri hasil tulisan bukan entri adopsi yang bisa diklaim
+  // tampilan lain (F30-L3).
+  entry.adoptedForProjectView = false;
   if (!needs) entry.raw = '';
   if (key === LEGACY_CONVERSATION_KEY) {
     entry.ownerConversationId = null;
@@ -1386,13 +1456,18 @@ export function adoptConversationScopeForProject(
 ): void {
   if (!conversationId || !projectId) return;
   const own = peekNeedsEntry(conversationKey(conversationId));
-  if (own?.needs && own.projectId === null) own.projectId = projectId;
+  if (own?.needs && own.projectId === null) {
+    own.projectId = projectId;
+    own.adoptedForProjectView = true;
+  }
   const legacy = peekNeedsEntry(LEGACY_CONVERSATION_KEY);
   if (legacy?.needs && legacy.projectId === null && legacy.ownerConversationId === conversationId) {
     legacy.projectId = projectId;
+    legacy.adoptedForProjectView = true;
   }
   if (universalCtx && (universalCtx.projectId ?? null) === null && universalCtx.conversationId === conversationId) {
     universalCtx.projectId = projectId;
+    universalCtx.adoptedForProjectView = true;
   }
   if (projectCtx && (projectCtx.projectId ?? null) === null && projectCtx.conversationId === conversationId) {
     projectCtx.projectId = projectId;
@@ -2651,7 +2726,24 @@ export function tryContinueUniversalContext(
   // tetap hidup untuk percakapannya; pesan ini diproses sebagai
   // intake/routing baru). Konteks tanpa cap percakapan (lama) tetap
   // dilanjutkan seperti sebelumnya.
-  if (ctx.conversationId != null && conversationId != null && ctx.conversationId !== conversationId) return null;
+  if (ctx.conversationId != null && conversationId != null && ctx.conversationId !== conversationId) {
+    // Fix45 (regresi live Push #44): konteks ADOPSI Fix44 (dicap
+    // dari tanpa-cap ke proyek buatan percakapannya sendiri,
+    // adoptedForProjectView) diadopsi tampilan chat baru proyek
+    // itu — sesudah proyek dibuat di tengah percakapan, tampilan
+    // berganti conversationId dan konteks adopsi yatim lagi.
+    // Nightly 2026-12-08 (F30-L3): konteks lahir-tercap (intake
+    // dibuka saat proyek aktif) TIDAK diklaim — percakapan lain
+    // proyek yang sama tidak melanjutkan intake percakapan ini
+    // (Fix30-B2). Konteks global/proyek lain tetap bukan lanjutan
+    // (B-gap-3 utuh). Penanda dibersihkan saat klaim dipakai.
+    if (projectId != null && (ctx.projectId ?? null) === projectId && ctx.adoptedForProjectView === true) {
+      ctx.conversationId = conversationId;
+      ctx.adoptedForProjectView = false;
+    } else {
+      return null;
+    }
+  }
   // STRICT PROJECT CONTEXT ISOLATION (B-gap-3, 2026-11-26, patch A yang
   // di-ACC): konteks universal tanpa cap (global) BUKAN lanjutan di
   // dalam proyek, dan konteks tercap proyek BUKAN lanjutan di global /

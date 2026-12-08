@@ -16,6 +16,21 @@
  *   kontraktor      Kontraktor              333333
  *   konsultan       Konsultan Perencana     444444
  *   team            Project Team            555555
+ *   direksi         Direksi                 666666
+ * ----------------------------------------------------------------------------
+ * MODEL ROLE (keputusan owner 2026-12-08):
+ *   Estimator adalah satu-satunya editor RAB resmi. Role internal lain
+ *   bekerja di lapisan kasaran/usulan: perubahan mereka menjadi usulan
+ *   berstatus menunggu dan tidak menggerakkan angka resmi. Update harga
+ *   hanya berlaku sesudah persetujuan Estimator. Setiap perubahan yang
+ *   disetujui menyimpan versi sebelum → sesudah (riwayat). Direksi
+ *   melihat versi resmi + riwayat dan memberi persetujuan akhir. Klien
+ *   BUKAN role PIN demo — jalurnya terpisah lewat undangan proyek
+ *   (lihat strip klien di RoleLoginPanel).
+ *   'edit-estimate' dipertahankan sebagai izin lapisan DRAF (termasuk
+ *   revisi draf Chat AI yang dikonfirmasi eksplisit, kebijakan owner
+ *   2026-12-02); izin RAB RESMI adalah capability terpisah
+ *   'edit-official' (hanya Estimator).
  * ----------------------------------------------------------------------------
  * CATATAN KEAMANAN: PIN di atas adalah kredensial DEMO yang disengaja publik
  * agar alur login per role bisa dicoba siapa pun. JANGAN gunakan mekanisme ini
@@ -36,12 +51,17 @@
  * ============================================================================
  */
 
-export type RoleId = 'qs' | 'estimator' | 'kontraktor' | 'konsultan' | 'team';
+export type RoleId = 'qs' | 'estimator' | 'kontraktor' | 'konsultan' | 'team' | 'direksi';
 
 /** Kemampuan (capability) yang bisa dimiliki sebuah role. */
 export type RoleCapability =
   | 'view-dashboard' // melihat dashboard & daftar proyek
-  | 'edit-estimate' // membuat/mengubah RAB, QTO, volume
+  | 'edit-estimate' // lapisan draf: membuat/mengubah draf RAB, QTO, volume (bukan RAB resmi)
+  | 'edit-official' // editor RAB resmi: ubah volume/item/harga satuan resmi (hanya Estimator; sensitif)
+  | 'propose-changes' // mengusulkan perubahan volume/item/harga (menjadi usulan menunggu persetujuan Estimator)
+  | 'approve-proposals' // menyetujui/menolak usulan perubahan & update harga (hanya Estimator; sensitif)
+  | 'approve-final' // persetujuan akhir RAB & termin (hanya Direksi; sensitif)
+  | 'view-history' // melihat riwayat perubahan sebelum → sesudah
   | 'export-doc' // ekspor Excel/PDF/laporan
   | 'manage-users' // mengelola tim & anggota (sensitif)
   | 'manage-security' // pengaturan keamanan akun (sensitif)
@@ -60,6 +80,12 @@ export interface RoleAccount {
   pin: string;
   /** Daftar kemampuan role ini. */
   capabilities: RoleCapability[];
+  /** Baris kemampuan nyata di kartu panel role (model owner 2026-12-08). */
+  capabilityLine: string;
+  /** Menu fokus yang dibuka sesudah login demo (id menu WorkspaceView). */
+  focusMenu: string;
+  /** Label fokus kerja role (ditandai di UI sesudah masuk). */
+  focusLabel: string;
 }
 
 export const ROLE_ACCOUNTS: RoleAccount[] = [
@@ -69,7 +95,10 @@ export const ROLE_ACCOUNTS: RoleAccount[] = [
     title: 'Presisi Volume & BoQ',
     description: 'Ekstraksi kuantitas dari gambar kerja dan penyusunan BoQ terstruktur.',
     pin: '111111',
-    capabilities: ['view-dashboard', 'edit-estimate', 'export-doc'],
+    capabilities: ['view-dashboard', 'edit-estimate', 'propose-changes', 'view-history', 'export-doc'],
+    capabilityLine: 'Bisa: usulan volume & BoQ — resmi sesudah disetujui Estimator',
+    focusMenu: 'qto-rekap',
+    focusLabel: 'Fokus QS: QTO & BoQ',
   },
   {
     id: 'estimator',
@@ -77,7 +106,13 @@ export const ROLE_ACCOUNTS: RoleAccount[] = [
     title: 'Analisa AHSP Cepat',
     description: 'Penyesuaian koefisien bahan, upah lokal, dan simulasi harga penawaran.',
     pin: '222222',
-    capabilities: ['view-dashboard', 'edit-estimate', 'export-doc', 'verify-prices'],
+    capabilities: [
+      'view-dashboard', 'edit-estimate', 'edit-official', 'propose-changes',
+      'approve-proposals', 'view-history', 'export-doc', 'verify-prices',
+    ],
+    capabilityLine: 'Editor resmi RAB & harga — menyetujui usulan role lain',
+    focusMenu: 'rab-spreadsheet',
+    focusLabel: 'Fokus Estimator: RAB & AHSP',
   },
   {
     id: 'kontraktor',
@@ -85,7 +120,10 @@ export const ROLE_ACCOUNTS: RoleAccount[] = [
     title: 'Pengendalian Biaya',
     description: 'Pengawasan anggaran pelaksanaan, cash flow, dan monitoring kurva S.',
     pin: '333333',
-    capabilities: ['view-dashboard', 'export-doc'],
+    capabilities: ['view-dashboard', 'propose-changes', 'view-history', 'export-doc'],
+    capabilityLine: 'Bisa: usulan opname & realisasi — resmi sesudah disetujui Estimator',
+    focusMenu: 'rab-kurva-s',
+    focusLabel: 'Fokus Kontraktor: opname & kurva S',
   },
   {
     id: 'konsultan',
@@ -93,7 +131,10 @@ export const ROLE_ACCOUNTS: RoleAccount[] = [
     title: 'Owner Estimate (OE)',
     description: 'Penyusunan Engineer Estimate dan HPS yang transparan dan siap audit.',
     pin: '444444',
-    capabilities: ['view-dashboard', 'edit-estimate', 'export-doc', 'verify-prices'],
+    capabilities: ['view-dashboard', 'edit-estimate', 'propose-changes', 'view-history', 'export-doc'],
+    capabilityLine: 'Bisa: usulan EE & HPS — resmi sesudah disetujui Estimator',
+    focusMenu: 'rab-rekapitulasi',
+    focusLabel: 'Fokus Konsultan: EE & HPS',
   },
   {
     id: 'team',
@@ -101,7 +142,24 @@ export const ROLE_ACCOUNTS: RoleAccount[] = [
     title: 'Kolaborasi Terpadu',
     description: 'Sinkronisasi engineering lapangan, pengadaan material, dan keuangan.',
     pin: '555555',
-    capabilities: ['view-dashboard', 'edit-estimate', 'export-doc', 'manage-users', 'manage-security', 'verify-prices'],
+    capabilities: [
+      'view-dashboard', 'edit-estimate', 'propose-changes', 'view-history',
+      'export-doc', 'manage-users', 'manage-security',
+    ],
+    capabilityLine: 'Bisa: usulan tugas & dokumen — resmi sesudah disetujui Estimator',
+    focusMenu: 'manajemen-proyek',
+    focusLabel: 'Fokus Project Team: tugas & dokumen',
+  },
+  {
+    id: 'direksi',
+    name: 'Direksi',
+    title: 'Persetujuan & Pengawasan',
+    description: 'Setujui RAB dan termin, pantau progres dan deviasi biaya semua proyek.',
+    pin: '666666',
+    capabilities: ['view-dashboard', 'approve-final', 'view-history', 'export-doc'],
+    capabilityLine: 'Persetujuan akhir & riwayat perubahan — tanpa edit RAB',
+    focusMenu: 'rab-spreadsheet',
+    focusLabel: 'Fokus Direksi: persetujuan & riwayat',
   },
 ];
 
@@ -139,6 +197,11 @@ export function roleHasCapability(roleId: string, capability: RoleCapability): b
 export const ALL_CAPABILITIES: RoleCapability[] = [
   'view-dashboard',
   'edit-estimate',
+  'edit-official',
+  'propose-changes',
+  'approve-proposals',
+  'approve-final',
+  'view-history',
   'export-doc',
   'manage-users',
   'manage-security',
@@ -160,6 +223,11 @@ export const SENSITIVE_CAPABILITIES: RoleCapability[] = [
   'manage-users',
   'manage-security',
   'verify-prices',
+  // Model role 2026-12-08: edit RAB resmi + persetujuan adalah aksi
+  // berakibat angka resmi — hanya sesi PIN di tab ini yang boleh.
+  'edit-official',
+  'approve-proposals',
+  'approve-final',
 ];
 
 /**

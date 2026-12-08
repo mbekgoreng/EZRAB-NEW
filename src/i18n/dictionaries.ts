@@ -696,6 +696,10 @@ export const id = {
     tutup: 'Tutup',
     judul_role: 'Masuk Berdasarkan Role',
     subjudul_role: 'Pilih role Anda, lalu verifikasi dengan PIN khusus role tersebut.',
+    klien_judul: 'Anda klien / pemilik proyek?',
+    klien_desc:
+      'Akses klien nyata lewat undangan proyek — lihat RAB, progres, dan dokumen tanpa bisa mengubah. Mode demo ini hanya pratinjau lihat-saja.',
+    masuk_klien: 'Masuk sebagai Klien',
   },
   common: {
     simpan: 'Simpan',
@@ -2645,7 +2649,7 @@ export const id = {
     privacy_p1_a: 'Halaman ini adalah ',
     privacy_p1_b: ', ditulis apa adanya sesuai cara aplikasi bekerja hari ini — bukan dokumen hukum lengkap.',
     privacy_p1_strong: 'ringkasan praktik privasi EZRAB saat ini',
-    privacy_p2_body: 'EZRAB saat ini berjalan tanpa akun. Data proyek, RAB, dan pengaturan yang Anda masukkan disimpan secara lokal di browser pada perangkat yang Anda pakai (penyimpanan lokal browser), dan hilang bila Anda membersihkan data situs dari browser tersebut. Data tersebut tidak otomatis terkirim ke server EZRAB.',
+    privacy_p2_body: 'Akun EZRAB dibuka bertahap selama masa pengujian — pendaftaran dan login email sudah berjalan pada tahap pengujian terbatas. Bila Anda mendaftar, alamat email Anda dipakai untuk masuk dan konfirmasi akun. Data proyek, RAB, dan pengaturan pada workspace demo disimpan secara lokal di browser pada perangkat yang Anda pakai (penyimpanan lokal browser), dan hilang bila Anda membersihkan data situs dari browser tersebut. Data tersebut tidak otomatis terkirim ke server EZRAB.',
     privacy_p2_strong: 'Data proyek tersimpan di perangkat Anda.',
     privacy_p3_body: 'Saat Anda memakai fitur AI (chat, estimasi DED, dokumen AI), teks atau dokumen yang Anda kirim diteruskan melalui gateway AI EZRAB ke penyedia model AI pihak ketiga untuk menghasilkan jawaban. Hindari memasukkan data pribadi atau rahasia ke dalam perintah AI.',
     privacy_p3_strong: 'Fitur AI memproses lewat gateway.',
@@ -3500,6 +3504,10 @@ export const en: Dictionary = {
     tutup: 'Close',
     judul_role: 'Sign In by Role',
     subjudul_role: 'Select your role, then verify with that role’s dedicated PIN.',
+    klien_judul: 'Are you a client / project owner?',
+    klien_desc:
+      'Real client access comes through a project invitation — view the RAB, progress, and documents without editing. This demo mode is a view-only preview.',
+    masuk_klien: 'Enter as Client',
   },
   common: {
     simpan: 'Save',
@@ -5449,7 +5457,7 @@ export const en: Dictionary = {
     privacy_p1_a: 'This page is a ',
     privacy_p1_b: ', written as things stand today — not a complete legal document.',
     privacy_p1_strong: 'summary of EZRAB\'s current privacy practices',
-    privacy_p2_body: 'EZRAB currently runs without accounts. Project data, RAB, and settings you enter are stored locally in the browser on the device you use (browser local storage), and are lost if you clear site data from that browser. That data is not automatically sent to EZRAB servers.',
+    privacy_p2_body: 'EZRAB accounts are opening gradually during testing — email registration and login already run in a limited testing stage. If you register, your email address is used for sign-in and account confirmation. Project data, RAB, and settings in the demo workspace are stored locally in the browser on the device you use (browser local storage), and are lost if you clear site data from that browser. That data is not automatically sent to EZRAB servers.',
     privacy_p2_strong: 'Project data stays on your device.',
     privacy_p3_body: 'When you use AI features (chat, DED estimating, AI documents), the text or documents you send are forwarded through the EZRAB AI gateway to third-party AI model providers to generate answers. Avoid entering personal or confidential data into AI prompts.',
     privacy_p3_strong: 'AI features process via a gateway.',
@@ -6300,6 +6308,9 @@ export const zh: Dictionary = {
     tutup: '关闭',
     judul_role: '按角色登录',
     subjudul_role: '选择您的角色，然后使用该角色的专属PIN码进行验证。',
+    klien_judul: '您是客户 / 项目业主吗？',
+    klien_desc: '真实客户访问通过项目邀请 — 查看RAB、进度和文件，不可编辑。此演示模式仅为只读预览。',
+    masuk_klien: '以客户身份进入',
   },
   common: {
     simpan: '保存',
@@ -8244,7 +8255,7 @@ export const zh: Dictionary = {
     privacy_p1_a: '本页是',
     privacy_p1_b: '，按应用目前的实际运作方式如实撰写——并非完整的法律文件。',
     privacy_p1_strong: 'EZRAB 当前隐私实践的摘要',
-    privacy_p2_body: 'EZRAB 目前无需账号即可运行。您输入的项目数据、RAB 与设置均保存在您所用设备的浏览器本地（浏览器本地存储），清除该浏览器的网站数据后即会丢失。这些数据不会自动发送到 EZRAB 服务器。',
+    privacy_p2_body: 'EZRAB 账号正在测试期间逐步开放——邮箱注册与登录已在有限测试阶段运行。若您注册，您的邮箱地址将用于登录与账号确认。演示工作区中的项目数据、RAB 与设置保存在您所用设备的浏览器本地（浏览器本地存储），清除该浏览器的网站数据后即会丢失。这些数据不会自动发送到 EZRAB 服务器。',
     privacy_p2_strong: '项目数据保存在您的设备上。',
     privacy_p3_body: '当您使用 AI 功能（聊天、DED 估算、AI 文档）时，您发送的文本或文档将经由 EZRAB AI 网关转发给第三方 AI 模型提供商以生成回答。请勿在 AI 指令中输入个人或机密数据。',
     privacy_p3_strong: 'AI 功能通过网关处理。',
@@ -9097,6 +9108,10 @@ export const ms: Dictionary = {
     tutup: 'Tutup',
     judul_role: 'Log Masuk ikut Peranan',
     subjudul_role: 'Pilih peranan anda, kemudian sahkan dengan PIN khas peranan tersebut.',
+    klien_judul: 'Anda klien / pemilik projek?',
+    klien_desc:
+      'Akses klien sebenar melalui jemputan projek — lihat RAB, progres dan dokumen tanpa boleh mengubah. Mod demo ini hanya pratonton lihat-sahaja.',
+    masuk_klien: 'Masuk sebagai Klien',
   },
   common: {
     simpan: 'Simpan',
@@ -11046,7 +11061,7 @@ export const ms: Dictionary = {
     privacy_p1_a: 'Halaman ini ialah ',
     privacy_p1_b: ', ditulis seadanya mengikut cara aplikasi berfungsi hari ini — bukan dokumen perundangan yang lengkap.',
     privacy_p1_strong: 'ringkasan amalan privasi semasa EZRAB',
-    privacy_p2_body: 'EZRAB kini beroperasi tanpa akaun. Data projek, RAB dan tetapan yang anda masukkan disimpan secara setempat dalam pelayar pada peranti yang anda gunakan (storan setempat pelayar), dan akan hilang jika anda memadam data tapak daripada pelayar tersebut. Data tersebut tidak dihantar secara automatik ke pelayan EZRAB.',
+    privacy_p2_body: 'Akaun EZRAB dibuka secara berperingkat semasa tempoh pengujian — pendaftaran dan log masuk e-mel sudah berjalan pada peringkat pengujian terhad. Jika anda mendaftar, alamat e-mel anda digunakan untuk log masuk dan pengesahan akaun. Data projek, RAB dan tetapan pada ruang kerja demo disimpan secara setempat dalam pelayar pada peranti yang anda gunakan (storan setempat pelayar), dan akan hilang jika anda memadam data tapak daripada pelayar tersebut. Data tersebut tidak dihantar secara automatik ke pelayan EZRAB.',
     privacy_p2_strong: 'Data projek disimpan dalam peranti anda.',
     privacy_p3_body: 'Apabila anda menggunakan ciri AI (sembang, anggaran DED, dokumen AI), teks atau dokumen yang anda hantar akan diteruskan melalui get laluan AI EZRAB kepada penyedia model AI pihak ketiga untuk menghasilkan jawapan. Elakkan memasukkan data peribadi atau sulit ke dalam arahan AI.',
     privacy_p3_strong: 'Ciri AI diproses melalui get laluan.',

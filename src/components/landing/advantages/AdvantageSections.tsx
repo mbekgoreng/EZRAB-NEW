@@ -242,5 +242,8 @@ export const FinalCtaSection: React.FC<{
         Mulai Menggunakan EZRAB <ArrowRight size={15} />
       </button>
     </div>
+    <p className="adv-lead adv-lead-center adv-reveal" style={{ ['--adv-d' as any]: '0.24s' }}>
+      Tanpa kartu kredit · Demo dibuka dengan kode akses selama masa pratinjau
+    </p>
   </div>
 );

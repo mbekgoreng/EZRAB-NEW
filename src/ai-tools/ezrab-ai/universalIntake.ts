@@ -438,6 +438,17 @@ export interface UniversalIntakeContext {
    * (perilaku lama dipertahankan untuk pemanggil tanpa scope).
    */
   conversationId?: string | null;
+  /**
+   * Nightly 2026-12-08 (F30-L3) — true hanya bila konteks ini
+   * diadopsi Fix44 dari tanpa-cap ke proyek yang dibuat percakapan
+   * pemiliknya sendiri. Hanya konteks berpenanda ini yang boleh
+   * diklaim tampilan chat baru proyek itu (Fix45); konteks yang
+   * lahir tercap proyek (intake dibuka saat proyek aktif) tetap
+   * milik percakapannya — percakapan lain proyek yang sama tidak
+   * melanjutkannya (Fix30-B2). Penanda dibersihkan saat klaim
+   * dipakai (garis keturunan percakapan tegak).
+   */
+  adoptedForProjectView?: boolean;
   primary: SubcategoryDef | null;
   secondary: SubcategoryDef[];
   isMulti: boolean;

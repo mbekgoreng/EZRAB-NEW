@@ -34,6 +34,14 @@ import { PriceItem, WorkItem, RabItem } from '../../types';
 import { MASTER_PRICE_ITEMS } from '../../data/indonesianPrices';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
 import { useProject } from '../../context/ProjectContext';
+import { useRole } from '../../auth/RoleContext';
+import {
+  addProposals,
+  buildProposalsFromUpdates,
+  decideOfficialEdit,
+  loadRoleModelState,
+  saveRoleModelState,
+} from '../../roles/roleProposals';
 import { officialAhspRepository } from '../../data/nationalCostDatabase/officialAhspRepository';
 import { PriceRepository } from '../../engine/pricing/repository/priceRepository';
 import { useNarrowMobile } from '../mobile/useNarrowMobile';
@@ -373,9 +381,43 @@ export const ResourceLibraryView: React.FC<ResourceLibraryViewProps> = ({
   // ---------------------------------------------------------------------------
   // ADOPT PRICE EXECUTION
   // ---------------------------------------------------------------------------
+  // Model role 2026-12-08: adopsi harga = update harga resmi.
+  const { session: roleSession, pinVerifiedInTab } = useRole();
+
   const handleExecuteAdoptPrice = () => {
     if (!adoptTarget) return;
     const { resource, newPrice, priceLabel } = adoptTarget;
+
+    const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
+    if (decision === 'ditolak') {
+      showToast('Role Direksi tidak mengubah harga — gunakan persetujuan akhir.');
+      setAdoptTarget(null);
+      setComparingResource(null);
+      return;
+    }
+    if (decision === 'usulan' && roleSession && currentProject) {
+      // Update harga menjadi usulan per item terdampak; harga resmi
+      // dan override proyek tidak berubah sebelum Estimator menyetujui.
+      const proposals = (impactSummary?.affectedWorkItems ?? []).flatMap((item) => {
+        const currentUnitPrice = Number(item.unitPrice) || 0;
+        const newUnitPrice = Math.max(0, currentUnitPrice + (impactSummary?.delta ?? 0));
+        return buildProposalsFromUpdates({
+          projectId: currentProject.id,
+          item,
+          updates: { unitPrice: newUnitPrice },
+          proposedBy: roleSession.roleId as Parameters<typeof buildProposalsFromUpdates>[0]['proposedBy'],
+        });
+      });
+      if (proposals.length === 0) {
+        showToast('Tidak ada item RAB terdampak harga ini — tidak ada usulan dibuat.');
+      } else {
+        saveRoleModelState(addProposals(loadRoleModelState(), proposals));
+        showToast(`Harga "${resource.name}" menjadi ${proposals.length} usulan — menunggu persetujuan Estimator. Harga resmi tidak berubah.`);
+      }
+      setAdoptTarget(null);
+      setComparingResource(null);
+      return;
+    }
 
     // 1. Update Project Price Override
     updateProjectPriceOverride(

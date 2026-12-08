@@ -271,7 +271,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
    * diturunkan dari sesi role nyata: sesi aktif berkemampuan edit-estimate
    * -> ESTIMATOR (dapat menerapkan proposal, sama seperti alur demo yang
    * sah); tanpa sesi/kemampuan -> CLIENT (privilese terendah). */
-  const { activeRole, hasCapability, logoutRole } = useRole();
+  const { activeRole, hasCapability, logoutRole, session: roleSessionForFocus } = useRole();
   // D-32 (Batch G2, OD-01(a)): keluar sidebar & menu akun diseragamkan
   // lewat logoutAll — sesi Supabase diperlukan di sini agar alur keluar
   // sidebar sama persis dengan TopBar.
@@ -360,6 +360,23 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     resetMainScroll();
     onNavigateMenu(menu, projectId);
   }, [currentProjectId, onNavigateMenu, resetMainScroll, setCurrentProjectId, tryoutRole, showTryoutToast]);
+
+  // Model role 2026-12-08: sesudah login demo, arahkan sekali ke menu
+  // fokus kerja role (QS→QTO, Estimator→RAB, Kontraktor→kurva S,
+  // Konsultan→rekapitulasi EE/HPS, Team→manajemen proyek,
+  // Direksi→RAB + panel persetujuan). Sekali per sesi login (penanda
+  // sessionStorage per loginAt) — navigasi manual sesudahnya bebas.
+  useEffect(() => {
+    if (!activeRole || !roleSessionForFocus) return;
+    const flagKey = `ezrab_role_focus_${roleSessionForFocus.loginAt}`;
+    try {
+      if (sessionStorage.getItem(flagKey)) return;
+      sessionStorage.setItem(flagKey, '1');
+    } catch {
+      return;
+    }
+    setActiveMenu(activeRole.focusMenu);
+  }, [activeRole, roleSessionForFocus, setActiveMenu]);
 
   const routeProject = route.projectId ? projects.find((project) => project.id === route.projectId) : undefined;
   const hasRouteError = route.status === 'not-found' || (route.scope === 'project' && !routeProject);
@@ -772,6 +789,27 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
           tryoutEffective={effectiveTryoutRole !== null}
           onTryoutRoleChange={handleTryoutRoleChange}
         />
+        )}
+
+        {activeRole && (
+          <div
+            role="status"
+            style={{
+              display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap',
+              margin: '12px 16px 0', padding: '10px 14px', borderRadius: '12px',
+              fontSize: '13px', lineHeight: 1.5, flexShrink: 0,
+              background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af',
+            }}
+          >
+            <strong>{activeRole.focusLabel}</strong>
+            <span>
+              {activeRole.id === 'estimator'
+                ? 'Anda editor resmi RAB & harga — usulan role lain menunggu persetujuan Anda di panel Usulan & Persetujuan.'
+                : activeRole.id === 'direksi'
+                  ? 'Anda melihat versi resmi + riwayat perubahan dan memberi persetujuan akhir — tanpa edit RAB.'
+                  : 'Perubahan harga/volume Anda menjadi usulan — resmi sesudah disetujui Estimator.'}
+            </span>
+          </div>
         )}
 
         {tryoutAccess === 'read' && (
