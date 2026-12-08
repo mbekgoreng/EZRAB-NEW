@@ -15,9 +15,16 @@ import {
   authEmailRedirectTo,
   classifyAuthError,
   classifyOtpError,
+  googleOAuthRedirectTo,
+  isRepeatedSignupUser,
+  markOAuthReturnPending,
   type AuthErrorKind,
 } from '../components/auth/authFormShared';
-import { ensureWorkspaceBootstrap } from '../services/workspaceBootstrap';
+import {
+  ensureWorkspaceBootstrap,
+  isAuthStorageKey,
+  shouldTriggerBootstrap,
+} from '../services/workspaceBootstrap';
 
 /** Hasil panggilan auth: pesan aman + kelas error untuk aksi pemulihan UI. */
 export interface AuthCallResult {
@@ -36,6 +43,17 @@ interface AuthState {
   user: User | null;
   session: Session | null;
   loading: boolean;
+  /**
+   * Peran SERVER dari hasil bootstrap (workspace_members) — null selama
+   * belum diketahui (belum login / bootstrap belum selesai / gagal).
+   * Tidak pernah diasumsikan: SUPER_ADMIN hanya muncul bila server
+   * benar-benar mengembalikannya.
+   */
+  serverRole: string | null;
+  /** Workspace server hasil bootstrap; null selama belum diketahui. */
+  serverWorkspaceId: string | null;
+  /** Kode kegagalan bootstrap terakhir; null bila belum ada kegagalan. */
+  bootstrapError: string | null;
   signIn: (email: string, password: string, captchaToken?: string) => Promise<AuthCallResult>;
   signUp: (email: string, password: string, name?: string, captchaToken?: string) => Promise<AuthCallResult>;
   /** Kirim email reset kata sandi (tautan mendarat di /masuk, type=recovery). */
@@ -58,6 +76,9 @@ const AuthContext = createContext<AuthState>({
   user: null,
   session: null,
   loading: false,
+  serverRole: null,
+  serverWorkspaceId: null,
+  bootstrapError: null,
   signIn: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   signUp: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   resetPassword: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
@@ -103,21 +124,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [enabled]);
 
+  // Resync sesi lintas-tab/jendela (perbaikan 2026-12-09): sesi dapat
+  // berubah di luar aliran event instance ini (tab lain login/logout,
+  // kembali dari OAuth, storage dibersihkan). Tanpa resync, state `user`
+  // basi dan bootstrap tidak pernah terpanggil untuk sesi yang sah.
+  // getSession membaca storage bersama — sumber kebenaran yang sama.
+  useEffect(() => {
+    if (!enabled) return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    let mounted = true;
+    const resync = () => {
+      sb.auth.getSession().then(({ data }) => {
+        if (!mounted) return;
+        setSession(data.session);
+        setUser(data.session?.user ?? null);
+      }).catch(() => { /* resync gagal diam — event berikutnya mencoba lagi */ });
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (isAuthStorageKey(e.key)) resync();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') resync();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', resync);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      mounted = false;
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', resync);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [enabled]);
+
   // Phase 2 W5 — bootstrap workspace pada sesi terautentikasi pertama.
   // Tanpa ini pengguna baru punya akun auth + profil tetapi NOL keanggotaan
   // workspace → semua endpoint billing menolak 403 NOT_A_MEMBER. Server yang
   // memutuskan workspace + peran (allowlist env); klien hanya memicu.
   // Fire-and-forget: kegagalan bootstrap TIDAK PERNAH memecahkan login —
   // ref hanya ditandai sesudah sukses, jadi event sesi berikutnya (termasuk
-  // refresh token) mencoba lagi; endpoint billing tetap jujur sementara itu.
+  // refresh token dan resync di atas) mencoba lagi; endpoint billing tetap
+  // jujur sementara itu. Hasil (peran/workspace server) terekspos apa
+  // adanya lewat serverRole/serverWorkspaceId — tidak pernah diasumsikan.
   const bootstrappedUserRef = useRef<string | null>(null);
+  const [serverRole, setServerRole] = useState<string | null>(null);
+  const [serverWorkspaceId, setServerWorkspaceId] = useState<string | null>(null);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   useEffect(() => {
-    if (!enabled || !user) return;
-    if (bootstrappedUserRef.current === user.id) return;
-    const userId = user.id;
+    if (!enabled) return;
+    if (!shouldTriggerBootstrap(user, bootstrappedUserRef.current)) return;
+    const userId = user!.id;
     ensureWorkspaceBootstrap()
       .then((result) => {
-        if (result.ok) bootstrappedUserRef.current = userId;
+        if (result.ok) {
+          bootstrappedUserRef.current = userId;
+          setServerRole(result.role ?? null);
+          setServerWorkspaceId(result.workspaceId ?? null);
+          setBootstrapError(null);
+        } else {
+          setBootstrapError(result.error ?? 'BOOTSTRAP_FAILED');
+        }
       })
       .catch(() => {
         /* non-blocking — percobaan berikutnya pada event sesi berikutnya */
@@ -164,8 +231,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       // Email sudah terdaftar (konfirmasi aktif): provider mengembalikan
       // user semu ber-identities kosong — arahkan ke Masuk secara jujur.
-      const alreadyRegistered =
-        !!data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0;
+      const alreadyRegistered = isRepeatedSignupUser(data.user);
       if (alreadyRegistered) {
         const info = classifyAuthError({ code: 'user_already_exists' });
         return { ok: false, error: info.message, kind: info.kind, alreadyRegistered: true };
@@ -260,14 +326,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithGoogle = useCallback(async () => {
     const sb = getSupabaseClient();
     if (!sb) return { ok: false, error: 'Auth tidak dikonfigurasi' };
-    try {
-      sessionStorage.setItem('ezrab_after_oauth', '1');
-    } catch {
-      /* storage unavailable — OAuth still works, modal just won't auto-open */
-    }
+    // AUTHGOOGLE: penanda + redirect satu sumber dari authFormShared
+    // (origin host aktif + /masuk).
+    markOAuthReturnPending();
     const { error } = await sb.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: window.location.origin },
+      options: { redirectTo: googleOAuthRedirectTo() },
     });
     if (error) {
       const info = classifyAuthError(error);
@@ -281,6 +345,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (sb) await sb.auth.signOut();
     setUser(null);
     setSession(null);
+    // Peran server milik sesi lama tidak boleh terbawa ke sesi berikutnya.
+    bootstrappedUserRef.current = null;
+    setServerRole(null);
+    setServerWorkspaceId(null);
+    setBootstrapError(null);
   }, []);
 
   const getAccessToken = useCallback(async () => {
@@ -291,8 +360,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const value = useMemo(
-    () => ({ enabled, user, session, loading, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken }),
-    [enabled, user, session, loading, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken]
+    () => ({ enabled, user, session, loading, serverRole, serverWorkspaceId, bootstrapError, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken }),
+    [enabled, user, session, loading, serverRole, serverWorkspaceId, bootstrapError, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken]
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

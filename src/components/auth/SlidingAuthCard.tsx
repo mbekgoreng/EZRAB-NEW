@@ -51,15 +51,19 @@ import {
 import { useRole } from '../../auth/RoleContext';
 import { useI18n } from '../../i18n/I18nContext';
 import {
+  AUTH_BTN_SUCCESS_MS,
   EMAIL_FORMAT,
   OTP_CODE_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
   OTP_VALIDITY_LABEL,
   PASSWORD_MIN_LENGTH,
   authErrorInfoOf,
+  consumeOAuthReturnPending,
+  displayNameOfUser,
   googleAuthEnabled,
   isCompleteOtp,
   normalizeOtpInput,
+  oauthReturnErrorInfo,
   passwordStrength,
   turnstileSiteKey,
   validateNewPassword,
@@ -160,6 +164,25 @@ export const SlidingAuthCard: React.FC<Props> = ({
   const dirtyFieldsRef = React.useRef<Set<'name' | 'email' | 'password' | 'confirm'>>(new Set());
   const submitAttemptedRef = React.useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // AUTHGOOGLE (owner 2026-12-09): email sudah terdaftar disajikan
+  // sebagai pemberitahuan netral (bukan error merah) dengan aksi
+  // Masuk (email terbawa) + Lupa password.
+  const [registeredNotice, setRegisteredNotice] = useState(false);
+  // AUTHGOOGLE: keadaan sukses hijau tombol kirim (±900ms) sebelum
+  // beralih keadaan; label sukses per konteks aksi.
+  const [btnSuccess, setBtnSuccess] = useState<string | null>(null);
+  const [resendSuccess, setResendSuccess] = useState(false);
+  const btnSuccessTimer = React.useRef<number | null>(null);
+
+  /** Tampilkan sukses hijau sesaat, lalu jalankan langkah berikutnya. */
+  const runBtnSuccess = (label: string, next: () => void) => {
+    setBtnSuccess(label);
+    if (btnSuccessTimer.current !== null) window.clearTimeout(btnSuccessTimer.current);
+    btnSuccessTimer.current = window.setTimeout(() => {
+      setBtnSuccess(null);
+      next();
+    }, AUTH_BTN_SUCCESS_MS);
+  };
   const [busy, setBusy] = useState(false);
   const submittingRef = React.useRef(false);
   // AUTHFIX2: captcha Turnstile (hanya bila site key terkonfigurasi).
@@ -208,6 +231,8 @@ export const SlidingAuthCard: React.FC<Props> = ({
   const ownerSignIn = demoOnly && ownerLogin && !isSignUp;
   const fieldsLocked = demoOnly && !ownerSignIn;
   const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
+  // AUTHGOOGLE: nama tampil dari profil provider (Google) bila ada.
+  const [currentUserName, setCurrentUserName] = useState<string | null>(null);
   const { logoutRole, loginWithPin } = useRole();
   const successTimer = React.useRef<number | null>(null);
   const emailRef = React.useRef<HTMLInputElement | null>(null);
@@ -247,6 +272,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
   React.useEffect(
     () => () => {
       if (successTimer.current !== null) window.clearTimeout(successTimer.current);
+      if (btnSuccessTimer.current !== null) window.clearTimeout(btnSuccessTimer.current);
       if (popTimer.current !== null) window.clearTimeout(popTimer.current);
       if (shakeTimer.current !== null) window.clearTimeout(shakeTimer.current);
     },
@@ -272,7 +298,33 @@ export const SlidingAuthCard: React.FC<Props> = ({
           getCurrentSupabaseUser(),
           new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
         ]);
-        if (alive) setCurrentUserEmail(u?.email ?? null);
+        if (alive) {
+          setCurrentUserEmail(u?.email ?? null);
+          setCurrentUserName(displayNameOfUser(u));
+          // AUTHGOOGLE: kembali dari Google dengan sesi terbentuk →
+          // langsung masuk aplikasi (animasi sukses 1,4 dtk seperti
+          // login biasa); bootstrap SUPER_ADMIN berjalan lewat
+          // listener sesi AuthContext. Pengguna Google tidak pernah
+          // diarahkan ke panel kode (email Google terverifikasi).
+          if (u && consumeOAuthReturnPending()) {
+            triggerPop();
+            successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
+          } else if (!u) {
+            // Kembali dari OAuth tanpa sesi = provider menolak
+            // (mis. Google belum diaktifkan): tampilkan pesan jujur
+            // dari parameter error URL, lalu bersihkan URL.
+            const oauthError = oauthReturnErrorInfo(window.location.search, window.location.hash);
+            if (oauthError) {
+              showServerError(oauthError);
+              try {
+                window.history.replaceState(null, '', window.location.pathname);
+              } catch {
+                /* URL tidak bisa dibersihkan — pesan tetap tampil */
+              }
+            }
+            consumeOAuthReturnPending();
+          }
+        }
       } catch {
         if (alive) setCurrentUserEmail(null);
       } finally {
@@ -474,6 +526,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
     setIsSignUp(toSignUp);
     setError(null);
     setErrorInfo(null);
+    // AUTHGOOGLE: pemberitahuan email-terdaftar selesai begitu
+    // pengguna beralih mode; email TIDAK dibersihkan (terbawa ke
+    // panel Masuk agar langsung terisi).
+    setRegisteredNotice(false);
     setFieldErrors({});
     dirtyFieldsRef.current.clear();
     submitAttemptedRef.current = false;
@@ -501,6 +557,14 @@ export const SlidingAuthCard: React.FC<Props> = ({
 
   /** Tampilkan error server terklasifikasi + aksi pemulihannya. */
   const showServerError = (info: AuthErrorInfo) => {
+    // AUTHGOOGLE: email terdaftar bukan kesalahan pengguna — sajikan
+    // sebagai pemberitahuan netral, bukan kotak error + guncangan.
+    if (info.kind === 'already_registered') {
+      setError(null);
+      setErrorInfo(null);
+      setRegisteredNotice(true);
+      return;
+    }
     setErrorInfo(info);
     setError(info.message);
     triggerShake();
@@ -521,6 +585,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
         setErrorInfo(null);
         setNotice('Kode konfirmasi baru sudah dikirim. Periksa kotak masuk Anda.');
         setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
+        // AUTHGOOGLE: tombol kirim ulang hijau sesaat "Kode terkirim".
+        setResendSuccess(true);
+        window.setTimeout(() => setResendSuccess(false), AUTH_BTN_SUCCESS_MS);
       }
     } finally {
       setResendBusy(false);
@@ -552,8 +619,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
       return;
     }
     // Sesi terbentuk; bootstrap workspace/SUPER_ADMIN berjalan lewat
-    // listener sesi AuthContext. busy dibiarkan selama animasi sukses.
-    successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
+    // listener sesi AuthContext. AUTHGOOGLE: sukses hijau ±900ms
+    // pada tombol Verifikasi, lalu masuk aplikasi.
+    runBtnSuccess('Berhasil!', () => onSuccessLogin());
   };
 
   /** Validasi satu kolom saat blur (AUTHFIX2: inline sebelum submit).
@@ -709,19 +777,27 @@ export const SlidingAuthCard: React.FC<Props> = ({
         if (r.session) {
           // AUTH-10: konfirmasi email NONAKTIF — sesi langsung terbentuk,
           // pengguna benar-benar sudah masuk; perlakukan seperti login.
+          // AUTHGOOGLE: sukses hijau ±900ms, lalu masuk aplikasi.
           successShown = true;
-          successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
+          triggerPop();
+          runBtnSuccess('Berhasil!', () => onSuccessLogin());
         } else {
           // AUTHFIX2/AUTHOTP: keadaan menunggu konfirmasi — tampilkan
           // panel kode konfirmasi (OTP), bukan sekadar notice.
-          setAwaitingConfirmation(email.trim());
-          setOtpCode('');
-          setOtpFieldError(null);
+          // AUTHGOOGLE: sukses hijau dulu, baru panel kode tampil.
+          successShown = true;
+          runBtnSuccess('Berhasil!', () => {
+            setAwaitingConfirmation(email.trim());
+            setOtpCode('');
+            setOtpFieldError(null);
+            setBusy(false);
+          });
         }
       } else {
-        // Animasi pop login dulu (1,4 dtk) baru lanjut ke workspace.
+        // AUTHGOOGLE: sukses hijau ±900ms, lalu lanjut ke workspace.
         successShown = true;
-        successTimer.current = window.setTimeout(() => onSuccessLogin(), 1400);
+        triggerPop();
+        runBtnSuccess('Berhasil!', () => onSuccessLogin());
       }
     } finally {
       submittingRef.current = false;
@@ -817,9 +893,51 @@ export const SlidingAuthCard: React.FC<Props> = ({
       console.warn('[logout] partial failure:', result.errors);
     }
     setCurrentUserEmail(null);
+    setCurrentUserName(null);
   };
 
   const spinner = <Loader2 size={15} className="animate-spin" />;
+
+  // AUTHGOOGLE: isi tombol kirim tiga keadaan — biasa / loading
+  // (spinner berjangkar + label proses + titik berdenyut) / sukses
+  // hijau (centang tergambar + tulisan sukses). Label tidak pernah
+  // bergeser oleh spinner (jangkar absolut AUTHOTP dipertahankan).
+  const btnCheck = (
+    <span className="btn-check" aria-hidden="true">
+      <svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+        <path d="M4 12.5 L9.5 18 L20 6" stroke="#ffffff" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  );
+  const btnDots = (
+    <span className="btn-dots" aria-hidden="true">
+      <span className="btn-dot" />
+      <span className="btn-dot" />
+      <span className="btn-dot" />
+    </span>
+  );
+  const submitBtnContent = (isBusy: boolean, normalLabel: string, busyLabel: string) => (
+    <span className="btn-content" aria-live="polite">
+      {btnSuccess ? (
+        <>
+          {btnCheck}
+          {btnSuccess}
+        </>
+      ) : (
+        <span className="btn-label">
+          <span className="btn-spinner" aria-hidden="true">{spinner}</span>
+          {isBusy ? (
+            <>
+              {busyLabel}
+              {btnDots}
+            </>
+          ) : (
+            normalLabel
+          )}
+        </span>
+      )}
+    </span>
+  );
 
   const fieldFocus = (field: FocusField, validate?: 'name' | 'email' | 'password' | 'confirm') => ({
     onFocus: () => setFocusField(field),
@@ -903,7 +1021,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
             <div className="sac2-state">
               <h2>Sudah masuk</h2>
               <p>
-                Masuk sebagai <strong>{currentUserEmail}</strong>
+                Masuk sebagai <strong>{currentUserName || currentUserEmail}</strong>
               </p>
               <div className="sac2-state-row">
                 <button type="button" className="primary-btn sac2-btn-auto" onClick={onSuccessLogin}>
@@ -974,16 +1092,11 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 )}
                 <button
                   type="submit"
-                  className={`primary-btn${otpBusy ? ' is-busy' : ''}`}
-                  disabled={otpBusy}
+                  className={`primary-btn${otpBusy ? ' is-busy' : ''}${btnSuccess ? ' is-success' : ''}`}
+                  disabled={otpBusy || !!btnSuccess}
                   aria-busy={otpBusy}
                 >
-                  <span className="btn-content">
-                    <span className="btn-label">
-                      <span className="btn-spinner" aria-hidden="true">{spinner}</span>
-                      Verifikasi Kode
-                    </span>
-                  </span>
+                  {submitBtnContent(otpBusy, 'Verifikasi Kode', 'Memverifikasi')}
                 </button>
                 <p className="sac2-otp-hint">
                   Belum menerima kode? Periksa folder spam, atau kirim ulang.
@@ -992,15 +1105,17 @@ export const SlidingAuthCard: React.FC<Props> = ({
               <div className="sac2-state-row">
                 <button
                   type="button"
-                  className="sac2-btn-secondary"
+                  className={`sac2-btn-secondary${resendSuccess ? ' is-success' : ''}`}
                   disabled={resendBusy || resendCooldown > 0}
                   onClick={() => void resendConfirmation(awaitingConfirmation)}
                 >
-                  {resendBusy
-                    ? 'Mengirim…'
-                    : resendCooldown > 0
-                      ? `Kirim ulang (${resendCooldown} dtk)`
-                      : 'Kirim ulang kode'}
+                  {resendSuccess
+                    ? 'Kode terkirim'
+                    : resendBusy
+                      ? 'Mengirim…'
+                      : resendCooldown > 0
+                        ? `Kirim ulang (${resendCooldown} dtk)`
+                        : 'Kirim ulang kode'}
                 </button>
                 <button type="button" className="sac2-otp-back" onClick={() => switchMode(false)}>
                   Sudah konfirmasi? Masuk
@@ -1100,6 +1215,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         setEmail(e.target.value);
                         dirtyFieldsRef.current.add('email');
                         if (error) setError(null);
+                        if (registeredNotice) setRegisteredNotice(false);
                         if (fieldErrors.email)
                           setFieldErrors((prev) => ({ ...prev, email: undefined }));
                         // Karakter menoleh mengikuti progres ketikan email (desain).
@@ -1270,15 +1386,32 @@ export const SlidingAuthCard: React.FC<Props> = ({
                             : 'Kirim ulang kode'}
                       </button>
                     )}
-                    {errorInfo?.action === 'switch_to_signin' && (
-                      <button
-                        type="button"
-                        className="sac2-banner-action"
-                        onClick={() => switchMode(false)}
-                      >
-                        Masuk
-                      </button>
-                    )}
+                  </div>
+                )}
+                {/* AUTHGOOGLE: email sudah terdaftar — pemberitahuan
+                    netral (gaya informasi, bukan error) dengan aksi
+                    Masuk (email terbawa otomatis) + Lupa password. */}
+                {registeredNotice && (
+                  <div className="sac2-banner sac2-banner-info" role="status">
+                    <CheckCircle2 size={14} /> Email ini sudah terdaftar — silakan Masuk
+                    <button
+                      type="button"
+                      className="sac2-banner-action"
+                      onClick={() => switchMode(false)}
+                    >
+                      Masuk
+                    </button>
+                    <button
+                      type="button"
+                      className="sac2-banner-action"
+                      disabled={resetBusy || busy}
+                      onClick={() => {
+                        switchMode(false);
+                        void forgotPassword();
+                      }}
+                    >
+                      {resetBusy ? 'Mengirim…' : 'Lupa password?'}
+                    </button>
                   </div>
                 )}
                 {notice && (
@@ -1312,21 +1445,21 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     bergeser dengan transform — tanpa lompatan teks. */}
                 <button
                   type="submit"
-                  className={`primary-btn${busy ? ' is-busy' : ''}`}
-                  disabled={fieldsLocked || busy || googleBusy}
+                  className={`primary-btn${busy ? ' is-busy' : ''}${btnSuccess ? ' is-success' : ''}`}
+                  disabled={fieldsLocked || busy || googleBusy || !!btnSuccess}
                   aria-busy={busy}
                 >
-                  <span className="btn-content">
-                    <span className="btn-label">
-                      <span className="btn-spinner" aria-hidden="true">{spinner}</span>
-                      {isSignUp ? t('auth.daftar') : t('auth.masuk')}
-                    </span>
-                  </span>
+                  {submitBtnContent(
+                    busy,
+                    isSignUp ? t('auth.daftar') : t('auth.masuk'),
+                    isSignUp ? 'Mendaftar' : 'Masuk'
+                  )}
                 </button>
 
                 {/* AUTHUI: satu pemisah "atau" untuk jalur alternatif —
-                    Google (bila provider aktif) lalu peran demo, keduanya
-                    di dalam kartu. */}
+                    Google (AUTHGOOGLE: selalu tampil; sebelum provider
+                    aktif kliknya memberi pesan jujur) lalu peran demo,
+                    keduanya di dalam kartu. */}
                 <div className="or-divider">
                   <div className="or-line" />
                   <span className="or-text">atau</span>

@@ -55,16 +55,98 @@ export function turnstileSiteKey(): string {
 }
 
 /**
- * Tombol Google hanya tampil bila owner sudah mengaktifkan provider
- * Google di Supabase DAN memasang flag ini 'true' — tidak ada lagi
- * tombol jalan buntu (AUTHFIX2).
+ * AUTHGOOGLE (keputusan owner 2026-12-09): tombol Google SELALU
+ * tampil di panel Masuk & Daftar. Gerbang flag env lama (AUTHFIX2)
+ * dihapus — sebelum provider
+ * Google diaktifkan di Supabase, klik tombol menghasilkan pesan
+ * jujur kelas provider_disabled ("Masuk dengan Google belum
+ * aktif…"), bukan tombol yang hilang. Fungsi dipertahankan sebagai
+ * satu sumber kebijakan tampil agar kedua panel tidak divergen.
  */
 export function googleAuthEnabled(): boolean {
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Masuk/Daftar dengan Google (OAuth)                                  */
+/* ------------------------------------------------------------------ */
+
+/** Path tujuan sesudah Google mengembalikan pengguna (rute /masuk
+ *  yang menerima sesi dari URL). */
+export const GOOGLE_OAUTH_REDIRECT_PATH = '/masuk';
+
+/**
+ * URL redirect OAuth lengkap mengikuti origin host yang sedang
+ * dipakai (Preview per-deployment maupun ezrab.site) — tidak pernah
+ * hardcode satu host, agar kembali dari Google selalu mendarat di
+ * host yang sama dengan yang memulai.
+ */
+export function googleOAuthRedirectTo(): string | undefined {
+  const origin = authRedirectOrigin();
+  return origin ? `${origin}${GOOGLE_OAUTH_REDIRECT_PATH}` : undefined;
+}
+
+/** Kunci sessionStorage penanda "sedang kembali dari OAuth" — kartu
+ *  auth memakainya untuk langsung masuk aplikasi sesudah sesi
+ *  terbentuk, bukan berhenti di keadaan "Sudah masuk". */
+export const OAUTH_RETURN_FLAG_KEY = 'ezrab_after_oauth';
+
+/** Tandai bahwa alur OAuth baru dimulai (sebelum redirect ke Google). */
+export function markOAuthReturnPending(): void {
   try {
-    return (import.meta.env?.VITE_GOOGLE_AUTH_ENABLED || '').trim().toLowerCase() === 'true';
+    sessionStorage.setItem(OAUTH_RETURN_FLAG_KEY, '1');
+  } catch {
+    /* storage tak tersedia — kembali dari OAuth tetap dikenali sesi */
+  }
+}
+
+/** Baca + hapus penanda kembali-dari-OAuth (sekali pakai). */
+export function consumeOAuthReturnPending(): boolean {
+  try {
+    const v = sessionStorage.getItem(OAUTH_RETURN_FLAG_KEY);
+    if (v) sessionStorage.removeItem(OAUTH_RETURN_FLAG_KEY);
+    return v === '1';
   } catch {
     return false;
   }
+}
+
+/**
+ * Baca error OAuth yang dikembalikan provider lewat URL (query atau
+ * hash: error/error_description/error_code) menjadi info
+ * terklasifikasi — mis. provider Google belum diaktifkan di
+ * Supabase kembali sebagai "Unsupported provider: provider is not
+ * enabled". Null bila URL tidak membawa error OAuth.
+ */
+export function oauthReturnErrorInfo(search: string, hash: string): AuthErrorInfo | null {
+  const fromParams = (raw: string): URLSearchParams =>
+    new URLSearchParams(raw.replace(/^[#?]/, ''));
+  const qs = fromParams(search || '');
+  const hs = fromParams(hash || '');
+  const get = (k: string) => qs.get(k) || hs.get(k) || '';
+  const description = get('error_description');
+  const code = get('error_code') || get('error');
+  if (!description && !code) return null;
+  return classifyAuthError({ message: description || code, code: code || undefined });
+}
+
+/**
+ * Nama tampil pengguna: nama profil (Google mengisi
+ * user_metadata.full_name/name) bila tersedia, selain itu email.
+ * Pengguna Google baru tidak pernah diarahkan ke panel kode —
+ * email Google sudah terverifikasi oleh provider.
+ */
+export function displayNameOfUser(
+  user:
+    | { email?: string | null; user_metadata?: Record<string, unknown> | null }
+    | null
+    | undefined,
+): string | null {
+  if (!user) return null;
+  const meta = user.user_metadata || {};
+  const name = meta.full_name ?? meta.name ?? meta.display_name;
+  if (typeof name === 'string' && name.trim()) return name.trim();
+  return user.email ?? null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -155,7 +237,10 @@ const KIND_MESSAGES: Record<AuthErrorKind, { message: string; action: AuthErrorI
     action: 'retry',
   },
   already_registered: {
-    message: 'Email sudah terdaftar. Silakan masuk.',
+    // Nada informasi, bukan kesalahan pengguna (owner 2026-12-09):
+    // UI menyajikannya sebagai pemberitahuan netral + aksi Masuk
+    // dan tautan Lupa password, bukan kotak error.
+    message: 'Email ini sudah terdaftar — silakan Masuk',
     action: 'switch_to_signin',
   },
   invalid_credentials: { message: 'Email atau kata sandi salah.', action: 'none' },
@@ -183,7 +268,10 @@ const KIND_MESSAGES: Record<AuthErrorKind, { message: string; action: AuthErrorI
     message: 'Verifikasi keamanan gagal. Selesaikan verifikasi, lalu coba lagi.',
     action: 'retry',
   },
-  provider_disabled: { message: 'Login Google belum diaktifkan. Hubungi admin.', action: 'none' },
+  provider_disabled: {
+    message: 'Masuk dengan Google belum aktif. Gunakan email dan kata sandi untuk saat ini.',
+    action: 'none',
+  },
   invalid_email: { message: 'Format email tidak valid.', action: 'none' },
   session_expired: {
     message: 'Tautan sudah kedaluwarsa. Minta tautan baru, lalu coba lagi.',
@@ -222,6 +310,17 @@ export function classifyAuthError(input: string | AuthErrorLike | null | undefin
   if (code === 'over_request_rate_limit' || code === 'over_email_send_rate_limit')
     return pick('rate_limited');
   if (code === 'provider_disabled' || code === 'oauth_provider_not_supported')
+    return pick('provider_disabled');
+  // AUTHGOOGLE: provider OAuth belum diaktifkan kembali dari Supabase
+  // sebagai code 'validation_failed' + pesan "Unsupported provider:
+  // provider is not enabled" — pola pesan provider WAJIB menang atas
+  // code validation_failed agar tidak salah kelas invalid_email.
+  if (
+    m.includes('provider is not enabled') ||
+    m.includes('provider not enabled') ||
+    m.includes('unsupported provider') ||
+    m.includes('oauth provider')
+  )
     return pick('provider_disabled');
   if (code === 'validation_failed' || code === 'email_address_invalid') return pick('invalid_email');
   if (code === 'otp_expired' || code === 'flow_state_expired') return pick('session_expired');
@@ -302,8 +401,38 @@ export function authErrorInfoOf(error: unknown): AuthErrorInfo {
   if (error instanceof AuthFormError) {
     return { kind: error.kind, message: error.message, action: error.action, code: error.code, status: error.status };
   }
-  if (error instanceof Error) return classifyAuthError({ message: error.message, name: error.name });
+  if (error instanceof Error) {
+    // AUTHGOOGLE (diagnosa live 2026-12-09): Error provider Supabase
+    // membawa code/status sebagai properti — jangan buang, atau
+    // klasifikasi jatuh ke unknown ("Gagal autentikasi" umum).
+    const like = error as Error & AuthErrorLike;
+    return classifyAuthError({ message: error.message, name: error.name, code: like.code, status: like.status });
+  }
+  if (error && typeof error === 'object') {
+    // Objek error terstruktur polos (mis. { code: 'user_already_exists' }
+    // dari deteksi signup berulang) — klasifikasikan apa adanya.
+    // Sebelumnya objek seperti ini dibuang menjadi undefined →
+    // unknown, penyebab pesan umum pada signup email terdaftar.
+    const like = error as AuthErrorLike;
+    if (like.code || like.message || like.status !== undefined || like.name) return classifyAuthError(like);
+  }
   return classifyAuthError(typeof error === 'string' ? error : undefined);
+}
+
+/**
+ * Deteksi signup BERULANG anti-enumerasi Supabase: dengan Confirm
+ * email aktif, mendaftar lagi memakai email yang sudah terdaftar
+ * dibalas HTTP 200 (event user_repeated_signup — terbukti log live
+ * 2026-12-09 01:36:07 & 01:37:58 WIB) dengan pengguna semu tanpa
+ * sesi dan identities KOSONG, tanpa pengiriman konfirmasi baru.
+ * Signup yang benar-benar baru mengembalikan identities berisi
+ * identitas email. Kasus berulang diarahkan ke Masuk/reset —
+ * TIDAK PERNAH ke panel kode (tidak ada kode baru yang dikirim).
+ */
+export function isRepeatedSignupUser(
+  user: { identities?: unknown[] | null } | null | undefined,
+): boolean {
+  return !!user && Array.isArray(user.identities) && user.identities.length === 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -320,6 +449,10 @@ export const OTP_VALIDITY_LABEL = '1 hari';
 
 /** Jeda kirim ulang kode (detik) — pola cooldown yang sudah ada. */
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+/** Durasi keadaan sukses hijau pada tombol kirim auth (ms) sebelum
+ *  beralih ke keadaan berikutnya (perintah owner 2026-12-09). */
+export const AUTH_BTN_SUCCESS_MS = 900;
 
 /** Bersihkan masukan kode: hanya digit, maksimal OTP_CODE_LENGTH. */
 export function normalizeOtpInput(raw: string): string {

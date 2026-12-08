@@ -11,7 +11,8 @@
  * 3. Turnstile fail-safe: tanpa site key tidak ada widget/token;
  *    dengan site key token diteruskan ke signUp/signIn/reset/resend
  *    (kontrak sumber wrapper + AuthContext); akses env literal.
- * 4. Tombol Google tersembunyi tanpa flag VITE_GOOGLE_AUTH_ENABLED.
+ * 4. Tombol Google selalu tampil (AUTHGOOGLE 2026-12-09; pin rinci
+ *    di authGoogle.test.ts).
  * 5. Double-submit tertahan (penjaga ref + busy di kedua panel).
  * 6. Keadaan menunggu konfirmasi + kirim ulang tersedia di kedua panel.
  *
@@ -131,7 +132,10 @@ function main(): void {
 
   /* ---- 3. Flag env fail-safe (di tsx env kosong) ---- */
   check('tanpa env: site key kosong', turnstileSiteKey() === '');
-  check('tanpa env: Google nonaktif', googleAuthEnabled() === false);
+  // AUTHGOOGLE 2026-12-09 (perintah owner): tombol Google SELALU
+  // tampil — gerbang flag env dihapus; sebelum provider aktif klik
+  // memberi pesan jujur provider_disabled (pin di authGoogle).
+  check('Google selalu tampil (keputusan owner)', googleAuthEnabled() === true);
 
   /* ---- Kontrak sumber ---- */
   const shared = readFileSync(new URL('../components/auth/authFormShared.ts', import.meta.url), 'utf8');
@@ -143,14 +147,15 @@ function main(): void {
   const viteCfg = readFileSync(new URL('../../vite.config.ts', import.meta.url), 'utf8');
 
   check(
-    'akses env literal Turnstile + Google',
+    // AUTHGOOGLE 2026-12-09: flag env Google dihapus (tombol selalu
+    // tampil) — akses literal yang tersisa hanya Turnstile.
+    'akses env literal Turnstile; flag Google sudah dihapus',
     shared.includes('import.meta.env?.VITE_TURNSTILE_SITE_KEY') &&
-      shared.includes('import.meta.env?.VITE_GOOGLE_AUTH_ENABLED')
+      !shared.includes('VITE_GOOGLE_AUTH_ENABLED')
   );
   check(
-    'define Vite untuk kedua env baru',
-    viteCfg.includes("'import.meta.env.VITE_TURNSTILE_SITE_KEY'") &&
-      viteCfg.includes("'import.meta.env.VITE_GOOGLE_AUTH_ENABLED'")
+    'define Vite untuk env Turnstile',
+    viteCfg.includes("'import.meta.env.VITE_TURNSTILE_SITE_KEY'")
   );
   check(
     'wrapper meneruskan captchaToken ke signIn/signUp/reset/resend',
@@ -175,7 +180,9 @@ function main(): void {
     card.includes('setCaptchaReset((v) => v + 1)') && panel.includes('setCaptchaReset((v) => v + 1)')
   );
   check(
-    'tombol Google tergerbang flag di kedua panel',
+    // AUTHGOOGLE 2026-12-09: googleAuthEnabled kini kebijakan
+    // "selalu tampil" satu sumber (bukan gerbang flag env).
+    'tombol Google tampil di kedua panel (kebijakan selalu)',
     card.includes('googleAuthEnabled() && (') && panel.includes('googleAuthEnabled() && (')
   );
   check(

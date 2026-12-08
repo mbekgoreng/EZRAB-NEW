@@ -1,22 +1,15 @@
-import { createClient, SupabaseClient, User, Session } from '@supabase/supabase-js';
-import { isSupabaseReadyForAuth, readAuthEnv } from '../auth/authMode';
+import type { SupabaseClient, User, Session } from '@supabase/supabase-js';
+import { isSupabaseReadyForAuth } from '../auth/authMode';
+import { getSupabaseClient as getSharedSupabaseClient } from '../lib/supabase';
 import {
   AuthFormError,
   authEmailRedirectTo,
   classifyOtpError,
+  googleOAuthRedirectTo,
+  isRepeatedSignupUser,
+  markOAuthReturnPending,
   toAuthFormError,
 } from '../components/auth/authFormShared';
-
-// Safe environment retrieval without exposing secrets.
-// Satu sumber: readAuthEnv() (akses literal import.meta.env.<KEY> agar
-// define Vite menggantinya di build produksi — lihat authMode.ts).
-const authEnv = readAuthEnv();
-const supabaseUrl: string = authEnv.VITE_SUPABASE_URL || '';
-
-const supabasePublishableKey: string =
-  authEnv.VITE_SUPABASE_PUBLISHABLE_KEY || authEnv.VITE_SUPABASE_ANON_KEY || '';
-
-let clientInstance: SupabaseClient | null = null;
 
 export function isSupabaseConfigured(): boolean {
   // AUTH-08 (audit 2026-10-29): satu sumber kebenaran untuk "apakah
@@ -25,20 +18,20 @@ export function isSupabaseConfigured(): boolean {
   return isSupabaseReadyForAuth();
 }
 
+/**
+ * Klien TUNGGAL (perbaikan 2026-12-09): modul ini TIDAK lagi membuat
+ * createClient sendiri. Dua singleton (services vs lib) membuat
+ * AuthContext tidak pernah mendengar login yang terjadi lewat
+ * SlidingAuthCard pada tab yang sama (event storage tidak menyala di
+ * tab asal) sehingga bootstrap workspace/SUPER_ADMIN tidak pernah
+ * terpanggil pasca-login SPA. Semua pemanggil kini berbagi instance
+ * lib/supabase yang sama — satu sesi, satu aliran event auth.
+ */
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) {
     return null;
   }
-  if (!clientInstance) {
-    clientInstance = createClient(supabaseUrl, supabasePublishableKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-      },
-    });
-  }
-  return clientInstance;
+  return getSharedSupabaseClient();
 }
 
 export async function getSupabaseAccessToken(): Promise<string | null> {
@@ -140,8 +133,7 @@ export async function signUpWithEmailPassword(
     // Konfirmasi email aktif + email sudah terdaftar: provider
     // mengembalikan user semu dengan identities kosong (anti-enumerasi
     // di sisi provider). UI mengarahkannya ke Masuk secara jujur.
-    const alreadyRegistered =
-      !error && !!data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0;
+    const alreadyRegistered = !error && isRepeatedSignupUser(data.user);
     return {
       user: data.user,
       session: data.session,
@@ -279,10 +271,14 @@ export async function signInWithGoogleOAuth(): Promise<{ error: AuthFormError | 
     return { error: toAuthFormError('Konfigurasi Supabase tidak ditemukan.') };
   }
   try {
+    // AUTHGOOGLE: tandai kembali-dari-OAuth agar kartu auth langsung
+    // masuk aplikasi sesudah sesi terbentuk; redirect mengikuti
+    // origin host aktif + /masuk (bukan hardcode satu host).
+    markOAuthReturnPending();
     const { error } = await client.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        redirectTo: googleOAuthRedirectTo(),
       },
     });
     return { error: error ? toAuthFormError(error) : null };

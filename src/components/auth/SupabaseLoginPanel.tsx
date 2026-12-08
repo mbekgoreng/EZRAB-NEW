@@ -9,14 +9,18 @@ import { useAuth } from '../../auth/AuthContext';
 import { useRole } from '../../auth/RoleContext';
 import { logoutSessionsOnly } from '../../auth/logoutAll';
 import {
+  AUTH_BTN_SUCCESS_MS,
   EMAIL_FORMAT,
   OTP_CODE_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
   OTP_VALIDITY_LABEL,
   PASSWORD_MIN_LENGTH,
+  consumeOAuthReturnPending,
+  displayNameOfUser,
   googleAuthEnabled,
   isCompleteOtp,
   normalizeOtpInput,
+  oauthReturnErrorInfo,
   passwordStrength,
   turnstileSiteKey,
   validateNewPassword,
@@ -43,7 +47,7 @@ function GoogleIcon() {
 }
 
 export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, initialMode = 'signin' }) => {
-  const { user, loading, signIn, signUp, signInWithGoogle, signOut, updatePassword, resendConfirmation, verifySignupOtp } = useAuth();
+  const { user, loading, signIn, signUp, signInWithGoogle, signOut, updatePassword, resetPassword, resendConfirmation, verifySignupOtp } = useAuth();
   const { logoutRole } = useRole();
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
   const [name, setName] = useState('');
@@ -77,7 +81,38 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     return () => window.clearTimeout(id);
   }, [resendCooldown]);
 
+  // AUTHGOOGLE (owner 2026-12-09): email sudah terdaftar disajikan
+  // sebagai pemberitahuan netral (gaya informasi), bukan error.
+  const [registeredInfo, setRegisteredInfo] = useState(false);
+
+  // AUTHGOOGLE: keadaan sukses hijau tombol kirim (±900ms) sebelum
+  // beralih keadaan (owner 2026-12-09: animasi loading + tulisan
+  // sukses hijau yang menarik).
+  const [btnSuccess, setBtnSuccess] = useState<string | null>(null);
+  const [resendSuccess, setResendSuccess] = useState(false);
+  const btnSuccessTimer = React.useRef<number | null>(null);
+  React.useEffect(
+    () => () => {
+      if (btnSuccessTimer.current !== null) window.clearTimeout(btnSuccessTimer.current);
+    },
+    []
+  );
+  const runBtnSuccess = (label: string, next: () => void) => {
+    setBtnSuccess(label);
+    if (btnSuccessTimer.current !== null) window.clearTimeout(btnSuccessTimer.current);
+    btnSuccessTimer.current = window.setTimeout(() => {
+      setBtnSuccess(null);
+      next();
+    }, AUTH_BTN_SUCCESS_MS);
+  };
+
   const showResultError = (r: { error?: string; kind?: AuthErrorKind }) => {
+    if (r.kind === 'already_registered') {
+      setError(null);
+      setErrorKind(null);
+      setRegisteredInfo(true);
+      return;
+    }
     setError(r.error || 'Gagal. Coba lagi.');
     setErrorKind(r.kind ?? null);
   };
@@ -92,6 +127,9 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         setErrorKind(null);
         setNotice('Kode konfirmasi baru sudah dikirim. Periksa kotak masuk Anda.');
         setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
+        // AUTHGOOGLE: tombol kirim ulang hijau sesaat "Kode terkirim".
+        setResendSuccess(true);
+        window.setTimeout(() => setResendSuccess(false), AUTH_BTN_SUCCESS_MS);
       } else {
         showResultError(r);
       }
@@ -123,15 +161,51 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       showResultError(r);
       return;
     }
-    setAwaitingConfirmation(null);
-    setOtpCode('');
-    setNotice('Email terkonfirmasi. Anda sudah masuk.');
+    // AUTHGOOGLE: sukses hijau ±900ms, lalu keadaan masuk tampil.
+    runBtnSuccess('Berhasil!', () => {
+      setAwaitingConfirmation(null);
+      setOtpCode('');
+      setNotice('Email terkonfirmasi. Anda sudah masuk.');
+    });
   };
 
   /** AUTHOTP: isi tombol dengan spinner berjangkar di kiri label —
-   *  label tidak pernah bergerak; spinner hanya memudar/membesar. */
-  const busyContent = (isBusy: boolean, label: string) => (
-    <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+   *  label tidak pernah bergerak; spinner hanya memudar/membesar.
+   *  AUTHGOOGLE: keadaan busy menambah label proses + titik
+   *  berdenyut; keadaan sukses menampilkan centang tergambar +
+   *  tulisan sukses (tombol hijau lewat primaryBtnSuccess). */
+  const btnCheck = (
+    <span aria-hidden="true" style={{ display: 'inline-grid', placeItems: 'center', marginRight: 7 }}>
+      <svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+        <path
+          d="M4 12.5 L9.5 18 L20 6"
+          stroke="#ffffff" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round"
+          style={{ strokeDasharray: 24, strokeDashoffset: 24, animation: 'ezrabBtnCheckDraw 0.4s ease forwards' }}
+        />
+      </svg>
+    </span>
+  );
+  const btnDots = (
+    <span aria-hidden="true" style={{ display: 'inline-flex', gap: 3, marginLeft: 5 }}>
+      {[0, 0.15, 0.3].map((d) => (
+        <span
+          key={d}
+          style={{
+            width: 4, height: 4, borderRadius: '50%', background: 'currentColor', opacity: 0.35,
+            animation: `ezrabBtnDot 1s ease-in-out ${d}s infinite`,
+          }}
+        />
+      ))}
+    </span>
+  );
+  const busyContent = (isBusy: boolean, label: string, busyLabel?: string) => (
+    <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }} aria-live="polite">
+      {btnSuccess ? (
+        <>
+          {btnCheck}
+          {btnSuccess}
+        </>
+      ) : (
       <span style={{ position: 'relative' }}>
         <span
           aria-hidden="true"
@@ -145,8 +219,16 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         >
           <Loader2 size={16} className="animate-spin" />
         </span>
-        {label}
+        {isBusy && busyLabel ? (
+          <>
+            {busyLabel}
+            {btnDots}
+          </>
+        ) : (
+          label
+        )}
       </span>
+      )}
     </span>
   );
   // WS-A (2026-11-08): mode PEMULIHAN — terpicu penanda sesi pemulihan
@@ -306,10 +388,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
   }
 
   if (user) {
-    const displayName =
-      (user.user_metadata?.full_name as string | undefined) ||
-      (user.user_metadata?.display_name as string | undefined) ||
-      user.email;
+    const displayName = displayNameOfUser(user) || user.email;
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <p style={{ fontSize: 14, color: '#334155', margin: 0 }}>
@@ -395,8 +474,8 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             />
             {otpFieldError && <span style={fieldErrorText} role="alert">{otpFieldError}</span>}
           </label>
-          <button type="submit" disabled={otpBusy} aria-busy={otpBusy} style={primaryBtn}>
-            {busyContent(otpBusy, 'Verifikasi Kode')}
+          <button type="submit" disabled={otpBusy || !!btnSuccess} aria-busy={otpBusy} className="ezrab-btn-anim" style={btnSuccess ? primaryBtnSuccess : primaryBtn}>
+            {busyContent(otpBusy, 'Verifikasi Kode', 'Memverifikasi')}
           </button>
           <span style={{ fontSize: 11.5, color: '#64748b', textAlign: 'center' }}>
             Belum menerima kode? Periksa folder spam, atau kirim ulang.
@@ -405,11 +484,11 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             type="button"
-            style={ghostBtn}
+            style={resendSuccess ? { ...ghostBtn, background: '#16a34a', borderColor: '#16a34a', color: '#fff' } : ghostBtn}
             disabled={resendBusy || resendCooldown > 0}
             onClick={() => void doResendConfirmation(awaitingConfirmation)}
           >
-            {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang kode'}
+            {resendSuccess ? 'Kode terkirim' : resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang kode'}
           </button>
           <button
             type="button"
@@ -458,15 +537,18 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       if (r.ok) {
         if (mode === 'signup') {
           if (r.needsConfirmation) {
-            setAwaitingConfirmation(email.trim());
+            // AUTHGOOGLE: sukses hijau dulu, baru panel kode tampil.
+            runBtnSuccess('Berhasil!', () => setAwaitingConfirmation(email.trim()));
           } else {
             // Konfirmasi nonaktif: sesi langsung terbentuk; panel
             // menampilkan status login lewat `user`.
-            setMode('signin');
-            setNotice('Akun dibuat dan Anda sudah masuk.');
+            runBtnSuccess('Berhasil!', () => {
+              setMode('signin');
+              setNotice('Akun dibuat dan Anda sudah masuk.');
+            });
           }
         } else {
-          onSuccess();
+          runBtnSuccess('Berhasil!', () => onSuccess());
         }
       } else if (mode === 'signin' && r.kind === 'email_not_confirmed') {
         // AUTHOTP: masuk dengan email belum terkonfirmasi diarahkan
@@ -485,6 +567,27 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     }
   };
 
+  // AUTHGOOGLE: minta tautan reset kata sandi untuk email yang
+  // sedang terisi (pesan netral — tidak membocorkan keberadaan akun).
+  const [resetBusy, setResetBusy] = useState(false);
+  const requestReset = async () => {
+    if (resetBusy) return;
+    setResetBusy(true);
+    try {
+      const r = await resetPassword(email.trim(), captchaToken ?? undefined);
+      if (!r.ok) {
+        showResultError(r);
+      } else {
+        setError(null);
+        setErrorKind(null);
+        setNotice('Jika email terdaftar, tautan reset kata sandi sudah dikirim. Periksa kotak masuk Anda.');
+      }
+    } finally {
+      setResetBusy(false);
+      if (siteKey) setCaptchaReset((v) => v + 1);
+    }
+  };
+
   const googleLogin = async () => {
     setGoogleBusy(true);
     setError(null);
@@ -497,8 +600,47 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     // Jika ok, browser redirect ke Google — tidak ada lanjutan di sini.
   };
 
+  // AUTHGOOGLE: kembali dari Google — sesi terbentuk → langsung
+  // masuk aplikasi; tanpa sesi + parameter error OAuth di URL
+  // (mis. provider belum aktif) → pesan jujur, URL dibersihkan.
+  // Pengguna Google tidak pernah diarahkan ke panel kode.
+  const oauthReturnHandled = React.useRef(false);
+  React.useEffect(() => {
+    if (loading || oauthReturnHandled.current) return;
+    if (user) {
+      if (consumeOAuthReturnPending()) {
+        oauthReturnHandled.current = true;
+        onSuccess();
+      }
+      return;
+    }
+    const oauthError = oauthReturnErrorInfo(window.location.search, window.location.hash);
+    if (oauthError) {
+      oauthReturnHandled.current = true;
+      consumeOAuthReturnPending();
+      showResultError({ error: oauthError.message, kind: oauthError.kind });
+      try {
+        window.history.replaceState(null, '', window.location.pathname);
+      } catch {
+        /* URL tidak bisa dibersihkan — pesan tetap tampil */
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, user]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {/* AUTHGOOGLE: keyframes tombol loading/sukses (titik berdenyut,
+          centang tergambar, pop sukses) + gerak dikurangi. */}
+      <style>{`
+        @keyframes ezrabBtnDot { 0%,100% { opacity: .35; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
+        @keyframes ezrabBtnCheckDraw { to { stroke-dashoffset: 0; } }
+        @keyframes ezrabBtnSuccessPop { 0% { transform: scale(.97); } 55% { transform: scale(1.02); } 100% { transform: scale(1); } }
+        @keyframes ezrabBtnShimmer { to { transform: translateX(100%); } }
+        @media (prefers-reduced-motion: reduce) {
+          .ezrab-btn-anim, .ezrab-btn-anim * { animation: none !important; }
+        }
+      `}</style>
       <div>
         <h3 style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
           {mode === 'signin' ? 'Masuk ke EZRAB' : 'Buat Akun EZRAB'}
@@ -521,7 +663,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
                 <Loader2 size={18} className="animate-spin" />
               </span>
             </span>
-            <span>Lanjutkan dengan Google</span>
+            <span>{mode === 'signup' ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
           </button>
 
           <div style={divider}>
@@ -555,7 +697,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
           <span style={labelRow}><Mail size={14} /> Email</span>
           <input
             type="email" value={email}
-            onChange={(e) => { setEmail(e.target.value); if (error) setError(null); if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined })); }}
+            onChange={(e) => { setEmail(e.target.value); if (error) setError(null); if (registeredInfo) setRegisteredInfo(false); if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined })); }}
             onFocus={() => setFocusedField('email')}
             onBlur={() => { setFocusedField((cur) => (cur === 'email' ? null : cur)); setFieldErrors((p) => ({ ...p, email: !email.trim() ? 'Isi email Anda.' : !EMAIL_FORMAT.test(email.trim()) ? 'Format email tidak valid.' : undefined })); }}
             placeholder="nama@perusahaan.id" style={inputStyle(focusedField === 'email', !!fieldErrors.email)} autoComplete="email"
@@ -591,14 +733,33 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
                 Masukkan kode konfirmasi
               </button>
             )}
-            {errorKind === 'already_registered' && mode === 'signup' && (
-              <button
-                type="button" style={actionBtn}
-                onClick={() => { setMode('signin'); setError(null); setErrorKind(null); setPassword(''); setConfirmPassword(''); }}
-              >
-                Masuk
-              </button>
-            )}
+          </div>
+        )}
+        {/* AUTHGOOGLE: email sudah terdaftar — pemberitahuan netral
+            gaya informasi (bukan error merah): aksi Masuk (email
+            terbawa) + Lupa password. */}
+        {registeredInfo && (
+          <div
+            role="status"
+            style={{
+              display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap',
+              background: '#eff6ff', color: '#1e40af', border: '1px solid #bfdbfe',
+              borderRadius: 10, padding: '8px 12px', fontSize: 12.5, fontWeight: 500,
+            }}
+          >
+            <CheckCircle2 size={14} /> Email ini sudah terdaftar — silakan Masuk
+            <button
+              type="button" style={actionBtn}
+              onClick={() => { setMode('signin'); setRegisteredInfo(false); setError(null); setErrorKind(null); setPassword(''); setConfirmPassword(''); }}
+            >
+              Masuk
+            </button>
+            <button
+              type="button" style={actionBtn} disabled={resetBusy || busy}
+              onClick={() => void requestReset()}
+            >
+              {resetBusy ? 'Mengirim…' : 'Lupa password?'}
+            </button>
           </div>
         )}
         {notice && (
@@ -636,8 +797,8 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             {captchaError && <span style={fieldErrorText} role="alert">{captchaError}</span>}
           </div>
         )}
-        <button type="submit" disabled={busy || googleBusy} aria-busy={busy} style={primaryBtn}>
-          {busyContent(busy, mode === 'signin' ? 'Masuk' : 'Daftar')}
+        <button type="submit" disabled={busy || googleBusy || !!btnSuccess} aria-busy={busy} className="ezrab-btn-anim" style={btnSuccess ? primaryBtnSuccess : primaryBtn}>
+          {busyContent(busy, mode === 'signin' ? 'Masuk' : 'Daftar', mode === 'signin' ? 'Masuk' : 'Mendaftar')}
         </button>
       </form>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -646,7 +807,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         </button>
         <button
           type="button"
-          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setShowPassword(false); setShowConfirm(false); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); setOtpCode(''); setOtpFieldError(null); }}
+          onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setRegisteredInfo(false); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setShowPassword(false); setShowConfirm(false); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); setOtpCode(''); setOtpFieldError(null); }}
           style={linkBtn}
         >
           {mode === 'signin' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}
@@ -664,6 +825,13 @@ const primaryBtn: React.CSSProperties = {
   // AUTHOTP: keadaan busy/disabled bertransisi halus (transform/
   // opacity/box-shadow), bukan berubah seketika.
   transition: 'transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease',
+};
+// AUTHGOOGLE: keadaan sukses hijau tombol kirim (teks putih terbaca).
+const primaryBtnSuccess: React.CSSProperties = {
+  ...primaryBtn,
+  background: 'linear-gradient(180deg, #22c55e, #16a34a)',
+  boxShadow: '0 10px 22px rgba(22, 163, 74, 0.35)',
+  animation: 'ezrabBtnSuccessPop 0.35s ease',
 };
 // AUTHOTP: pembungkus kolom khusus mode — mengembang/menyusut halus
 // (grid-rows) agar tombol meluncur saat mode Masuk↔Daftar berganti.

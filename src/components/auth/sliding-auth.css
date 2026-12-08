@@ -182,6 +182,15 @@
   border: 1px solid #bfdbfe;
 }
 
+/* AUTHGOOGLE (owner 2026-12-09): pemberitahuan netral — mis. email
+   sudah terdaftar bukan kesalahan pengguna, jadi TIDAK memakai
+   gaya error merah; biru informasi yang ramah. */
+.sac2-banner-info {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+}
+
 /* AUTH-09: pesan error per-field di bawah input yang bermasalah */
 .sac2-field-error {
   margin: 6px 0 0;
@@ -1126,6 +1135,82 @@
     transition: none !important;
   }
   .sac2-card .sac2-banner { animation: none !important; }
+}
+
+/* ============================================================
+   AUTHGOOGLE 2026-12-09 — animasi loading + sukses hijau tombol
+   kirim (perintah owner: "tambahkan animasi loading... tulisan
+   succes warna hijau yang menarik").
+   Loading: sapuan cahaya (shimmer) + titik berdenyut sesudah
+   label proses; spinner tetap berjangkar absolut (label tidak
+   bergeser). Sukses: tombol beralih hijau #16A34A dengan centang
+   tergambar ±900ms sebelum keadaan berikutnya. Gagal tetap
+   seperti sebelumnya (tanpa hijau).
+   ============================================================ */
+.sac2-card .primary-btn.is-busy::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.22) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: sacBtnShimmer 1.15s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes sacBtnShimmer {
+  to { transform: translateX(100%); }
+}
+.sac2-card .btn-dots { display: inline-flex; gap: 3px; margin-left: 5px; }
+.sac2-card .btn-dot {
+  width: 4px; height: 4px; border-radius: 50%;
+  background: currentColor; opacity: 0.35;
+  animation: sacBtnDot 1s ease-in-out infinite;
+}
+.sac2-card .btn-dot:nth-child(2) { animation-delay: 0.15s; }
+.sac2-card .btn-dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes sacBtnDot {
+  0%, 100% { opacity: 0.35; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+/* Sukses hijau: latar beralih lewat ::before (crossfade gradasi),
+   centang tergambar dengan stroke-dashoffset, pop halus. */
+.sac2-card .primary-btn.is-success {
+  background: #16a34a;
+  box-shadow: 0 10px 22px rgba(22, 163, 74, 0.35);
+  animation: sacBtnSuccessPop 0.35s ease;
+}
+.sac2-card .primary-btn.is-success::before {
+  background: linear-gradient(180deg, #22c55e, #16a34a);
+  opacity: 1;
+}
+@keyframes sacBtnSuccessPop {
+  0% { transform: scale(0.97); }
+  55% { transform: scale(1.02); }
+  100% { transform: scale(1); }
+}
+.sac2-card .btn-check { display: inline-grid; place-items: center; margin-right: 7px; }
+.sac2-card .btn-check path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: sacBtnCheckDraw 0.4s ease forwards;
+}
+@keyframes sacBtnCheckDraw {
+  to { stroke-dashoffset: 0; }
+}
+/* Tombol kirim ulang (sekunder) sukses: hijau sesaat "Kode terkirim". */
+.sac2-card .sac2-btn-secondary.is-success {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sac2-card .primary-btn.is-busy::after,
+  .sac2-card .btn-dot,
+  .sac2-card .primary-btn.is-success,
+  .sac2-card .btn-check path {
+    animation: none !important;
+  }
+  .sac2-card .btn-check path { stroke-dashoffset: 0; }
 }
 
 /* ============================================================
