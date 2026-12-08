@@ -27,9 +27,8 @@ import { useProject } from '../../context/ProjectContext';
 import { useRole } from '../../auth/RoleContext';
 import {
   addProposals,
-  applyChangeToItems,
   buildProposalsFromUpdates,
-  computeItemsTotal,
+  computeOfficialTotal,
   decideOfficialEditGate,
   loadRoleModelState,
   recordHistory,
@@ -530,9 +529,11 @@ export const WorkItemInspectorDrawer: React.FC<WorkItemInspectorDrawerProps> = (
       }
       updateRabItemFull(rabItem.id, updatedRabItem);
       if (gate.kind === 'langsung' && currentProject && rabItem.unitPrice !== calculatedUnitPrice) {
-        const totalBefore = computeItemsTotal(projectRabItems);
-        const totalAfter = computeItemsTotal(
-          applyChangeToItems(projectRabItems, { itemId: rabItem.id, field: 'unitPrice', value: calculatedUnitPrice }),
+        // Fix47: total riwayat = total resmi tampil (computeOfficialTotal
+        // atas item sesudah updates penuh) + aktor = pelaku sesi aktif.
+        const totalBefore = computeOfficialTotal(projectRabItems);
+        const totalAfter = computeOfficialTotal(
+          projectRabItems.map((i) => (i.id === rabItem.id ? { ...i, ...updatedRabItem } : i)),
         );
         saveRoleModelState(recordHistory(loadRoleModelState(), {
           projectId: currentProject.id,
@@ -544,6 +545,7 @@ export const WorkItemInspectorDrawer: React.FC<WorkItemInspectorDrawerProps> = (
           totalBefore,
           totalAfter,
           approvedBy: 'estimator',
+          actorName: gate.actorName ?? 'Estimator',
           source: 'langsung-estimator',
         }));
       }

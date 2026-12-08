@@ -22,6 +22,7 @@
  */
 
 import { resolveCapability, getRoleAccount, roleHasCapability, type RoleId } from '../auth/roleAccounts';
+import { exportItemAmount } from '../export/priceIntegrity';
 import { canTryout, TRYOUT_ROLE_META } from './serverRoleTryout';
 import type { SkillRole } from '../ai-tools/skill-engine/types';
 
@@ -61,6 +62,11 @@ export interface RoleChangeHistory {
   totalBefore: number;
   totalAfter: number;
   approvedBy: RoleId;
+  /**
+   * Nama pelaku sebenarnya (Fix47) — label riwayat menampilkan aktor
+   * ini, bukan teks tetap "Estimator". Absen pada catatan lama.
+   */
+  actorName?: string;
   at: string;
   source: 'usulan' | 'langsung-estimator';
 }
@@ -166,24 +172,39 @@ export interface OfficialEditGate {
   proposedByName?: string;
   /** True bila edit 'langsung' wajib mencatat riwayat sebelum → sesudah. */
   recordHistory?: boolean;
+  /**
+   * Pelaku sebenarnya untuk kind 'langsung' (Fix47): riwayat wajib
+   * menyebut role/nama pelaku aktif, bukan label tetap "Estimator".
+   */
+  actorRole?: RoleId | SkillRole;
+  actorName?: string;
 }
 
 /**
- * SATU gerbang commit edit RAB resmi (Fix46-B) — memeriksa SEMUA sesi:
- * PIN demo + try-out server + tamu/auth nyata. Dipakai lapisan commit
- * spreadsheet (RabEstimasiView), inspector, adopsi harga, dan tambah
- * item AHSP, agar tidak ada jalur commit yang lolos intersepsi.
+ * SATU gerbang commit edit RAB resmi (Fix46-B + Fix47) — memeriksa
+ * SEMUA sesi: PIN demo + try-out server + tamu/auth nyata. Dipakai
+ * lapisan commit spreadsheet (RabEstimasiView), inspector, adopsi
+ * harga, dan tambah item AHSP, agar tidak ada jalur commit yang lolos
+ * intersepsi.
  *
- * Urutan (cermin resolveEffectiveDemoRole — pilihan try-out eksplisit
- * selalu menang, termasuk mempersempit izin sesi PIN):
+ * Urutan (Fix47 — sesi PIN AKTIF adalah otoritas commit; try-out
+ * hanya boleh MEMPERSEMPIT, tidak pernah memperlebar):
  * 1. Try-out eksplisit CLIENT/DIREKSI (lihat saja) -> ditolak jujur,
  *    total tidak bergerak (Fix46-B1: gerbang lama buta try-out dan
- *    jatuh ke 'tanpa-sesi' sehingga edit Klien tersimpan).
- * 2. Try-out ESTIMATOR -> langsung + riwayat; EDITOR (draf saja) ->
- *    usulan; SUPER_ADMIN -> perilaku lama mode tes owner.
- * 3. Tanpa try-out: Estimator PIN sesi -> langsung + riwayat;
- *    Estimator sesi pulihan -> perlu-pin (bukan usulan duplikat);
- *    role pengusul -> usulan; Direksi -> ditolak.
+ *    jatuh ke 'tanpa-sesi' sehingga edit Klien tersimpan). Ini
+ *    berlaku juga di atas sesi PIN Estimator (try-out memang untuk
+ *    mencoba batas lihat-saja).
+ * 2. Ada sesi PIN: keputusan SELALU dari sesi PIN aktif. Try-out
+ *    ESTIMATOR/EDITOR/SUPER_ADMIN yang tertinggal dari pilihan lama
+ *    TIDAK memperlebar sesi PIN lain — cacat live Push #46: sesi
+ *    Direksi + try-out ESTIMATOR tertinggal menghasilkan 'langsung'
+ *    dan edit Direksi tersimpan berlabel "edit langsung Estimator".
+ *    Estimator PIN sesi -> langsung + riwayat (aktor = sesi aktif);
+ *    Estimator sesi pulihan -> perlu-pin; role pengusul -> usulan;
+ *    Direksi -> ditolak.
+ * 3. Tanpa sesi PIN: try-out memutuskan — ESTIMATOR -> langsung +
+ *    riwayat (aktor try-out); EDITOR (draf saja) -> usulan;
+ *    SUPER_ADMIN -> perilaku lama mode tes owner.
  * 4. Tanpa sesi apa pun -> tanpa-sesi (perilaku lama dipertahankan).
  */
 export function decideOfficialEditGate(input: {
@@ -192,42 +213,55 @@ export function decideOfficialEditGate(input: {
   tryoutRole: SkillRole | null;
 }): OfficialEditGate {
   const { session, pinVerifiedInTab, tryoutRole } = input;
-  if (tryoutRole !== null) {
-    if (!canTryout(tryoutRole, 'edit')) {
+  if (tryoutRole !== null && !canTryout(tryoutRole, 'edit')) {
+    return {
+      kind: 'ditolak',
+      reason: tryoutRole === 'CLIENT'
+        ? 'Mode lihat saja Klien — edit RAB tidak dapat disimpan. Klien hanya melihat RAB; perubahan dilakukan Estimator.'
+        : 'Peran Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.',
+    };
+  }
+  if (session) {
+    if (canEditOfficial(session, pinVerifiedInTab)) {
       return {
-        kind: 'ditolak',
-        reason: tryoutRole === 'CLIENT'
-          ? 'Mode lihat saja Klien — edit RAB tidak dapat disimpan. Klien hanya melihat RAB; perubahan dilakukan Estimator.'
-          : 'Peran Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.',
+        kind: 'langsung',
+        recordHistory: true,
+        actorRole: session.roleId as RoleId,
+        actorName: getRoleAccount(session.roleId)?.name ?? session.roleId,
       };
     }
-    if (tryoutRole === 'ESTIMATOR') return { kind: 'langsung', recordHistory: true };
-    if (tryoutRole === 'EDITOR') {
-      return { kind: 'usulan', proposedBy: 'EDITOR', proposedByName: TRYOUT_ROLE_META.EDITOR.label };
+    if (roleHasCapability(session.roleId, 'edit-official')) {
+      return {
+        kind: 'perlu-pin',
+        reason: 'Sesi Estimator dipulihkan — masukkan PIN Estimator di panel Usulan & Persetujuan untuk mengedit RAB resmi. Edit tidak dijadikan usulan untuk diri sendiri.',
+      };
     }
-    return { kind: 'tanpa-sesi' };
-  }
-  if (!session) return { kind: 'tanpa-sesi' };
-  if (canEditOfficial(session, pinVerifiedInTab)) return { kind: 'langsung', recordHistory: true };
-  if (roleHasCapability(session.roleId, 'edit-official')) {
+    if (canPropose(session, pinVerifiedInTab)) {
+      return {
+        kind: 'usulan',
+        proposedBy: session.roleId as RoleId,
+        proposedByName: getRoleAccount(session.roleId)?.name ?? session.roleId,
+      };
+    }
     return {
-      kind: 'perlu-pin',
-      reason: 'Sesi Estimator dipulihkan — masukkan PIN Estimator di panel Usulan & Persetujuan untuk mengedit RAB resmi. Edit tidak dijadikan usulan untuk diri sendiri.',
+      kind: 'ditolak',
+      reason: session.roleId === 'direksi'
+        ? 'Role Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.'
+        : 'Role ini tidak punya izin mengedit RAB resmi.',
     };
   }
-  if (canPropose(session, pinVerifiedInTab)) {
+  if (tryoutRole === 'ESTIMATOR') {
     return {
-      kind: 'usulan',
-      proposedBy: session.roleId as RoleId,
-      proposedByName: getRoleAccount(session.roleId)?.name ?? session.roleId,
+      kind: 'langsung',
+      recordHistory: true,
+      actorRole: 'ESTIMATOR',
+      actorName: TRYOUT_ROLE_META.ESTIMATOR.label,
     };
   }
-  return {
-    kind: 'ditolak',
-    reason: session.roleId === 'direksi'
-      ? 'Role Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.'
-      : 'Role ini tidak punya izin mengedit RAB resmi.',
-  };
+  if (tryoutRole === 'EDITOR') {
+    return { kind: 'usulan', proposedBy: 'EDITOR', proposedByName: TRYOUT_ROLE_META.EDITOR.label };
+  }
+  return { kind: 'tanpa-sesi' };
 }
 
 /** Pandangan PIN-saja dari gerbang (kompatibilitas suite lama). */
@@ -290,6 +324,10 @@ export interface PricedItemLike {
   volume?: number | null;
   unitPrice?: number | null;
   description?: string;
+  /** Jumlah baris tersimpan (terbulatkan per item) — sumber total resmi tampil. */
+  amount?: number | null;
+  totalPrice?: number | null;
+  priceStatus?: string;
 }
 
 /** Total RAB dari item: Σ volume × harga satuan (harga kosong = 0, bukan karangan). */
@@ -299,6 +337,19 @@ export function computeItemsTotal(items: readonly PricedItemLike[]): number {
     const price = typeof item.unitPrice === 'number' && Number.isFinite(item.unitPrice) ? item.unitPrice : 0;
     return sum + volume * price;
   }, 0);
+}
+
+/**
+ * Total resmi RAB — SATU sumber dengan total yang ditampilkan
+ * spreadsheet (Fix47): Σ exportItemAmount(item) (amount tersimpan
+ * terbulatkan per item menang; item PRICE_UNRESOLVED tidak ikut).
+ * Riwayat sebelum → sesudah WAJIB memakai total ini, bukan
+ * computeItemsTotal mentah — cacat live Push #46: total riwayat
+ * konsisten Rp2 di atas total resmi tampil karena dua sumber total
+ * berbeda (pecahan volume×harga tak terbulatkan vs amount per item).
+ */
+export function computeOfficialTotal(items: readonly PricedItemLike[]): number {
+  return items.reduce((sum, item) => sum + (exportItemAmount(item) ?? 0), 0);
 }
 
 const FIELD_LABEL: Record<ProposalField, string> = {

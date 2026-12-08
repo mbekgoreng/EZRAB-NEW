@@ -14,6 +14,7 @@ import {
   type RoleCapability,
 } from './roleAccounts';
 import { clearLogoutInProgress } from './sessionBoundary';
+import { clearExplicitTryoutRole } from '../roles/serverRoleTryout';
 
 /** Kunci penyimpanan sesi role aktif di localStorage. */
 export const ROLE_STORAGE_KEY = 'ezrab_role_v1';
@@ -136,12 +137,19 @@ export const RoleProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // logout (bila ada dari sesi sebelumnya) dibersihkan.
     setPinVerifiedInTab(true);
     clearLogoutInProgress();
+    // Fix47: login role baru mengganti sesi tab sepenuhnya — pilihan
+    // try-out eksplisit dari sesi sebelumnya dibersihkan agar tidak
+    // memperlebar izin sesi PIN baru (cacat live Push #46).
+    clearExplicitTryoutRole();
     return { ok: true as const };
   }, []);
 
   const logoutRole = useCallback(() => {
     setSession(null);
     setPinVerifiedInTab(false);
+    // Fix47: keluar role juga membersihkan try-out eksplisit — sesi
+    // berikutnya mulai dari keadaan peran yang bersih.
+    clearExplicitTryoutRole();
   }, []);
 
   const hasCapability = useCallback(

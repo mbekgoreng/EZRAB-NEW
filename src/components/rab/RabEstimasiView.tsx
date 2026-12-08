@@ -49,11 +49,11 @@ import { countVerifiedAhspLinks } from '../../engine/ahsp/ahspCounting';
 import { useProject } from '../../context/ProjectContext';
 import { useRole } from '../../auth/RoleContext';
 import { RoleProposalPanel } from '../roles/RoleProposalPanel';
+import { ProjectDiscussionPanel } from '../roles/ProjectDiscussionPanel';
 import {
   addProposals,
-  applyChangeToItems,
   buildProposalsFromUpdates,
-  computeItemsTotal,
+  computeOfficialTotal,
   decideOfficialEditGate,
   loadRoleModelState,
   recordHistory,
@@ -337,10 +337,15 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   ) => {
     const item = projectRabItems.find((i) => i.id === change.itemId);
     if (!item || !currentProjectId) return;
-    const totalBefore = computeItemsTotal(projectRabItems);
+    // Fix47: total riwayat = total resmi tampil (satu sumber —
+    // computeOfficialTotal atas item sesudah updates penuh termasuk
+    // amount terbulatkan), bukan Σ volume×harga mentah.
+    const totalBefore = computeOfficialTotal(projectRabItems);
     const updates = buildRabCellUpdates(item, change.field, String(change.value));
     updateRabItemFull(change.itemId, updates);
-    const totalAfter = computeItemsTotal(applyChangeToItems(projectRabItems, change));
+    const totalAfter = computeOfficialTotal(
+      projectRabItems.map((i) => (i.id === change.itemId ? { ...i, ...updates } : i)),
+    );
     const before = change.field === 'description'
       ? item.description ?? ''
       : (item[change.field] as number | null | undefined) ?? 0;
@@ -355,9 +360,10 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
       totalBefore,
       totalAfter,
       approvedBy: 'estimator',
+      actorName: roleSession?.name ?? 'Estimator',
       source: 'usulan',
     }));
-  }, [projectRabItems, currentProjectId, updateRabItemFull]);
+  }, [projectRabItems, currentProjectId, updateRabItemFull, roleSession]);
 
   const openExportModal = (preset: ExportPresetId = 'COMPLETE_PACKAGE') => {
     // m-05: paket ekspor proyek tanpa item RAB tidak dibuka — beri tahu dulu.
@@ -1023,9 +1029,14 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
       }
       updateRabItemFull(itemId, updates);
       if (gate.kind === 'langsung' && currentProjectId) {
-        // Edit langsung Estimator tetap tercatat sebelum → sesudah:
-        // tidak ada perubahan diam-diam.
-        const totalBefore = computeItemsTotal(projectRabItems);
+        // Edit langsung tetap tercatat sebelum → sesudah: tidak ada
+        // perubahan diam-diam. Fix47: total riwayat = total resmi
+        // tampil (computeOfficialTotal atas item sesudah updates
+        // penuh) dan aktor riwayat = pelaku sesi aktif dari gerbang.
+        const totalBefore = computeOfficialTotal(projectRabItems);
+        const totalAfter = computeOfficialTotal(
+          projectRabItems.map((i) => (i.id === itemId ? { ...i, ...updates } : i)),
+        );
         let state = loadRoleModelState();
         const fields: ProposalField[] = ['unitPrice', 'volume', 'description'];
         for (const field of fields) {
@@ -1035,9 +1046,6 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             ? targetItem.description ?? ''
             : (targetItem[field] as number | null | undefined) ?? 0;
           if (before === after) continue;
-          const totalAfter = computeItemsTotal(
-            applyChangeToItems(projectRabItems, { itemId, field, value: after }),
-          );
           state = recordHistory(state, {
             projectId: currentProjectId,
             itemId,
@@ -1048,6 +1056,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             totalBefore,
             totalAfter,
             approvedBy: 'estimator',
+            actorName: gate.actorName ?? 'Estimator',
             source: 'langsung-estimator',
           });
         }
@@ -1435,6 +1444,13 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             <RoleProposalPanel
               projectId={currentProjectId}
               onApplyApprovedChange={handleApplyApprovedChange}
+              showToast={showToast}
+            />
+          )}
+          {currentProjectId && (
+            <ProjectDiscussionPanel
+              projectId={currentProjectId}
+              items={projectRabItems}
               showToast={showToast}
             />
           )}

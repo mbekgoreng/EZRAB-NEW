@@ -334,7 +334,7 @@ export const RoleProposalPanel: React.FC<RoleProposalPanelProps> = ({ projectId,
                 <strong style={{ color: '#0f172a' }}>{h.itemLabel}</strong> · {proposalFieldLabel(h.field)}:{' '}
                 {formatProposalValue(h.field, h.before)} → <strong>{formatProposalValue(h.field, h.after)}</strong>
                 {' · '}total {fmtRp(h.totalBefore)} → {fmtRp(h.totalAfter)}
-                {' · '}{h.source === 'usulan' ? 'usulan disetujui Estimator' : 'edit langsung Estimator'} · {fmtDate(h.at)}
+                {' · '}{h.source === 'usulan' ? `usulan disetujui ${h.actorName ?? 'Estimator'}` : `edit langsung ${h.actorName ?? 'Estimator'}`} · {fmtDate(h.at)}
               </div>
             ))}
           </div>

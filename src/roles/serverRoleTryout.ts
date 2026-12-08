@@ -313,6 +313,26 @@ export const readStoredTryoutRole = (): SkillRole => {
   return 'SUPER_ADMIN';
 };
 
+/**
+ * Hapus pilihan try-out eksplisit (Fix47). Dipanggil saat login PIN
+ * role baru dan saat logout role: sesi PIN tab berganti sepenuhnya,
+ * pilihan try-out lama tidak boleh bertahan dan memperlebar izin
+ * sesi berikutnya (cacat live Push #46 — try-out ESTIMATOR
+ * tertinggal membuat edit sesi Direksi tersimpan).
+ */
+export const clearExplicitTryoutRole = (): void => {
+  try {
+    localStorage.removeItem(TRYOUT_ROLE_STORAGE_KEY);
+  } catch {
+    // Penyimpanan tak tersedia — tidak ada pilihan yang perlu dibersihkan.
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(TRYOUT_ROLE_CHANGED_EVENT, { detail: null }));
+  } catch {
+    // Lingkungan tanpa window (tes) — abaikan.
+  }
+};
+
 export const storeTryoutRole = (role: SkillRole): void => {
   try {
     localStorage.setItem(TRYOUT_ROLE_STORAGE_KEY, role);
