@@ -38,10 +38,11 @@ import { useRole } from '../../auth/RoleContext';
 import {
   addProposals,
   buildProposalsFromUpdates,
-  decideOfficialEdit,
+  decideOfficialEditGate,
   loadRoleModelState,
   saveRoleModelState,
 } from '../../roles/roleProposals';
+import { readExplicitTryoutRole } from '../../roles/serverRoleTryout';
 import { officialAhspRepository } from '../../data/nationalCostDatabase/officialAhspRepository';
 import { PriceRepository } from '../../engine/pricing/repository/priceRepository';
 import { useNarrowMobile } from '../mobile/useNarrowMobile';
@@ -388,16 +389,22 @@ export const ResourceLibraryView: React.FC<ResourceLibraryViewProps> = ({
     if (!adoptTarget) return;
     const { resource, newPrice, priceLabel } = adoptTarget;
 
-    const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
-    if (decision === 'ditolak') {
-      showToast('Role Direksi tidak mengubah harga — gunakan persetujuan akhir.');
+    // Fix46-B: gerbang commit yang sama (PIN + try-out + tamu).
+    const gate = decideOfficialEditGate({
+      session: roleSession,
+      pinVerifiedInTab,
+      tryoutRole: readExplicitTryoutRole(),
+    });
+    if (gate.kind === 'ditolak' || gate.kind === 'perlu-pin') {
+      showToast(gate.reason ?? 'Harga tidak dapat diubah pada sesi ini.');
       setAdoptTarget(null);
       setComparingResource(null);
       return;
     }
-    if (decision === 'usulan' && roleSession && currentProject) {
+    if (gate.kind === 'usulan' && gate.proposedBy && currentProject) {
       // Update harga menjadi usulan per item terdampak; harga resmi
       // dan override proyek tidak berubah sebelum Estimator menyetujui.
+      const proposedBy = gate.proposedBy;
       const proposals = (impactSummary?.affectedWorkItems ?? []).flatMap((item) => {
         const currentUnitPrice = Number(item.unitPrice) || 0;
         const newUnitPrice = Math.max(0, currentUnitPrice + (impactSummary?.delta ?? 0));
@@ -405,7 +412,7 @@ export const ResourceLibraryView: React.FC<ResourceLibraryViewProps> = ({
           projectId: currentProject.id,
           item,
           updates: { unitPrice: newUnitPrice },
-          proposedBy: roleSession.roleId as Parameters<typeof buildProposalsFromUpdates>[0]['proposedBy'],
+          proposedBy,
         });
       });
       if (proposals.length === 0) {

@@ -1323,6 +1323,12 @@ export function looksLikeNeedsAnswer(text: string): boolean {
   if (/\b(tinggi|plafon)\b[^.]{0,25}\d/.test(t)) return true;
   if (/\bteras\b/.test(t)) return true;
   if (/^\s*(iya|ya|benar|betul|oke)\b[^.]{0,60}\b(luas|per unit|benar|betul|sesuai)\b/.test(t)) return true;
+  // Fix46-A (kegagalan live Push #45): pilihan metode telanjang atas
+  // opsi yang ditawarkan sistem ("no 1 aja", "nomor 1", "pilihan 1")
+  // adalah jawaban sesi kebutuhan/komposisi — bukan perintah baru
+  // dan bukan titik dimensi. Berjangkar penuh agar "1 lantai" /
+  // "1 kamar" tidak tertangkap sebagai pilihan.
+  if (/^\s*(?:pilih\s+)?(?:yang\s+)?(?:no\.?|nomor|pilihan|opsi)\s*1\s*(?:aja|saja)?[.!]?\s*$/.test(t)) return true;
   return false;
 }
 

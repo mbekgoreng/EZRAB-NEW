@@ -21,7 +21,9 @@
  * sensitif hanya untuk sesi PIN di tab ini, lihat resolveCapability).
  */
 
-import { resolveCapability, getRoleAccount, type RoleId } from '../auth/roleAccounts';
+import { resolveCapability, getRoleAccount, roleHasCapability, type RoleId } from '../auth/roleAccounts';
+import { canTryout, TRYOUT_ROLE_META } from './serverRoleTryout';
+import type { SkillRole } from '../ai-tools/skill-engine/types';
 
 export type ProposalField = 'unitPrice' | 'volume' | 'description';
 export type ProposalStatus = 'menunggu' | 'disetujui' | 'ditolak';
@@ -37,7 +39,8 @@ export interface RoleProposal {
   oldValue: number | string;
   /** Nilai yang diusulkan. */
   newValue: number | string;
-  proposedBy: RoleId;
+  /** Pengusul: role PIN demo, atau peran try-out EDITOR (Fix46-B). */
+  proposedBy: RoleId | SkillRole;
   proposedByName: string;
   status: ProposalStatus;
   createdAt: string;
@@ -146,19 +149,136 @@ export function canViewHistory(session: RoleSessionLike | null, pinVerifiedInTab
  * - 'langsung'  : Estimator — perubahan diterapkan + riwayat tercatat.
  * - 'usulan'    : role pengusul — perubahan menjadi usulan menunggu.
  * - 'ditolak'   : role tanpa izin edit/usul (mis. Direksi) — tidak ada jalur edit.
+ * - 'perlu-pin' : Estimator sesi pulihan (PIN belum dimasukkan di tab
+ *   ini) — edit ditolak jujur dengan jalan PIN ulang, TIDAK dijadikan
+ *   usulan untuk diri sendiri (Fix46-B2).
  * - 'tanpa-sesi': tidak ada sesi role demo (auth nyata / mode tes Tamu) —
  *   perilaku lama dipertahankan, model role demo tidak campur tangan.
  */
-export type OfficialEditDecision = 'langsung' | 'usulan' | 'ditolak' | 'tanpa-sesi';
+export type OfficialEditDecision = 'langsung' | 'usulan' | 'ditolak' | 'perlu-pin' | 'tanpa-sesi';
 
+export interface OfficialEditGate {
+  kind: OfficialEditDecision;
+  /** Alasan jujur untuk toast pada 'ditolak' / 'perlu-pin'. */
+  reason?: string;
+  /** Pengusul untuk kind 'usulan'. */
+  proposedBy?: RoleId | SkillRole;
+  proposedByName?: string;
+  /** True bila edit 'langsung' wajib mencatat riwayat sebelum → sesudah. */
+  recordHistory?: boolean;
+}
+
+/**
+ * SATU gerbang commit edit RAB resmi (Fix46-B) — memeriksa SEMUA sesi:
+ * PIN demo + try-out server + tamu/auth nyata. Dipakai lapisan commit
+ * spreadsheet (RabEstimasiView), inspector, adopsi harga, dan tambah
+ * item AHSP, agar tidak ada jalur commit yang lolos intersepsi.
+ *
+ * Urutan (cermin resolveEffectiveDemoRole — pilihan try-out eksplisit
+ * selalu menang, termasuk mempersempit izin sesi PIN):
+ * 1. Try-out eksplisit CLIENT/DIREKSI (lihat saja) -> ditolak jujur,
+ *    total tidak bergerak (Fix46-B1: gerbang lama buta try-out dan
+ *    jatuh ke 'tanpa-sesi' sehingga edit Klien tersimpan).
+ * 2. Try-out ESTIMATOR -> langsung + riwayat; EDITOR (draf saja) ->
+ *    usulan; SUPER_ADMIN -> perilaku lama mode tes owner.
+ * 3. Tanpa try-out: Estimator PIN sesi -> langsung + riwayat;
+ *    Estimator sesi pulihan -> perlu-pin (bukan usulan duplikat);
+ *    role pengusul -> usulan; Direksi -> ditolak.
+ * 4. Tanpa sesi apa pun -> tanpa-sesi (perilaku lama dipertahankan).
+ */
+export function decideOfficialEditGate(input: {
+  session: RoleSessionLike | null;
+  pinVerifiedInTab: boolean;
+  tryoutRole: SkillRole | null;
+}): OfficialEditGate {
+  const { session, pinVerifiedInTab, tryoutRole } = input;
+  if (tryoutRole !== null) {
+    if (!canTryout(tryoutRole, 'edit')) {
+      return {
+        kind: 'ditolak',
+        reason: tryoutRole === 'CLIENT'
+          ? 'Mode lihat saja Klien — edit RAB tidak dapat disimpan. Klien hanya melihat RAB; perubahan dilakukan Estimator.'
+          : 'Peran Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.',
+      };
+    }
+    if (tryoutRole === 'ESTIMATOR') return { kind: 'langsung', recordHistory: true };
+    if (tryoutRole === 'EDITOR') {
+      return { kind: 'usulan', proposedBy: 'EDITOR', proposedByName: TRYOUT_ROLE_META.EDITOR.label };
+    }
+    return { kind: 'tanpa-sesi' };
+  }
+  if (!session) return { kind: 'tanpa-sesi' };
+  if (canEditOfficial(session, pinVerifiedInTab)) return { kind: 'langsung', recordHistory: true };
+  if (roleHasCapability(session.roleId, 'edit-official')) {
+    return {
+      kind: 'perlu-pin',
+      reason: 'Sesi Estimator dipulihkan — masukkan PIN Estimator di panel Usulan & Persetujuan untuk mengedit RAB resmi. Edit tidak dijadikan usulan untuk diri sendiri.',
+    };
+  }
+  if (canPropose(session, pinVerifiedInTab)) {
+    return {
+      kind: 'usulan',
+      proposedBy: session.roleId as RoleId,
+      proposedByName: getRoleAccount(session.roleId)?.name ?? session.roleId,
+    };
+  }
+  return {
+    kind: 'ditolak',
+    reason: session.roleId === 'direksi'
+      ? 'Role Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.'
+      : 'Role ini tidak punya izin mengedit RAB resmi.',
+  };
+}
+
+/** Pandangan PIN-saja dari gerbang (kompatibilitas suite lama). */
 export function decideOfficialEdit(
   session: RoleSessionLike | null,
   pinVerifiedInTab: boolean,
 ): OfficialEditDecision {
-  if (!session) return 'tanpa-sesi';
-  if (canEditOfficial(session, pinVerifiedInTab)) return 'langsung';
-  if (canPropose(session, pinVerifiedInTab)) return 'usulan';
-  return 'ditolak';
+  return decideOfficialEditGate({ session, pinVerifiedInTab, tryoutRole: null }).kind;
+}
+
+/**
+ * Keadaan penyetuju untuk render panel & keputusan — SATU sumber yang
+ * sama dipakai tombol (render) dan decideProposal/decideFinalApproval
+ * (keputusan), agar render pertama deterministik (Fix46-B3):
+ * - canApprove: tombol persetujuan aktif.
+ * - needsPin: sesi Estimator/Direksi pulihan — tampilkan PIN ulang,
+ *   bukan ketiadaan tombol yang senyap.
+ * - blockedByTryout: try-out lihat-saja eksplisit mempersempit izin.
+ */
+export interface ApproverState {
+  canApprove: boolean;
+  needsPin: boolean;
+  blockedByTryout: boolean;
+}
+
+export function resolveProposalApproverState(
+  session: RoleSessionLike | null,
+  pinVerifiedInTab: boolean,
+  tryoutRole: SkillRole | null,
+): ApproverState {
+  const blockedByTryout = tryoutRole === 'CLIENT' || tryoutRole === 'DIREKSI';
+  const needsPin = !!session && roleHasCapability(session.roleId, 'approve-proposals') && !pinVerifiedInTab;
+  return {
+    canApprove: canApproveProposals(session, pinVerifiedInTab) && !blockedByTryout,
+    needsPin,
+    blockedByTryout,
+  };
+}
+
+export function resolveFinalApproverState(
+  session: RoleSessionLike | null,
+  pinVerifiedInTab: boolean,
+  tryoutRole: SkillRole | null,
+): ApproverState {
+  const blockedByTryout = tryoutRole === 'CLIENT';
+  const needsPin = !!session && roleHasCapability(session.roleId, 'approve-final') && !pinVerifiedInTab;
+  return {
+    canApprove: canApproveFinal(session, pinVerifiedInTab) && !blockedByTryout,
+    needsPin,
+    blockedByTryout,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -201,10 +321,11 @@ export function buildProposalsFromUpdates(input: {
   projectId: string;
   item: PricedItemLike & { description?: string };
   updates: Partial<Record<ProposalField, number | string>>;
-  proposedBy: RoleId;
+  proposedBy: RoleId | SkillRole;
   now?: string;
 }): RoleProposal[] {
   const account = getRoleAccount(input.proposedBy);
+  const tryoutMeta = (TRYOUT_ROLE_META as Partial<Record<string, { label: string }>>)[input.proposedBy];
   const now = input.now ?? new Date().toISOString();
   const proposals: RoleProposal[] = [];
   const fields: ProposalField[] = ['unitPrice', 'volume', 'description'];
@@ -224,7 +345,7 @@ export function buildProposalsFromUpdates(input: {
       oldValue,
       newValue,
       proposedBy: input.proposedBy,
-      proposedByName: account?.name ?? input.proposedBy,
+      proposedByName: account?.name ?? tryoutMeta?.label ?? input.proposedBy,
       status: 'menunggu',
       createdAt: now,
     });
@@ -259,14 +380,25 @@ export function decideProposal(
   approver: RoleSessionLike | null,
   pinVerifiedInTab: boolean,
   now?: string,
+  tryoutRole?: SkillRole | null,
 ): DecideResult {
   const proposal = state.proposals.find((p) => p.id === proposalId);
   if (!proposal) return { ok: false, reason: 'Usulan tidak ditemukan.', state };
   if (proposal.status !== 'menunggu') {
     return { ok: false, reason: `Usulan sudah ${proposal.status} — tidak dapat diputuskan ulang.`, state, proposal };
   }
-  if (!canApproveProposals(approver, pinVerifiedInTab)) {
-    return { ok: false, reason: 'Hanya Estimator (sesi PIN) yang dapat menyetujui usulan perubahan dan update harga.', state, proposal };
+  const approverState = resolveProposalApproverState(approver, pinVerifiedInTab, tryoutRole ?? null);
+  if (!approverState.canApprove) {
+    return {
+      ok: false,
+      reason: approverState.blockedByTryout
+        ? 'Mode try-out lihat-saja — persetujuan usulan hanya untuk Estimator (sesi PIN) tanpa mode lihat-saja.'
+        : approverState.needsPin
+          ? 'Sesi Estimator dipulihkan — masukkan PIN Estimator di panel Usulan & Persetujuan untuk memutuskan usulan.'
+          : 'Hanya Estimator (sesi PIN) yang dapat menyetujui usulan perubahan dan update harga.',
+      state,
+      proposal,
+    };
   }
   const decided: RoleProposal = {
     ...proposal,
@@ -311,7 +443,12 @@ export function recordHistory(
   return { ...state, history: [record, ...state.history] };
 }
 
-/** Persetujuan akhir Direksi atas RAB proyek. */
+/**
+ * Persetujuan akhir Direksi atas RAB proyek. Urutan owner (Fix46-B4):
+ * usulan diputuskan Estimator dulu — persetujuan akhir terblokir
+ * selama masih ada usulan menunggu untuk proyek itu, dengan pesan
+ * jujur yang menyebut jumlahnya.
+ */
 export function decideFinalApproval(
   state: RoleModelState,
   projectId: string,
@@ -319,9 +456,27 @@ export function decideFinalApproval(
   approver: RoleSessionLike | null,
   pinVerifiedInTab: boolean,
   now?: string,
+  tryoutRole?: SkillRole | null,
 ): { ok: boolean; reason?: string; state: RoleModelState } {
-  if (!canApproveFinal(approver, pinVerifiedInTab)) {
-    return { ok: false, reason: 'Hanya Direksi (sesi PIN) yang dapat memberi persetujuan akhir.', state };
+  const approverState = resolveFinalApproverState(approver, pinVerifiedInTab, tryoutRole ?? null);
+  if (!approverState.canApprove) {
+    return {
+      ok: false,
+      reason: approverState.blockedByTryout
+        ? 'Mode lihat saja Klien — persetujuan akhir hanya untuk Direksi (sesi PIN).'
+        : approverState.needsPin
+          ? 'Sesi Direksi dipulihkan — masukkan PIN Direksi di panel Usulan & Persetujuan untuk memberi persetujuan akhir.'
+          : 'Hanya Direksi (sesi PIN) yang dapat memberi persetujuan akhir.',
+      state,
+    };
+  }
+  const pending = pendingProposalsForProject(state, projectId);
+  if (pending.length > 0) {
+    return {
+      ok: false,
+      reason: `Persetujuan akhir terblokir: ${pending.length} usulan masih menunggu keputusan Estimator. Usulan diputuskan Estimator dulu sebelum Direksi memberi persetujuan akhir.`,
+      state,
+    };
   }
   const record: FinalApproval = {
     projectId,

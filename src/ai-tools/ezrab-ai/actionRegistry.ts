@@ -2289,7 +2289,12 @@ function tryReviseComposedDraft(
     `${g.terraceM2 > 0 ? `, teras ${g.terraceM2.toLocaleString('id-ID')} m²` : ''}. ` +
     (g.unitCount > 1
       ? `Subtotal per unit ${rp(composed.perUnitTotal)} × ${g.unitCount} unit = total klaster ${rp(composed.clusterTotal)}.`
-      : `Total estimasi ${rp(composed.clusterTotal)}.`);
+      : `Total estimasi ${rp(composed.clusterTotal)}.`) +
+    // Fix46-A: asumsi struktur berlabel dinyatakan di jawaban juga
+    // pada revisi pasca-draft bila struktur belum pernah disebut.
+    (merged.customSpec.structureType
+      ? ''
+      : ' Struktur belum disebut — asumsi berlabel: pondasi batu kali + struktur beton bertulang konvensional rumah 1 lantai.');
   // Koreksi negasi yang sudah terpenuhi diakui terbuka (kelas
   // kegagalan Aselole: "tidak ada gedung" dijawab seolah tak ditemukan).
   const neg = t.match(/\b(?:tidak ada|bukan|tanpa)\b[^.]{0,40}?\b(gedung|hotel|kantor|stp|ipal|villa|gudang|sekolah)\b/);
@@ -2318,8 +2323,44 @@ export function tryComposedDraftContinuation(
   conversationId?: string | null,
   draftOverride?: UniversalDraft | null,
 ): ActionResult | null {
-  if (universalCtx) return null;
+  // Fix46-A (kegagalan live Push #45): intake yang masih hidup TIDAK
+  // boleh yatim hanya karena flag awaitingConcept view tidak terpasang
+  // (hasil serah-terima komposisi dari cabang kebutuhan membawa
+  // awaitProjectConcept yang tidak diteruskan cabang itu ke state
+  // view; sesudah reset tampilan flag mulai bersih). Pintu ini
+  // dipanggil view pada SETIAP giliran — bila konteks intake hidup
+  // untuk scope ini, giliran diteruskan ke kelanjutan intake yang
+  // sama seperti cabang awaitingConcept (urutan proyek → universal,
+  // penjaga asing yang sama). Kelanjutan intake mengembalikan null
+  // untuk perintah topik baru / konteks asing — saat itu revisi
+  // draft komposisi di bawah tetap berlaku seperti sebelumnya.
+  if (universalCtx || projectCtx) {
+    const intakeRes =
+      (isProjectContextForeign(getProjectContextState(), projectId)
+        ? null
+        : tryContinueProjectContext(text, projectId)) ??
+      tryContinueUniversalContext(text, projectId, conversationId);
+    if (intakeRes) return intakeRes;
+  }
   return tryReviseComposedDraft(text, conversationId, draftOverride, projectId);
+}
+
+/**
+ * Fix46-A — kesiapan komposisi kustom: rumah pada jalur komposisi
+ * (klaster perumahan atau tanpa-template eksplisit) dengan basis
+ * ukuran per unit yang terukur (dimensi denah atau luas bangunan).
+ * Satu predikat untuk semua gerbang eksekusi (langkah berikutnya,
+ * afirmasi, finalisasi kebutuhan) agar perintah menyusun tidak
+ * pernah jatuh ke template katalog bila spek komposisi sudah
+ * tercatat. Slot yang belum disebut (struktur, atap, ruang, teras)
+ * diisi asumsi berlabel saat komposisi — bukan pertanyaan pemblokir.
+ */
+function compositionReady(ctx: UniversalIntakeContext): boolean {
+  return (
+    ctx.primary?.id === 'rumah' &&
+    (ctx.cluster != null || ctx.customSpec.noTemplate) &&
+    (ctx.dimensionsText != null || ctx.buildingAreaM2 != null)
+  );
 }
 
 function universalNextStep(ctx: UniversalIntakeContext, ackChanges?: string[], conversationId?: string | null): ActionResult {
@@ -2336,11 +2377,12 @@ function universalNextStep(ctx: UniversalIntakeContext, ackChanges?: string[], c
   // (rumah + klaster/tanpa-template + dimensi/luas diketahui)
   // mengeksekusi penyusunan langsung dengan default berlabel untuk
   // slot terbuka — tidak kembali ke review/pertanyaan baru.
-  const compositionReady =
-    ctx.primary?.id === 'rumah-tinggal' &&
-    (ctx.cluster != null || ctx.customSpec.noTemplate) &&
-    (ctx.dimensionsText != null || ctx.buildingAreaM2 != null);
-  if (ctx.forceGenerate && compositionReady) {
+  // Fix46-A: id primer rumah adalah 'rumah' (sama dengan
+  // generateFromUniversalContext) — 'rumah-tinggal' di sini membuat
+  // predikat ini tidak pernah benar sehingga perintah eksekusi
+  // selalu kembali ke review dan pertanyaan struktur LLM memblokir
+  // penyusunan (kegagalan live Push #45).
+  if (ctx.forceGenerate && compositionReady(ctx)) {
     return generateFromUniversalContext(ctx, conversationId);
   }
   if (ctx.forceGenerate) return universalReviewResult(ctx, ackChanges);
@@ -2431,6 +2473,12 @@ function generateFromUniversalContext(
       const g = composed.geometry;
       const rp = (n: number | null): string =>
         n == null ? 'belum dapat dihitung (ada item tanpa harga)' : `Rp${n.toLocaleString('id-ID', { maximumFractionDigits: 0 })}`;
+      // Fix46-A: struktur yang belum disebut pengguna dinyatakan
+      // sebagai asumsi berlabel DI JAWABAN (bukan hanya di draft) —
+      // perintah menyusun tidak ditahan pertanyaan struktur.
+      const structureNote = ctx.customSpec.structureType
+        ? ` Struktur sesuai pilihan Anda: ${ctx.customSpec.structureType}.`
+        : ' Struktur belum Anda sebutkan — asumsi berlabel: pondasi batu kali + struktur beton bertulang konvensional rumah 1 lantai (sloof, kolom praktis, ring balok); sebutkan struktur lain bila berbeda, nanti saya susun ulang.';
       composedNote =
         `RAB disusun dari spesifikasi Anda (tanpa template katalog): denah ${g.widthM.toLocaleString('id-ID')} × ${g.lengthM.toLocaleString('id-ID')} m, ` +
         `${g.bedrooms} kamar tidur, ${g.bathrooms} kamar mandi, ${g.livingRooms} ruang keluarga, tinggi dinding ${g.wallHeightM.toLocaleString('id-ID')} m` +
@@ -2438,6 +2486,7 @@ function generateFromUniversalContext(
         (g.unitCount > 1
           ? `Subtotal per unit ${rp(composed.perUnitTotal)} × ${g.unitCount} unit identik = total klaster ${rp(composed.clusterTotal)}.`
           : `Total estimasi ${rp(composed.clusterTotal)}.`) +
+        structureNote +
         ' Volume tiap item diturunkan dari dimensi di atas; asumsi penampang struktur dinyatakan terbuka di draft.';
     }
   }
@@ -2849,6 +2898,15 @@ export function tryContinueUniversalContext(
     if (ctx.stage === 'PROJECT_REVIEW' || ctx.approvalStatus === 'APPROVED') {
       return generateFromUniversalContext(ctx, conversationId);
     }
+    // Fix46-A (kegagalan live Push #45): afirmasi eksekusi ("oke",
+    // "langsung susun", "pilih yang cocok aja") atas spek komposisi
+    // yang SUDAH cukup mengeksekusi penyusunan — bukan kembali ke
+    // review yang disusun LLM menjadi pertanyaan struktur baru.
+    // Struktur yang belum disebut diisi asumsi berlabel di hasil
+    // komposisi (dinyatakan di jawaban), bukan ditanyakan ulang.
+    if (compositionReady(ctx)) {
+      return generateFromUniversalContext(ctx, conversationId);
+    }
     return universalReviewResult(ctx);
   }
   // DEFECT-2 (WP02, diperbaiki 2026-11-24): cabang generate ini mendahului
@@ -3183,6 +3241,22 @@ function compositionIntentInRaw(raw: string, needs: RabNeeds): boolean {
 }
 
 /**
+ * Fix46-A — sinyal komposisi dari STATE yang sudah tercatat (bukan
+ * hanya teks giliran ini): klaster dengan dimensi denah per unit
+ * yang sudah tercatat di kebutuhan, atau konteks intake hidup yang
+ * sudah berada di jalur komposisi. Tanpa ini, giliran spek sesudah
+ * dimensi tercatat ("tinggi ke plafon 3,5", "teras 4,5m2 langsung
+ * kerjakan aja") kembali ke ringkasan kebutuhan dan finalisasi
+ * membangun template 89 m² — spek komposisi yang sudah disebut
+ * pengguna hilang diam-diam (kegagalan live Push #45 Run 1).
+ */
+function compositionIntentFromState(needs: RabNeeds): boolean {
+  if (needs.unitCount != null && needs.unitCount > 1 && needs.buildingLength && needs.buildingWidth) return true;
+  const ctx = universalCtx;
+  return ctx != null && ctx.primary?.id === 'rumah' && (ctx.cluster != null || ctx.customSpec.noTemplate);
+}
+
+/**
  * Serah-terima sesi kebutuhan rumah ke intake universal untuk
  * komposisi kustom: fakta kebutuhan yang SUDAH disebut pengguna
  * dinyatakan ulang sebagai teks benih (nilai dari ekstraksi teks
@@ -3199,6 +3273,7 @@ function handoverToUniversalComposition(
   const parts: string[] = ['rumah perumahan'];
   if (needs.landAreaM2) parts.push(`lahan ${needs.landAreaM2} m2`);
   if (needs.buildingArea) parts.push(`bangunan ${needs.buildingArea} m2`);
+  if (needs.buildingLength && needs.buildingWidth) parts.push(`denah ${needs.buildingWidth} x ${needs.buildingLength}`);
   if (needs.floors) parts.push(`${needs.floors} lantai`);
   if (needs.unitCount != null && needs.unitCount > 1) parts.push(`sebanyak ${needs.unitCount} bangunan`);
   if (needs.bedrooms) parts.push(`${needs.bedrooms} kamar tidur`);
@@ -3206,7 +3281,31 @@ function handoverToUniversalComposition(
   if (needs.roofMaterial) parts.push(`atap ${needs.roofMaterial}`);
   if (needs.location) parts.push(`di ${needs.location}`);
   const seed = extractUniversalContext(parts.join(' '));
-  const merged = extractUniversalContext(raw, seed);
+  // Fix46-A: serah-terima berulang TIDAK membuat konteks segar —
+  // konteks intake yang masih hidup untuk scope ini adalah basis
+  // gabungan (askedKeys, noTemplate, spek kustom yang sudah
+  // tercatat bertahan). Konteks segar dari benih kebutuhan
+  // sebelumnya menghapus sinyal "tanpa template" dan spek yang
+  // sudah disebut, lalu pertanyaan terkonsolidasi berulang dan
+  // finalisasi jatuh ke template (kegagalan live Push #45).
+  const live = universalCtx;
+  const liveUsable =
+    live != null &&
+    live.primary?.id === 'rumah' &&
+    (projectId === undefined || !isUniversalContextForeign(live, projectId)) &&
+    (live.conversationId == null || conversationId == null || live.conversationId === conversationId || live.adoptedForProjectView === true);
+  const base = liveUsable ? live : seed;
+  if (liveUsable) {
+    // Fakta kebutuhan mengisi field konteks yang masih kosong saja —
+    // nilai konteks hidup (hasil ekstraksi teks pengguna sendiri)
+    // tidak ditimpa benih.
+    if (base.buildingAreaM2 == null && seed.buildingAreaM2 != null) base.buildingAreaM2 = seed.buildingAreaM2;
+    if (base.landAreaM2 == null && seed.landAreaM2 != null) base.landAreaM2 = seed.landAreaM2;
+    if (base.floors == null && seed.floors != null) base.floors = seed.floors;
+    if (base.cluster == null && seed.cluster != null) base.cluster = seed.cluster;
+    if (base.dimensionsText == null && seed.dimensionsText != null) base.dimensionsText = seed.dimensionsText;
+  }
+  const merged = extractUniversalContext(raw, base);
   if (conversationId !== undefined) merged.conversationId = conversationId;
   if (projectId) merged.projectId = projectId;
   universalCtx = merged;
@@ -3261,7 +3360,7 @@ function rabSummaryResult(
    * "6 x 13,5", "langsung susun") tidak pernah mencapai komposisi.
    * Klaster tanpa sinyal komposisi tetap di jalur ringkasan/template
    * (perilaku Push #38/#39 skenario 1 tidak berubah). */
-  if (needs.kind === 'rumah' && compositionIntentInRaw(raw, needs)) {
+  if (needs.kind === 'rumah' && (compositionIntentInRaw(raw, needs) || compositionIntentFromState(needs))) {
     return handoverToUniversalComposition(needs, raw, projectId, conversationId);
   }
 
@@ -3527,6 +3626,17 @@ export function continueRabFinalize(
   if (!isRabFinalizeText(text)) return null;
   const needs = scopedLastRabNeeds(projectId, conversationId);
   if (!needs || needs.kind !== 'rumah') return null;
+
+  // Fix46-A (kegagalan live Push #45 Run 1): finalisasi TIDAK BOLEH
+  // jatuh diam-diam ke template/spek 89 m² bila spek komposisi
+  // kustom sudah tercatat (dimensi denah manual / tanpa template /
+  // konteks komposisi hidup). Perintah menyusun diserahkan ke
+  // komposisi deterministik; struktur yang belum disebut menjadi
+  // asumsi berlabel di hasil komposisi. Klaster tanpa sinyal
+  // komposisi tetap di jalur template/spek lama (Push #38 utuh).
+  if (compositionIntentFromState(needs) || (universalCtx != null && compositionReady(universalCtx))) {
+    return handoverToUniversalComposition(needs, text, projectId, conversationId);
+  }
 
   // Basis repeat template (2026-12-02): kebutuhan dari RAB bertipe
   // (mis. "type 36") tidak membawa luas/dimensi — basisnya adalah tipe

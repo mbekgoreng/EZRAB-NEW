@@ -34,6 +34,9 @@ import { NationalAHSPItem, AHSPDomain } from '../../data/nationalCostDatabase/ty
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
 import { useCurrency } from '../../context/CurrencyContext';
 import { useProject } from '../../context/ProjectContext';
+import { useRole } from '../../auth/RoleContext';
+import { decideOfficialEditGate } from '../../roles/roleProposals';
+import { readExplicitTryoutRole } from '../../roles/serverRoleTryout';
 import { saveProjectAhspFromCatalog } from '../../project-data/ahspBridge';
 import { priceResolver2026 } from '../../data/priceDatabase2026/resolver';
 import { OFFICIAL_CK_2026_DHSP_MAP } from '../../data/nationalCostDatabase/officialCiptaKaryaDhsp2026';
@@ -130,6 +133,7 @@ const DOMAIN_COLOR_MAP: Record<string, { bg: string; text: string; border: strin
 
 export const AhspExplorerView: React.FC<AhspExplorerViewProps> = ({ routeParams, onAddAhspToRab }) => {
   const { currentProject, projectRabItems, createRabItemDirect } = useProject();
+  const { session: roleSession, pinVerifiedInTab } = useRole();
   const { displayCurrency, formatDisplay } = useCurrency();
   // Harga tampil mengikuti mata uang TopBar (audit C-1); IDR persis seperti
   // dulu, mata uang asing memakai konversi tampilan (fallback jujur ke IDR
@@ -487,6 +491,19 @@ export const AhspExplorerView: React.FC<AhspExplorerViewProps> = ({ routeParams,
   // Handle Add to RAB
   const handleConfirmAddToRab = () => {
     if (!addToRabModalItem) return;
+    // Fix46-B: menambah item AHSP = menambah item RAB resmi — gerbang
+    // commit yang sama (Klien lihat-saja ditolak, total tidak bergerak).
+    const roleGate = decideOfficialEditGate({
+      session: roleSession,
+      pinVerifiedInTab,
+      tryoutRole: readExplicitTryoutRole(),
+    });
+    if (roleGate.kind !== 'langsung' && roleGate.kind !== 'tanpa-sesi') {
+      showToast(roleGate.kind === 'usulan'
+        ? 'Menambah item RAB resmi hanya untuk Estimator — usulkan perubahan harga/volume item yang ada di panel Usulan & Persetujuan.'
+        : roleGate.reason ?? 'Item tidak dapat ditambahkan pada sesi ini.');
+      return;
+    }
 
     // AHSP parsial/belum lengkap TIDAK boleh masuk RAB sebagai harga final.
     // Total kerja = Biaya Langsung (D); Biaya Umum & Keuntungan dinonaktifkan.

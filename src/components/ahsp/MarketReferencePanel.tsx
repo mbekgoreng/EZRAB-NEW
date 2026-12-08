@@ -29,6 +29,8 @@ if (!marketSearchRegistry.isLiveAvailable()) {
 }
 import { assumptionStore } from '../../engine/pricing/assumption/assumptionStore';
 import { useRole } from '../../auth/RoleContext';
+import { resolveProposalApproverState } from '../../roles/roleProposals';
+import { readExplicitTryoutRole } from '../../roles/serverRoleTryout';
 import { AiPriceEstimatePanel } from './AiPriceEstimatePanel';
 import { AI_ESTIMATE_LABEL, type AiPriceEstimate } from '../../engine/pricing/aiEstimate/aiPriceEstimate';
 
@@ -72,10 +74,13 @@ export const MarketReferencePanel: React.FC<Props> = ({
   });
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
-  const { hasCapability } = useRole();
+  const { hasCapability, session: roleSession, pinVerifiedInTab } = useRole();
   // Model role 2026-12-08: persetujuan harga (termasuk verifikasi
   // referensi pasar) hanya Estimator — role lain mengusulkan.
-  const canVerify = hasCapability('approve-proposals');
+  // Fix46-B: keadaan penyetuju yang sama dengan panel usulan (PIN sesi
+  // + try-out lihat-saja mempersempit izin).
+  const canVerify = hasCapability('approve-proposals')
+    && resolveProposalApproverState(roleSession, pinVerifiedInTab, readExplicitTryoutRole()).canApprove;
 
   const refs = useMemo(() => relevantRefs(componentName), [componentName, tick]);
   const refresh = () => { setTick((t) => t + 1); onChanged(); };

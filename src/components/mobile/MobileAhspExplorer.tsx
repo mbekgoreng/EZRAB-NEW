@@ -30,6 +30,9 @@ import { applyMarketOverlay, type AugmentedComponent } from '../../engine/pricin
 import { saveProjectAhspFromCatalog } from '../../project-data/ahspBridge';
 import { formatCurrencyIDR, formatNumberID } from '../../calculations/decimalEngine';
 import { useProject } from '../../context/ProjectContext';
+import { useRole } from '../../auth/RoleContext';
+import { decideOfficialEditGate } from '../../roles/roleProposals';
+import { readExplicitTryoutRole } from '../../roles/serverRoleTryout';
 import { resolveWithMarket, domainShortLabel } from '../ahsp/AhspExplorerView';
 
 interface MobileAhspExplorerProps {
@@ -86,6 +89,7 @@ const CompGroup: React.FC<{ title: string; comps: AugmentedComponent[]; subtotal
 
 export const MobileAhspExplorer: React.FC<MobileAhspExplorerProps> = ({ routeParams, onAddAhspToRab }) => {
   const { currentProject, createRabItemDirect } = useProject();
+  const { session: roleSession, pinVerifiedInTab } = useRole();
 
   const [searchQuery, setSearchQuery] = useState(routeParams?.q ?? '');
   const [selectedDomain, setSelectedDomain] = useState<DomainFilter>(() => {
@@ -143,6 +147,18 @@ export const MobileAhspExplorer: React.FC<MobileAhspExplorerProps> = ({ routePar
   // (gerbang finalisasi → pengayaan item → prop onAddAhspToRab atau
   // fallback createRabItemDirect → toast jujur bila tidak ada proyek).
   const handleConfirmAddToRab = (item: NationalAHSPItem) => {
+    // Fix46-B: gerbang commit yang sama dengan penjelajah desktop.
+    const roleGate = decideOfficialEditGate({
+      session: roleSession,
+      pinVerifiedInTab,
+      tryoutRole: readExplicitTryoutRole(),
+    });
+    if (roleGate.kind !== 'langsung' && roleGate.kind !== 'tanpa-sesi') {
+      showToast(roleGate.kind === 'usulan'
+        ? 'Menambah item RAB resmi hanya untuk Estimator — usulkan perubahan harga/volume item yang ada di panel Usulan & Persetujuan.'
+        : roleGate.reason ?? 'Item tidak dapat ditambahkan pada sesi ini.');
+      return;
+    }
     const comp = priceResolver2026.resolveAhspUnitPrice(item);
     const augmented = applyMarketOverlay(comp);
     const gate = canFinalizeAhsp(augmented, { code: item.code, name: item.name });

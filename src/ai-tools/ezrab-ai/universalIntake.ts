@@ -1365,11 +1365,17 @@ export function extractUniversalContext(text: string, base?: UniversalIntakeCont
     ctx.customSpec.structureType = 'beton bertulang konvensional (pondasi batu kali + sloof/kolom/balok beton)';
   } else if (
     ctx.customSpec.structureType == null &&
-    ctx.askedKeys.includes('custom-spec-consolidated') &&
-    /^(no\.?|nomor|pilihan|opsi)?\s*1(\s|$|aja|saja)/.test(t.trim())
+    (ctx.askedKeys.includes('custom-spec-consolidated') || ctx.cluster != null || ctx.customSpec.noTemplate) &&
+    /^(?:pilih\s+)?(?:yang\s+)?(?:no\.?|nomor|pilihan|opsi)?\s*1\s*(?:aja|saja)?[.!]?$/.test(t.trim())
   ) {
     // Jawaban "no 1 aja" atas pertanyaan terkonsolidasi = opsi 1
-    // struktur (beton bertulang konvensional).
+    // struktur (beton bertulang konvensional). Fix46-A: pilihan
+    // telanjang yang sama juga sah bila opsi struktur ditawarkan
+    // giliran penyusun AI di jalur komposisi (klaster/tanpa
+    // template) sebelum pertanyaan terkonsolidasi deterministik
+    // sempat tercatat — pilihan metode tidak boleh dibaca sebagai
+    // titik dimensi/jumlah 1. Regex berjangkar penuh: "1 lantai",
+    // "1 kamar", "6 x 1" tidak tertangkap.
     ctx.customSpec.structureType = 'beton bertulang konvensional (pondasi batu kali + sloof/kolom/balok beton)';
   } else if (/\brangka kayu\b/.test(t) && /\bbeton\b/.test(t)) {
     ctx.customSpec.structureType = 'beton bertulang dengan atap rangka kayu';

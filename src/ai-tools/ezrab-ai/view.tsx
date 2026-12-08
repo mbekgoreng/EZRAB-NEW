@@ -3733,6 +3733,13 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           const res = continueRabNeeds(msg, effProject?.id ?? null, convIdRef.current);
           const acts = res.actions && res.actions.length > 0 ? res.actions : undefined;
           if (!scheduleComposedReply(res)) await postAssistant(res.message, acts);
+          // Fix46-A: flag tunggu hasil ini diteruskan — serah-terima
+          // komposisi (awaitProjectConcept) dan kelanjutan kebutuhan
+          // (awaitRabNeeds) tidak boleh yatim; tanpa ini giliran
+          // berikutnya ("no 1 aja", "langsung susun") melewatkan
+          // intake yang masih hidup dan jatuh ke LLM/template.
+          setAwaitingConcept(res.awaitProjectConcept === true);
+          setAwaitingNeeds(res.awaitRabNeeds === true);
         } finally {
           setBusy(false);
         }
@@ -3769,6 +3776,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           const acts = fin.actions && fin.actions.length > 0 ? fin.actions : undefined;
           if (!scheduleComposedReply(fin)) await postAssistant(fin.message, acts);
           if (fin.awaitRabNeeds) setAwaitingNeeds(true);
+          // Fix46-A: finalisasi yang diserahkan ke komposisi
+          // universal membuka intake — flag diteruskan seperti
+          // cabang refinement di bawah.
+          setAwaitingConcept(fin.awaitProjectConcept === true);
         } finally {
           setBusy(false);
         }
@@ -3780,6 +3791,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
           const acts = res.actions && res.actions.length > 0 ? res.actions : undefined;
           if (!scheduleComposedReply(res)) await postAssistant(res.message, acts);
           if (res.awaitRabNeeds) setAwaitingNeeds(true);
+          // Fix46-A: serah-terima komposisi dari refinement membuka
+          // intake universal — flag-nya diteruskan agar giliran
+          // berikutnya masuk kelanjutan intake (bukan LLM/template).
+          setAwaitingConcept(res.awaitProjectConcept === true);
         } finally {
           setBusy(false);
         }

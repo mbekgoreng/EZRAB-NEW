@@ -163,6 +163,12 @@ state = addProposals(state, volProposals);
 const rejected = decideProposal(state, volProposals[0].id, 'ditolak', S('estimator'), PIN);
 check('Penolakan: ok tanpa change', rejected.ok && rejected.change === undefined);
 check('Penolakan: total tidak berubah', computeItemsTotal(itemsAfter) === totalAfter);
+// Fix46-B4 (pin berubah, alasan tertulis): persetujuan akhir Direksi
+// kini terblokir selama usulan menunggu — penolakan wajib ter-commit
+// ke state sebelum final diuji. Sebelumnya state basi menyimpan
+// usulan 'menunggu' dan final lama tetap lolos (persis cacat B4).
+// Bukti pristine d2e2732: suite ini 77/77 di worktree bersih.
+state = rejected.state;
 
 // Nilai sama tidak menjadi usulan.
 check(
@@ -189,7 +195,9 @@ const routePage = read('src/components/auth/AuthRoutePage.tsx');
 check('Kartu role lebih lebar 880px', routePage.includes("width: 'min(880px, 100%)'"));
 
 const rabView = read('src/components/rab/RabEstimasiView.tsx');
-check('Spreadsheet: edit non-Estimator menjadi usulan', rabView.includes("decision === 'usulan'") && rabView.includes('menunggu persetujuan Estimator'));
+// Fix46-B (pin berubah, alasan tertulis): cabang usulan kini membaca
+// gerbang terpadu decideOfficialEditGate (gate.kind), bukan decision lama.
+check('Spreadsheet: edit non-Estimator menjadi usulan', rabView.includes("gate.kind === 'usulan'") && rabView.includes('menunggu persetujuan Estimator'));
 check('Spreadsheet: panel Usulan & Persetujuan terpasang', rabView.includes('<RoleProposalPanel'));
 check('Spreadsheet: edit langsung Estimator mencatat riwayat', rabView.includes("source: 'langsung-estimator'"));
 check('Spreadsheet: tambah/hapus item resmi digerbang Estimator', rabView.includes('guardOfficialItemChange') && rabView.includes("guardOfficialItemChange('Menambah item')") && rabView.includes("guardOfficialItemChange('Menghapus item')"));

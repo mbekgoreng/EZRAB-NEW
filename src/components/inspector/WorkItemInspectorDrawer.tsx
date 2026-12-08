@@ -30,11 +30,12 @@ import {
   applyChangeToItems,
   buildProposalsFromUpdates,
   computeItemsTotal,
-  decideOfficialEdit,
+  decideOfficialEditGate,
   loadRoleModelState,
   recordHistory,
   saveRoleModelState,
 } from '../../roles/roleProposals';
+import { readExplicitTryoutRole } from '../../roles/serverRoleTryout';
 import { formatCurrencyIDR } from '../../calculations/decimalEngine';
 import { SafeDecimalEngine } from '../../engine/safeDecimalEngine';
 import { honestVolume } from '../../engine/honestVolume';
@@ -500,17 +501,24 @@ export const WorkItemInspectorDrawer: React.FC<WorkItemInspectorDrawerProps> = (
         auditTrail: updatedAuditTrail,
       };
 
-      const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
-      if (decision === 'ditolak') {
-        setToastMessage('Role Direksi tidak mengedit RAB — gunakan persetujuan akhir.');
+      // Fix46-B: gerbang commit yang sama dengan spreadsheet (PIN +
+      // try-out + tamu) — Klien lihat-saja ditolak, Estimator perlu-PIN
+      // ditolak jujur (bukan usulan duplikat).
+      const gate = decideOfficialEditGate({
+        session: roleSession,
+        pinVerifiedInTab,
+        tryoutRole: readExplicitTryoutRole(),
+      });
+      if (gate.kind === 'ditolak' || gate.kind === 'perlu-pin') {
+        setToastMessage(gate.reason ?? 'Harga analisa tidak dapat disimpan pada sesi ini.');
         return;
       }
-      if (decision === 'usulan' && roleSession && currentProject) {
+      if (gate.kind === 'usulan' && gate.proposedBy && currentProject) {
         const proposals = buildProposalsFromUpdates({
           projectId: currentProject.id,
           item: rabItem,
           updates: { unitPrice: calculatedUnitPrice },
-          proposedBy: roleSession.roleId as Parameters<typeof buildProposalsFromUpdates>[0]['proposedBy'],
+          proposedBy: gate.proposedBy,
         });
         if (proposals.length === 0) {
           setToastMessage('Tidak ada perubahan harga pada analisa ini.');
@@ -521,7 +529,7 @@ export const WorkItemInspectorDrawer: React.FC<WorkItemInspectorDrawerProps> = (
         return;
       }
       updateRabItemFull(rabItem.id, updatedRabItem);
-      if (decision === 'langsung' && currentProject && rabItem.unitPrice !== calculatedUnitPrice) {
+      if (gate.kind === 'langsung' && currentProject && rabItem.unitPrice !== calculatedUnitPrice) {
         const totalBefore = computeItemsTotal(projectRabItems);
         const totalAfter = computeItemsTotal(
           applyChangeToItems(projectRabItems, { itemId: rabItem.id, field: 'unitPrice', value: calculatedUnitPrice }),

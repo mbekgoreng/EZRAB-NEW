@@ -54,13 +54,14 @@ import {
   applyChangeToItems,
   buildProposalsFromUpdates,
   computeItemsTotal,
-  decideOfficialEdit,
+  decideOfficialEditGate,
   loadRoleModelState,
   recordHistory,
   saveRoleModelState,
   type ProposalField,
   type RoleProposal,
 } from '../../roles/roleProposals';
+import { readExplicitTryoutRole } from '../../roles/serverRoleTryout';
 import { openEzrabAI } from '../../ai-tools/aiNavigation';
 import { ProjectHistory } from '../../lib/projectHistory';
 import {
@@ -320,7 +321,15 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // Model role owner 2026-12-08: Estimator editor resmi; role demo lain
   // mengusulkan; Direksi tanpa jalur edit. Tanpa sesi role demo
   // (auth nyata / mode tes Tamu) perilaku lama tidak berubah.
+  // Fix46-B: gerbang commit memeriksa SEMUA sesi (PIN demo + try-out
+  // eksplisit dibaca segar saat commit + tamu) — try-out lihat-saja
+  // Klien/Direksi selalu ditolak di lapisan commit, bukan hanya banner.
   const { session: roleSession, pinVerifiedInTab } = useRole();
+  const currentEditGate = () => decideOfficialEditGate({
+    session: roleSession,
+    pinVerifiedInTab,
+    tryoutRole: readExplicitTryoutRole(),
+  });
 
   const handleApplyApprovedChange = useCallback((
     change: { itemId: string; field: ProposalField; value: number | string },
@@ -429,6 +438,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   }, [currentProjectId, currentProject]);
 
   const handleCommitDraftToSpreadsheet = (draftItems: RabDraftItem[]) => {
+    if (guardOfficialItemChange('Menerapkan draf DED ke RAB resmi')) return;
     draftItems.forEach((item) => {
       createRabItemDirect({
         sectionName: item.wbsCategory,
@@ -452,12 +462,12 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // Estimator. Role pengusul mengubah harga/volume/deskripsi item
   // yang ada lewat usulan; Direksi tanpa jalur edit.
   const guardOfficialItemChange = (actionLabel: string): boolean => {
-    const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
-    if (decision === 'langsung' || decision === 'tanpa-sesi') return false;
+    const gate = currentEditGate();
+    if (gate.kind === 'langsung' || gate.kind === 'tanpa-sesi') return false;
     showToast(
-      decision === 'ditolak'
-        ? `Role Direksi tidak mengedit RAB — ${actionLabel} hanya untuk Estimator.`
-        : `${actionLabel} RAB resmi hanya untuk Estimator — usulkan perubahan harga/volume item yang ada di panel Usulan & Persetujuan.`,
+      gate.kind === 'usulan'
+        ? `${actionLabel} RAB resmi hanya untuk Estimator — usulkan perubahan harga/volume item yang ada di panel Usulan & Persetujuan.`
+        : gate.reason ?? `${actionLabel} tidak dapat dilakukan pada sesi ini.`,
     );
     return true;
   };
@@ -485,6 +495,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // Disimpan di proyek (customWbsGroups, ikut tersimpan ke localStorage
   // lewat updateProject) sehingga header kosong bertahan sampai ada item.
   const handleSaveCustomGroup = () => {
+    if (guardOfficialItemChange('Menambah kelompok')) return;
     const name = newGroupName.trim();
     if (!currentProject) {
       setGroupNameError('Pilih atau buka proyek terlebih dahulu.');
@@ -513,6 +524,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // Kelompok dari item tidak bisa dihapus lewat sini; hapus itemnya dulu
   // sampai kelompoknya hilang sendiri.
   const handleDeleteCustomGroup = (categoryName: string) => {
+    if (guardOfficialItemChange('Menghapus kelompok')) return;
     if (!currentProject) return;
     updateProject(currentProject.id, {
       customWbsGroups: (currentProject.customWbsGroups ?? []).filter(
@@ -607,6 +619,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   const handleRecalculateTotals = () => {
+    if (guardOfficialItemChange('Menghitung ulang RAB resmi')) return;
     // F1a: item tanpa harga (unitPrice null) dilewati — amount tetap null,
     // tidak pernah ditulis 0 (kontrak null ≠ Rp0).
     replaceProjectRabItems(recalculateRabItemAmounts(projectRabItems));
@@ -860,6 +873,8 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
     : false;
 
   const handleUndo = useCallback(() => {
+    // Fix46-B: undo menulis ulang RAB resmi — gerbang yang sama.
+    if (guardOfficialItemChange('Mengurungkan perubahan RAB resmi')) return;
     // Capture projectId di awal: lindungi dari callback tertunda/keyboard
     // yang fire setelah user pindah proyek.
     const pid = currentProjectId;
@@ -874,9 +889,13 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
     replaceProjectRabItems(targetItems, pid);
     setHistoryVersion((v) => v + 1);
     showToast('Undo berhasil: Perubahan dibatalkan');
-  }, [currentProjectId, replaceProjectRabItems]);
+    // guardOfficialItemChange membaca sesi segar tiap render; deps sesi
+    // memastikan callback tidak memakai gerbang basi.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProjectId, replaceProjectRabItems, roleSession, pinVerifiedInTab]);
 
   const handleRedo = useCallback(() => {
+    if (guardOfficialItemChange('Mengulangi perubahan RAB resmi')) return;
     const pid = currentProjectId;
     if (!pid) return;
     const targetItems = historyRef.current.redo(pid, RAB_DOC_KEY);
@@ -887,7 +906,8 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
     replaceProjectRabItems(targetItems, pid);
     setHistoryVersion((v) => v + 1);
     showToast('Redo berhasil: Perubahan diterapkan kembali');
-  }, [currentProjectId, replaceProjectRabItems]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProjectId, replaceProjectRabItems, roleSession, pinVerifiedInTab]);
 
   useEffect(() => {
     const handleGlobalKeys = (e: KeyboardEvent) => {
@@ -917,6 +937,15 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   // IN-CELL EDITING HANDLERS
   // ---------------------------------------------------------------------------
   const handleStartEditing = (itemId: string, column: string, currentValue: any) => {
+    // Fix46-B1: sesi lihat-saja (Klien/Direksi try-out, Direksi PIN)
+    // dan Estimator perlu-PIN tidak membuka editor sama sekali —
+    // banner "tombol ubah dinonaktifkan" kini benar di lapisan commit
+    // (gerbang commit di handleCommitEdit tetap otoritas terakhir).
+    const gate = currentEditGate();
+    if (gate.kind === 'ditolak' || gate.kind === 'perlu-pin') {
+      showToast(gate.reason ?? 'Edit tidak dapat dilakukan pada sesi ini.');
+      return;
+    }
     setActiveCell({ itemId, column });
     setEditingCell({ itemId, column });
     setEditError(null);
@@ -954,17 +983,24 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
       ([key, value]) => (targetItem as any)[key] !== value
     );
     if (changed) {
-      // Model role 2026-12-08: edit resmi hanya Estimator (sesi PIN).
-      // Role pengusul → perubahan menjadi usulan menunggu persetujuan
-      // Estimator, total resmi tidak bergerak. Direksi → tanpa jalur
-      // edit. Tanpa sesi role demo → perilaku lama.
-      const decision = decideOfficialEdit(roleSession, pinVerifiedInTab);
-      if (decision === 'ditolak') {
-        showToast('Role Direksi tidak mengedit RAB — gunakan persetujuan akhir di panel Usulan & Persetujuan.');
+      // Model role 2026-12-08 + Fix46-B: SATU gerbang commit memeriksa
+      // semua sesi (PIN demo + try-out eksplisit + tamu). Estimator PIN
+      // sesi → langsung + riwayat. Estimator sesi pulihan → perlu-pin
+      // (ditolak jujur, bukan usulan duplikat). Role pengusul → usulan
+      // menunggu Estimator, total resmi tidak bergerak. Klien/Direksi
+      // lihat-saja → ditolak, total tidak bergerak. Tanpa sesi → lama.
+      const gate = currentEditGate();
+      if (gate.kind === 'ditolak' || gate.kind === 'perlu-pin') {
+        showToast(gate.reason ?? 'Edit tidak dapat disimpan pada sesi ini.');
         setEditingCell(null);
         return;
       }
-      if (decision === 'usulan' && roleSession && currentProjectId) {
+      if (gate.kind === 'usulan') {
+        if (!currentProjectId || !gate.proposedBy) {
+          showToast('Pilih atau buka proyek terlebih dahulu untuk mengusulkan perubahan.');
+          setEditingCell(null);
+          return;
+        }
         const proposalUpdates: Partial<Record<ProposalField, number | string>> = {};
         if ('unitPrice' in updates) proposalUpdates.unitPrice = (updates as any).unitPrice;
         if ('volume' in updates) proposalUpdates.volume = (updates as any).volume;
@@ -973,7 +1009,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
           projectId: currentProjectId,
           item: targetItem,
           updates: proposalUpdates,
-          proposedBy: roleSession.roleId as RoleProposal['proposedBy'],
+          proposedBy: gate.proposedBy,
         });
         if (proposals.length === 0) {
           showToast('Perubahan kode/satuan hanya dapat dilakukan Estimator langsung — usulan berlaku untuk harga, volume, dan deskripsi.');
@@ -986,7 +1022,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
         return;
       }
       updateRabItemFull(itemId, updates);
-      if (decision === 'langsung' && currentProjectId) {
+      if (gate.kind === 'langsung' && currentProjectId) {
         // Edit langsung Estimator tetap tercatat sebelum → sesudah:
         // tidak ada perubahan diam-diam.
         const totalBefore = computeItemsTotal(projectRabItems);
@@ -1074,6 +1110,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   const handleDuplicateItem = (itemId: string) => {
+    if (guardOfficialItemChange('Menduplikasi item')) return;
     const item = projectRabItems.find((i) => i.id === itemId);
     if (!item) return;
 
@@ -1113,6 +1150,11 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
 
   const handleConfirmDeleteItem = () => {
     if (!pendingDeleteItem) return;
+    // Gerbang di lapisan commit: sesi bisa berganti selagi dialog terbuka.
+    if (guardOfficialItemChange('Menghapus item')) {
+      setPendingDeleteItem(null);
+      return;
+    }
     deleteRabItem(pendingDeleteItem.id);
     setPendingDeleteItem(null);
     showToast('Item berhasil dihapus');
@@ -1145,6 +1187,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   const handleInsertRowAbove = (referenceItem: RabItem) => {
+    if (guardOfficialItemChange('Menambah item')) return;
     replaceProjectRabItems(
       insertRabItemRelative(projectRabItems, referenceItem.id, buildInsertedRow(referenceItem), 'above')
     );
@@ -1152,6 +1195,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
   };
 
   const handleInsertRowBelow = (referenceItem: RabItem) => {
+    if (guardOfficialItemChange('Menambah item')) return;
     replaceProjectRabItems(
       insertRabItemRelative(projectRabItems, referenceItem.id, buildInsertedRow(referenceItem), 'below')
     );
@@ -1199,6 +1243,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
     summary: { groupsCount: number; itemsCount: number; totalAmount: number }
   ) => {
     if (importedItems.length === 0) return;
+    if (guardOfficialItemChange('Mengimpor item')) return;
     importedItems.forEach((item) => {
       createRabItemDirect(item);
     });
@@ -1649,11 +1694,13 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
           setShowBulkDeleteConfirm(true);
         }}
         onBulkDuplicate={() => {
+          if (guardOfficialItemChange('Menduplikasi item')) return;
           selectedItemIds.forEach((id) => handleDuplicateItem(id));
           setSelectedItemIds(new Set());
           showToast('Item terpilih berhasil diduplikasi');
         }}
         onBulkChangeCategory={(targetCategory) => {
+          if (guardOfficialItemChange('Memindahkan item')) return;
           selectedItemIds.forEach((id) => {
             updateRabItemFull(id, { sectionName: targetCategory, category: targetCategory });
           });
@@ -1862,6 +1909,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
           customCategories={currentProject?.customWbsGroups ?? []}
           existingItems={projectRabItems}
           onAddItem={(itemData) => {
+            if (guardOfficialItemChange('Menambah item')) return;
             try {
               if (!currentProjectId && allProjects.length > 0) {
                 setCurrentProjectId(allProjects[0].id);
@@ -1880,6 +1928,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
             }
           }}
           onAddMultipleItems={(itemsData) => {
+            if (guardOfficialItemChange('Menambah item')) return;
             try {
               if (!currentProjectId && allProjects.length > 0) {
                 setCurrentProjectId(allProjects[0].id);
@@ -2071,6 +2120,16 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
           showToast('Revisi baru "' + label + '" berhasil disimpan');
         }}
         onRestoreVersion={(ver, expectedActiveVersionId) => {
+          // Fix46-B: memulihkan versi mengganti RAB resmi menyeluruh —
+          // gerbang commit yang sama.
+          const gate = currentEditGate();
+          if (gate.kind !== 'langsung' && gate.kind !== 'tanpa-sesi') {
+            const message = gate.kind === 'usulan'
+              ? 'Memulihkan versi RAB resmi hanya untuk Estimator.'
+              : gate.reason ?? 'Versi tidak dapat dipulihkan pada sesi ini.';
+            showToast(message);
+            return { success: false, message };
+          }
           // D-43: teruskan id aktif teramati (guard anti-basi) dan
           // tampilkan pesan KEGAGALAN juga — aktivasi gagal tidak boleh diam.
           const res = restoreEstimateVersion(ver.id, expectedActiveVersionId ?? undefined);
@@ -2078,6 +2137,7 @@ export const RabEstimasiView: React.FC<EstimatorSpreadsheetProps> = ({
           return res;
         }}
         onApplyScenarioToSpreadsheet={(scenario) => {
+          if (guardOfficialItemChange('Menerapkan skenario ke RAB resmi')) return;
           applyScenarioToActiveProject(scenario);
           showToast('Skenario "' + scenario.name + '" berhasil diterapkan ke spreadsheet');
         }}
