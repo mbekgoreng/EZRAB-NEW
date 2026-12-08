@@ -10,6 +10,15 @@
  * Maskot utama (hero) adalah vektor milik user sendiri
  * (ez_mascot_no_stroke.svg), di-inline apa adanya di dalam
  * transform translate(-98, -224) scale(0.12246) — JANGAN digambar ulang.
+ *
+ * MASCOTANIM 2026-12-08 (owner: "enhance animasi characternya" +
+ * "tutup mata saat ketik password saja"): tiap karakter dibungkus
+ * .mate-breathe (napas halus berporos dasar) dan wajahnya dibungkus
+ * .mate-nod (anggukan/tilt kecil sesekali); helm kuning dibungkus
+ * .mate-helmet-bob (anggukan helm ramah — karya tidak punya lengan
+ * terpisah untuk melambai). Semua gerak di blok MASCOTANIM pada
+ * sliding-auth.css; pivot translate(122, 510) dan karya verbatim
+ * tidak berubah.
  */
 import React from 'react';
 
@@ -65,16 +74,18 @@ export const LoginMatesScene: React.FC = () => (
     </defs>
 
     <g clipPath="url(#stage-bottom-clip)">
-      <ellipse cx="200" cy="470" rx="150" ry="10" fill="#0f172a" opacity="0.10" />
+      <ellipse className="scene-shadow" cx="200" cy="470" rx="150" ry="10" fill="#0f172a" opacity="0.10" />
 
       {/* 1. TALL BLUEPRINT BOT WITH PROJECT HELMET (Back-Left) — Pivot (148, 480) */}
       <g transform="translate(148, 480)">
         <g className="mate mate--tall" data-mate="tall">
+          <g className="mate-breathe">
           <g clipPath="url(#tall-body-clip)">
             <rect x="-48" y="-282" width="96" height="296" fill="url(#tall-body-grad)" />
             <rect x="-48" y="-282" width="16" height="296" fill="#818cf8" opacity="0.32" />
             <rect x="32" y="-282" width="16" height="296" fill="#1e1b4b" opacity="0.28" />
           </g>
+          <g className="mate-nod">
           <g className="mate-face">
             <rect x="-33" y="-260" width="66" height="48" rx="15" fill="#e0e7ff" opacity="0.16" />
             <g className="expr-layer tall-open">
@@ -107,6 +118,7 @@ export const LoginMatesScene: React.FC = () => (
               <path d="M -10 -221 C -10 -230, 10 -230, 10 -221 C 10 -219, 7 -219, 6.5 -221 C 5 -225, -5 -225, -6.5 -221 C -7 -219, -10 -219, -10 -221 Z" fill="#091526" />
             </g>
           </g>
+          </g>
           <g className="mate-helmet" transform="translate(0, -282)">
             <path d="M -54 2 C -54 -8, 54 -8, 54 2 C 54 8, -54 8, -54 2 Z" fill="#1e1b4b" opacity="0.45" />
             <path d="M -50 -1 C -50 -32, -26 -44, 0 -44 C 26 -44, 50 -32, 50 -1 Z" fill="#e2ebf5" />
@@ -120,16 +132,19 @@ export const LoginMatesScene: React.FC = () => (
             <path d="M -56 1 C -56 -10, -28 -14, 0 -14 C 28 -14, 56 -10, 56 1 C 56 5, 48 5, 44 2 C 28 -6, -28 -6, -44 2 C -48 5, -56 5, -56 1 Z" fill="#d9e4f0" />
             <path d="M -54 0 C -54 -9, -27 -13, 0 -13 C 27 -13, 54 -9, 54 0 C 54 3, 47 3, 44 1 C 28 -7, -28 -7, -44 1 C -47 3, -54 3, -54 0 Z" fill="#ffffff" />
           </g>
+          </g>
         </g>
       </g>
 
       {/* 2. NAVY SLATE BUDDY WITH PROJECT HELMET (Back-Middle) — Pivot (226, 480) */}
       <g transform="translate(226, 480)">
         <g className="mate mate--dark" data-mate="dark">
+          <g className="mate-breathe">
           <g clipPath="url(#dark-body-clip)">
             <rect x="-36" y="-196" width="72" height="210" rx="22" fill="url(#dark-body-grad)" />
             <rect x="-29" y="-186" width="8" height="140" rx="4" fill="#38bdf8" opacity="0.16" />
           </g>
+          <g className="mate-nod">
           <g className="mate-face">
             <g className="expr-layer dark-open">
               <g className="blink-target">
@@ -156,6 +171,7 @@ export const LoginMatesScene: React.FC = () => (
               <circle cx="12.8" cy="-153.2" r="1.2" fill="#ffffff" />
             </g>
           </g>
+          </g>
           <g className="mate-helmet" transform="translate(0, -188)">
             <path d="M -44 4 C -44 -6, 44 -6, 44 4 C 44 9, -44 9, -44 4 Z" fill="#050b14" opacity="0.6" />
             <path d="M -40 2 C -40 -30, -20 -40, 0 -40 C 20 -40, 40 -30, 40 2 Z" fill="#e2ebf5" />
@@ -169,17 +185,20 @@ export const LoginMatesScene: React.FC = () => (
             <path d="M -45 3 C -45 -7, -22 -11, 0 -11 C 22 -11, 45 -7, 45 3 C 45 6, 38 6, 35 3 C 22 -4, -22 -4, -35 3 C -38 6, -45 6, -45 3 Z" fill="#d9e4f0" />
             <path d="M -43 2 C -43 -6, -21 -10, 0 -10 C 21 -10, 43 -6, 43 2 C 43 4, 37 4, 35 2 C 22 -5, -22 -5, -35 2 C -37 4, -43 4, -43 2 Z" fill="#ffffff" />
           </g>
+          </g>
         </g>
       </g>
 
       {/* 3. GOLDEN ARCH BUDDY WITH PROJECT HELMET (Front-Right) — Pivot (284, 480) */}
       <g transform="translate(284, 480)">
         <g className="mate mate--yellow" data-mate="yellow">
+          <g className="mate-breathe">
           <g clipPath="url(#yellow-body-clip)">
             <path d="M -38 -78 A 38 38 0 0 1 38 -78 L 38 20 L -38 20 Z" fill="url(#yellow-body-grad)" />
             <path d="M -30 -76 A 28 28 0 0 1 0 -106 A 32 32 0 0 0 -22 -74 L -22 10 L -30 10 Z" fill="#fef08a" opacity="0.55" />
             <rect x="24" y="-116" width="14" height="136" fill="#ca8a04" opacity="0.22" />
           </g>
+          <g className="mate-nod">
           <g className="mate-face">
             <g className="expr-layer yellow-right">
               <g className="blink-target">
@@ -210,6 +229,8 @@ export const LoginMatesScene: React.FC = () => (
               <path d="M -36 -54 C -32 -60, -27 -60, -23 -54 C -19 -48, -15 -48, -11 -54 C -9 -56, -6 -54, -8 -51 C -13 -43, -20 -43, -25 -51 C -28 -55, -31 -55, -33 -51 C -35 -49, -38 -51, -36 -54 Z" fill="#091526" />
             </g>
           </g>
+          </g>
+          <g className="mate-helmet-bob">
           <g className="mate-helmet" transform="translate(4, -100) rotate(5)">
             <path d="M -42 2 C -42 -6, 44 -6, 44 2 C 44 7, -42 7, -42 2 Z" fill="#92400e" opacity="0.45" />
             <path d="M -38 0 C -38 -28, -18 -38, 2 -38 C 22 -38, 40 -28, 40 0 Z" fill="#e2ebf5" />
@@ -222,6 +243,8 @@ export const LoginMatesScene: React.FC = () => (
             <path d="M -42 2 C -42 -7, -18 -10, 4 -10 C 26 -10, 48 -5, 48 4 C 48 7, 40 7, 36 4 C 22 -3, -18 -3, -34 3 C -37 5, -42 5, -42 2 Z" fill="#d9e4f0" />
             <path d="M -40 1 C -40 -6, -17 -9, 4 -9 C 25 -9, 46 -4, 46 3 C 46 5, 39 5, 36 3 C 22 -4, -18 -4, -34 2 C -36 4, -40 4, -40 1 Z" fill="#ffffff" />
           </g>
+          </g>
+          </g>
         </g>
       </g>
 
@@ -230,7 +253,9 @@ export const LoginMatesScene: React.FC = () => (
           bawah tertutup tepi bawah panel, mendekati batas putih/biru. */}
       <g transform="translate(122, 510)">
         <g className="mate mate--ezrab" data-mate="ezrab">
+          <g className="mate-breathe">
           <g className="mate-face">
+            <g className="mate-nod">
             <g transform="translate(0, 14)">
               <g transform="translate(-98, -224) scale(0.12246)">
 <g fillRule="evenodd" stroke="none">
@@ -315,8 +340,21 @@ export const LoginMatesScene: React.FC = () => (
                 <path d="M 12 -82 C 12 -96, 46 -96, 46 -82 C 46 -79, 41 -79, 40 -82 C 38 -89, 31 -89, 29 -82 C 28 -79, 23 -79, 21 -82 C 20 -89, 14 -89, 12 -82 Z" fill="#192e5a" />
               </g>
             </g>
+            </g>
+          </g>
           </g>
         </g>
+      </g>
+
+      {/* MASCOTANIM 2026-12-08: kilau pendukung sangat tipis di sekitar
+          karakter (dekorasi adegan, bukan bagian karya maskot) */}
+      <g className="scene-sparkles" aria-hidden="true">
+        <path className="sparkle sparkle--1" transform="translate(58, 118)" d="M0 -7 C1 -2 2 -1 7 0 C2 1 1 2 0 7 C-1 2 -2 1 -7 0 C-2 -1 -1 -2 0 -7 Z" />
+        <path className="sparkle sparkle--2" transform="translate(332, 88) scale(0.8)" d="M0 -7 C1 -2 2 -1 7 0 C2 1 1 2 0 7 C-1 2 -2 1 -7 0 C-2 -1 -1 -2 0 -7 Z" />
+        <path className="sparkle sparkle--3" transform="translate(202, 58) scale(0.65)" d="M0 -7 C1 -2 2 -1 7 0 C2 1 1 2 0 7 C-1 2 -2 1 -7 0 C-2 -1 -1 -2 0 -7 Z" />
+        <path className="sparkle sparkle--4" transform="translate(88, 238) scale(0.55)" d="M0 -7 C1 -2 2 -1 7 0 C2 1 1 2 0 7 C-1 2 -2 1 -7 0 C-2 -1 -1 -2 0 -7 Z" />
+        <path className="sparkle sparkle--5" transform="translate(352, 212) scale(0.6)" d="M0 -7 C1 -2 2 -1 7 0 C2 1 1 2 0 7 C-1 2 -2 1 -7 0 C-2 -1 -1 -2 0 -7 Z" />
+        <path className="sparkle sparkle--6" transform="translate(252, 146) scale(0.45)" d="M0 -7 C1 -2 2 -1 7 0 C2 1 1 2 0 7 C-1 2 -2 1 -7 0 C-2 -1 -1 -2 0 -7 Z" />
       </g>
     </g>
   </svg>
