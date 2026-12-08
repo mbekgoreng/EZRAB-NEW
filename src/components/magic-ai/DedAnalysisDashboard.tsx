@@ -30,15 +30,14 @@ import {
   AiEstimateAnalysisMode,
   AI_ESTIMATE_MODELS,
   getAiEstimateModelConfig,
-  // (Jalur C, key-sheet 2026-12-01) Seleksi halaman + estimasi biaya pra-run.
+  // (Jalur C, key-sheet 2026-12-01) Seleksi halaman pra-run.
   selectKeySheets,
   estimateKeySheetCost,
-  costEstimateNeedsConfirmation,
-  creditGateDecision,
-  CREDIT_CONFIRM_THRESHOLD_CREDITS,
   type KeySheetSelection,
   type CostEstimate,
 } from '../../ai-estimate';
+import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
+import { meterTokens, estimateTokensFromText } from '../../ai-credits/tokenMetering';
 import { PdfPageService } from '../../ded-rab-v2/ingestion/pdfPageService';
 import { DocumentViewer } from './DocumentViewer';
 import { useProject } from '../../context/ProjectContext';
@@ -152,12 +151,10 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
     estimate: CostEstimate;
   } | null>(null);
   const [preRunEstimateStatus, setPreRunEstimateStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  // Gerbang konfirmasi §5.5: plafon prediksi > 1.500 kredit -> minta
-  // konfirmasi eksplisit sebelum run. Angka 1.500 adalah REKOMENDASI
-  // DESAIN (O-1) yang masih menunggu ratifikasi owner — BUKAN batas keras:
-  // konfirmasi "ya" = baca semua halaman gambar kerja.
-  const [creditConfirmed, setCreditConfirmed] = useState<boolean>(false);
-  const [showCreditConfirm, setShowCreditConfirm] = useState<boolean>(false);
+  // Kredit (owner 2026-12-08): tanpa gerbang estimasi/konfirmasi
+  // pra-run — analisis berjalan, pemakaian aktual dipotong sesudahnya.
+  const { consumeActual: consumeDedActual } = useCreditSimulation();
+  const [lastDedCharge, setLastDedCharge] = useState<{ charged: number; shortfall: number; usage: number } | null>(null);
 
   // Timer for elapsed seconds
   useEffect(() => {
@@ -186,14 +183,10 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
     if (!fileBuffer || !selectedFile) {
       setPreRunEstimate(null);
       setPreRunEstimateStatus('idle');
-      setCreditConfirmed(false);
-      setShowCreditConfirm(false);
       return;
     }
     let stale = false;
     setPreRunEstimateStatus('loading');
-    setCreditConfirmed(false);
-    setShowCreditConfirm(false);
     (async () => {
       try {
         const docPages = await PdfPageService.getInstance().extractPagesTextOnly(
@@ -354,7 +347,7 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
   const runAnalysisPipeline = async (
     fileToUse?: File,
     bufferToUse?: ArrayBuffer,
-    opts?: { creditConfirmed?: boolean; fromSampleAutoStart?: boolean },
+    opts?: { fromSampleAutoStart?: boolean },
   ) => {
     // Pagar ganda (Ulangi Proses 2026-11-28): tombol sudah disabled
     // saat lari berjalan, tapi pemanggilan langsung (mis. klik ganda
@@ -365,32 +358,9 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
     const targetBuffer = bufferToUse || fileBuffer;
     if (!targetFile || !targetBuffer) return;
 
-    // (Jalur C, key-sheet §5.5) Gerbang konfirmasi kredit: bila plafon
-    // prediksi pra-run > 1.500 kredit dan user belum mengonfirmasi,
-    // TAMPILKAN estimasi + minta konfirmasi eksplisit — jangan jalankan.
-    // BUKAN batas keras: konfirmasi "ya" = baca semua halaman gambar
-    // kerja. Bila estimasi tidak tersedia (gagal dihitung), run tetap
-    // diizinkan — gerbang tidak boleh memblokir analisis karena panel
-    // estimasinya sendiri yang gagal.
-    // Audit sesudah Push #16: keputusan lewat creditGateDecision
-    // (murni, teruji) — estimasi yang masih dihitung MENAHAN run
-    // (dulu klik saat panel loading melewati gerbang), dan tombol
-    // konfirmasi meneruskan override eksplisit (dulu membaca state
-    // basi sesudah setState → user mengonfirmasi dua kali).
-    const gate = creditGateDecision({
-      estimateStatus: preRunEstimateStatus,
-      estimate: preRunEstimate?.estimate ?? null,
-      confirmed: opts?.creditConfirmed === true || creditConfirmed,
-      fromSampleAutoStart: opts?.fromSampleAutoStart === true,
-    });
-    if (gate === 'WAIT_ESTIMATE') {
-      addLog('Estimasi biaya pra-run masih dihitung — tunggu panel estimasi selesai, lalu jalankan lagi.', 'WARN', 'INIT');
-      return;
-    }
-    if (gate === 'NEEDS_CONFIRMATION') {
-      setShowCreditConfirm(true);
-      return;
-    }
+    // Kredit (owner 2026-12-08): tanpa gerbang estimasi/konfirmasi
+    // pra-run — analisis langsung berjalan; pemakaian aktual
+    // dipotong sesudah pipeline sukses (lihat titik sukses di bawah).
 
     // Lari dicatat di runtime module-level (dedAnalysisRuntime) agar
     // bertahan melewati pindah menu — pipeline menulis ke runtime,
@@ -465,6 +435,28 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
         committedSuccess: false,
         commitReport: null,
       });
+      // Kredit (owner 2026-12-08): potong pemakaian AKTUAL sesudah
+      // pipeline sukses — token masuk dari teks dokumen terukur
+      // seleksi halaman, token keluar dari teks hasil; saldo kurang
+      // → terpotong seadanya (lantai 0) + log jujur. Gagal pipeline
+      // tidak mencapai titik ini (potongan 0).
+      {
+        const tokensIn = preRunEstimate?.estimate.inputTokensEst ?? 0;
+        const tokensOut = estimateTokensFromText(JSON.stringify(result.workItems ?? []));
+        const metered = meterTokens(tokensIn, tokensOut);
+        const r = consumeDedActual(
+          'ded-ai',
+          metered.credits,
+          `DED AI (Jalur C): ${targetFile.name.slice(0, 50)} · ±${metered.tokensIn.toLocaleString('id-ID')} token masuk, ±${metered.tokensOut.toLocaleString('id-ID')} token keluar (simulasi)`,
+          { jobReference: `dedc-${reqId}`, tokensIn: metered.tokensIn, tokensOut: metered.tokensOut, weightedTokens: metered.weightedTokens },
+        );
+        setLastDedCharge({ charged: r.charged, shortfall: r.shortfall, usage: metered.credits });
+        if (r.shortfall > 0) {
+          addLog(`Saldo kredit habis: pemakaian ${metered.credits} kredit, terpotong ${r.charged} kredit. Top-up untuk melanjutkan.`, 'WARN', 'BUILD_RAB');
+        } else if (r.charged > 0) {
+          addLog(`Kredit terpotong ${r.charged} (pemakaian aktual, simulasi).`, 'INFO', 'BUILD_RAB');
+        }
+      }
       const totalItemsCount = result.stats?.totalItems ?? result.workItems.length;
       addLog(t('ai.ded.dash.log_done_a') + Math.round(result.executionDurationSec || 0) + t('ai.ded.dash.log_done_b') + totalItemsCount + t('ai.ded.dash.log_done_c'), 'SUCCESS', 'BUILD_RAB');
     } catch (err: any) {
@@ -965,7 +957,7 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
             <button
               type="button"
               onClick={() => runAnalysisPipeline()}
-              disabled={isAnalyzing || !selectedFile || preRunEstimateStatus === 'loading'}
+              disabled={isAnalyzing || !selectedFile}
               className="px-4 py-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#94A3B8] text-white text-[12px] font-bold rounded-[8px] transition shadow-xs flex items-center gap-1.5"
             >
               <Zap size={14} />
@@ -975,40 +967,26 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
         </div>
 
         {/* =========================================================================
-            (Jalur C, key-sheet §5.4–§5.5) ESTIMASI BIAYA PRA-RUN + GERBANG
-            KONFIRMASI KREDIT. Rentang kredit + asumsi, TANPA angka rupiah
-            dan TANPA token gambar (belum terukur). Ambang 1.500 kredit =
-            rekomendasi desain (O-1), menunggu ratifikasi owner.
+            (Jalur C, key-sheet §5.4) SELEKSI HALAMAN PRA-RUN: lembar mana
+            yang dibaca penuh/teks/dilewati. Kredit (owner 2026-12-08):
+            TANPA angka estimasi dan TANPA gerbang konfirmasi — analisis
+            langsung berjalan, pemakaian aktual dipotong sesudahnya.
            ========================================================================= */}
         {selectedFile && preRunEstimateStatus === 'loading' && (
           <div className="mt-3 px-3 py-2 rounded-[8px] border border-[var(--ez-color-border-line)] bg-[var(--ez-color-surface-tertiary)] text-[12px] text-[#64748B]">
-            Menghitung estimasi biaya (membaca judul + teks dokumen)…
+            Membaca judul + teks dokumen untuk seleksi halaman…
           </div>
         )}
         {selectedFile && preRunEstimateStatus === 'ready' && preRunEstimate && (
           <div className="mt-3 px-3 py-2.5 rounded-[8px] border border-[var(--ez-color-border-line)] ez-bg-surface text-[12px] leading-relaxed">
-            <div className="font-bold text-[var(--ez-color-text-primary)]">
-              Perkiraan biaya analisis: {preRunEstimate.estimate.creditsFloor.toLocaleString('id-ID')}–
-              {preRunEstimate.estimate.creditsCeil.toLocaleString('id-ID')} kredit
-              {costEstimateNeedsConfirmation(preRunEstimate.estimate) && (
-                <span className="ml-2 px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
-                  Di atas ambang {CREDIT_CONFIRM_THRESHOLD_CREDITS.toLocaleString('id-ID')} kredit — perlu konfirmasi
-                </span>
-              )}
-            </div>
-            <div className="text-[#64748B] mt-0.5">
+            <div className="text-[#64748B]">
               {preRunEstimate.selection.vision.length} lembar gambar kerja dibaca penuh (vision)
               {preRunEstimate.selection.textOnly.length > 0 &&
                 ` • ${preRunEstimate.selection.textOnly.length} lembar spesifikasi dibaca teksnya`}
               {preRunEstimate.selection.excluded.length > 0 &&
                 ` • ${preRunEstimate.selection.excluded.length} lembar dilewati (cover / daftar isi / pembatas)`}
-              {' • '}belum termasuk token gambar (belum terukur)
               {preRunEstimate.estimate.priceComponentExcluded &&
                 ' • komponen harga menyusul sesudah inventaris terbentuk'}
-            </div>
-            <div className="text-[#94A3B8] text-[11px] mt-0.5">
-              Estimasi dari ukuran prompt (1 token ≈ 4 karakter); token aktual bisa menyimpang ±~25%.
-              Tanpa angka rupiah sampai tarif model diratifikasi.
             </div>
             {preRunEstimate.selection.warnings.length > 0 && (
               <div className="text-[#92400E] mt-1">
@@ -1021,49 +999,7 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
         )}
         {selectedFile && preRunEstimateStatus === 'error' && (
           <div className="mt-3 px-3 py-2 rounded-[8px] border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] text-[12px]">
-            Estimasi biaya pra-run tidak dapat dihitung untuk berkas ini — analisis tetap dapat dijalankan.
-          </div>
-        )}
-        {showCreditConfirm && preRunEstimate && (
-          <div className="mt-3 px-3 py-3 rounded-[8px] border border-[#FDE68A] bg-[#FFFBEB] text-[12px] leading-relaxed">
-            <div className="flex items-start gap-2">
-              <AlertTriangle size={16} className="text-[#D97706] shrink-0 mt-0.5" />
-              <div className="flex-1">
-                <div className="font-bold text-[#92400E]">
-                  Dokumen ini diperkirakan menghabiskan {preRunEstimate.estimate.creditsFloor.toLocaleString('id-ID')}–
-                  {preRunEstimate.estimate.creditsCeil.toLocaleString('id-ID')} kredit
-                  (belum termasuk token gambar). Lanjutkan?
-                </div>
-                <div className="text-[#78350F] mt-1">
-                  Semua {preRunEstimate.selection.vision.length} lembar gambar kerja akan dibaca — tidak ada
-                  halaman yang dipotong diam-diam. Bila dibatalkan, tidak ada kredit yang terpakai.
-                </div>
-                <div className="flex items-center gap-2 mt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreditConfirmed(true);
-                      setShowCreditConfirm(false);
-                      // Override eksplisit: state creditConfirmed belum
-                      // ter-update pada render ini — tanpa override
-                      // gerbang menyala lagi dan user mengonfirmasi
-                      // dua kali (audit sesudah Push #16).
-                      runAnalysisPipeline(undefined, undefined, { creditConfirmed: true });
-                    }}
-                    className="px-3.5 py-1.5 bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12px] font-bold rounded-[8px] transition"
-                  >
-                    Ya, lanjutkan — baca semua
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowCreditConfirm(false)}
-                    className="px-3.5 py-1.5 ez-bg-surface border border-[var(--ez-hue-slate-border)] hover:bg-[var(--ez-hue-slate-bg)] text-[var(--ez-color-text-primary)] text-[12px] font-semibold rounded-[8px] transition"
-                  >
-                    Batal
-                  </button>
-                </div>
-              </div>
-            </div>
+            Seleksi halaman tidak dapat dihitung untuk berkas ini — analisis tetap dapat dijalankan.
           </div>
         )}
 
@@ -1271,15 +1207,12 @@ export const DedAnalysisDashboard: React.FC<DedAnalysisDashboardProps> = ({
                     {(outputResult.pagesExcluded?.length ?? 0) > 0 && ` • ${outputResult.pagesExcluded!.length} lembar dilewati`}
                     {(outputResult.pagesTextOnly?.length ?? 0) > 0 && ` • ${outputResult.pagesTextOnly!.length} lembar dibaca teksnya`}
                   </p>
-                  {/* (Jalur C, key-sheet §5.4 aturan 2) Estimasi biaya hasil
-                      run: rentang prediksi + "aktual belum terukur" selama
-                      `usage` belum dialirkan dari gateway (O-2). Jangan
-                      pernah menampilkan prediksi seolah-olah aktual. */}
-                  {outputResult.costEstimate && (
+                  {/* Kredit (owner 2026-12-08): tampilkan potongan
+                      AKTUAL sesudah run — bukan perkiraan. */}
+                  {lastDedCharge && (
                     <p className="text-[12px] text-[#64748B] mt-1 font-normal">
-                      Perkiraan biaya: {outputResult.costEstimate.creditsFloor.toLocaleString('id-ID')}–
-                      {outputResult.costEstimate.creditsCeil.toLocaleString('id-ID')} kredit
-                      {' • '}aktual belum terukur — belum termasuk token gambar
+                      Kredit terpotong: {lastDedCharge.charged.toLocaleString('id-ID')} (pemakaian aktual, simulasi)
+                      {lastDedCharge.shortfall > 0 && ` • saldo habis — pemakaian ${lastDedCharge.usage.toLocaleString('id-ID')} kredit, kekurangan ${lastDedCharge.shortfall.toLocaleString('id-ID')}`}
                     </p>
                   )}
                 </div>

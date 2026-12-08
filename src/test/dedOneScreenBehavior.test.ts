@@ -91,11 +91,11 @@ check('kedalaman: seg FAST/DETAIL memanggil setMode',
   dedInput.includes("setMode('FAST')") && dedInput.includes("setMode('DETAIL')")
   && dedInput.includes("t('ai.ded.input.mode_fast')") && dedInput.includes("t('ai.ded.input.mode_deep')"));
 
-/* (c) Kompleksitas: hanya DETAIL + reset persetujuan ---------------------- */
+/* (c) Kompleksitas: hanya DETAIL (persetujuan kredit dihapus owner 2026-12-08) */
 check('kompleksitas: disabled di luar DETAIL / tanpa izin DED',
   dedInput.includes("disabled={mode !== 'DETAIL' || !dedAllowed}"));
-check('kompleksitas: ganti pilihan me-reset creditApproved',
-  dedInput.includes('setComplexity(o.value); setCreditApproved(false)'));
+check('kompleksitas: ganti pilihan tanpa reset persetujuan (persetujuan kredit dihapus)',
+  dedInput.includes('setComplexity(o.value);') && !dedInput.includes('setCreditApproved'));
 
 /* (d) Cakupan ALL/SELECTED + scope input + scopeError --------------------- */
 check('cakupan: seg ALL/SELECTED + input rentang',
@@ -137,32 +137,25 @@ check('dropzone: selalu penuh polos (tanpa os-drop/slim) + tombol Pilih File',
   && dedInput.includes('dedai-mk-pick') && dedInput.includes("t('ai.ded.input.pick_file')")
   && dedInput.includes("t('ai.ded.input.drop_hint_drag')"));
 
-/* (h) Gerbang tombol mulai ------------------------------------------------- */
-check('mulai: disabled kecuali canStart && creditApproved && dedAllowed',
-  dedInput.includes('disabled={!canStart || !creditApproved || !dedAllowed}'));
-check('mulai: handleStart menegakkan gerbang yang sama',
-  dedInput.includes('if (!canStart || !creditApproved || !dedAllowed) return;'));
+/* (h) Gerbang tombol mulai — kredit tanpa gerbang pra-jalan (owner 2026-12-08) */
+check('mulai: disabled kecuali canStart (klik terkunci paket sampai handler)',
+  dedInput.includes('disabled={!dedAllowed ? false : !canStart}')
+  && !dedInput.includes('creditApproved'));
+check('mulai: handleStart hanya menegakkan canStart + gerbang paket',
+  dedInput.includes('if (!canStart) return;') && dedInput.includes('showLockedNotice()'));
 
-/* (i) Estimasi kredit + persetujuan --------------------------------------- */
-check('kredit: estimasi memakai tariffFor per kompleksitas',
-  dedInput.includes('tariffFor(`ded-ai/${complexity}`)') && dedInput.includes('aic-estimate'));
-check('kredit: checkbox persetujuan terikat creditApproved',
-  dedInput.includes('checked={creditApproved}') && dedInput.includes('setCreditApproved(e.target.checked)'));
-// RE-BASELINE REBUILD 2026-11-19 (K5/K6, ACC owner): judul blok kredit
-// lama dihapus — isi estimasi kini di dalam kotak .dedai-mk-est dengan
-// frasa "(maksimum simulasi)" + badge "simulasi" + teks persetujuan
-// LENGKAP ("simulasi frontend, bukan penagihan nyata"). Pin baru
-// memeriksa kotak + pengungkapan simulasinya, bukan judul lama.
-// RE-BASELINE v4 CIAMIK 2026-11-20 (ACC owner): kotak estimasi pindah
-// ke kartu sendiri .mk4-est (baris est 1 baris + baris persetujuan);
-// teks persetujuan LENGKAP verbatim pindah ke balik tombol
-// "Selengkapnya" (state showConsentFull) — label singkat di baris
-// persetujuan. Pengungkapan simulasi tidak berkurang.
-check('kredit: kartu estimasi v4 + pengungkapan simulasi + Selengkapnya (K5/K6)',
-  dedInput.includes('mk4-est') && dedInput.includes('(maksimum simulasi)')
-  && dedInput.includes('aic-sim') && dedInput.includes('simulasi frontend, bukan penagihan nyata')
-  && dedInput.includes('mk4-more') && dedInput.includes('showConsentFull')
-  && !dedInput.includes('dedai-mk-est') && !dedInput.includes('Kompleksitas & Estimasi Kredit'));
+/* (i) Kredit langsung potong: tanpa estimasi/persetujuan pra-jalan ------ */
+check('kredit: target tarif per kompleksitas tetap basis potongan aktual',
+  dedInput.includes('tariffFor(`ded-ai/${complexity}`)') && dedInput.includes('creditTarget: dedTarget'));
+check('kredit: tanpa checkbox persetujuan pra-jalan',
+  !dedInput.includes('checked={creditApproved}') && !dedInput.includes('mk4-consent'));
+// RE-BASELINE 2026-12-08 (owner: "estimasi hapus aja jadi langsung
+// kepotong saja"): kartu estimasi v4 + Selengkapnya DIHAPUS — pin
+// dibalik menjadi pin ketiadaan; potongan aktual sesudah analisis
+// selesai dipin di kreditLangsungPotong.test.ts.
+check('kredit: kartu estimasi v4 + Selengkapnya hilang (langsung potong)',
+  !dedInput.includes('mk4-est') && !dedInput.includes('showConsentFull')
+  && !dedInput.includes('mk4-more') && !dedInput.includes('(maksimum simulasi)'));
 
 /* (j) Preferensi output: 4 checkbox + default ----------------------------- */
 check('prefs: 4 checkbox terikat outputPrefs.*',
@@ -307,11 +300,11 @@ check('css rebuild: margin trim sidebar-226 (4px) dipertahankan',
 // 1-3, panel lanjutan, kartu estimasi, ekspektasi, tombol penuh,
 // draf ramping. Pin lama dibalik menjadi pin ketiadaan di mana
 // strukturnya memang dihapus.
-check('struktur v4: kolom tunggal + stepper ramping + seksi 1-3 + lanjutan + est + draf',
+check('struktur v4: kolom tunggal + stepper ramping + seksi 1-3 + lanjutan + draf (kartu est dihapus 2026-12-08)',
   dedInput.includes('mk4-col') && dedInput.includes('mk4-stepper')
   && dedInput.includes('mk4-card') && dedInput.includes('Penyimpanan Proyek')
   && dedInput.includes('Konfigurasi Analisis') && dedInput.includes('Pengaturan lanjutan')
-  && dedInput.includes('mk4-est') && dedInput.includes('mk4-expect')
+  && !dedInput.includes('mk4-est') && dedInput.includes('mk4-expect')
   && dedInput.includes('mk4-drafts')
   && !dedInput.includes('dedai-os-top') && !dedInput.includes('dedai-os-col')
   && !dedInput.includes('dedai-mk-card') && !dedInput.includes('Pratinjau Hasil')

@@ -20,7 +20,7 @@ import {
   mockSetPlan,
   mockTopUp,
 } from '../ai-credits/mockAdapter';
-import { formatCredits, formatCreditsShort, formatRupiah, formatEstimateRange } from '../ai-credits/format';
+import { formatCredits, formatCreditsShort, formatRupiah } from '../ai-credits/format';
 
 describe('ai-credits config', () => {
   // Nilai jatah mengikuti definisi paket KANONIS (src/billing/plans.ts,
@@ -109,13 +109,16 @@ describe('ai-credits mockAdapter (SIMULASI)', () => {
     expect(ledger[0].status).toBe('simulated');
   });
 
-  it('10. consume gagal bila saldo tidak cukup (tidak jadi negatif)', () => {
+  it('10. saldo kurang → terpotong seadanya lantai 0, tidak negatif (owner 2026-12-08)', () => {
     mockReset();
     mockSetPlan('starter');
+    // Perilaku lama menolak penuh; perilaku baru (langsung potong
+    // pemakaian aktual): potong seadanya sampai saldo 0.
     const ok = mockConsume('ded-ai', 99_999, 'test');
-    expect(ok).toBe(false);
-    expect(mockGetBalance().total).toBe(5_000);
-    expect(mockGetLedger().length).toBe(0);
+    expect(ok).toBe(true);
+    expect(mockGetBalance().total).toBe(0);
+    expect(mockGetLedger()[0].credits).toBe(-5_000);
+    expect(mockGetLedger()[0].description).toContain('saldo habis');
   });
 
   it('11. top-up simulasi per tier K6 (tanpa bonus; itemId tak dikenal ditolak)', () => {
@@ -197,8 +200,8 @@ describe('ai-credits format', () => {
     expect(formatCreditsShort(500)).toBe('500');
   });
 
-  it('16. rentang estimasi tidak pernah angka pasti bila min != max', () => {
-    expect(formatEstimateRange(5, 20)).toBe('5–20 kredit');
-    expect(formatEstimateRange(500, 500)).toBe('500 kredit');
+  it('16. format kredit aktual (rentang estimasi dihapus, owner 2026-12-08)', () => {
+    expect(formatCredits(500)).toBe('500 kredit');
+    expect(formatCredits(2_592)).toBe('2.592 kredit');
   });
 });

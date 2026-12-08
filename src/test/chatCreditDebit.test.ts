@@ -171,10 +171,12 @@ describe('Fase 1 — kontrak sumber view.tsx', () => {
     expect(/await\s+waitFor(?:Minimum|RabMinimum)\s*\(/.test(between)).toBe(true);
     expect(between).toContain('sendPromise');
     expect(gateIdx).toBeGreaterThan(sendIdx);
-    // consume('chat-ai' hanya boleh muncul di dalam callback gerbang.
-    const consumeIdx = viewSrc.indexOf("consume('chat-ai'");
+    // consumeActual('chat-ai' hanya boleh muncul di dalam callback
+    // gerbang (owner 2026-12-08: potong pemakaian aktual sesudah
+    // sukses — pengganti consume() lama, titik panggil sama).
+    const consumeIdx = viewSrc.indexOf("consumeActual('chat-ai'");
     expect(consumeIdx).toBeGreaterThan(gateIdx);
-    expect(viewSrc.split("consume('chat-ai'").length - 1).toBe(1);
+    expect(viewSrc.split("consumeActual('chat-ai'").length - 1).toBe(1);
   });
 
   it('guard pengiriman ganda (busy) tetap ada di submit()', () => {
@@ -186,7 +188,10 @@ describe('Fase 1 — kontrak sumber view.tsx', () => {
     // nama di komentar): debitChatCreditOnSuccess(res, …
     expect(viewSrc.split('debitChatCreditOnSuccess(res,').length - 1).toBe(1);
     expect(viewSrc).toContain("import { debitChatCreditOnSuccess } from './chatCreditDebit';");
-    const localReturnIdx = viewSrc.indexOf('preRouted.localOnly');
+    // Jangkar jalur lokal: cabang `routed.localOnly` di submit
+    // (sebelumnya 'preRouted.localOnly' pada baris needsAi yang
+    // dihapus bersama gerbang estimasi pra-kirim, owner 2026-12-08).
+    const localReturnIdx = viewSrc.indexOf('routed.localOnly');
     expect(localReturnIdx).toBeGreaterThan(-1);
     // Titik banding diperbarui mengikuti bentuk panggilan saat ini
     // (promise bernama, lihat tes di atas): jalur lokal tetap kembali

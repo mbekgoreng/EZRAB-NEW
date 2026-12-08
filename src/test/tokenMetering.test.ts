@@ -3,9 +3,10 @@
  * 2026-11-06): 1 kredit = 200 token terbobot; token terbobot =
  * tokenIn × 1 + tokenOut × 3; kredit = max(1, ceil(terbobot / 200)).
  *
- * Cakupan: rumus konversi murni, estimasi token dari teks, estimasi
- * reservation, dan jalur nyata view (meter → mockConsume) termasuk
- * rincian token yang tersimpan di entri ledger.
+ * Cakupan: rumus konversi murni, estimasi token dari teks, dan jalur
+ * nyata view (meter → mockConsumeActual) termasuk rincian token yang
+ * tersimpan di entri ledger dan potongan seadanya lantai 0.
+ * Estimasi reservation pra-kirim DIHAPUS (owner 2026-12-08).
  * Dijalankan via tsx (pola tes rumah repo).
  */
 import {
@@ -16,9 +17,8 @@ import {
   creditsForTokens,
   meterTokens,
   meterTexts,
-  estimateReservationCredits,
 } from '../ai-credits/tokenMetering';
-import { mockConsume, mockGetBalance, mockGetLedger, mockReset } from '../ai-credits/mockAdapter';
+import { mockConsume, mockConsumeActual, mockGetBalance, mockGetLedger, mockReset } from '../ai-credits/mockAdapter';
 
 let pass = 0;
 let fail = 0;
@@ -48,10 +48,9 @@ check('meterTexts: 8.000 char in = 2.000 token', chat.tokensIn === 2000);
 check('meterTexts: 4.000 char out = 1.000 token', chat.tokensOut === 1000);
 check('meterTexts: total = 25 kredit (ilustrasi owner)', chat.credits === 25);
 
-console.log('== Estimasi reservation ==');
-check('reservation: input kosong tetap ≥ tunjangan output (1.000 out → 15)', estimateReservationCredits('') === 15);
-check('reservation: 8.000 char riwayat+pesan = 25', estimateReservationCredits('a'.repeat(8000)) === 25);
-check('reservation selalu ≥ 1', estimateReservationCredits('halo') >= 1);
+console.log('== Reservation pra-kirim dihapus (owner 2026-12-08) ==');
+check('estimateReservationCredits tidak lagi diekspor',
+  !('estimateReservationCredits' in (await import('../ai-credits/tokenMetering'))));
 
 console.log('== Jalur nyata: meter → mockConsume → ledger ==');
 mockReset();
@@ -70,9 +69,12 @@ check('ledger mencatat kredit -25', entry.credits === -25);
 check('ledger mencatat tokensIn 2000', entry.tokensIn === 2000);
 check('ledger mencatat tokensOut 1000', entry.tokensOut === 1000);
 check('ledger mencatat weightedTokens 5000', entry.weightedTokens === 5000);
-check('saldo tidak cukup → consume menolak (tanpa potongan diam-diam)',
-  mockConsume('chat-ai', mockGetBalance().total + 1, 'uji tolak') === false &&
-  mockGetBalance().total === start - 25);
+const sisa = mockGetBalance().total;
+const parsial = mockConsumeActual('chat-ai', sisa + 10, 'uji potong seadanya');
+check('saldo kurang → terpotong seadanya sampai lantai 0 (owner 2026-12-08)',
+  parsial.charged === sisa && parsial.shortfall === 10 && mockGetBalance().total === 0);
+check('saldo 0 → potongan 0, shortfall penuh, saldo tidak negatif',
+  (() => { const r = mockConsumeActual('chat-ai', 7, 'uji saldo nol'); return r.charged === 0 && r.shortfall === 7 && mockGetBalance().total === 0; })());
 
 console.log(`\nHasil: ${pass} PASS, ${fail} FAIL`);
 if (fail > 0) process.exit(1);

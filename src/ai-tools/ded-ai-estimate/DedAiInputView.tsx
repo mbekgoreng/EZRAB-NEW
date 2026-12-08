@@ -55,7 +55,6 @@ import './dedAi.css';
 import '../../ai-credits/ai-credits.css';
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
 import { tariffFor } from '../../ai-credits/config';
-import { CreditTopUpModal } from '../../ai-credits/components/CreditTopUpModal';
 import { aiFeatureLockedMessage, resolveAiFeatureGate } from '../../ai-credits/featureGate';
 import { notificationBus } from '../../notifications/notificationBus';
 
@@ -193,13 +192,7 @@ export const DedAiInputView: React.FC<Props> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   // --- AI Credits (simulasi): kategori dipilih user, bukan dideteksi AI ---
   const [complexity, setComplexity] = useState<'simple' | 'medium' | 'complex'>('simple');
-  const [creditApproved, setCreditApproved] = useState(false);
-  // v4 CIAMIK 2026-11-20: teks persetujuan LENGKAP verbatim hanya
-  // tampil di balik tombol "Selengkapnya" (label singkat di baris
-  // persetujuan); state ini murni tampilan, tidak mengubah gerbang.
-  const [showConsentFull, setShowConsentFull] = useState(false);
-  const [creditTopUpOpen, setCreditTopUpOpen] = useState(false);
-  const { balance, consume, source: creditSource } = useCreditSimulation();
+  const { balance, source: creditSource } = useCreditSimulation();
   // Gerbang paket (simulasi): DED AI tidak termasuk paket Free (fitur AI
   // Free hanya Chat AI — Keputusan Owner 2026-11-07 / Amendemen v1.2).
   // Keputusan gerbang satu sumber: klik dalam keadaan terkunci
@@ -366,19 +359,11 @@ export const DedAiInputView: React.FC<Props> = ({
       showLockedNotice();
       return;
     }
-    if (!canStart || !creditApproved) return;
-    // --- AI Credits: catat pemakaian SIMULASI (batas target kategori) ---
-    // SIMULASI SAJA (mockAdapter lokal, bukan backend/billing nyata):
-    // nilai balik consume() — boolean "saldo simulasi cukup" — SENGAJA
-    // diabaikan di sini; ia TIDAK menegakkan apa pun. Satu-satunya
-    // gerbang yang berjalan sebelum titik ini adalah gerbang paket
-    // simulasi (dedAllowed dari resolveAiFeatureGate) di handleStart.
-    // Keadaan ini tercatat sebagai WIRED_SIMULATION_PARTIAL untuk
-    // ded-ai/simple|medium|complex di api/_lib/featureBillingMatrix.js
-    // dan didokumentasikan di docs/architecture/DED_UNIFIED_CREDITS_SPRINT_4.md.
-    consume('ded-ai', dedTarget, `DED AI (${complexityLabel(complexity)}): ${validFiles.length} dokumen`, {
-      jobReference: `ded-${Date.now().toString(36)}`,
-    });
+    if (!canStart) return;
+    // Kredit (owner 2026-12-08): tanpa estimasi/persetujuan pra-jalan
+    // dan tanpa potongan di muka — pemotongan pemakaian aktual
+    // dilakukan view sesudah analisis selesai (hasil ada). Kegagalan
+    // analisis = tidak ada potongan.
     onStart(buildSession());
   };
 
@@ -615,7 +600,7 @@ export const DedAiInputView: React.FC<Props> = ({
                             // Terkunci paket: klik menjelaskan, tidak
                             // mengubah kompleksitas diam-diam.
                             if (!dedAllowed) { showLockedNotice(); return; }
-                            setComplexity(o.value); setCreditApproved(false);
+                            setComplexity(o.value);
                           }}
                           aria-pressed={complexity === o.value}
                           title={!dedAllowed ? (dedGate.lockedMessage ?? o.desc) : o.desc}
@@ -627,7 +612,7 @@ export const DedAiInputView: React.FC<Props> = ({
                     <span className="dedai-cfghint">
                       {mode !== 'DETAIL'
                         ? t('ai.ded.input.complexity_hint_off')
-                        : `${complexityActive?.desc ?? ''} · ±${(tariffFor(complexityActive?.tariffKey ?? 'ded-ai/simple').target ?? 0).toLocaleString('id-ID')} kredit`}
+                        : (complexityActive?.desc ?? '')}
                     </span>
                   </div>
                   <div className="dedai-cfgrow">
@@ -737,46 +722,9 @@ export const DedAiInputView: React.FC<Props> = ({
               <span>{aiFeatureLockedMessage(balance.plan, 'ded-ai')}</span>
             </div>
           )}
-          {balance.total < dedTarget && (
-            <div className="aic-low-notice">
-              <AlertTriangle size={16} />
-              <span>{t('ai.ded.input.low_bal_a')}{balance.total.toLocaleString('id-ID')}{t('ai.ded.input.low_bal_b')}</span>
-              <button type="button" onClick={() => setCreditTopUpOpen(true)}>{t('ai.ded.input.topup')}</button>
-            </div>
-          )}
-          {/* ---- v4: Estimasi + persetujuan (kartu sendiri, lega) ----
-              K5/K6 (ACC): frasa "(maksimum simulasi)" + badge "simulasi"
-              + teks persetujuan LENGKAP verbatim di balik
-              "Selengkapnya" (label singkat di baris persetujuan). */}
-          <section className="mk4-card mk4-est">
-            <div className="mk4-est-row">
-              <Zap size={15} /> {t('ai.ded.input.credit_title')} <b>± {dedTarget.toLocaleString('id-ID')} kredit</b>
-              <span className="aic-estimate">
-                <span>{t('ai.ded.input.credit_max')}</span>
-                <span className="aic-sim">{t('ai.ded.input.sim_badge')}</span>
-              </span>
-            </div>
-            <div className="mk4-consent-row">
-              <label className="mk4-consent">
-                <input
-                  type="checkbox"
-                  checked={creditApproved}
-                  disabled={!dedAllowed}
-                  onChange={(e) => setCreditApproved(e.target.checked)}
-                />
-                <span>{t('ai.ded.input.consent_short')}</span>
-              </label>
-              <button type="button" className="mk4-more" onClick={() => setShowConsentFull((v) => !v)} aria-expanded={showConsentFull}>
-                {showConsentFull ? t('ai.doc.create.lock_hide') : t('ai.ded.input.consent_more')}
-              </button>
-            </div>
-            {showConsentFull && (
-              <p className="mk4-fulltext">
-                {t('ai.ded.input.consent_full_a')}<strong>{dedTarget.toLocaleString('id-ID')} {t('ai.ded.input.consent_credits')}</strong>{t('ai.ded.input.consent_full_b')}
-                <strong>{complexityLabel(complexity)}</strong>{t('ai.ded.input.consent_full_c')}
-              </p>
-            )}
-          </section>
+          {/* Kredit (owner 2026-12-08): tanpa kartu estimasi, tanpa
+              persetujuan pra-jalan, tanpa peringatan saldo pra-jalan —
+              analisis berjalan, pemakaian aktual dipotong sesudahnya. */}
           {/* Ekspektasi jujur (K1): teks VERBATIM, tidak diubah — tanpa
               prefiks label tebal (replika v4 hanya kalimat + ikon Info). */}
           <p className="mk4-expect">
@@ -788,8 +736,8 @@ export const DedAiInputView: React.FC<Props> = ({
               cta_hint). */}
           <button
             className="dedai-btn primary dedai-mk-start"
-            disabled={!dedAllowed ? false : (!canStart || !creditApproved)}
-            aria-disabled={!dedAllowed || !canStart || !creditApproved}
+            disabled={!dedAllowed ? false : !canStart}
+            aria-disabled={!dedAllowed || !canStart}
             style={!dedAllowed ? { opacity: 0.65 } : undefined}
             onClick={handleStart}
             title={!dedAllowed ? (dedGate.lockedMessage ?? undefined) : (!canStart ? t('ai.ded.input.cta_hint') : undefined)}
@@ -843,7 +791,6 @@ export const DedAiInputView: React.FC<Props> = ({
           )}
         </div>
       </div>
-      {creditTopUpOpen && <CreditTopUpModal onClose={() => setCreditTopUpOpen(false)} />}
     </div>
   );
 };

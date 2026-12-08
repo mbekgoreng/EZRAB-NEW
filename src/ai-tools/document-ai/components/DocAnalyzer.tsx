@@ -69,7 +69,6 @@ import { useCreditSimulation } from '../../../ai-credits/useCreditSimulation';
 import { aiDocumentDemoNotice, resolveAiFeatureGate } from '../../../ai-credits/featureGate';
 import { tariffFor } from '../../../ai-credits/config';
 import { CreditBalance } from '../../../ai-credits/components/CreditBalance';
-import { CreditEstimateBadge } from '../../../ai-credits/components/CreditEstimateBadge';
 
 /** Mode yang didukung service cabang ini. */
 type SvcMode = 'SUMMARY' | 'QA' | 'EXTRACT' | 'COMPARE' | 'CHAT' | 'CHECKLIST';
@@ -198,7 +197,7 @@ export const DocAnalyzer: React.FC<{
   );
   const chatEndRef = useRef<HTMLDivElement>(null);
   // --- AI Credits (simulasi frontend) ---
-  const { consume, balance, source: creditSource } = useCreditSimulation();
+  const { consumeActual, balance, source: creditSource } = useCreditSimulation();
   // Gerbang efektif (A1, 2026-12-03): mode demo showcase (saldo
   // simulasi) mengaktifkan analisis AI Document dengan kredit simulasi;
   // akun nyata tetap tertutup untuk Free & Starter (entitlement
@@ -208,7 +207,9 @@ export const DocAnalyzer: React.FC<{
   const docAiAllowed = docAiGate.allowed;
   const docAiLockedMsg = docAiGate.lockedMessage ?? '';
   const docAiDemoNotice = docAiGate.demoEnabled ? aiDocumentDemoNotice(balance.plan) : null;
-  const docEstimate = tariffFor(`ai-document/${TAB_CREDIT_CATEGORY[tab]}`);
+  // Kredit (owner 2026-12-08): tidak ada estimasi pra-jalan — analisis
+  // berjalan, lalu pemakaian aktual dipotong sesudah hasil ada.
+
 
   const pages = useMemo(() => splitPages(doc.text), [doc.text]);
   const currentResult = modeResults[tab];
@@ -252,9 +253,12 @@ export const DocAnalyzer: React.FC<{
       });
     }
     recordHistory(anaTab, reply);
-    // --- AI Credits: catat pemakaian SIMULASI (kategori mode yang dijalankan) ---
-    const estimate = tariffFor(`ai-document/${TAB_CREDIT_CATEGORY[anaTab]}`);
-    consume('ai-document', estimate.max, `AI Document (${anaTab}): ${doc.fileName.slice(0, 50)}`);
+    // --- AI Credits: potong pemakaian AKTUAL sesudah hasil ada
+    // (owner 2026-12-08: tanpa estimasi pra-jalan; saldo kurang →
+    // terpotong seadanya lantai 0). Basis potongan Document AI =
+    // tarif kategori mode yang benar-benar dijalankan.
+    const tariff = tariffFor(`ai-document/${TAB_CREDIT_CATEGORY[anaTab]}`);
+    consumeActual('ai-document', tariff.max, `AI Document (${anaTab}): ${doc.fileName.slice(0, 50)}`);
   };
 
   /** Hapus hasil tersimpan satu mode (dipakai saat run-nya gagal agar
@@ -594,9 +598,6 @@ export const DocAnalyzer: React.FC<{
             </button>
           );
         })}
-        <span className="docai-anaestimate">
-          <CreditEstimateBadge estimate={docEstimate} />
-        </span>
       </div>
 
       <div className="docai-analayout">

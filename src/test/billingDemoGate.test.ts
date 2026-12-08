@@ -186,7 +186,7 @@ check('handleStart terkunci menampilkan pemberitahuan (showLockedNotice), bukan 
   dedInputSrc.includes('if (!dedAllowed) {\n      showLockedNotice();'));
 check('tombol Mulai TIDAK disabled oleh gerbang paket (klik terkunci sampai ke handler)',
   !dedInputSrc.includes('disabled={!canStart || !creditApproved || !dedAllowed}')
-  && dedInputSrc.includes('disabled={!dedAllowed ? false : (!canStart || !creditApproved)}'));
+  && dedInputSrc.includes('disabled={!dedAllowed ? false : !canStart}'));
 check('klik terkunci menerbitkan toast + pesan inline di samping tombol',
   dedInputSrc.includes('notificationBus.publish') && dedInputSrc.includes('lockedNotice'));
 const dedViewSrc = readFileSync(join(process.cwd(), 'src/ai-tools/ded-ai-estimate/view.tsx'), 'utf8');

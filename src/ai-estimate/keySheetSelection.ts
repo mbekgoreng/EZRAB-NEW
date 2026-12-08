@@ -592,47 +592,28 @@ export function estimateKeySheetCost(
   };
 }
 
-/** Gerbang §5.5: plafon prediksi > ambang -> tampilkan estimasi + minta
- * konfirmasi eksplisit user sebelum run. BUKAN batas keras. */
+/** Ambang lama gerbang §5.5 — dipertahankan sebagai konstanta data;
+ * gerbangnya sendiri DIHAPUS (owner 2026-12-08, lihat creditGateDecision). */
 export function costEstimateNeedsConfirmation(est: CostEstimate): boolean {
   return est.creditsCeil > CREDIT_CONFIRM_THRESHOLD_CREDITS;
 }
 
 /**
- * Keputusan gerbang kredit pra-run (audit sesudah Push #16,
- * 2026-12-02) — fungsi murni agar semantik gerbang teruji tanpa UI:
- * - 'WAIT_ESTIMATE': estimasi masih dihitung. Run TIDAK boleh jalan
- *   (dulu gerbang hanya memeriksa status 'ready', sehingga klik
- *   Jalankan saat panel masih "Menghitung estimasi…" melewati
- *   gerbang >1.500 kredit sepenuhnya).
- * - 'NEEDS_CONFIRMATION': estimasi siap, plafon > ambang, user belum
- *   mengonfirmasi.
- * - 'PROCEED': estimasi siap di bawah ambang / sudah dikonfirmasi /
- *   estimasi gagal dihitung (gerbang tidak memblokir analisis karena
- *   panelnya sendiri gagal — perilaku lama dipertahankan) / auto-start
- *   dokumen contoh owner (fixture 1 lantai yang terbukti di bawah
- *   ambang pada suite pathC; panel estimasi tetap tampil).
- * `confirmed` harus nilai EFEKTIF pemanggil (state UI ATAU override
- * eksplisit dari tombol konfirmasi) — membaca state basi sesudah
- * setState membuat user mengonfirmasi dua kali.
+ * Keputusan gerbang kredit pra-run — DIHAPUS oleh keputusan owner
+ * 2026-12-08 ("untuk estimasi hapus aja jadi langsung kepotong
+ * saja"): tidak ada estimasi/konfirmasi pra-run yang menahan
+ * analisis; pemakaian aktual dipotong sesudah pipeline sukses.
+ * Fungsi dipertahankan (tanda tangan sama) dan selalu 'PROCEED'
+ * agar pemanggil lama tidak berubah bentuk; dashboard Jalur C
+ * tidak lagi memanggilnya.
  */
 export type CreditGateDecision = 'PROCEED' | 'WAIT_ESTIMATE' | 'NEEDS_CONFIRMATION';
 
-export function creditGateDecision(input: {
+export function creditGateDecision(_input: {
   estimateStatus: 'idle' | 'loading' | 'ready' | 'error';
   estimate: CostEstimate | null;
   confirmed: boolean;
   fromSampleAutoStart?: boolean;
 }): CreditGateDecision {
-  if (input.fromSampleAutoStart) return 'PROCEED';
-  if (input.estimateStatus === 'loading') return 'WAIT_ESTIMATE';
-  if (
-    input.estimateStatus === 'ready' &&
-    input.estimate &&
-    costEstimateNeedsConfirmation(input.estimate) &&
-    !input.confirmed
-  ) {
-    return 'NEEDS_CONFIRMATION';
-  }
   return 'PROCEED';
 }

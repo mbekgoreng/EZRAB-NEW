@@ -165,7 +165,34 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   const { session: supabaseSession } = useAuth();
   // Saldo kredit simulasi (store bersama mockAdapter — angka yang sama
   // dengan yang dilihat InputView) untuk chip Kredit AI di bar atas shell.
-  const { balance: creditBalance } = useCreditSimulation();
+  const { balance: creditBalance, consumeActual: consumeDedActual } = useCreditSimulation();
+  // Kredit DED (owner 2026-12-08): potong pemakaian aktual SESUDAH
+  // analisis selesai (hasil ada) — tanpa estimasi/potongan di muka.
+  // jobReference per runId menjaga satu lari tidak terpotong dua kali;
+  // kegagalan analisis tidak pernah mencapai titik ini (potongan 0).
+  // Jumlah terpotong ditulis balik ke sesi agar kartu hasil
+  // menampilkan potongan aktual, bukan target tarif.
+  const chargeDedOnSuccess = (sess: DedAiSession) => {
+    const target = sess.creditEstimate?.credits;
+    if (!target || target <= 0) return;
+    const runId = activeRunIdRef.current;
+    const r = consumeDedActual(
+      'ded-ai',
+      target,
+      `DED AI (${sess.creditEstimate?.category ?? sess.complexity ?? 'simple'}): ${sess.files.length} dokumen`,
+      { jobReference: `ded-${runId ?? Date.now().toString(36)}` },
+    );
+    if (r.charged > 0 && sess.creditEstimate) {
+      setSession((prev) => ({ ...prev, creditEstimate: { ...sess.creditEstimate!, credits: r.charged } }));
+    }
+    if (r.shortfall > 0) {
+      notificationBus.publish({
+        type: 'info',
+        title: 'Saldo kredit habis',
+        message: `Pemakaian analisis ini ${target.toLocaleString('id-ID')} kredit — terpotong ${r.charged.toLocaleString('id-ID')} kredit, saldo kini 0. Top-up untuk melanjutkan.`,
+      });
+    }
+  };
   // HIDRASI DARI STORE LARI (perintah owner 2026-11-21 04:19 — proses
   // tidak boleh ke-reset saat pindah menu): bila sebuah lari masih
   // tersimpan di dedRunStore (user kembali sesudah pindah menu), mount
@@ -492,6 +519,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       writeRun({ statusLine: t('ai.ded.view.fullai_done') });
       writeRun({ fullAiOutput: combined });
       writeRun({ resultReady: true, status: 'done' });
+      chargeDedOnSuccess(sess);
       notificationBus.publish({
         type: 'success',
         title: t('ai.ded.view.notif_full_title'),
@@ -719,6 +747,7 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
       writeRun({ statusLine: t('ai.ded.status_done') });
       writeRun({ result: merged });
       writeRun({ resultReady: true, status: 'done' });
+      chargeDedOnSuccess(sess);
       // FASE 5 — hasil DED di-wire ke memori proyek Fase 2 (satu record
       // 'ded:understanding') agar Chat AI/Copilot melihat spek + data
       // hilang lewat retrieval memori biasa — tanpa menyatukan dua

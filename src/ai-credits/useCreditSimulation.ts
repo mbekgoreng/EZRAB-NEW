@@ -30,6 +30,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   mockConsume,
+  mockConsumeActual,
   mockGetBalance,
   mockGetLedger,
   mockReset,
@@ -133,6 +134,40 @@ export function useCreditSimulation() {
     [source, serverBalance],
   );
 
+  /**
+   * Potong pemakaian AKTUAL sesudah AI bekerja (keputusan owner
+   * 2026-12-08: tanpa estimasi/gerbang pra-kirim — langsung potong).
+   * Simulasi: debit lokal seadanya sampai lantai 0 + shortfall.
+   * Server: cek kecukupan saja (debit nyata di metering server);
+   * shortfall = kekurangan terhadap saldo server.
+   * Unavailable: tidak terpotong, shortfall penuh.
+   */
+  const consumeActual = useCallback(
+    (
+      feature: AiFeature,
+      credits: number,
+      description: string,
+      opts?: { model?: string; jobReference?: string; tokensIn?: number; tokensOut?: number; weightedTokens?: number },
+    ): { charged: number; shortfall: number } => {
+      if (source === 'server') {
+        if (
+          (feature === 'chat-ai' || feature === 'ded-ai' || feature === 'ai-document') &&
+          serverBalance &&
+          !planAllowsAiFeature(serverBalance.plan, feature)
+        ) {
+          return { charged: 0, shortfall: Math.max(0, credits) };
+        }
+        if (!serverBalance || !Number.isInteger(credits) || credits <= 0) return { charged: 0, shortfall: 0 };
+        const charged = Math.min(credits, serverBalance.total);
+        return { charged, shortfall: credits - charged };
+      }
+      if (source === 'unavailable') return { charged: 0, shortfall: Math.max(0, credits) };
+      const r = mockConsumeActual(feature, credits, description, opts);
+      return { charged: r.charged, shortfall: r.shortfall };
+    },
+    [source, serverBalance],
+  );
+
   const topUp = useCallback(
     (itemId?: string): TopUpStatus => {
       // Mode server/unavailable: top-up hanya lewat checkout online
@@ -162,8 +197,10 @@ export function useCreditSimulation() {
     ledger,
     /** Sumber saldo yang sedang ditampilkan: 'server' | 'simulation' | 'unavailable'. */
     source,
-    /** Catat pemakaian (simulasi) atau cek kecukupan (server). false = saldo tidak cukup / tidak terverifikasi. */
+    /** Catat pemakaian (simulasi) atau cek kecukupan (server). false = tidak ada yang terpotong. */
     consume,
+    /** Potong pemakaian aktual sesudah AI bekerja; mengembalikan terpotong + kekurangan. */
+    consumeActual,
     topUp,
     setPlan,
     reset,

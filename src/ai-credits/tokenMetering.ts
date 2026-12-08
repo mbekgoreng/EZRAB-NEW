@@ -36,9 +36,6 @@ export const OUTPUT_TOKEN_WEIGHT = 3;
 /** Heuristik estimasi token dari teks pada simulasi klien (±4 karakter/token). */
 export const SIM_CHARS_PER_TOKEN = 4;
 
-/** Tunjangan token keluar untuk estimasi reservation sebelum jawaban ada. */
-export const RESERVATION_OUTPUT_ALLOWANCE_TOKENS = 1_000;
-
 export interface TokenMeterResult {
   tokensIn: number;
   tokensOut: number;
@@ -80,12 +77,6 @@ export function meterTexts(inputText: string, outputText: string): TokenMeterRes
   return meterTokens(estimateTokensFromText(inputText), estimateTokensFromText(outputText));
 }
 
-/**
- * Estimasi reservation sebelum proses berjalan: token input yang sudah
- * diketahui + tunjangan token keluar standar. Dipakai gerbang saldo dan
- * dialog konfirmasi (settlement tetap memakai token aktual sesudahnya).
- */
-export function estimateReservationCredits(inputText: string): number {
-  const tokensIn = estimateTokensFromText(inputText);
-  return Math.max(1, creditsForTokens(tokensIn, RESERVATION_OUTPUT_ALLOWANCE_TOKENS));
-}
+// Catatan (owner 2026-12-08): estimasi reservation pra-kirim DIHAPUS —
+// tidak ada angka estimasi/gerbang saldo sebelum AI bekerja; kredit
+// dipotong sesudahnya sebesar pemakaian aktual di atas.

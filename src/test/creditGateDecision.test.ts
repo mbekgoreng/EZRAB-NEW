@@ -1,20 +1,15 @@
 /**
- * Audit DED/Document AI sesudah Push #16 (2026-12-02) — gerbang
- * konfirmasi kredit Jalur C (§5.5).
+ * Gerbang kredit pra-run Jalur C — DIHAPUS (keputusan owner
+ * 2026-12-08: "untuk estimasi hapus aja jadi langsung kepotong
+ * saja").
  *
- * Dua cacat gerbang lama di DedAnalysisDashboard:
- * 1. Gerbang hanya memeriksa `preRunEstimateStatus === 'ready'`;
- *    tombol Jalankan tidak dinonaktifkan saat panel estimasi masih
- *    "Menghitung estimasi…" — klik pada jendela itu menjalankan
- *    analisis tanpa konfirmasi walau plafon prediksi > 1.500 kredit.
- * 2. Tombol "Ya, lanjutkan" memanggil setCreditConfirmed(true) lalu
- *    runAnalysisPipeline() pada render yang sama; handler membaca
- *    closure basi (creditConfirmed masih false) sehingga kotak
- *    konfirmasi muncul lagi — user mengonfirmasi dua kali.
- *
- * Keputusan gerbang kini fungsi murni `creditGateDecision`
- * (keySheetSelection.ts); dashboard meneruskan override eksplisit
- * dari tombol konfirmasi. Suite ini memaku semantiknya.
+ * Perilaku lama (§5.5, audit Push #16): estimasi pra-run menahan
+ * analisis (WAIT_ESTIMATE saat panel loading, NEEDS_CONFIRMATION
+ * bila plafon > 1.500 kredit). Perilaku baru: tidak ada estimasi /
+ * konfirmasi pra-run; analisis langsung berjalan dan pemakaian
+ * aktual dipotong sesudah pipeline sukses. Suite ini memaku
+ * perilaku baru: creditGateDecision selalu PROCEED, dan dashboard
+ * tidak lagi memanggil gerbang / menampilkan angka estimasi.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -45,66 +40,52 @@ const over = est(CREDIT_CONFIRM_THRESHOLD_CREDITS + 500);
 const under = est(CREDIT_CONFIRM_THRESHOLD_CREDITS - 500);
 const atThreshold = est(CREDIT_CONFIRM_THRESHOLD_CREDITS);
 
-/* Status loading menahan run (cacat 1) — apa pun estimasinya. */
+/* Gerbang dihapus: semua keadaan -> PROCEED (owner 2026-12-08). */
 ok(
-  creditGateDecision({ estimateStatus: 'loading', estimate: null, confirmed: false }) === 'WAIT_ESTIMATE',
-  'loading + belum ada estimasi -> WAIT_ESTIMATE (run ditahan)',
+  creditGateDecision({ estimateStatus: 'loading', estimate: null, confirmed: false }) === 'PROCEED',
+  'loading -> PROCEED (tidak ada penahanan estimasi)',
 );
 ok(
-  creditGateDecision({ estimateStatus: 'loading', estimate: over, confirmed: true }) === 'WAIT_ESTIMATE',
-  'loading -> WAIT_ESTIMATE walau sudah pernah konfirmasi berkas lain',
-);
-
-/* Estimasi siap di atas ambang: konfirmasi eksplisit wajib. */
-ok(
-  creditGateDecision({ estimateStatus: 'ready', estimate: over, confirmed: false }) === 'NEEDS_CONFIRMATION',
-  'ready + plafon > 1.500 + belum konfirmasi -> NEEDS_CONFIRMATION',
+  creditGateDecision({ estimateStatus: 'loading', estimate: over, confirmed: true }) === 'PROCEED',
+  'loading + estimasi lama di atas ambang -> PROCEED',
 );
 ok(
-  creditGateDecision({ estimateStatus: 'ready', estimate: over, confirmed: true }) === 'PROCEED',
-  'ready + plafon > 1.500 + sudah konfirmasi (override tombol) -> PROCEED satu klik',
+  creditGateDecision({ estimateStatus: 'ready', estimate: over, confirmed: false }) === 'PROCEED',
+  'ready + plafon > 1.500 + tanpa konfirmasi -> PROCEED (tanpa konfirmasi pra-run)',
 );
-
-/* Di bawah / tepat ambang: jalan tanpa konfirmasi (ambang = >). */
 ok(
   creditGateDecision({ estimateStatus: 'ready', estimate: under, confirmed: false }) === 'PROCEED',
   'ready + plafon < 1.500 -> PROCEED',
 );
 ok(
   creditGateDecision({ estimateStatus: 'ready', estimate: atThreshold, confirmed: false }) === 'PROCEED',
-  'ready + plafon tepat 1.500 -> PROCEED (gerbang hanya > ambang)',
+  'ready + plafon tepat 1.500 -> PROCEED',
 );
-
-/* Estimasi gagal: gerbang tidak memblokir analisis (perilaku lama). */
 ok(
   creditGateDecision({ estimateStatus: 'error', estimate: null, confirmed: false }) === 'PROCEED',
-  'error -> PROCEED (panel gagal tidak memblokir analisis)',
+  'error -> PROCEED',
 );
 ok(
   creditGateDecision({ estimateStatus: 'idle', estimate: null, confirmed: false }) === 'PROCEED',
-  'idle (belum ada berkas) -> PROCEED (handler berkas kosong menahan sendiri)',
+  'idle -> PROCEED',
 );
-
-/* Auto-start dokumen contoh owner: lewati gerbang eksplisit. */
 ok(
   creditGateDecision({ estimateStatus: 'loading', estimate: null, confirmed: false, fromSampleAutoStart: true }) === 'PROCEED',
-  'auto-start contoh -> PROCEED walau estimasi masih loading',
+  'auto-start contoh -> PROCEED',
 );
 
-/* Penjaga sumber — dashboard memakai keputusan murni + override. */
+/* Penjaga sumber — dashboard tanpa gerbang/angka estimasi, potong aktual sesudah sukses. */
 {
   const here = dirname(fileURLToPath(import.meta.url));
   const dash = readFileSync(join(here, '../components/magic-ai/DedAnalysisDashboard.tsx'), 'utf8');
-  ok(dash.includes('creditGateDecision({'), 'dashboard memanggil creditGateDecision');
-  ok(dash.includes("{ creditConfirmed: true }"), 'tombol konfirmasi meneruskan override eksplisit');
-  ok(dash.includes("{ fromSampleAutoStart: true }"), 'auto-start contoh eksplisit melewati gerbang');
+  ok(!dash.includes('creditGateDecision'), 'dashboard tidak lagi memanggil creditGateDecision');
+  ok(!dash.includes('showCreditConfirm'), 'banner konfirmasi kredit pra-run hilang');
+  ok(!dash.includes('Perkiraan biaya analisis'), 'angka estimasi pra-run tidak ditampilkan');
+  ok(!dash.includes('creditsCeil'), 'plafon estimasi kredit tidak dirender');
+  ok(dash.includes('consumeDedActual('), 'pemotongan aktual sesudah pipeline sukses terpasang');
   ok(
-    dash.includes("preRunEstimateStatus === 'loading'") && dash.includes('disabled={isAnalyzing || !selectedFile ||'),
-    'tombol Jalankan nonaktif selama estimasi dihitung',
-  );
-  ok(
-    !dash.includes("preRunEstimateStatus === 'ready' &&\n      preRunEstimate &&\n      costEstimateNeedsConfirmation(preRunEstimate.estimate) &&\n      !creditConfirmed"),
-    'gerbang lama berbasis status ready saja sudah hilang',
+    dash.includes('disabled={isAnalyzing || !selectedFile}'),
+    'tombol Jalankan tidak lagi ditahan status estimasi',
   );
 }
 

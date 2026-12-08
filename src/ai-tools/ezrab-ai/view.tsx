@@ -268,8 +268,7 @@ import './ezrab-ai-chat.css';
 import './markdown.css';
 import '../../ai-credits/ai-credits.css';
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
-import { estimateReservationCredits, meterTexts } from '../../ai-credits/tokenMetering';
-import { CreditEstimateBadge } from '../../ai-credits/components/CreditEstimateBadge';
+import { meterTexts } from '../../ai-credits/tokenMetering';
 import { CreditBalance } from '../../ai-credits/components/CreditBalance';
 import { CreditTopUpModal } from '../../ai-credits/components/CreditTopUpModal';
 // Perintah deterministik kelompok 1–5 (2026-11-17): callback ctx view.
@@ -592,23 +591,12 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
   const [attached, setAttached] = useState<TextAttachment | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   // --- AI Credits (simulasi frontend) ---
-  const { balance, source, consume, topUp, setPlan } = useCreditSimulation();
-  const [creditConfirm, setCreditConfirm] = useState<{ estimate: number; pending: () => void } | null>(null);
+  const { balance, source, consumeActual, topUp, setPlan } = useCreditSimulation();
   const [creditTopUpOpen, setCreditTopUpOpen] = useState(false);
-  // Estimasi kredit LIVE berbasis token (Amendemen Spec Billing v1.1):
-  // token masuk = riwayat percakapan + draf saat ini, token keluar =
-  // tunjangan reservation. Settlement sesudah jawaban memakai token
-  // aktual teks terkirim + teks jawaban (lihat titik debit di submit()).
-  const liveReservationCredits = estimateReservationCredits(
-    [...messages.map((m) => m.content), input].join('\n'),
-  );
-  const chatEstimate = {
-    min: liveReservationCredits,
-    max: liveReservationCredits,
-    feature: 'chat-ai' as const,
-    model: mode === 'fast' ? 'FAST' : 'ADVANCED',
-    isCalibratedDraft: true,
-  };
+  // Kredit (keputusan owner 2026-12-08): TIDAK ada estimasi pra-kirim
+  // dan TIDAK ada gerbang saldo sebelum kirim — kirim selalu berjalan,
+  // pemotongan dilakukan sesudah AI bekerja sebesar pemakaian aktual
+  // (lihat titik debit di submit()).
   const [listening, setListening] = useState(false);
   /** Game Space overlay — opened by the `game` command, closed back to chat. */
   const [gameSpaceOpen, setGameSpaceOpen] = useState(false);
@@ -2958,7 +2946,6 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     setHistoryOpen(false);
     setMenuOpen(false);
     setBusy(false);
-    setCreditConfirm(null);
     setAwaitingNeeds(false);
     setAwaitingChoice(false);
     setAwaitingSubtype(false);
@@ -3291,20 +3278,9 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
     } catch {
       /* rencana gagal ≠ kirim gagal */
     }
-    const needsAi = forcedAi || (!(preRouted.localOnly && preRouted.intent !== 'UNKNOWN') && !preRouted.needsClarification);
-    // Gerbang saldo memakai estimasi reservation berbasis token
-    // (riwayat + pesan ini + tunjangan token keluar) — bukan tarif flat.
-    const reservationEstimate = estimateReservationCredits(
-      [...messagesRef.current.map((m) => m.content), msg].join('\n'),
-    );
-    if (needsAi && !navHit && balance.total < reservationEstimate) {
-      // Saldo simulasi tidak cukup → dialog konfirmasi (bukan blokir diam-diam).
-      setCreditConfirm({
-        estimate: reservationEstimate,
-        pending: () => { setCreditConfirm(null); forceAiRef.current = forcedAi; void submit(text, opts); },
-      });
-      return;
-    }
+    // Kredit (owner 2026-12-08): tidak ada gerbang estimasi/saldo
+    // pra-kirim — kirim berjalan apa adanya (termasuk saldo simulasi
+    // 0); pemotongan pemakaian aktual terjadi sesudah jawaban.
     const att = echo ? attached : null;
     /* Lampiran file teks: isinya dikirim sebagai blok konteks terdelimitasi
      * bersama pesan lewat jalur service.send yang sama (tanpa endpoint
@@ -4170,7 +4146,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
               try {
                 const res = await dokumenAiService.chat({ documentText: doc.text, fileName: doc.fileName, mode: 'SUMMARY' });
                 if (!res.success) { post(`Ringkasan "${fileName}" gagal (${res.errorCode ?? 'ERROR'}): ${res.message ?? 'coba lagi lewat AI Document.'}`); return; }
-                consume('ai-document', tariffFor('ai-document/simple').max, `AI Document (summary): ${fileName.slice(0, 50)}`);
+                consumeActual('ai-document', tariffFor('ai-document/simple').max, `AI Document (summary): ${fileName.slice(0, 50)}`);
                 let out = `Ringkasan "${fileName}":\n\n${res.reply ?? ''}`;
                 if (res.partial) out += '\n\n(Catatan: ringkasan ini hanya mencakup SEBAGIAN dokumen.)';
                 if (res.truncated) out += '\n\n(Catatan: sebagian teks dokumen dipotong karena batas.)';
@@ -4590,14 +4566,28 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       const sentInputText = [...next.slice(0, -1).map((m) => m.content), content].join('\n');
       const metered = meterTexts(sentInputText, res.reply ?? '');
       const simUsed = metered.credits;
+      // Langsung potong pemakaian aktual (owner 2026-12-08): saldo
+      // kurang → terpotong seadanya (lantai 0) + pemberitahuan jujur
+      // saldo habis, tanpa angka estimasi. Chip kredit menampilkan
+      // jumlah yang BENAR-BENAR terpotong.
       let charged = false;
+      let chargedCredits = 0;
       debitChatCreditOnSuccess(res, () => {
-        charged = consume('chat-ai', simUsed, `Chat AI (${mode === 'fast' ? 'Cepat' : 'Mendalam'}): ${msg.slice(0, 60)} · ±${metered.tokensIn.toLocaleString('id-ID')} token masuk, ±${metered.tokensOut.toLocaleString('id-ID')} token keluar (estimasi simulasi)`, {
+        const r = consumeActual('chat-ai', simUsed, `Chat AI (${mode === 'fast' ? 'Cepat' : 'Mendalam'}): ${msg.slice(0, 60)} · ±${metered.tokensIn.toLocaleString('id-ID')} token masuk, ±${metered.tokensOut.toLocaleString('id-ID')} token keluar (simulasi)`, {
           model: mode === 'fast' ? 'FAST' : 'ADVANCED',
           tokensIn: metered.tokensIn,
           tokensOut: metered.tokensOut,
           weightedTokens: metered.weightedTokens,
         });
+        chargedCredits = r.charged;
+        charged = r.charged > 0;
+        if (r.shortfall > 0) {
+          notificationBus.publish({
+            type: 'info',
+            title: 'Saldo kredit habis',
+            message: `Pemakaian jawaban ini ${simUsed.toLocaleString('id-ID')} kredit — terpotong ${r.charged.toLocaleString('id-ID')} kredit, saldo kini 0. Top-up untuk melanjutkan.`,
+          });
+        }
       });
       // Plan operasi yang dibuat tool propose_* selama pengiriman ini:
       // lampirkan kartu konfirmasinya ke balon jawaban (plan pertama) dan
@@ -4851,7 +4841,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         fromAi: true,
         model: (res as any).model,
         ts: Date.now(),
-        creditsUsed: res.success && charged ? simUsed : undefined,
+        creditsUsed: res.success && charged ? chargedCredits : undefined,
         planId: newPlans[0]?.id,
         // Tombol Lanjut advisory (angka sama persis dengan jawaban —
         // param tombol mereproduksi total dari mesin).
@@ -7598,9 +7588,6 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       <div className="ezchat2-foot">
         {t('ai.chat.foot_disclaimer')}
       </div>
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: 6 }}>
-        <CreditEstimateBadge estimate={chatEstimate} />
-      </div>
     </div>
   );
 
@@ -8371,32 +8358,6 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       {messages.length > 0 && composer(false)}
       </div>{/* /.ezchat2-main */}
 
-      {/* ===== Dialog saldo tidak cukup (simulasi) ===== */}
-      {creditConfirm && (
-        <div className="aic-modal-veil" onClick={() => setCreditConfirm(null)} role="dialog" aria-modal="true" aria-label="Saldo kredit tidak cukup">
-          <div className="aic-modal aic" onClick={(e) => e.stopPropagation()}>
-            <h3>Saldo kredit tidak cukup</h3>
-            <p className="aic-sub">
-              Mode {mode === 'fast' ? t('ai.chat.mode_fast') : t('ai.chat.mode_deep')} membutuhkan estimasi hingga{' '}
-              <strong>{creditConfirm.estimate} kredit (simulasi)</strong>, sedangkan saldo
-              simulasi Anda {balance.total.toLocaleString('id-ID')} kredit.
-            </p>
-            <div className="aic-confirm-list">
-              <div className="row"><span>Estimasi pemakaian</span><strong>{creditConfirm.estimate} kredit</strong></div>
-              <div className="row"><span>Saldo simulasi</span><strong>{balance.total.toLocaleString('id-ID')} kredit</strong></div>
-            </div>
-            <div className="aic-modal-actions">
-              <button type="button" className="aic-btn-ghost" onClick={() => setCreditConfirm(null)}>{t('common.batal')}</button>
-              <button type="button" className="aic-btn-ghost" onClick={() => { setCreditConfirm(null); setCreditTopUpOpen(true); }}>
-                Top-up (simulasi)
-              </button>
-              <button type="button" className="aic-btn-primary" onClick={() => creditConfirm.pending()}>
-                Tetap kirim
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {/* ===== Dialog konfirmasi hapus percakapan (D-48, Batch E) =====
           Pola dialog in-app yang sama dengan Batch A (D-68/D-84).
           Mutasi hapus hanya berjalan dari tombol "Hapus" di sini. */}

@@ -15,11 +15,6 @@ export function formatRupiah(n: number): string {
   return `Rp${Math.round(n).toLocaleString('id-ID')}`;
 }
 
-export function formatEstimateRange(min: number, max: number): string {
-  if (min === max) return formatCredits(min);
-  return `${Math.round(min).toLocaleString('id-ID')}–${Math.round(max).toLocaleString('id-ID')} kredit`;
-}
-
 export function formatDateTime(iso: string): string {
   try {
     return new Date(iso).toLocaleString('id-ID', {

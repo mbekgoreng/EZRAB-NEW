@@ -122,7 +122,9 @@ check('DED input: seksi Konfigurasi Analisis (dua kartu mode)',
 // RE-BASELINE v4 CIAMIK 2026-11-20 (ACC owner): kotak estimasi pindah
 // ke kartu sendiri .mk4-est; teks persetujuan lengkap di balik
 // "Selengkapnya" (showConsentFull).
-check('DED input: kartu estimasi kredit v4 + pengungkapan simulasi (K5/K6)', dedInput.includes('mk4-est') && dedInput.includes('(maksimum simulasi)') && dedInput.includes('aic-sim') && dedInput.includes('Selengkapnya') && !dedInput.includes('dedai-mk-est') && !dedInput.includes('Kompleksitas & Estimasi Kredit'));
+// RE-BASELINE 2026-12-08 (owner: estimasi dihapus, langsung potong):
+// kartu estimasi v4 hilang — pin dibalik menjadi ketiadaan.
+check('DED input: tanpa kartu estimasi kredit v4 (langsung potong)', !dedInput.includes('mk4-est') && !dedInput.includes('(maksimum simulasi)') && !dedInput.includes('showConsentFull') && !dedInput.includes('creditApproved'));
 check('DED input: tarif dari ai-credits/config (tariffFor, tanpa hardcode ulang)', dedInput.includes('tariffFor'));
 // RE-BASELINE REBUILD 2026-11-19 (K4, ACC owner): CTA pindah dari tombol
 // besar lebar penuh v2.3 (dedai-v23-start) ke tombol kanan-bawah sebaris

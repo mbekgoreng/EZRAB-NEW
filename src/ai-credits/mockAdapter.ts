@@ -101,44 +101,61 @@ function nextId(prefix: string): string {
  *   pemakaian (satu pekerjaan AI tidak terpotong dua kali — retry/klik
  *   ganda pada referensi yang sama adalah no-op yang melaporkan false;
  *   audit FINISH WS-B: sebelumnya dua consume dengan jobReference sama
- *   memotong dua kali),
- * - saldo tidak cukup.
- * Pemanggil wajib menampilkan konfirmasi/penolakan. Pemakaian tanpa
- * jobReference tetap diizinkan (jalur lama) tetapi tidak terlindungi
- * idempotency — pemanggil baru WAJIB mengisinya.
+ *   memotong dua kali).
+ * Saldo tidak cukup BUKAN lagi penolakan (keputusan owner 2026-12-08:
+ * langsung potong pemakaian aktual) — potong seadanya sampai lantai 0,
+ * kekurangan dilaporkan lewat ConsumeActualResult.shortfall.
+ * Pemakaian tanpa jobReference tetap diizinkan (jalur lama) tetapi
+ * tidak terlindungi idempotency — pemanggil baru WAJIB mengisinya.
  */
-export function mockConsume(
+export interface ConsumeActualResult {
+  /** Kredit yang benar-benar terpotong (0 bila terblokir/tidak ada saldo). */
+  charged: number;
+  /** Kekurangan terhadap pemakaian aktual (credits − charged). */
+  shortfall: number;
+  /** Alasan tidak terpotong sama sekali selain saldo: gerbang paket / duplikat / tidak valid. */
+  blocked?: 'feature-locked' | 'duplicate' | 'invalid';
+}
+
+/**
+ * Potong kredit sebesar pemakaian AKTUAL sesudah AI bekerja
+ * (keputusan owner 2026-12-08: "estimasi hapus aja jadi langsung
+ * kepotong saja" — tidak ada estimasi/gerbang pra-kirim).
+ * Saldo kurang → potong seadanya sampai lantai 0 (tidak negatif),
+ * kekurangan dilaporkan sebagai shortfall agar UI memberi tahu jujur
+ * bahwa saldo habis. Gerbang paket & idempotency jobReference tetap
+ * menolak penuh (charged 0).
+ */
+export function mockConsumeActual(
   feature: AiFeature,
   credits: number,
   description: string,
   opts: { model?: string; jobReference?: string; tokensIn?: number; tokensOut?: number; weightedTokens?: number } = {}
-): boolean {
-  // Gerbang efektif (2026-12-03): lapisan ini HANYA melayani saldo
-  // simulasi (mode demo) — gerbang mengikuti paket simulasi aktif
-  // (default demo Pro membuka DED + AI Document; beralih ke
-  // Free/Starter mengunci lagi dengan pesan). Akun nyata tidak
-  // pernah melewati fungsi ini (server/unavailable ditangani
-  // useCreditSimulation).
+): ConsumeActualResult {
   if (
     (feature === 'chat-ai' || feature === 'ded-ai' || feature === 'ai-document') &&
     !resolveAiFeatureGate(state.plan, feature, 'simulation').allowed
   ) {
-    return false;
+    return { charged: 0, shortfall: Math.max(0, credits), blocked: 'feature-locked' };
   }
-  if (!Number.isInteger(credits) || credits <= 0) return false;
+  if (!Number.isInteger(credits) || credits <= 0) {
+    return { charged: 0, shortfall: 0, blocked: 'invalid' };
+  }
   if (
     opts.jobReference &&
     state.ledger.some((e) => e.jobReference === opts.jobReference && e.credits < 0)
   ) {
-    return false;
+    return { charged: 0, shortfall: 0, blocked: 'duplicate' };
   }
   const total = state.subscription + state.topup + state.bonus;
-  if (credits > total) return false;
+  const charged = Math.min(credits, total);
+  const shortfall = credits - charged;
+  if (charged <= 0) return { charged: 0, shortfall };
   // Urutan konsumsi KANONIS server (Phase 5.1 Policy Lock,
   // api/_lib/creditAllocation.js — K5 Gelombang 2): langganan →
   // bonus → top-up. Urutan lama (bonus → topup → langganan)
   // berlawanan dengan server dan sudah diganti.
-  let rest = credits;
+  let rest = charged;
   for (const k of ['subscription', 'bonus', 'topup'] as const) {
     const take = Math.min(state[k], rest);
     state[k] -= take;
@@ -150,8 +167,8 @@ export function mockConsume(
     at: nowIso(),
     feature,
     model: opts.model,
-    description,
-    credits: -credits,
+    description: shortfall > 0 ? `${description} (saldo habis — terpotong sebagian ${charged} dari ${credits} kredit)` : description,
+    credits: -charged,
     status: 'simulated',
     jobReference: opts.jobReference,
     tokensIn: opts.tokensIn,
@@ -159,7 +176,16 @@ export function mockConsume(
     weightedTokens: opts.weightedTokens,
   });
   notify();
-  return true;
+  return { charged, shortfall };
+}
+
+export function mockConsume(
+  feature: AiFeature,
+  credits: number,
+  description: string,
+  opts: { model?: string; jobReference?: string; tokensIn?: number; tokensOut?: number; weightedTokens?: number } = {}
+): boolean {
+  return mockConsumeActual(feature, credits, description, opts).charged > 0;
 }
 
 /**
