@@ -187,12 +187,19 @@ check('Status akhir tercatat disetujui Direksi', finalApprovalForProject(state, 
 
 // --- Pin permukaan UI --------------------------------------------------------
 const panel = read('src/components/auth/RoleLoginPanel.tsx');
-check('Panel: grid auto-fit 2 kolom lebar', panel.includes('repeat(auto-fit, minmax(min(300px, 100%), 1fr))'));
+// ROLEPANELFIT (pin berubah, alasan tertulis): grid pindah ke
+// role-panel.css (kelas .role-grid) saat panel dibuat menyesuaikan
+// luas layar — aturan auto-fit 2 kolomnya sama.
+const panelCss = read('src/components/auth/role-panel.css');
+check('Panel: grid auto-fit 2 kolom lebar', panelCss.includes('repeat(auto-fit, minmax(min(300px, 100%), 1fr))'));
 check('Panel: baris kemampuan nyata per kartu', panel.includes('role.capabilityLine'));
 check('Panel: strip klien terpisah + masuk sebagai klien', panel.includes("t('auth.klien_judul')") && panel.includes("storeTryoutRole('CLIENT')"));
 check('Panel: Direksi memakai ubin inisial (tanpa gambar karangan)', panel.includes('ROLE_INITIALS') && panel.includes("direksi: 'DR'"));
 const routePage = read('src/components/auth/AuthRoutePage.tsx');
-check('Kartu role lebih lebar 880px', routePage.includes("width: 'min(880px, 100%)'"));
+// ROLEPANELFIT (pin berubah, alasan tertulis): lebar kini dibatasi
+// 94vw + tinggi maks 92dvh agar kotak menyesuaikan luas layar dan
+// strip Klien tidak terpotong (perintah owner 2026-12-09).
+check('Kartu role lebih lebar 880px', routePage.includes("width: 'min(880px, 94vw)'") && routePage.includes("maxHeight: '92dvh'"));
 
 const rabView = read('src/components/rab/RabEstimasiView.tsx');
 // Fix46-B (pin berubah, alasan tertulis): cabang usulan kini membaca

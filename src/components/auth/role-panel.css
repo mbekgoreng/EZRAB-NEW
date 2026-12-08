@@ -1,0 +1,155 @@
+/* ROLEPANELFIT 2026-12-09 — panel "Masuk Berdasarkan Role" menyesuaikan
+   luas layar: kartu dibatasi viewport (lihat ROLE_CARD di
+   AuthRoutePage), kepala + tautan kembali tetap terlihat, badan
+   menggulir internal hanya bila isi melebihi tinggi yang tersedia. */
+
+/* Koreksi owner 2026-12-09: "bg harus putih kotak putih jangan
+   sampe ada hitemnya" — panel role SELALU putih di kedua mode
+   aplikasi (menggeser adaptasi mode gelap sebelumnya khusus panel
+   ini). Token --ez-* di-pin ke nilai terang di lingkup panel
+   sehingga kartu modal putih, kartu role putih/abu sangat muda,
+   dan teks gelap terbaca (kontras ≥4,5:1) walau aplikasi gelap. */
+.sac-page.sac-page--role {
+  background: #FFFFFF;
+}
+
+.sac-page.sac-page--role::before {
+  background-image:
+    linear-gradient(rgba(37, 99, 235, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(37, 99, 235, 0.05) 1px, transparent 1px);
+}
+
+.sac-page.sac-page--role::after {
+  background:
+    radial-gradient(420px 300px at 18% 12%, rgba(147, 197, 253, 0.18), transparent 70%),
+    radial-gradient(380px 280px at 85% 85%, rgba(165, 243, 252, 0.14), transparent 70%);
+}
+
+.role-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  color-scheme: light;
+  --ez-color-surface: #FFFFFF;
+  --ez-color-surface-secondary: #F8FAFC;
+  --ez-color-surface-tertiary: #F1F5F9;
+  --ez-color-text-primary: #0F172A;
+  --ez-color-text-secondary: #526176;
+  --ez-color-text-body: #334155;
+  --ez-color-text-slate: #475569;
+  --ez-color-text-muted: #64748B;
+  --ez-color-border-soft: #EDF1F7;
+  --ez-color-border-line: #E2E8F0;
+  --ez-color-border-strong: #CBD5E1;
+  --ez-color-primary: #2563EB;
+  --ez-color-on-primary: #FFFFFF;
+  --ez-hue-blue-text-deep: #1E40AF;
+  --ez-hue-blue-border: #BFDBFE;
+  --ez-hue-rose-bg: #FEF2F2;
+  --ez-hue-rose-border: #FECDD3;
+  --ez-hue-red-text: #991B1B;
+  --ez-hue-green-bg: #F0FDF4;
+  --ez-hue-green-border: #BBF7D0;
+  --ez-hue-green-text-deep: #166534;
+  --ez-hue-amber-bg: #FFFBEB;
+  --ez-hue-amber-text-dark: #92400E;
+}
+
+.role-panel-head {
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.role-panel-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  /* ruang untuk bayangan hover kartu agar tidak terpotong tepi gulir */
+  padding: 2px 2px 4px;
+  margin: -2px -2px -4px;
+}
+
+.role-panel-foot {
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ez-color-text-secondary);
+}
+
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 9px;
+}
+
+.role-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ez-color-border-soft);
+  background: var(--ez-color-surface-tertiary);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.role-card:hover {
+  border-color: var(--ez-color-primary);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.13);
+  transform: translateY(-1px);
+}
+
+/* Avatar karakter tampil UTUH: aset QS/Team berasio potret 1:2,
+   `contain` menjaga seluruh karakter di dalam bingkai (sebelumnya
+   `cover` memotongnya). */
+.role-avatar {
+  flex-shrink: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ez-color-surface-secondary);
+  position: relative;
+}
+
+.role-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  display: block;
+}
+
+.role-strip {
+  border: 1px dashed var(--ez-color-border-strong);
+  border-radius: 14px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .role-panel { gap: 10px; }
+  .role-panel-scroll { gap: 10px; }
+  .role-grid { gap: 8px; }
+  .role-card { gap: 10px; padding: 8px 10px; align-items: flex-start; }
+  .role-avatar { width: 40px !important; height: 50px !important; }
+  .role-name { font-size: 14px !important; }
+  .role-title { font-size: 12px !important; }
+  .role-desc { font-size: 12px !important; line-height: 1.45 !important; }
+  .role-cap { font-size: 12px !important; line-height: 1.4 !important; margin-top: 4px !important; }
+  .role-strip { padding: 10px 12px; }
+  .role-strip .role-strip-text { min-width: 100%; }
+  .role-strip .role-strip-btn { width: 100%; }
+}

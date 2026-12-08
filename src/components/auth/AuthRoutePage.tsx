@@ -31,15 +31,28 @@ interface AuthRoutePageProps {
   onBackToLanding: () => void;
 }
 
-const ROLE_CARD: React.CSSProperties = {
+export const ROLE_CARD: React.CSSProperties = {
   // Model role 2026-12-08: panel role lebih lebar — grid 2 kolom di
   // desktop (6 kartu + strip klien), 1 kolom di HP.
-  width: 'min(880px, 100%)',
-  background: 'var(--ez-color-surface)',
+  // ROLEPANELFIT 2026-12-09: kotak menyesuaikan luas layar — lebar
+  // dibatasi 94vw, tinggi maks 92dvh, badan menggulir internal
+  // (role-panel.css) sehingga strip Klien tidak pernah terpotong.
+  width: 'min(880px, 94vw)',
+  maxHeight: '92dvh',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+  // Koreksi owner 2026-12-09: panel role selalu PUTIH di kedua mode
+  // aplikasi — bukan token permukaan bertema.
+  background: '#FFFFFF',
   borderRadius: '18px',
   boxShadow: '0 24px 70px -18px rgba(37, 99, 235, 0.35), 0 10px 24px rgba(15, 23, 42, 0.12)',
-  padding: '28px 30px',
+  padding: '18px 22px 14px',
   position: 'relative',
+  // margin auto vertikal: terpusat aman — bila isi setinggi kartu,
+  // tepi atas tetap terjangkau (tidak terpotong oleh flex centering).
+  marginTop: 'auto',
+  marginBottom: 'auto',
 };
 
 const ROLE_CLOSE: React.CSSProperties = {
@@ -49,9 +62,11 @@ const ROLE_CLOSE: React.CSSProperties = {
   width: 36,
   height: 36,
   borderRadius: '50%',
-  border: '1px solid var(--ez-color-border-line)',
-  background: 'var(--ez-color-surface)',
-  color: 'var(--ez-color-text-muted)',
+  // Panel role selalu putih (koreksi owner 2026-12-09): tombol tutup
+  // ikut putih dengan ikon slate gelap di kedua mode.
+  border: '1px solid #E2E8F0',
+  background: '#FFFFFF',
+  color: '#64748B',
   display: 'grid',
   placeItems: 'center',
   cursor: 'pointer',
@@ -71,7 +86,7 @@ export const AuthRoutePage: React.FC<AuthRoutePageProps> = ({
     // di backdrop .sac-page varian route; X menempel di kartu dan
     // kembali ke beranda; panel sendiri punya jalan kembali ke form.
     return (
-      <div className="sac-page">
+      <div className="sac-page sac-page--role" style={{ justifyContent: 'flex-start' }}>
         <div style={ROLE_CARD}>
           <button
             type="button"

@@ -12,6 +12,7 @@ import { storeTryoutRole } from '../../roles/serverRoleTryout';
 import { useI18n } from '../../i18n';
 import { isSupabaseReadyForAuth } from '../../auth/authMode';
 import { SupabaseLoginPanel } from './SupabaseLoginPanel';
+import './role-panel.css';
 
 /** Gambar peran (generate AI, gaya seragam: helm putih + rompi biru). */
 const ROLE_IMAGES: Partial<Record<RoleId, string>> = {
@@ -20,8 +21,10 @@ const ROLE_IMAGES: Partial<Record<RoleId, string>> = {
   kontraktor: '/images/roles/role-kontraktor.webp',
   konsultan: '/images/roles/role-konsultan.webp',
   team: '/images/roles/role-team.webp',
-  // Direksi (2026-12-08) belum punya aset gambar — kartu memakai ubin
-  // inisial, bukan gambar karangan.
+  // Direksi (2026-12-09, koreksi owner "yang direksi gada"): karakter
+  // berhelm putih + blazer navy memegang tablet grafik, gaya sama
+  // dengan lima avatar lain — menggantikan ubin inisial DR.
+  direksi: '/images/roles/role-direksi.webp',
 };
 
 const ROLE_INITIALS: Record<RoleId, string> = {
@@ -37,14 +40,16 @@ const RoleAvatar: React.FC<{ roleId: RoleId; size: number }> = ({ roleId, size }
   const src = ROLE_IMAGES[roleId];
   if (src) {
     return (
-      <img
-        src={src}
-        alt=""
-        style={{
-          width: `${size}px`, height: `${size}px`, borderRadius: '10px', flexShrink: 0,
-          objectFit: 'cover', objectPosition: 'top center', background: '#eef2f7',
-        }}
-      />
+      <div
+        className="role-avatar"
+        // Bingkai lebih tinggi dari lebar: karakter potret tampil
+        // utuh dan cukup besar; aset persegi tetap utuh di tengah.
+        style={{ width: `${size}px`, height: `${Math.round(size * 1.25)}px` }}
+      >
+        {/* contain (role-panel.css): karakter tampil utuh — aset
+            QS/Team potret 1:2 sebelumnya terpotong oleh cover. */}
+        <img src={src} alt="" />
+      </div>
     );
   }
   return (
@@ -52,7 +57,7 @@ const RoleAvatar: React.FC<{ roleId: RoleId; size: number }> = ({ roleId, size }
       aria-hidden
       style={{
         width: `${size}px`, height: `${size}px`, borderRadius: '10px', flexShrink: 0,
-        display: 'grid', placeItems: 'center', background: '#fef3c7', color: '#b45309',
+        display: 'grid', placeItems: 'center', background: 'var(--ez-hue-amber-bg)', color: 'var(--ez-hue-amber-text-dark)',
         fontWeight: 800, fontSize: `${Math.round(size * 0.34)}px`,
       }}
     >
@@ -61,8 +66,10 @@ const RoleAvatar: React.FC<{ roleId: RoleId; size: number }> = ({ roleId, size }
   );
 };
 
-/** Satu aksen biru login untuk semua kartu role (bahasa desain login EZRAB). */
-const ROLE_BLUE = '#2563eb';
+/** Satu aksen biru login untuk semua kartu role (bahasa desain login EZRAB).
+ *  Token bertema: kontras ≥4,5:1 di terang (#1E40AF), gelap (#93C5FD),
+ *  dan tema premium — hex tetap #2563eb gagal di gelap/premium. */
+const ROLE_BLUE = 'var(--ez-hue-blue-text-deep)';
 
 interface RoleLoginPanelProps {
   onSuccess: () => void;
@@ -145,42 +152,45 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {/* Title — disamakan dengan desain login: terpusat, badge biru */}
-      <div style={{ textAlign: 'center' }}>
+    <div className="role-panel">
+      {/* Title — disamakan dengan desain login: terpusat, badge biru.
+          Kepala tetap terlihat; badan di bawahnya menggulir internal
+          hanya bila isi melebihi tinggi kartu (ROLEPANELFIT). */}
+      <div className="role-panel-head">
         <div
           style={{
             display: 'inline-flex',
             alignItems: 'center',
             gap: '6px',
-            fontSize: '10.5px',
+            fontSize: '11.5px',
             fontWeight: 800,
             letterSpacing: '0.06em',
-            color: '#1e40af',
-            background: '#eff6ff',
-            border: '1px solid #bfdbfe',
+            color: 'var(--ez-hue-blue-text-deep)',
+            background: 'var(--ez-color-surface-secondary)',
+            border: '1px solid var(--ez-hue-blue-border)',
             padding: '4px 10px',
             borderRadius: '999px',
-            marginBottom: '10px',
+            marginBottom: '6px',
           }}
         >
           {t('auth.mode_demo')}
         </div>
-        <h3 style={{ fontSize: '22px', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.02em', margin: '0 0 6px' }}>
+        <h3 style={{ fontSize: '20px', fontWeight: 800, color: 'var(--ez-color-text-primary)', letterSpacing: '-0.02em', margin: '0 0 4px' }}>
           {t('auth.judul_role')}
         </h3>
-        <p style={{ fontSize: '13px', color: '#64748b', margin: 0, lineHeight: 1.55 }}>
+        <p style={{ fontSize: '13px', color: 'var(--ez-color-text-secondary)', margin: 0, lineHeight: 1.5 }}>
           {selectedRole ? `${t('auth.masukkan_pin_untuk')} ${ROLE_ACCOUNTS.find((r) => r.id === selectedRole)?.name}.` : t('auth.subjudul_role')}
         </p>
       </div>
 
+      <div className="role-panel-scroll">
       {/* Feedback */}
       {error && (
         <div
           style={{
             display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '10px 12px',
-            backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px',
-            color: '#991b1b', fontSize: '12.5px', lineHeight: 1.4,
+            backgroundColor: 'var(--ez-hue-rose-bg)', border: '1px solid var(--ez-hue-rose-border)', borderRadius: '8px',
+            color: 'var(--ez-hue-red-text)', fontSize: '12.5px', lineHeight: 1.4,
           }}
         >
           <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -191,8 +201,8 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
         <div
           style={{
             display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '10px 12px',
-            backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px',
-            color: '#166534', fontSize: '12.5px', lineHeight: 1.4,
+            backgroundColor: 'var(--ez-hue-green-bg)', border: '1px solid var(--ez-hue-green-border)', borderRadius: '8px',
+            color: 'var(--ez-hue-green-text-deep)', fontSize: '12.5px', lineHeight: 1.4,
           }}
         >
           <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
@@ -204,45 +214,24 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
         <>
           {/* Role selection grid — model role 2026-12-08: desktop 2
               kolom lebar (6 kartu), HP 1 kolom lewat auto-fit. */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))',
-              gap: '10px',
-            }}
-          >
+          <div className="role-grid">
             {ROLE_ACCOUNTS.map((role) => {
               const color = ROLE_BLUE;
               return (
                 <button
                   key={role.id}
                   type="button"
+                  className="role-card"
                   onClick={() => handleSelectRole(role.id)}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: '14px', textAlign: 'left',
-                    padding: '12px 14px', borderRadius: '12px',
-                    border: '1px solid transparent', background: '#eef2f7', cursor: 'pointer',
-                    transition: 'all 0.15s',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = color;
-                    e.currentTarget.style.boxShadow = `0 4px 14px ${color}22`;
-                    e.currentTarget.style.transform = 'translateY(-1px)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = 'transparent';
-                    e.currentTarget.style.boxShadow = 'none';
-                    e.currentTarget.style.transform = 'translateY(0)';
-                  }}
                 >
-                  <RoleAvatar roleId={role.id} size={56} />
+                  <RoleAvatar roleId={role.id} size={48} />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{role.name}</div>
-                    <div style={{ fontSize: '11.5px', fontWeight: 600, color }}>{role.title}</div>
-                    <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px', lineHeight: 1.4 }}>
+                    <div className="role-name" style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{role.name}</div>
+                    <div className="role-title" style={{ fontSize: '12px', fontWeight: 700, color }}>{role.title}</div>
+                    <div className="role-desc" style={{ fontSize: '12.5px', color: 'var(--ez-color-text-secondary)', marginTop: '2px', lineHeight: 1.45 }}>
                       {role.description}
                     </div>
-                    <div style={{ fontSize: '11px', color: '#475569', marginTop: '6px', lineHeight: 1.4 }}>
+                    <div className="role-cap" style={{ fontSize: '12px', color: 'var(--ez-color-text-slate)', marginTop: '5px', lineHeight: 1.4 }}>
                       {role.capabilityLine} · PIN demo
                     </div>
                   </div>
@@ -250,29 +239,25 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
               );
             })}
           </div>
-          <p style={{ fontSize: '11px', color: '#94a3b8', margin: 0, lineHeight: 1.5 }}>
+          <p style={{ fontSize: '12px', color: 'var(--ez-color-text-secondary)', margin: 0, lineHeight: 1.5 }}>
             {t('auth.pilih_role_desc')}
           </p>
 
           {/* Strip klien terpisah — bukan kartu PIN demo. */}
-          <div
-            style={{
-              border: '1px dashed #cbd5e1', borderRadius: '14px', padding: '14px 16px',
-              display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ flex: 1, minWidth: '220px' }}>
-              <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{t('auth.klien_judul')}</div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px', lineHeight: 1.5 }}>
+          <div className="role-strip">
+            <div className="role-strip-text" style={{ flex: 1, minWidth: '220px' }}>
+              <div style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{t('auth.klien_judul')}</div>
+              <div style={{ fontSize: '12.5px', color: 'var(--ez-color-text-secondary)', marginTop: '2px', lineHeight: 1.5 }}>
                 {t('auth.klien_desc')}
               </div>
             </div>
             <button
               type="button"
+              className="role-strip-btn"
               onClick={handleEnterAsClient}
               style={{
                 padding: '10px 18px', borderRadius: '999px', border: 'none',
-                background: '#2563eb', color: '#ffffff', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
+                background: 'var(--ez-color-primary)', color: 'var(--ez-color-on-primary)', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
               }}
             >
               {t('auth.masuk_klien')}
@@ -290,20 +275,20 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
                 style={{
                   display: 'flex', alignItems: 'center', gap: '12px',
                   padding: '12px 14px', borderRadius: '12px',
-                  background: '#eff6ff', border: '1px solid #bfdbfe',
+                  background: 'var(--ez-color-surface-secondary)', border: '1px solid var(--ez-hue-blue-border)',
                 }}
               >
                 <RoleAvatar roleId={role.id} size={40} />
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>{role.name}</div>
-                  <div style={{ fontSize: '11.5px', color: '#64748b' }}>{role.title}</div>
+                  <div className="role-name" style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{role.name}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--ez-color-text-secondary)' }}>{role.title}</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => { setSelectedRole(null); setPin(''); setError(null); }}
                   style={{
-                    background: 'none', border: 'none', color: '#64748b', cursor: 'pointer',
-                    display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', fontWeight: 600,
+                    background: 'none', border: 'none', color: 'var(--ez-color-text-body)', cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12.5px', fontWeight: 600,
                   }}
                 >
                   <ArrowLeft size={14} /> {t('auth.kembali')}
@@ -315,7 +300,7 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
           {/* PIN form */}
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
-              <label style={{ fontSize: '12px', fontWeight: 600, color: '#334155', display: 'block', marginBottom: '8px' }}>
+              <label style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--ez-color-text-body)', display: 'block', marginBottom: '8px' }}>
                 {t('auth.pin_placeholder')}
               </label>
               <div style={{ position: 'relative' }}>
@@ -330,22 +315,22 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
                   maxLength={6}
                   style={{
                     width: '100%', height: '52px', padding: '0 14px 0 44px',
-                    borderRadius: '10px', border: '1px solid transparent', background: '#eef2f7',
+                    borderRadius: '10px', border: '1px solid var(--ez-color-border-line)', background: 'var(--ez-color-surface-tertiary)',
                     fontSize: '22px', fontWeight: 700, letterSpacing: '0.5em', textAlign: 'center',
-                    color: '#0f172a', outline: 'none',
+                    color: 'var(--ez-color-text-primary)', outline: 'none',
                   }}
                   onFocus={(e) => {
-                    e.currentTarget.style.borderColor = '#2563eb';
+                    e.currentTarget.style.borderColor = 'var(--ez-color-primary)';
                     e.currentTarget.style.boxShadow = '0 0 0 3px rgba(37, 99, 235, 0.15)';
                   }}
                   onBlur={(e) => {
-                    e.currentTarget.style.borderColor = 'transparent';
+                    e.currentTarget.style.borderColor = 'var(--ez-color-border-line)';
                     e.currentTarget.style.boxShadow = 'none';
                   }}
                 />
                 <Fingerprint
                   size={20}
-                  style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8', pointerEvents: 'none' }}
+                  style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: 'var(--ez-color-text-muted)', pointerEvents: 'none' }}
                 />
               </div>
               {/* PIN dots */}
@@ -355,7 +340,7 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
                     key={i}
                     style={{
                       width: '12px', height: '12px', borderRadius: '50%',
-                      background: i < pin.length ? '#2563eb' : '#e2e8f0',
+                      background: i < pin.length ? 'var(--ez-hue-blue-text-deep)' : 'var(--ez-color-border-strong)',
                       transition: 'background 0.15s',
                     }}
                   />
@@ -368,9 +353,9 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
               disabled={loading || pin.length !== 6}
               style={{
                 width: '100%', height: '44px', marginTop: '4px',
-                background: 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #38bdf8 130%)',
+                background: 'linear-gradient(135deg, #1d4ed8 0%, #2563eb 60%, #38bdf8 160%)',
                 opacity: loading || pin.length !== 6 ? 0.65 : 1,
-                color: '#ffffff', border: 'none', borderRadius: '22px',
+                color: 'var(--ez-color-on-primary)', border: 'none', borderRadius: '22px',
                 fontSize: '14.5px', fontWeight: 800,
                 cursor: loading || pin.length !== 6 ? 'not-allowed' : 'pointer',
                 transition: 'background 0.2s, transform 0.15s, opacity 0.2s',
@@ -385,12 +370,14 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
         </>
       )}
 
-      {/* Back link */}
-      <div style={{ textAlign: 'center', fontSize: '12.5px', color: '#64748b', marginTop: '2px' }}>
+      </div>
+
+      {/* Back link — kaki tetap terlihat di bawah area gulir */}
+      <div className="role-panel-foot">
         <button
           type="button"
           onClick={onBackToLogin}
-          style={{ color: '#2563eb', fontWeight: 650, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+          style={{ color: 'var(--ez-hue-blue-text-deep)', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
         >
           ← {t('auth.masuk')} / {t('auth.daftar')}
         </button>
