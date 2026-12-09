@@ -7,7 +7,7 @@ import {
   classifyOtpError,
   googleOAuthRedirectTo,
   isRepeatedSignupUser,
-  markOAuthReturnPending,
+  startGoogleOAuth,
   toAuthFormError,
 } from '../components/auth/authFormShared';
 
@@ -270,19 +270,23 @@ export async function signInWithGoogleOAuth(): Promise<{ error: AuthFormError | 
   if (!client) {
     return { error: toAuthFormError('Konfigurasi Supabase tidak ditemukan.') };
   }
-  try {
-    // AUTHGOOGLE: tandai kembali-dari-OAuth agar kartu auth langsung
-    // masuk aplikasi sesudah sesi terbentuk; redirect mengikuti
-    // origin host aktif + /masuk (bukan hardcode satu host).
-    markOAuthReturnPending();
-    const { error } = await client.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        redirectTo: googleOAuthRedirectTo(),
-      },
-    });
-    return { error: error ? toAuthFormError(error) : null };
-  } catch (e) {
-    return { error: toAuthFormError(e as Error) };
-  }
+  // GOOGLEFIX (2026-12-09): jangan navigasi buta ke URL authorize —
+  // provider yang belum aktif dibalas Supabase sebagai halaman JSON
+  // mentah di luar aplikasi (kegagalan live Push #49). Minta URL
+  // dengan skipBrowserRedirect, periksa lebih dulu, navigasi hanya
+  // bila provider terbukti aktif; selain itu pesan jujur di aplikasi.
+  // Redirect mengikuti origin host aktif + /masuk (bukan hardcode).
+  const started = await startGoogleOAuth({
+    requestAuthorizeUrl: async () => {
+      const { data, error } = await client.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: googleOAuthRedirectTo(),
+          skipBrowserRedirect: true,
+        },
+      });
+      return { url: data?.url ?? null, error: error ?? null };
+    },
+  });
+  return { error: started.ok ? null : new AuthFormError(started.info) };
 }

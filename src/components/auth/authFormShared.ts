@@ -150,6 +150,150 @@ export function displayNameOfUser(
 }
 
 /* ------------------------------------------------------------------ */
+/* GOOGLEFIX (2026-12-09): periksa URL authorize sebelum navigasi      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Kegagalan live Push #49: signInWithOAuth tanpa skipBrowserRedirect
+ * menavigasikan halaman penuh ke /auth/v1/authorize; provider yang
+ * belum aktif dibalas Supabase sebagai halaman JSON mentah
+ * ("Unsupported provider: provider is not enabled") sehingga
+ * pengguna keluar aplikasi dan pesan jujur tidak pernah tampil.
+ *
+ * Perbaikan: minta URL authorize dengan skipBrowserRedirect, lalu
+ * PERIKSA URL itu lebih dulu (fetch redirect manual):
+ * - redirect (opaqueredirect / 3xx) → provider aktif → navigasi.
+ * - respons JSON galat (mis. 400 validation_failed) → provider
+ *   belum aktif → pesan jujur di aplikasi, TANPA navigasi keluar.
+ * - kegagalan jaringan pemeriksaan → pesan jujur server tak
+ *   terjangkau, TANPA navigasi buta.
+ */
+export interface GoogleAuthorizeProbeResponse {
+  type?: string;
+  status: number;
+  text?: () => Promise<string>;
+}
+
+export type GoogleAuthorizeFetch = (
+  input: string,
+  init?: { method?: string; redirect?: string },
+) => Promise<GoogleAuthorizeProbeResponse>;
+
+export type GoogleAuthorizeProbe =
+  | { status: 'ready'; url: string }
+  | { status: 'unavailable'; info: AuthErrorInfo };
+
+/** Batas waktu pemeriksaan URL authorize (ms). */
+export const GOOGLE_AUTHORIZE_PROBE_TIMEOUT_MS = 8000;
+
+function defaultAuthorizeFetch(
+  input: string,
+  init?: { method?: string; redirect?: string },
+): Promise<GoogleAuthorizeProbeResponse> {
+  return fetch(input, init as RequestInit);
+}
+
+/**
+ * Klasifikasikan badan JSON galat authorize Supabase
+ * ({code, error_code, msg} / {error, error_description}) menjadi
+ * info jujur — pola pesan provider menang atas code
+ * validation_failed (provider_disabled, bukan invalid_email).
+ */
+function classifyAuthorizeErrorBody(body: unknown, status: number): AuthErrorInfo {
+  if (body && typeof body === 'object') {
+    const b = body as Record<string, unknown>;
+    const message = [b.msg, b.message, b.error_description, b.error].find(
+      (v): v is string => typeof v === 'string' && v.trim() !== '',
+    );
+    const code = [b.error_code, b.code].find(
+      (v): v is string => typeof v === 'string' && v.trim() !== '',
+    );
+    if (message || code) return classifyAuthError({ message, code, status });
+  }
+  return classifyAuthError({ status });
+}
+
+/**
+ * Periksa URL authorize Google tanpa meninggalkan aplikasi:
+ * redirect berarti Supabase meneruskan ke Google (provider aktif);
+ * selain itu badan galatnya diklasifikasikan jujur.
+ */
+export async function probeGoogleAuthorizeUrl(
+  url: string,
+  fetchImpl: GoogleAuthorizeFetch = defaultAuthorizeFetch,
+  timeoutMs: number = GOOGLE_AUTHORIZE_PROBE_TIMEOUT_MS,
+): Promise<GoogleAuthorizeProbe> {
+  let response: GoogleAuthorizeProbeResponse;
+  try {
+    response = await Promise.race([
+      fetchImpl(url, { method: 'GET', redirect: 'manual' }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Failed to fetch')), timeoutMs),
+      ),
+    ]);
+  } catch (e) {
+    // Jaringan pemeriksaan gagal (termasuk timeout) — jangan
+    // navigasi buta; pesan jujur server tak terjangkau.
+    return { status: 'unavailable', info: classifyAuthError(e as Error) };
+  }
+  // Redirect = provider aktif. Lintas-origin dengan redirect manual
+  // tampil sebagai opaqueredirect (status 0); 3xx terbaca bila
+  // se-origin/CORS mengizinkan.
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    return { status: 'ready', url };
+  }
+  let info: AuthErrorInfo;
+  try {
+    const raw = response.text ? await response.text() : '';
+    info = classifyAuthorizeErrorBody(raw ? JSON.parse(raw) : null, response.status);
+  } catch {
+    info = classifyAuthError({ status: response.status });
+  }
+  return { status: 'unavailable', info };
+}
+
+export interface GoogleOAuthStartDeps {
+  /** Minta URL authorize via signInWithOAuth skipBrowserRedirect. */
+  requestAuthorizeUrl: () => Promise<{ url?: string | null; error?: AuthErrorLike | null }>;
+  fetchImpl?: GoogleAuthorizeFetch;
+  navigate?: (url: string) => void;
+}
+
+/**
+ * Mulai alur Google TANPA meninggalkan aplikasi sebelum provider
+ * terbukti aktif: minta URL authorize → periksa → navigasi hanya
+ * bila siap. Penanda kembali-dari-OAuth dipasang tepat sebelum
+ * navigasi (bukan saat provider ternyata belum aktif).
+ */
+export async function startGoogleOAuth(
+  deps: GoogleOAuthStartDeps,
+): Promise<{ ok: true } | { ok: false; info: AuthErrorInfo }> {
+  let requested: { url?: string | null; error?: AuthErrorLike | null };
+  try {
+    requested = await deps.requestAuthorizeUrl();
+  } catch (e) {
+    return { ok: false, info: classifyAuthError(e as Error) };
+  }
+  if (requested.error) return { ok: false, info: classifyAuthError(requested.error) };
+  if (!requested.url) {
+    // URL authorize tidak tersedia tanpa galat terstruktur —
+    // perlakukan sebagai provider belum aktif (jalur email tetap
+    // ditawarkan), bukan navigasi buta.
+    return { ok: false, info: classifyAuthError({ code: 'provider_disabled' }) };
+  }
+  const probe = await probeGoogleAuthorizeUrl(requested.url, deps.fetchImpl);
+  if (probe.status === 'unavailable') return { ok: false, info: probe.info };
+  markOAuthReturnPending();
+  const navigate =
+    deps.navigate ??
+    ((target: string) => {
+      if (typeof window !== 'undefined') window.location.assign(target);
+    });
+  navigate(probe.url);
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
 /* Kebijakan kata sandi                                                */
 /* ------------------------------------------------------------------ */
 

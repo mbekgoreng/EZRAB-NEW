@@ -17,7 +17,7 @@ import {
   classifyOtpError,
   googleOAuthRedirectTo,
   isRepeatedSignupUser,
-  markOAuthReturnPending,
+  startGoogleOAuth,
   type AuthErrorKind,
 } from '../components/auth/authFormShared';
 import {
@@ -326,17 +326,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithGoogle = useCallback(async () => {
     const sb = getSupabaseClient();
     if (!sb) return { ok: false, error: 'Auth tidak dikonfigurasi' };
-    // AUTHGOOGLE: penanda + redirect satu sumber dari authFormShared
-    // (origin host aktif + /masuk).
-    markOAuthReturnPending();
-    const { error } = await sb.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: googleOAuthRedirectTo() },
+    // GOOGLEFIX (2026-12-09): periksa URL authorize sebelum navigasi
+    // (provider belum aktif = pesan jujur di aplikasi, bukan halaman
+    // JSON mentah Supabase di luar aplikasi — kegagalan live #49).
+    // Redirect satu sumber dari authFormShared (origin host aktif +
+    // /masuk); penanda kembali-dari-OAuth dipasang startGoogleOAuth
+    // tepat sebelum navigasi.
+    const started = await startGoogleOAuth({
+      requestAuthorizeUrl: async () => {
+        const { data, error } = await sb.auth.signInWithOAuth({
+          provider: 'google',
+          options: { redirectTo: googleOAuthRedirectTo(), skipBrowserRedirect: true },
+        });
+        return { url: data?.url ?? null, error: error ?? null };
+      },
     });
-    if (error) {
-      const info = classifyAuthError(error);
-      return { ok: false, error: info.message, kind: info.kind };
-    }
+    if (!started.ok) return { ok: false, error: started.info.message, kind: started.info.kind };
     return { ok: true };
   }, []);
 

@@ -8,11 +8,17 @@
  *    resmi, label per mode.
  * 2. Klik Google → signInWithOAuth provider 'google' dengan
  *    redirectTo origin host aktif + /masuk (bukan hardcode host),
- *    penanda kembali-dari-OAuth dipasang.
+ *    skipBrowserRedirect: URL authorize DIPERIKSA lebih dulu
+ *    (GOOGLEFIX 2026-12-09 — kegagalan live Push #49: navigasi
+ *    buta membawa pengguna ke halaman JSON mentah Supabase);
+ *    navigasi + penanda kembali-dari-OAuth hanya bila provider
+ *    terbukti aktif (redirect ke Google).
  * 3. Provider belum aktif → kelas provider_disabled + pesan jujur
- *    "Masuk dengan Google belum aktif…" (termasuk bentuk Supabase
- *    code validation_failed + "Unsupported provider"), dan error
- *    yang kembali lewat URL terparse jujur.
+ *    "Masuk dengan Google belum aktif…" DI APLIKASI tanpa navigasi
+ *    keluar (termasuk bentuk Supabase code validation_failed +
+ *    "Unsupported provider" pada badan JSON authorize), kegagalan
+ *    jaringan pemeriksaan → pesan jujur server tak terjangkau, dan
+ *    error yang kembali lewat URL terparse jujur.
  * 4. Kembali dari Google dengan sesi → langsung masuk aplikasi
  *    (onSuccessLogin/onSuccess), bootstrap workspace/SUPER_ADMIN
  *    AuthContext berjalan pada sesi pengguna; pengguna Google
@@ -25,6 +31,7 @@
 import { readFileSync } from 'node:fs';
 import {
   AUTH_BTN_SUCCESS_MS,
+  GOOGLE_AUTHORIZE_PROBE_TIMEOUT_MS,
   GOOGLE_OAUTH_REDIRECT_PATH,
   OAUTH_RETURN_FLAG_KEY,
   authErrorInfoOf,
@@ -36,6 +43,9 @@ import {
   isRepeatedSignupUser,
   markOAuthReturnPending,
   oauthReturnErrorInfo,
+  probeGoogleAuthorizeUrl,
+  startGoogleOAuth,
+  type GoogleAuthorizeFetch,
 } from '../components/auth/authFormShared';
 
 let passed = 0;
@@ -49,7 +59,7 @@ function check(name: string, cond: boolean): void {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   /* ---- 1. Kebijakan tampil: selalu ---- */
   check('tombol Google selalu tampil (kebijakan)', googleAuthEnabled() === true);
 
@@ -109,6 +119,137 @@ function main(): void {
   check('URL tanpa error → null', oauthReturnErrorInfo('', '') === null);
   check('URL sesi normal (access_token) → null', oauthReturnErrorInfo('', '#access_token=abc&type=bearer') === null);
 
+  /* ---- 3b. GOOGLEFIX: periksa URL authorize sebelum navigasi ---- */
+  // Kegagalan live Push #49: klik Google menavigasikan halaman
+  // penuh ke /auth/v1/authorize dan Supabase membalas halaman JSON
+  // mentah di luar aplikasi. Perbaikan memeriksa URL itu lebih
+  // dulu; navigasi hanya bila provider terbukti aktif.
+  const authorizeUrl =
+    'https://tjgadmctzwqgexdilekq.supabase.co/auth/v1/authorize?provider=google&redirect_to=https%3A%2F%2Fezrab.site%2Fmasuk';
+  const jsonErrorFetch: GoogleAuthorizeFetch = async () => ({
+    type: 'default',
+    status: 400,
+    text: async () =>
+      JSON.stringify({
+        code: 400,
+        error_code: 'validation_failed',
+        msg: 'Unsupported provider: provider is not enabled',
+      }),
+  });
+  const opaqueRedirectFetch: GoogleAuthorizeFetch = async () => ({
+    type: 'opaqueredirect',
+    status: 0,
+  });
+  const readableRedirectFetch: GoogleAuthorizeFetch = async () => ({
+    type: 'default',
+    status: 302,
+  });
+  const networkFailFetch: GoogleAuthorizeFetch = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+
+  const probeDisabled = await probeGoogleAuthorizeUrl(authorizeUrl, jsonErrorFetch);
+  check(
+    'probe: JSON validation_failed → unavailable provider_disabled',
+    probeDisabled.status === 'unavailable' && probeDisabled.info.kind === 'provider_disabled'
+  );
+  check(
+    'probe: pesan provider nonaktif jujur (belum aktif + jalur email)',
+    probeDisabled.status === 'unavailable' &&
+      probeDisabled.info.message.includes('Masuk dengan Google belum aktif')
+  );
+  const probeOpaque = await probeGoogleAuthorizeUrl(authorizeUrl, opaqueRedirectFetch);
+  check(
+    'probe: opaqueredirect → ready (provider aktif)',
+    probeOpaque.status === 'ready' && probeOpaque.url === authorizeUrl
+  );
+  const probe302 = await probeGoogleAuthorizeUrl(authorizeUrl, readableRedirectFetch);
+  check('probe: 302 terbaca → ready', probe302.status === 'ready');
+  const probeNetwork = await probeGoogleAuthorizeUrl(authorizeUrl, networkFailFetch);
+  check(
+    'probe: jaringan gagal → unavailable server_unreachable (bukan navigasi buta)',
+    probeNetwork.status === 'unavailable' && probeNetwork.info.kind === 'server_unreachable'
+  );
+  const probe5xx = await probeGoogleAuthorizeUrl(authorizeUrl, async () => ({
+    type: 'default',
+    status: 503,
+    text: async () => 'Service Unavailable',
+  }));
+  check(
+    'probe: 5xx non-JSON → unavailable server_unreachable',
+    probe5xx.status === 'unavailable' && probe5xx.info.kind === 'server_unreachable'
+  );
+  check('batas waktu probe terdefinisi positif', GOOGLE_AUTHORIZE_PROBE_TIMEOUT_MS > 0);
+
+  // startGoogleOAuth: provider nonaktif → pesan di aplikasi, TANPA
+  // navigasi keluar dan TANPA penanda kembali-dari-OAuth.
+  let navigatedTo: string | null = null;
+  const navigateSpy = (target: string) => {
+    navigatedTo = target;
+  };
+  const startDisabled = await startGoogleOAuth({
+    requestAuthorizeUrl: async () => ({ url: authorizeUrl }),
+    fetchImpl: jsonErrorFetch,
+    navigate: navigateSpy,
+  });
+  check(
+    'start: provider nonaktif → gagal provider_disabled',
+    !startDisabled.ok && startDisabled.info.kind === 'provider_disabled'
+  );
+  check('start: provider nonaktif → TIDAK navigasi keluar aplikasi', navigatedTo === null);
+  check('start: provider nonaktif → penanda OAuth tidak dipasang', consumeOAuthReturnPending() === false);
+
+  // Provider aktif → navigasi ke URL authorize + penanda dipasang.
+  const startReady = await startGoogleOAuth({
+    requestAuthorizeUrl: async () => ({ url: authorizeUrl }),
+    fetchImpl: opaqueRedirectFetch,
+    navigate: navigateSpy,
+  });
+  check('start: provider aktif → ok', startReady.ok === true);
+  check('start: provider aktif → navigasi ke URL authorize', navigatedTo === authorizeUrl);
+  check('start: provider aktif → penanda OAuth dipasang', consumeOAuthReturnPending() === true);
+
+  // Kegagalan jaringan pemeriksaan → pesan jujur, tanpa navigasi.
+  navigatedTo = null;
+  const startNetwork = await startGoogleOAuth({
+    requestAuthorizeUrl: async () => ({ url: authorizeUrl }),
+    fetchImpl: networkFailFetch,
+    navigate: navigateSpy,
+  });
+  check(
+    'start: jaringan gagal → pesan jujur server_unreachable, tanpa navigasi',
+    !startNetwork.ok && startNetwork.info.kind === 'server_unreachable' && navigatedTo === null
+  );
+
+  // Galat terstruktur dari signInWithOAuth → tanpa pemeriksaan URL.
+  let fetchCalls = 0;
+  const startError = await startGoogleOAuth({
+    requestAuthorizeUrl: async () => ({
+      url: null,
+      error: { code: 'validation_failed', message: 'Unsupported provider: provider is not enabled', status: 400 },
+    }),
+    fetchImpl: async () => {
+      fetchCalls++;
+      return { type: 'opaqueredirect', status: 0 };
+    },
+    navigate: navigateSpy,
+  });
+  check(
+    'start: galat signInWithOAuth → provider_disabled tanpa probe/navigasi',
+    !startError.ok && startError.info.kind === 'provider_disabled' && fetchCalls === 0 && navigatedTo === null
+  );
+
+  // URL authorize tidak tersedia → provider_disabled, tanpa navigasi.
+  const startNoUrl = await startGoogleOAuth({
+    requestAuthorizeUrl: async () => ({ url: null }),
+    fetchImpl: opaqueRedirectFetch,
+    navigate: navigateSpy,
+  });
+  check(
+    'start: URL tidak tersedia → provider_disabled, tanpa navigasi',
+    !startNoUrl.ok && startNoUrl.info.kind === 'provider_disabled' && navigatedTo === null
+  );
+
   /* ---- 4b. Signup berulang (diagnosa live 2026-12-09) ---- */
   check(
     'identities kosong → signup berulang terdeteksi',
@@ -164,17 +305,41 @@ function main(): void {
   const card = readFileSync(new URL('../components/auth/SlidingAuthCard.tsx', import.meta.url), 'utf8');
   const panel = readFileSync(new URL('../components/auth/SupabaseLoginPanel.tsx', import.meta.url), 'utf8');
 
+  // GOOGLEFIX (2026-12-09): kedua wrapper kini meminta URL authorize
+  // dengan skipBrowserRedirect dan menyerahkannya ke startGoogleOAuth
+  // (periksa-dulu-baru-navigasi). Pin lama "wrapper memasang
+  // markOAuthReturnPending()" diganti: penanda dipasang di dalam
+  // startGoogleOAuth tepat sebelum navigasi — terbukti perilaku di
+  // bagian 3b, dan kontrak sumbernya dipin di bawah.
   check(
-    'wrapper OAuth: provider google + redirectTo bersama + penanda',
+    'wrapper OAuth: provider google + redirectTo bersama + skipBrowserRedirect + startGoogleOAuth',
     svc.includes("provider: 'google'") &&
       svc.includes('redirectTo: googleOAuthRedirectTo()') &&
-      svc.includes('markOAuthReturnPending()')
+      svc.includes('skipBrowserRedirect: true') &&
+      svc.includes('startGoogleOAuth({')
   );
   check(
-    'AuthContext OAuth: redirectTo bersama + penanda (bukan origin mentah)',
+    'AuthContext OAuth: redirectTo bersama + skipBrowserRedirect + startGoogleOAuth (bukan origin mentah)',
     ctx.includes('redirectTo: googleOAuthRedirectTo()') &&
-      ctx.includes('markOAuthReturnPending()') &&
+      ctx.includes('skipBrowserRedirect: true') &&
+      ctx.includes('startGoogleOAuth({') &&
       !ctx.includes('redirectTo: window.location.origin')
+  );
+  const shared = readFileSync(new URL('../components/auth/authFormShared.ts', import.meta.url), 'utf8');
+  const startSlice = shared.slice(shared.indexOf('export async function startGoogleOAuth'));
+  check(
+    'bersama: probe memakai redirect manual + opaqueredirect = siap',
+    shared.includes("redirect: 'manual'") && shared.includes("'opaqueredirect'")
+  );
+  check(
+    'bersama: penanda OAuth dipasang di startGoogleOAuth sebelum navigasi',
+    startSlice.includes('markOAuthReturnPending();') &&
+      startSlice.indexOf('markOAuthReturnPending();') < startSlice.indexOf('navigate(probe.url)')
+  );
+  check(
+    'bersama: navigasi hanya sesudah probe ready (unavailable kembali lebih dulu)',
+    startSlice.includes("if (probe.status === 'unavailable') return") &&
+      startSlice.indexOf("if (probe.status === 'unavailable') return") < startSlice.indexOf('navigate(probe.url)')
   );
   check(
     'bootstrap berjalan pada sesi pengguna (termasuk sesi Google)',
@@ -317,4 +482,7 @@ function main(): void {
   if (failed > 0) process.exit(1);
 }
 
-main();
+main().catch((e) => {
+  console.error('authGoogle: suite error', e);
+  process.exit(1);
+});
