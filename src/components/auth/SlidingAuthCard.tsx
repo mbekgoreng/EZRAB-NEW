@@ -53,6 +53,7 @@ import { useI18n } from '../../i18n/I18nContext';
 import {
   AUTH_BTN_SUCCESS_MS,
   EMAIL_FORMAT,
+  GOOGLE_CONNECTING_LABEL,
   OTP_CODE_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
   OTP_VALIDITY_LABEL,
@@ -869,13 +870,17 @@ export const SlidingAuthCard: React.FC<Props> = ({
       return;
     }
     setGoogleBusy(true);
-    try {
-      const { error: gErr } = await signInWithGoogleOAuth();
-      if (gErr) showServerError(authErrorInfoOf(gErr));
-      // Jika ok, browser redirect ke Google — tidak ada lanjutan di sini.
-    } finally {
+    // GOOGLELOADING (owner 2026-12-11): animasi loading berlanjut
+    // selama probe provider dan sampai halaman berpindah ke Google;
+    // keadaan sibuk hanya dimatikan bila alur gagal (pesan jujur
+    // tampil, tombol kembali normal).
+    const { error: gErr } = await signInWithGoogleOAuth().catch((e: unknown) => ({ error: e }));
+    if (gErr) {
+      showServerError(authErrorInfoOf(gErr));
       setGoogleBusy(false);
     }
+    // Jika ok, browser redirect ke Google — animasi tetap berjalan
+    // sampai navigasi terjadi.
   };
 
   const handleSignOut = async () => {
@@ -1475,9 +1480,20 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   >
                     <span className="btn-icon-slot" aria-hidden="true">
                       <span className="btn-icon"><GoogleIcon /></span>
-                      <span className="btn-spinner">{spinner}</span>
+                      <span className="btn-ring" />
                     </span>
-                    <span>{isSignUp ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
+                    <span className="google-btn-label" aria-live="polite">
+                      {googleBusy ? (
+                        <>
+                          {GOOGLE_CONNECTING_LABEL}
+                          {btnDots}
+                        </>
+                      ) : isSignUp ? (
+                        'Daftar dengan Google'
+                      ) : (
+                        'Masuk dengan Google'
+                      )}
+                    </span>
                   </button>
                 )}
 

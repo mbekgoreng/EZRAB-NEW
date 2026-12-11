@@ -305,9 +305,22 @@ function acquireBootstrapUser(userId) {
 // Service bootstrap.
 // ---------------------------------------------------------------------------
 
-function fail(status, errorCode) {
-  return { ok: false, status, error: errorCode, errorCode };
+function fail(status, errorCode, component, pgCode) {
+  // component + pgCode (kode SQLSTATE saja, BUKAN pesan mentah) membuat
+  // kegagalan bootstrap terdiagnosis dari respons/log — sebelum ini
+  // semua kegagalan DB runtuh menjadi BOOTSTRAP_BACKEND_ERROR tanpa
+  // petunjuk tahap mana yang gagal (kegagalan senyap live 2026-12-11).
+  return {
+    ok: false,
+    status,
+    error: errorCode,
+    errorCode,
+    ...(component ? { component } : {}),
+    ...(pgCode ? { pgCode: String(pgCode) } : {}),
+  };
 }
+
+const pgCodeOf = (err) => (err && err.code ? String(err.code) : undefined);
 
 const isActive = (m) => String(m.status || 'ACTIVE').toUpperCase() === 'ACTIVE';
 
@@ -361,8 +374,8 @@ export function createBootstrapService(deps = {}) {
     let memberships;
     try {
       memberships = await workspaceRepo.listMembershipsForUser(userId);
-    } catch {
-      return fail(503, 'BOOTSTRAP_BACKEND_ERROR');
+    } catch (err) {
+      return fail(503, 'BOOTSTRAP_BACKEND_ERROR', 'membership_list', pgCodeOf(err));
     }
     const active = (memberships || []).filter(isActive);
     if (active.length > 0) {
@@ -381,8 +394,8 @@ export function createBootstrapService(deps = {}) {
     // 2. Profil wajib ada (FK workspace_members.user_id → profiles.id).
     try {
       await workspaceRepo.ensureProfile(userId, null);
-    } catch {
-      return fail(503, 'BOOTSTRAP_BACKEND_ERROR');
+    } catch (err) {
+      return fail(503, 'BOOTSTRAP_BACKEND_ERROR', 'profile_ensure', pgCodeOf(err));
     }
 
     // 3. Peran diputuskan SERVER-SIDE dari allowlist env — tidak pernah
@@ -396,21 +409,21 @@ export function createBootstrapService(deps = {}) {
       try {
         await workspaceRepo.createWorkspace(workspaceId, WORKSPACE_BOOTSTRAP_NAME);
       } catch (err) {
-        if (!err || err.code !== '23505') return fail(503, 'BOOTSTRAP_BACKEND_ERROR');
+        if (!err || err.code !== '23505') return fail(503, 'BOOTSTRAP_BACKEND_ERROR', 'workspace_create', pgCodeOf(err));
         // Workspace deterministik sudah ada (pesaing menang) — lanjut ke membership.
       }
       try {
         await workspaceRepo.insertMembership({ workspace_id: workspaceId, user_id: userId, role });
         createdByUs = true;
       } catch (err) {
-        if (!err || err.code !== '23505') return fail(503, 'BOOTSTRAP_BACKEND_ERROR');
+        if (!err || err.code !== '23505') return fail(503, 'BOOTSTRAP_BACKEND_ERROR', 'membership_insert', pgCodeOf(err));
         // Membership sudah ada (pesaing menang) — lanjut ke baca ulang.
       }
       let current;
       try {
         current = await workspaceRepo.listMembershipsForUser(userId);
-      } catch {
-        return fail(503, 'BOOTSTRAP_BACKEND_ERROR');
+      } catch (err) {
+        return fail(503, 'BOOTSTRAP_BACKEND_ERROR', 'membership_reread', pgCodeOf(err));
       }
       const mine = (current || []).filter(isActive);
       if (mine.length > 0) {

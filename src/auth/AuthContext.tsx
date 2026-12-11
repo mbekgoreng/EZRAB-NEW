@@ -23,7 +23,9 @@ import {
 import {
   ensureWorkspaceBootstrap,
   isAuthStorageKey,
+  nextBootstrapRetryDelay,
   shouldTriggerBootstrap,
+  type WorkspaceBootstrapResult,
 } from '../services/workspaceBootstrap';
 
 /** Hasil panggilan auth: pesan aman + kelas error untuk aksi pemulihan UI. */
@@ -54,6 +56,12 @@ interface AuthState {
   serverWorkspaceId: string | null;
   /** Kode kegagalan bootstrap terakhir; null bila belum ada kegagalan. */
   bootstrapError: string | null;
+  /** Detail kegagalan bootstrap terakhir (tahap server + alasan) untuk label jujur UI. */
+  bootstrapDetail: WorkspaceBootstrapResult | null;
+  /** True selama percobaan bootstrap berjalan (termasuk jeda retry). */
+  bootstrapPending: boolean;
+  /** Coba bootstrap lagi sekarang (tombol "Coba lagi" UI). */
+  retryBootstrap: () => void;
   signIn: (email: string, password: string, captchaToken?: string) => Promise<AuthCallResult>;
   signUp: (email: string, password: string, name?: string, captchaToken?: string) => Promise<AuthCallResult>;
   /** Kirim email reset kata sandi (tautan mendarat di /masuk, type=recovery). */
@@ -79,6 +87,9 @@ const AuthContext = createContext<AuthState>({
   serverRole: null,
   serverWorkspaceId: null,
   bootstrapError: null,
+  bootstrapDetail: null,
+  bootstrapPending: false,
+  retryBootstrap: () => {},
   signIn: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   signUp: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
   resetPassword: async () => ({ ok: false, error: 'Auth tidak dikonfigurasi' }),
@@ -171,25 +182,65 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [serverRole, setServerRole] = useState<string | null>(null);
   const [serverWorkspaceId, setServerWorkspaceId] = useState<string | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const [bootstrapDetail, setBootstrapDetail] = useState<WorkspaceBootstrapResult | null>(null);
+  const [bootstrapPending, setBootstrapPending] = useState(false);
+  const [bootstrapRetryNonce, setBootstrapRetryNonce] = useState(0);
+  const retryBootstrap = useCallback(() => {
+    setBootstrapRetryNonce((n) => n + 1);
+  }, []);
   useEffect(() => {
     if (!enabled) return;
     if (!shouldTriggerBootstrap(user, bootstrappedUserRef.current)) return;
     const userId = user!.id;
-    ensureWorkspaceBootstrap()
-      .then((result) => {
-        if (result.ok) {
-          bootstrappedUserRef.current = userId;
-          setServerRole(result.role ?? null);
-          setServerWorkspaceId(result.workspaceId ?? null);
-          setBootstrapError(null);
-        } else {
-          setBootstrapError(result.error ?? 'BOOTSTRAP_FAILED');
-        }
-      })
-      .catch(() => {
-        /* non-blocking — percobaan berikutnya pada event sesi berikutnya */
-      });
-  }, [enabled, user]);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const attempt = (n: number) => {
+      if (cancelled) return;
+      setBootstrapPending(true);
+      ensureWorkspaceBootstrap()
+        .then((result) => {
+          if (cancelled) return;
+          if (result.ok) {
+            bootstrappedUserRef.current = userId;
+            setServerRole(result.role ?? null);
+            setServerWorkspaceId(result.workspaceId ?? null);
+            setBootstrapError(null);
+            setBootstrapDetail(null);
+            setBootstrapPending(false);
+            return;
+          }
+          const code = result.error ?? 'BOOTSTRAP_FAILED';
+          setBootstrapError(code);
+          setBootstrapDetail(result);
+          // Retry terbatas untuk kegagalan transien (jaringan/5xx/
+          // gerbang baru dilewati/sesi baru terbentuk): sebelumnya
+          // kegagalan pertama membiarkan pengguna tanpa peran server
+          // sampai state user berubah lagi (live 2026-12-11).
+          const delay = nextBootstrapRetryDelay(code, n);
+          if (delay !== null) {
+            timer = setTimeout(() => attempt(n + 1), delay);
+          } else {
+            setBootstrapPending(false);
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setBootstrapError('BOOTSTRAP_FAILED');
+          setBootstrapDetail({ ok: false, error: 'BOOTSTRAP_FAILED' });
+          const delay = nextBootstrapRetryDelay('BOOTSTRAP_FAILED', n);
+          if (delay !== null) {
+            timer = setTimeout(() => attempt(n + 1), delay);
+          } else {
+            setBootstrapPending(false);
+          }
+        });
+    };
+    attempt(0);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [enabled, user, bootstrapRetryNonce]);
 
   const signIn = useCallback(async (email: string, password: string, captchaToken?: string): Promise<AuthCallResult> => {
     const sb = getSupabaseClient();
@@ -355,6 +406,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setServerRole(null);
     setServerWorkspaceId(null);
     setBootstrapError(null);
+    setBootstrapDetail(null);
+    setBootstrapPending(false);
   }, []);
 
   const getAccessToken = useCallback(async () => {
@@ -365,8 +418,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const value = useMemo(
-    () => ({ enabled, user, session, loading, serverRole, serverWorkspaceId, bootstrapError, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken }),
-    [enabled, user, session, loading, serverRole, serverWorkspaceId, bootstrapError, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken]
+    () => ({ enabled, user, session, loading, serverRole, serverWorkspaceId, bootstrapError, bootstrapDetail, bootstrapPending, retryBootstrap, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken }),
+    [enabled, user, session, loading, serverRole, serverWorkspaceId, bootstrapError, bootstrapDetail, bootstrapPending, retryBootstrap, signIn, signUp, resetPassword, resendConfirmation, verifySignupOtp, updatePassword, signInWithGoogle, signOut, getAccessToken]
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

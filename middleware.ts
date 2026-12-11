@@ -125,6 +125,19 @@ export default async function middleware(request: Request): Promise<Response | u
   // the handler itself. Every other /api/credits/* path stays gated.
   if (path === '/api/credits/webhook') return undefined;
 
+  // Bootstrap workspace (2026-12-11): pengguna yang BARU masuk (email/
+  // Google) memicu POST ini dari halaman /masuk — sebelum ia sempat
+  // melewati gerbang kode akses di host Preview ini (cookie gerbang
+  // terikat host; host Preview berganti tiap push). Menggerbangnya
+  // membuat bootstrap gagal 401 ACCESS_REQUIRED dan peran server tidak
+  // pernah terbentuk (owner tampil "Tamu" sesudah masuk). Jalur ini
+  // TIDAK bergantung pada cookie gerbang: handler mewajibkan JWT
+  // Supabase terverifikasi + evaluateCreditAccess (lebih kuat dari
+  // cookie gerbang) dan identitas/peran hanya dari JWT + allowlist
+  // server. Pengecualian HANYA path persis ini; semua /api/credits/*
+  // lain tetap tergerbang.
+  if (path === '/api/credits/bootstrap') return undefined;
+
   const code = process.env.EZRAB_ACCESS_CODE || '';
   const secret = process.env.EZRAB_ACCESS_SESSION_SECRET || '';
   const configured = code.length > 0 && secret.length >= 16;

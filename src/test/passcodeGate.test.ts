@@ -216,6 +216,20 @@ await check('middleware: D17 — webhook Midtrans lolos tanpa sesi; jalur credit
   assert.equal(lookalike.status, 401);
 });
 
+await check('middleware: bootstrap workspace lolos gerbang (auth JWT di handler); lookalike tetap tergerbang', async () => {
+  // Pengguna baru masuk memicu bootstrap dari /masuk sebelum cookie
+  // gerbang host ini terbentuk — handler mewajibkan JWT terverifikasi,
+  // jadi gerbang cookie tidak boleh memblokirnya (live 2026-12-11).
+  const bootstrap = await middleware(new Request('https://ezrab.site/api/credits/bootstrap', { method: 'POST' }));
+  assert.equal(bootstrap, undefined);
+  const lookalike = await middleware(new Request('https://ezrab.site/api/credits/bootstrap-extra', { method: 'POST' }));
+  assert.ok(lookalike instanceof Response);
+  assert.equal(lookalike.status, 401);
+  const balance = await middleware(new Request('https://ezrab.site/api/credits/balance'));
+  assert.ok(balance instanceof Response);
+  assert.equal(balance.status, 401);
+});
+
 await check('client: sanitizeNextPath hanya menerima path /app', () => {
   assert.equal(sanitizeNextPath('/app/projects'), '/app/projects');
   assert.equal(sanitizeNextPath('https://evil.example/app'), '/app/dashboard');

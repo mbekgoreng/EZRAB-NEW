@@ -39,6 +39,12 @@ export interface WorkspaceBootstrapResult {
   billingNotConfigured?: boolean;
   billingError?: string;
   error?: string;
+  /** Tahap server yang gagal (auth/membership_list/profile_ensure/…). */
+  component?: string;
+  /** SQLSTATE dari server (bukan pesan mentah) untuk diagnosis. */
+  pgCode?: string;
+  /** Alasan auth server (invalid_token/verify_timeout/…) bila component=auth. */
+  reason?: string;
 }
 
 interface BootstrapResponseBody {
@@ -53,6 +59,9 @@ interface BootstrapResponseBody {
   billingError?: string;
   errorCode?: string;
   error?: string;
+  component?: string;
+  pgCode?: string;
+  reason?: string;
 }
 
 let inFlight: Promise<WorkspaceBootstrapResult> | null = null;
@@ -90,6 +99,63 @@ let lastResult: WorkspaceBootstrapResult | null = null;
  */
 export function getLastBootstrapResult(): WorkspaceBootstrapResult | null {
   return lastResult;
+}
+
+/**
+ * Retry terbatas bootstrap (2026-12-11): kegagalan transien (jaringan,
+ * 5xx backend, gerbang akses yang baru saja dilewati) dicoba lagi
+ * otomatis dengan jeda menaik — sebelumnya percobaan berikutnya hanya
+ * terjadi bila state user berubah, sehingga satu kegagalan di detik
+ * pertama sesudah masuk bisa membiarkan pengguna tanpa peran server
+ * selama sesi itu. Kegagalan permanen (konfigurasi) tidak diulang
+ * membabi buta: maks 3 retry, sesudah itu keadaan jujur ditampilkan
+ * UI dengan tombol coba lagi manual.
+ */
+export const BOOTSTRAP_RETRY_DELAYS_MS = [2000, 5000, 15000] as const;
+
+export function isTransientBootstrapError(error: string | null | undefined): boolean {
+  if (!error) return false;
+  if (error === 'NETWORK_ERROR' || error === 'BOOTSTRAP_FAILED') return true;
+  if (error === 'BOOTSTRAP_BACKEND_ERROR' || error === 'BOOTSTRAP_RETRY_EXHAUSTED') return true;
+  if (error === 'ACCESS_REQUIRED' || error === 'ACCESS_NOT_CONFIGURED') return true;
+  if (error === 'AUTH_REQUIRED') return true; // sesi/token bisa saja baru terbentuk
+  if (error === 'NO_SESSION') return true;
+  if (/^BOOTSTRAP_HTTP_5\d\d$/.test(error)) return true;
+  if (error === 'RATE_LIMITED') return true;
+  return false;
+}
+
+/** Jeda retry berikutnya (ms) atau null bila retry habis/permanen. Murni. */
+export function nextBootstrapRetryDelay(error: string | null | undefined, attempt: number): number | null {
+  if (!isTransientBootstrapError(error)) return null;
+  if (attempt < 0 || attempt >= BOOTSTRAP_RETRY_DELAYS_MS.length) return null;
+  return BOOTSTRAP_RETRY_DELAYS_MS[attempt];
+}
+
+/**
+ * Label jujur kegagalan bootstrap untuk UI (Bahasa Indonesia, tanpa
+ * kode mentah sebagai satu-satunya penjelasan). Murni.
+ */
+export function bootstrapErrorLabel(result: Pick<WorkspaceBootstrapResult, 'error' | 'component' | 'reason'> | null | undefined): string {
+  if (!result || !result.error) return 'Peran server belum terhubung.';
+  const code = result.error;
+  if (code === 'BOOTSTRAP_NOT_CONFIGURED' || code === 'SUPABASE_NOT_CONFIGURED') {
+    return 'Backend peran server belum terkonfigurasi di server.';
+  }
+  if (code === 'ACCESS_REQUIRED' || code === 'ACCESS_NOT_CONFIGURED') {
+    return 'Gerbang kode akses belum dilewati untuk host ini.';
+  }
+  if (code === 'AUTH_REQUIRED') {
+    return result.reason === 'verify_timeout'
+      ? 'Verifikasi sesi ke server kehabisan waktu.'
+      : 'Sesi belum terverifikasi server.';
+  }
+  if (code === 'NETWORK_ERROR') return 'Jaringan ke server terputus saat menghubungkan peran.';
+  if (code === 'RATE_LIMITED') return 'Terlalu banyak percobaan — tunggu sebentar.';
+  if (code === 'BOOTSTRAP_BACKEND_ERROR' || code === 'BOOTSTRAP_RETRY_EXHAUSTED' || /^BOOTSTRAP_HTTP_5/.test(code)) {
+    return 'Server gagal menyiapkan workspace (tahap: ' + (result.component || 'backend') + ').';
+  }
+  return 'Peran server belum terhubung (' + code + ').';
 }
 
 /** Pastikan workspace pengguna terautentikasi ada (idempoten, dedup in-flight). */
@@ -139,6 +205,9 @@ async function runBootstrap(): Promise<WorkspaceBootstrapResult> {
       return {
         ok: false,
         error: parsed?.errorCode || parsed?.error || `BOOTSTRAP_HTTP_${resp.status}`,
+        ...(parsed?.component ? { component: parsed.component } : {}),
+        ...(parsed?.pgCode ? { pgCode: parsed.pgCode } : {}),
+        ...(parsed?.reason ? { reason: parsed.reason } : {}),
       };
     }
     return {

@@ -31,6 +31,7 @@
 import { readFileSync } from 'node:fs';
 import {
   AUTH_BTN_SUCCESS_MS,
+  GOOGLE_CONNECTING_LABEL,
   GOOGLE_AUTHORIZE_PROBE_TIMEOUT_MS,
   GOOGLE_OAUTH_REDIRECT_PATH,
   OAUTH_RETURN_FLAG_KEY,
@@ -343,7 +344,7 @@ async function main(): Promise<void> {
   );
   check(
     'bootstrap berjalan pada sesi pengguna (termasuk sesi Google)',
-    ctx.includes('ensureWorkspaceBootstrap()') && ctx.includes('[enabled, user]')
+    ctx.includes('ensureWorkspaceBootstrap()') && ctx.includes('[enabled, user, bootstrapRetryNonce]') && ctx.includes('nextBootstrapRetryDelay')
   );
   check(
     'kartu: tombol Google tampil dengan label per mode',
@@ -467,6 +468,56 @@ async function main(): Promise<void> {
       panel.includes('ezrabBtnDot') &&
       panel.includes('prefers-reduced-motion: reduce') &&
       panel.includes("runBtnSuccess('Berhasil!'")
+  );
+
+  /* ---- GOOGLELOADING: animasi loading tombol Google ---- */
+  check(
+    'label proses Google satu sumber (Menghubungkan ke Google)',
+    GOOGLE_CONNECTING_LABEL === 'Menghubungkan ke Google' &&
+      card.includes('GOOGLE_CONNECTING_LABEL') &&
+      panel.includes('GOOGLE_CONNECTING_LABEL')
+  );
+  check(
+    'CSS: cincin spinner mengelilingi logo + shimmer tombol Google',
+    css.includes('sacGoogleRingSpin') &&
+      css.includes('.google-btn.is-busy .btn-icon-slot .btn-ring') &&
+      css.includes('.google-btn.is-busy::after') &&
+      css.includes('.google-btn.is-busy:disabled')
+  );
+  check(
+    'CSS: logo Google tidak disembunyikan saat loading',
+    !css.includes('.google-btn.is-busy .btn-icon-slot .btn-icon { opacity: 0')
+  );
+  check(
+    'CSS: reduced-motion mematikan cincin + shimmer Google',
+    css.includes(
+      '.sac2-card .google-btn.is-busy::after,\n  .sac2-card .google-btn.is-busy .btn-icon-slot .btn-ring,'
+    )
+  );
+  check(
+    'kartu: tombol Google loading = cincin + label proses + titik, nonaktif saat sibuk',
+    card.includes('btn-ring') &&
+      card.includes('google-btn-label') &&
+      card.includes('disabled={demoOnly || googleBusy || busy}') &&
+      card.includes('aria-busy={googleBusy}')
+  );
+  check(
+    'kartu: animasi Google berlanjut sampai navigasi (sibuk hanya mati saat gagal)',
+    card.includes('signInWithGoogleOAuth().catch') &&
+      card.slice(card.indexOf('const googleLogin'), card.indexOf('const handleSignOut')).includes('if (gErr)') &&
+      !card.slice(card.indexOf('const googleLogin'), card.indexOf('const handleSignOut')).includes('finally')
+  );
+  check(
+    'panel: tombol Google loading = cincin + shimmer + label proses, logo tetap tampil',
+    panel.includes('ezrabGoogleRingSpin') &&
+      panel.includes('ezrabBtnShimmer 1.15s') &&
+      panel.includes('className="ezrab-btn-anim"') &&
+      !panel.slice(panel.indexOf('onClick={googleLogin}'), panel.indexOf('onClick={googleLogin}') + 1600).includes('opacity: googleBusy ? 0 : 1')
+  );
+  check(
+    'panel: tombol Google nonaktif saat sibuk + reduced-motion menaungi animasi',
+    panel.includes('disabled={googleBusy || busy}') &&
+      panel.includes('.ezrab-btn-anim, .ezrab-btn-anim * { animation: none !important; }')
   );
 
   // Pengguna Google tidak pernah diarahkan ke panel kode: badan

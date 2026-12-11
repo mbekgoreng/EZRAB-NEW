@@ -101,6 +101,7 @@ const MENU_SEARCH_INDEX: Array<{ id: string; label: string; labelKey: string | n
 ];
 import { useRole } from '../../auth/RoleContext';
 import { useAuth } from '../../auth/AuthContext';
+import { bootstrapErrorLabel } from '../../services/workspaceBootstrap';
 import { logoutAll } from '../../auth/logoutAll';
 import { useTheme, type PremiumTheme } from '../../context/ThemeContext';
 import { CreditBalance } from '../../ai-credits/components/CreditBalance';
@@ -155,7 +156,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
 const { t, lang, setLang } = useI18n();
   const { activeRole, logoutRole, hasCapability } = useRole();
-  const { session: supabaseSession, signOut: signOutAuth } = useAuth();
+  const { session: supabaseSession, signOut: signOutAuth, serverRole, bootstrapError, bootstrapDetail, bootstrapPending, retryBootstrap } = useAuth();
   const [currentUser, setCurrentUser] = useState(() => ClientUserManagementService.getCurrentUser());
   // D-83 (Batch G2; handoff G1 L4): tanpa sesi Supabase DAN tanpa peran
   // aktif, sesi ini tidak punya identitas terverifikasi — biasanya hanya
@@ -1210,6 +1211,23 @@ onFocus={(e) => {
                           Tamu
                         </span>
                       )}
+                      {/* Peran SERVER (workspace_members via bootstrap):
+                          tampil apa adanya; kegagalan bootstrap TIDAK
+                          lagi senyap — label jujur + coba lagi
+                          (live 2026-12-11: owner tampil Tamu tanpa
+                          penjelasan). */}
+                      {supabaseSession && serverRole && (
+                        <span
+                          style={{
+                            display: 'inline-flex', alignItems: 'center',
+                            fontSize: '10px', fontWeight: 800, letterSpacing: '0.04em',
+                            color: 'var(--ez-color-text-primary)', background: 'var(--ez-color-surface-tertiary)',
+                            border: '1px solid var(--ez-color-border-line)', padding: '3px 8px', borderRadius: '999px',
+                          }}
+                        >
+                          {serverRole}
+                        </span>
+                      )}
                       {activeRole && (
                         <span
                           title={`${t('settings.role_aktif')}: ${activeRole.name}`}
@@ -1246,6 +1264,48 @@ color: 'var(--ez-hue-violet-text)', background: 'var(--ez-hue-violet-bg)',
                     {workspaceName}
                   </span>
                 </div>
+
+                {supabaseSession && !serverRole && (
+                  <div
+                    role="status"
+                    style={{
+                      marginTop: '8px',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      background: 'var(--ez-color-surface-secondary)',
+                      border: '1px solid var(--ez-color-border-line)',
+                      fontSize: '11px',
+                      color: 'var(--ez-color-text-slate)',
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>
+                      {bootstrapPending ? 'Menghubungkan peran server…' : 'Peran server belum terhubung'}
+                    </div>
+                    {!bootstrapPending && bootstrapError && (
+                      <div style={{ marginTop: '2px' }}>{bootstrapErrorLabel(bootstrapDetail)}</div>
+                    )}
+                    {!bootstrapPending && (
+                      <button
+                        type="button"
+                        onClick={() => retryBootstrap()}
+                        style={{
+                          marginTop: '6px',
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          border: '1px solid var(--ez-color-border-line)',
+                          background: 'var(--ez-color-surface)',
+                          color: 'var(--ez-color-text-primary)',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Coba lagi
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Menu Links */}

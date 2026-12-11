@@ -11,6 +11,7 @@ import { logoutSessionsOnly } from '../../auth/logoutAll';
 import {
   AUTH_BTN_SUCCESS_MS,
   EMAIL_FORMAT,
+  GOOGLE_CONNECTING_LABEL,
   OTP_CODE_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
   OTP_VALIDITY_LABEL,
@@ -637,6 +638,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         @keyframes ezrabBtnCheckDraw { to { stroke-dashoffset: 0; } }
         @keyframes ezrabBtnSuccessPop { 0% { transform: scale(.97); } 55% { transform: scale(1.02); } 100% { transform: scale(1); } }
         @keyframes ezrabBtnShimmer { to { transform: translateX(100%); } }
+        @keyframes ezrabGoogleRingSpin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) {
           .ezrab-btn-anim, .ezrab-btn-anim * { animation: none !important; }
         }
@@ -654,16 +656,28 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
 
       {googleAuthEnabled() && (
         <>
-          <button type="button" onClick={googleLogin} disabled={googleBusy || busy} aria-busy={googleBusy} style={googleBtn}>
-            <span style={{ position: 'relative', width: 18, height: 18, flex: 'none', display: 'grid', placeItems: 'center' }} aria-hidden="true">
-              <span style={{ gridArea: '1 / 1', display: 'grid', placeItems: 'center', opacity: googleBusy ? 0 : 1, transform: googleBusy ? 'scale(0.6)' : 'scale(1)', transition: 'opacity 0.18s ease, transform 0.18s ease' }}>
+          <button type="button" onClick={googleLogin} disabled={googleBusy || busy} aria-busy={googleBusy} className="ezrab-btn-anim" style={{ ...googleBtn, ...(googleBusy ? { cursor: 'progress' } : null) }}>
+            {googleBusy && (
+              <span aria-hidden="true" style={{ position: 'absolute', inset: 0, borderRadius: 'inherit', background: 'linear-gradient(100deg, transparent 30%, rgba(37,99,235,0.12) 50%, transparent 70%)', transform: 'translateX(-100%)', animation: 'ezrabBtnShimmer 1.15s ease-in-out infinite', pointerEvents: 'none' }} />
+            )}
+            <span style={{ position: 'relative', zIndex: 1, width: 18, height: 18, flex: 'none', display: 'grid', placeItems: 'center' }} aria-hidden="true">
+              <span style={{ gridArea: '1 / 1', display: 'grid', placeItems: 'center' }}>
                 <GoogleIcon />
               </span>
-              <span style={{ gridArea: '1 / 1', display: 'grid', placeItems: 'center', opacity: googleBusy ? 1 : 0, transform: googleBusy ? 'scale(1)' : 'scale(0.6)', transition: 'opacity 0.18s ease, transform 0.18s ease' }}>
-                <Loader2 size={18} className="animate-spin" />
-              </span>
+              <span style={{ position: 'absolute', inset: -5, borderRadius: '50%', border: '2px solid rgba(37,99,235,0.18)', borderTopColor: '#2563eb', opacity: googleBusy ? 1 : 0, transform: googleBusy ? 'scale(1)' : 'scale(0.7)', transition: 'opacity 0.18s ease, transform 0.18s ease', animation: googleBusy ? 'ezrabGoogleRingSpin 0.8s linear infinite' : undefined, pointerEvents: 'none' }} />
             </span>
-            <span>{mode === 'signup' ? 'Daftar dengan Google' : 'Masuk dengan Google'}</span>
+            <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center' }} aria-live="polite">
+              {googleBusy ? (
+                <>
+                  {GOOGLE_CONNECTING_LABEL}
+                  {btnDots}
+                </>
+              ) : mode === 'signup' ? (
+                'Daftar dengan Google'
+              ) : (
+                'Masuk dengan Google'
+              )}
+            </span>
           </button>
 
           <div style={divider}>
@@ -843,6 +857,7 @@ const collapseStyle = (open: boolean): React.CSSProperties => ({
 });
 const collapseInner: React.CSSProperties = { overflow: 'hidden', minHeight: 0 };
 const googleBtn: React.CSSProperties = {
+  position: 'relative', overflow: 'hidden', isolation: 'isolate',
   display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10,
   background: '#fff', color: '#1e293b', border: '1px solid #CBD5E1', borderRadius: 999,
   padding: '10px 16px', fontWeight: 600, fontSize: 14, cursor: 'pointer',

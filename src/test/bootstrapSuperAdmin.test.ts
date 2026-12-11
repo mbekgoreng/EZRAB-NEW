@@ -17,7 +17,10 @@ import {
 } from '../../api/_lib/workspaceBootstrap.js';
 import { InMemoryBillingRepository } from '../../api/_lib/billingStore.js';
 import {
+  bootstrapErrorLabel,
   isAuthStorageKey,
+  isTransientBootstrapError,
+  nextBootstrapRetryDelay,
   shouldTriggerBootstrap,
 } from '../services/workspaceBootstrap';
 
@@ -157,6 +160,57 @@ console.log('=== [8] Allowlist tidak dikonfigurasi → fail-closed hak istimewa 
   });
   const r = await service.bootstrap({ userId: OWNER_ID, email: OWNER_EMAIL });
   check('tanpa allowlist: owner TIDAK menjadi SUPER_ADMIN', r.ok === true && r.role === 'ESTIMATOR' && r.ownerAllowlistConfigured === false);
+}
+
+console.log('=== [9] Retry terbatas + label jujur (perbaikan senyap 2026-12-11) ===');
+{
+  check('retry: NETWORK_ERROR transien, jeda pertama 2000ms', nextBootstrapRetryDelay('NETWORK_ERROR', 0) === 2000);
+  check('retry: jeda menaik 5000 lalu 15000', nextBootstrapRetryDelay('BOOTSTRAP_BACKEND_ERROR', 1) === 5000 && nextBootstrapRetryDelay('BOOTSTRAP_BACKEND_ERROR', 2) === 15000);
+  check('retry: habis sesudah 3 percobaan', nextBootstrapRetryDelay('NETWORK_ERROR', 3) === null);
+  check('retry: ACCESS_REQUIRED transien (gerbang baru dilewati)', isTransientBootstrapError('ACCESS_REQUIRED') === true);
+  check('retry: AUTH_REQUIRED transien (sesi baru terbentuk)', isTransientBootstrapError('AUTH_REQUIRED') === true);
+  check('retry: BOOTSTRAP_HTTP_503 transien', isTransientBootstrapError('BOOTSTRAP_HTTP_503') === true);
+  check('retry: BOOTSTRAP_NOT_CONFIGURED permanen (tidak diulang)', nextBootstrapRetryDelay('BOOTSTRAP_NOT_CONFIGURED', 0) === null);
+  check('retry: DEMO_RESTRICTED permanen', isTransientBootstrapError('DEMO_RESTRICTED') === false);
+  check('label: backend menyebut tahap server', bootstrapErrorLabel({ error: 'BOOTSTRAP_BACKEND_ERROR', component: 'membership_insert' }).includes('membership_insert'));
+  check('label: gerbang akses dijelaskan', bootstrapErrorLabel({ error: 'ACCESS_REQUIRED' }).includes('Gerbang kode akses'));
+  check('label: verify_timeout dijelaskan', bootstrapErrorLabel({ error: 'AUTH_REQUIRED', reason: 'verify_timeout' }).includes('kehabisan waktu'));
+  check('label: tidak terkonfigurasi jujur', bootstrapErrorLabel({ error: 'BOOTSTRAP_NOT_CONFIGURED' }).includes('belum terkonfigurasi'));
+}
+
+console.log('=== [10] Kegagalan DB membawa component + pgCode (diagnosis live) ===');
+{
+  const failingRepo = {
+    listMembershipsForUser: async () => { const e: any = new Error('membership_list_failed'); e.code = '42501'; throw e; },
+    ensureProfile: async () => true,
+    createWorkspace: async () => ({}),
+    insertMembership: async () => ({}),
+  };
+  const service = createBootstrapService({
+    workspaceRepo: failingRepo as any,
+    billingRepo: null,
+    allowlist: parseBootstrapAllowlist({ EZRAB_BOOTSTRAP_OWNER_EMAILS: 'owner@x.id' } as any),
+    sleep: () => Promise.resolve(),
+  });
+  const r: any = await service.bootstrap({ userId: 'u-diag', email: 'owner@x.id' });
+  check('gagal list: 503 BOOTSTRAP_BACKEND_ERROR', r.ok === false && r.status === 503 && r.errorCode === 'BOOTSTRAP_BACKEND_ERROR');
+  check('gagal list: component membership_list', r.component === 'membership_list');
+  check('gagal list: pgCode 42501 terbawa', r.pgCode === '42501');
+
+  const failingInsert = {
+    listMembershipsForUser: async () => [],
+    ensureProfile: async () => true,
+    createWorkspace: async () => ({}),
+    insertMembership: async () => { const e: any = new Error('membership_insert_failed'); e.code = '23503'; throw e; },
+  };
+  const service2 = createBootstrapService({
+    workspaceRepo: failingInsert as any,
+    billingRepo: null,
+    allowlist: parseBootstrapAllowlist({ EZRAB_BOOTSTRAP_OWNER_EMAILS: 'owner@x.id' } as any),
+    sleep: () => Promise.resolve(),
+  });
+  const r2: any = await service2.bootstrap({ userId: 'u-diag2', email: 'owner@x.id' });
+  check('gagal insert: component membership_insert + pgCode 23503', r2.ok === false && r2.component === 'membership_insert' && r2.pgCode === '23503');
 }
 
 console.log(`\nbootstrapSuperAdmin: ${pass} passed, ${fail} failed`);

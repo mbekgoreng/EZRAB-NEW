@@ -1038,10 +1038,14 @@
 .sac2-card .primary-btn:disabled:hover { transform: none; }
 .sac2-card .primary-btn:disabled:active { transform: none; }
 
-/* --- Tombol Google: slot ikon tetap, ikon↔spinner crossfade --- */
+/* --- Tombol Google: slot ikon tetap, logo tetap terlihat --- */
 .sac2-card .google-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   transition: background 0.15s ease, transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
 }
+.sac2-card .google-btn > * { position: relative; z-index: 1; }
 .sac2-card .google-btn:active { transform: translateY(0) scale(0.99); }
 .sac2-card .btn-icon-slot {
   position: relative;
@@ -1055,9 +1059,40 @@
   grid-area: 1 / 1;
   transition: opacity 0.18s ease, transform 0.18s ease;
 }
-.sac2-card .btn-icon-slot .btn-spinner { opacity: 0; transform: scale(0.6); }
-.sac2-card .google-btn.is-busy .btn-icon-slot .btn-icon { opacity: 0; transform: scale(0.6); }
-.sac2-card .google-btn.is-busy .btn-icon-slot .btn-spinner { opacity: 1; transform: scale(1); }
+/* GOOGLELOADING (owner 2026-12-11): cincin spinner mengelilingi
+   logo Google yang TETAP terlihat selama probe provider berjalan;
+   slot ikon berukuran tetap sehingga layout tidak bergeser. */
+.sac2-card .btn-icon-slot .btn-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px solid rgba(37, 99, 235, 0.18);
+  border-top-color: #2563eb;
+  opacity: 0;
+  transform: scale(0.7);
+  pointer-events: none;
+}
+.sac2-card .google-btn.is-busy .btn-icon-slot .btn-ring {
+  opacity: 1;
+  transform: scale(1);
+  animation: sacGoogleRingSpin 0.8s linear infinite;
+}
+@keyframes sacGoogleRingSpin {
+  to { transform: rotate(360deg); }
+}
+/* Sapuan cahaya halus selama menghubungkan ke Google. */
+.sac2-card .google-btn.is-busy::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(100deg, transparent 30%, rgba(37, 99, 235, 0.12) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: sacBtnShimmer 1.15s ease-in-out infinite;
+  pointer-events: none;
+}
+.sac2-card .google-btn.is-busy:disabled { opacity: 1; cursor: progress; }
+.sac2-card .google-btn-label { display: inline-flex; align-items: center; }
 
 /* --- Kolom khusus mode: mengembang halus, tombol meluncur --- */
 .sac2-card .sac2-collapse {
@@ -1205,6 +1240,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .sac2-card .primary-btn.is-busy::after,
+  .sac2-card .google-btn.is-busy::after,
+  .sac2-card .google-btn.is-busy .btn-icon-slot .btn-ring,
   .sac2-card .btn-dot,
   .sac2-card .primary-btn.is-success,
   .sac2-card .btn-check path {

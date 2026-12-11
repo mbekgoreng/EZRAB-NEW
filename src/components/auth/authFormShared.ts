@@ -75,6 +75,11 @@ export function googleAuthEnabled(): boolean {
  *  yang menerima sesi dari URL). */
 export const GOOGLE_OAUTH_REDIRECT_PATH = '/masuk';
 
+/** Label proses tombol Google selama probe provider berjalan
+ *  (perintah owner 2026-12-11: animasi loading Google) — satu
+ *  sumber untuk kedua panel agar tidak divergen. */
+export const GOOGLE_CONNECTING_LABEL = 'Menghubungkan ke Google';
+
 /**
  * URL redirect OAuth lengkap mengikuti origin host yang sedang
  * dipakai (Preview per-deployment maupun ezrab.site) — tidak pernah
