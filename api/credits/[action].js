@@ -22,11 +22,6 @@
  *                                    Vercel Hobby 12 fungsi SUDAH PENUH,
  *                                    jadi endpoint baru WAJIB menumpang
  *                                    handler dinamis yang ada.
- *   GET  /api/credits/monitor      — Monitor EZRAB dashboard owner
- *                                    (2026-12-06; SUPER_ADMIN saja;
- *                                    api/_lib/monitorService.js).
- *   POST /api/credits/monitor-error— pencatatan error klien (in-memory,
- *                                    disanitasi; api/_lib/monitorErrorLog.js).
  *
  * PENANGANAN ERROR (Phase 2 W5): setiap handler membungkus pemanggilan
  * service dalam try/catch dan menjawab 500 BILLING_BACKEND_ERROR yang
@@ -70,8 +65,6 @@ import {
 } from '../_lib/billingAccountService.js';
 import { resolveAccountContext } from '../_lib/accountContextResolver.js';
 import { getInvitationRepository } from '../_lib/invitations/repository.js';
-import { createMonitorService } from '../_lib/monitorService.js';
-import { recordMonitorError } from '../_lib/monitorErrorLog.js';
 
 function buildBillingService() {
   return createBillingService({
@@ -409,65 +402,6 @@ async function accountContextHandler(req, res) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// GET /api/credits/monitor?range=7|30 — Monitor EZRAB (dashboard owner,
-// ACC owner 2026-12-06). Menumpang handler dinamis ini karena plafon
-// 12 fungsi Vercel Hobby sudah penuh — pola yang sama dengan bootstrap.
-// HANYA SUPER_ADMIN: JWT Supabase terverifikasi + allowlist owner /
-// keanggotaan SUPER_ADMIN (monitorService.authorizeMonitor, fail-closed).
-// Token Vercel + service-role Supabase hanya hidup di server; respons
-// hanya agregat hitungan, jujur per panel bila sumber belum tersambung.
-// ---------------------------------------------------------------------------
-async function monitorHandler(req, res) {
-  if (!applyCors(req, res)) return res.status(403).json({ success: false, error: 'Origin tidak diizinkan' });
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'GET') return res.status(405).json({ success: false, error: 'Method not allowed' });
-
-  const auth = await authenticateRequest(req);
-  const service = createMonitorService();
-  const gate = await service.authorizeMonitor(auth);
-  if (!gate.ok) {
-    return res.status(gate.status).json({ success: false, error: gate.errorCode, errorCode: gate.errorCode });
-  }
-  const rl = rateLimit(req, { limit: 30, key: 'rl-monitor:' + (auth.user?.id || 'anon') });
-  if (!rl.allowed) {
-    return res.status(429).json({ success: false, error: 'Terlalu banyak permintaan. Coba lagi sebentar.', errorCode: 'RATE_LIMITED', retryAfterMs: rl.resetMs });
-  }
-  try {
-    const range = parseInt(String(req.query.range || '7'), 10) === 30 ? 30 : 7;
-    const payload = await service.buildMonitorPayload(range);
-    return res.status(200).json({ success: true, ...payload });
-  } catch {
-    return sendBackendError(res);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// POST /api/credits/monitor-error — pencatatan error klien untuk panel
-// Kesehatan & Bug. Publik (error juga terjadi untuk tamu) tetapi keras:
-// CORS, rate-limit per IP, body kecil, semua field disanitasi di
-// monitorErrorLog (tanpa query string, tanpa identitas). Penyimpanan
-// in-memory per instance — keterbatasan dinyatakan di panel + ledger.
-// ---------------------------------------------------------------------------
-async function monitorErrorHandler(req, res) {
-  if (!applyCors(req, res)) return res.status(403).json({ success: false, error: 'Origin tidak diizinkan' });
-  if (req.method === 'OPTIONS') return res.status(200).end();
-  if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method not allowed' });
-  const rl = rateLimit(req, { limit: 20, keyPrefix: 'rl-monitor-error' });
-  if (!rl.allowed) {
-    return res.status(429).json({ success: false, error: 'Terlalu banyak permintaan.', errorCode: 'RATE_LIMITED', retryAfterMs: rl.resetMs });
-  }
-  const body = await readBody(req, res);
-  if (body === undefined) return undefined;
-  const entry = recordMonitorError({
-    message: body?.message,
-    page: body?.page,
-    mode: body?.mode,
-    ua: req.headers['user-agent'],
-  });
-  return res.status(200).json({ success: true, recorded: Boolean(entry) });
-}
-
 const ACTIONS = {
   balance: balanceHandler,
   checkout: checkoutHandler,
@@ -476,8 +410,6 @@ const ACTIONS = {
   subscription: subscriptionHandler,
   'account-context': accountContextHandler,
   bootstrap: bootstrapHandler,
-  monitor: monitorHandler,
-  'monitor-error': monitorErrorHandler,
 };
 
 export default async function handler(req, res) {
