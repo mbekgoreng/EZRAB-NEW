@@ -176,6 +176,11 @@ check('privasi MS tidak lagi menyatakan beroperasi tanpa akaun', !dictionariesAl
 check('privasi ID menyatakan akun dibuka bertahap', dictionariesAll.includes('Akun EZRAB dibuka bertahap selama masa pengujian'));
 const advantageSections = read('src/components/landing/advantages/AdvantageSections.tsx');
 check('CTA akhir /keunggulan mengungkap gerbang kode akses', advantageSections.includes('Demo dibuka dengan kode akses selama masa pratinjau'));
+// Audit Preview nightly 2026-12-11: CTA akhir /about ("Mulai Gratis")
+// belum mengungkap gerbang kode akses, tidak konsisten dengan /fitur,
+// /keunggulan, dan landing.
+const aboutCta = read('src/components/about/AboutCtaSection.tsx');
+check('CTA akhir /about mengungkap gerbang kode akses', aboutCta.includes('Demo dibuka dengan kode akses selama masa pratinjau'));
 
 console.log('=== QTO-DEMO-01: artefak float tidak bocor ke input demo ===');
 // Nightly 2026-12-06: step native input number menghasilkan

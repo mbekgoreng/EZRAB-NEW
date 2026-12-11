@@ -97,5 +97,16 @@ test('landing (/) bukan light-top page — steady state transparan di hero terja
   ok(!m![1].includes("'/'"), `LIGHT_TOP_PATHS memuat '/' — nav landing ikut gelap: [${m![1]}]`);
 });
 
+test("'/keunggulan' terdaftar sebagai light-top page (latar .adv-page terang)", () => {
+  const m = navbarSrc.match(/LIGHT_TOP_PATHS[^=]*=\s*\[([^\]]*)\]/);
+  ok(m, 'LIGHT_TOP_PATHS tidak ditemukan');
+  ok(m![1].includes("'/keunggulan'"), `LIGHT_TOP_PATHS tidak memuat '/keunggulan': [${m![1]}]`);
+  const advCss = read('../components/landing/advantages/advantages-page.css');
+  ok(
+    /\.adv-page\s*\{[^}]*background:\s*#F8FAFC/.test(advCss),
+    '.adv-page tidak lagi berlatar terang #F8FAFC — tinjau ulang LIGHT_TOP_PATHS'
+  );
+});
+
 console.log(`\nd08NavFirstPaint.test: ${passes} PASS, ${failures} FAIL`);
 process.exit(failures ? 1 : 0);

@@ -128,7 +128,7 @@ export const PRICING_CATEGORIES: PricingCategory[] = [
       { label: 'Chat AI', values: { free: L, starter: L, professional: Y, business: Y } },
       { label: 'Dokumen AI', values: { free: N, starter: N, professional: Y, business: Y } },
       { label: 'Custom Instructions', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Kredit AI per Bulan', values: { free: T('100 (sekali)'), starter: { t: 'credits' }, professional: { t: 'credits' }, business: { t: 'credits' } } },
+      { label: 'Kredit AI', values: { free: T('100 (sekali)'), starter: { t: 'credits' }, professional: { t: 'credits' }, business: { t: 'credits' } } },
     ],
   },
   {
@@ -160,7 +160,7 @@ export const PRICING_CATEGORIES: PricingCategory[] = [
 /** Ketentuan billing transparan (Spec v1.0 §4–§11), ditampilkan apa adanya. */
 export const BILLING_TRANSPARENCY_POINTS: string[] = [
   'Paket Free berlaku selamanya — bukan uji coba berbatas waktu dan tidak memiliki tanggal kedaluwarsa.',
-  'Paket Free menerima 100 kredit AI sekali di awal — bukan per bulan. Bila habis, kredit tidak terisi otomatis dan top-up tidak tersedia untuk paket Free. Pada paket Free, fitur AI yang aktif hanya Chat AI (Keputusan Owner 2026-11-07, Amendemen v1.2).',
+  'Paket Free menerima 100 kredit AI sekali di awal — bukan per bulan. Bila habis, kredit tidak terisi otomatis dan top-up tidak tersedia untuk paket Free. Pada paket Free, fitur AI yang aktif hanya Chat AI.',
   'Paket berbayar berjalan sebagai langganan berkala per siklus tagihan.',
   'Kredit langganan diperbarui hanya setelah pembayaran berhasil — pembayaran pending atau gagal tidak menghasilkan alokasi baru.',
   'Sisa kredit langganan yang memenuhi syarat mengikuti kebijakan rollover maksimal 30 hari.',

@@ -208,6 +208,12 @@ check('matriks: Chat AI Free = terbatas (aktif), RAB AI & Dokumen AI Free = tida
   && matrixSrc.includes("label: 'Dokumen AI', values: { free: N"));
 check('matriks: kredit Free tampil "100 (sekali)", bukan sel credits bulanan',
   matrixSrc.includes("free: T('100 (sekali)')"));
+check('matriks: label baris kredit netral "Kredit AI" — periodisitas di sel, bukan header bulanan untuk Free',
+  matrixSrc.includes("label: 'Kredit AI',")
+  && !matrixSrc.includes("label: 'Kredit AI per Bulan'")
+  && blocksSrc.includes("`${formatNum(c.credits)}/bulan`"));
+check('ketentuan transparan publik bebas rujukan internal keputusan owner',
+  !matrixSrc.slice(matrixSrc.indexOf('BILLING_TRANSPARENCY_POINTS')).includes('Keputusan Owner'));
 check('ketentuan transparan memuat aturan Free v1.2 (100 sekali, chat saja, tanpa top-up)',
   matrixSrc.includes('100 kredit AI sekali di awal') && matrixSrc.includes('top-up tidak tersedia untuk paket Free'));
 check('K8: bullet Starter bebas frasa "Semua kategori" (Starter = Cipta Karya saja, plans.ts)',

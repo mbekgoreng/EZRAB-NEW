@@ -106,7 +106,7 @@ const renderCell = (cell: PricingCell, planId: PlanId) => {
     }
     case 'credits': {
       const c = PLAN_DEFINITIONS[planId].credits;
-      return <span className="cmp-txt">{c.kind === 'periodic' ? formatNum(c.credits) : `${formatNum(c.credits)} (sekali)`}</span>;
+      return <span className="cmp-txt">{c.kind === 'periodic' ? `${formatNum(c.credits)}/bulan` : `${formatNum(c.credits)} (sekali)`}</span>;
     }
   }
 };

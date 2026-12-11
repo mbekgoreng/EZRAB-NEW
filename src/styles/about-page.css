@@ -1207,6 +1207,13 @@
   flex-wrap: wrap;
 }
 
+.ez-about-cta-note {
+  margin-top: 20px;
+  font-size: 14px;
+  color: #94A3B8;
+  text-align: center;
+}
+
 .ez-about-btn-primary {
   display: inline-flex;
   align-items: center;

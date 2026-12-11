@@ -56,6 +56,10 @@ export const AboutCtaSection: React.FC<AboutCtaSectionProps> = ({
               <span>Lihat Fitur</span>
             </button>
           </div>
+
+          <p className="ez-about-cta-note">
+            Tanpa kartu kredit · Demo dibuka dengan kode akses selama masa pratinjau
+          </p>
         </motion.div>
       </div>
     </section>

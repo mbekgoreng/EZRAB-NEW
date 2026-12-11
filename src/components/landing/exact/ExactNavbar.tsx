@@ -27,8 +27,11 @@ const keyForPath = (pathname: string): NavKey => {
 
 // Halaman yang latar atasnya TERANG: nav transparan (teks putih) tidak
 // terbaca pada scroll 0 — nav harus gelap sejak load di halaman ini.
-// (Defect live 2026-11-26: /harga nav nyaris tak terlihat sebelum scroll.)
-const LIGHT_TOP_PATHS: readonly string[] = ['/harga'];
+// (Defect live 2026-11-26: /harga nav nyaris tak terlihat sebelum scroll;
+// defect sama di /keunggulan — latar .adv-page #F8FAFC — tertangkap audit
+// Preview nightly 2026-12-11: wordmark + nav aktif nyaris putih di atas
+// latar terang pada scroll 0.)
+const LIGHT_TOP_PATHS: readonly string[] = ['/harga', '/keunggulan'];
 const isLightTopPage = (pathname: string) => LIGHT_TOP_PATHS.includes(pathname);
 
 export const ExactNavbar: React.FC<ExactNavbarProps> = ({
