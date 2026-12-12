@@ -73,9 +73,10 @@ jobs:
           tar -czf ezrab-vps-staging.tar.gz -C stage .
           sha256sum ezrab-vps-staging.tar.gz > ezrab-vps-staging.tar.gz.sha256
           # Cek isi sama seperti yang dituntut install.sh di server.
-          tar -tzf ezrab-vps-staging.tar.gz | grep -qx './app/server.mjs'
-          tar -tzf ezrab-vps-staging.tar.gz | grep -qx './app/dist/index.html'
-          tar -tzf ezrab-vps-staging.tar.gz | grep -qx './COMMIT.txt'
+          tar -tzf ezrab-vps-staging.tar.gz > /tmp/tar-list.txt
+          grep -qx './app/server.mjs' /tmp/tar-list.txt
+          grep -qx './app/dist/index.html' /tmp/tar-list.txt
+          grep -qx './COMMIT.txt' /tmp/tar-list.txt
           ls -lh ezrab-vps-staging.tar.gz
           cat ezrab-vps-staging.tar.gz.sha256
 
