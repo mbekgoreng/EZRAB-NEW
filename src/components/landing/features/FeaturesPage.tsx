@@ -6,6 +6,7 @@ import { ExactFooter } from '../exact/ExactFooter';
 import { ExactNavbar } from '../exact/ExactNavbar';
 import { FeaturesHero } from './FeaturesHero';
 import { DedFlowVisual } from './DedFlowVisual';
+import { useI18n } from '../../../i18n';
 import { QtoDemo } from './QtoDemo';
 import {
   WhySection,
@@ -69,6 +70,7 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
   onOpenPricing,
   onOpenAdvantages,
 }) => {
+  const { t } = useI18n();
   // ExactNavbar/ExactFooter memakai exact-landing.css (pola sama dengan
   // PricingPage/landing): tanpa impor ini, masuk langsung ke /fitur
   // me-render footer tanpa gaya (temuan audit Preview nightly 2026-12-02).
@@ -114,9 +116,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="mengapa"
         marker="B"
-        meta="MENGAPA EZRAB"
-        title={<>Masalah nyata di meja estimator, <br />diselesaikan dari akarnya.</>}
-        sub="Lima pola yang berulang di proyek konstruksi — dan bagaimana EZRAB membantu mengatasinya berdasarkan kemampuan yang benar-benar tersedia."
+        meta={t('landing.fiturb_sec_b_meta')}
+        title={<>{t('landing.fiturb_sec_b_title_a')}<br />{t('landing.fiturb_sec_b_title_b')}</>}
+        sub={t('landing.fiturb_sec_b_sub')}
       >
         <WhySection />
       </Section>
@@ -125,9 +127,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="ekosistem"
         marker="C"
-        meta="EKOSISTEM"
-        title="Kenali Ekosistem EZRAB"
-        sub="Dari gambar kerja hingga kendali biaya proyek, setiap proses dirancang untuk saling terhubung."
+        meta={t('landing.fiturb_sec_c_meta')}
+        title={t('landing.fiturb_sec_c_title')}
+        sub={t('landing.fiturb_sec_c_sub')}
         alt
       >
         <Suspense fallback={<div style={{ height: 420 }} />}>
@@ -144,9 +146,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="ded-ai"
         marker="D"
-        meta="DED → RAB AI"
-        title="Dari gambar kerja menjadi draft RAB — dengan Anda sebagai penentu akhir."
-        sub="AI membaca dan mengusulkan; sistem menghitung dari sumber terverifikasi; Anda meninjau sebelum menyetujui."
+        meta={t('landing.fiturb_sec_d_meta')}
+        title={t('landing.fiturb_sec_d_title')}
+        sub={t('landing.fiturb_sec_d_sub')}
       >
         <DedFlowVisual />
       </Section>
@@ -155,9 +157,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="qto"
         marker="E"
-        meta="QTO & KALKULATOR"
-        title="Masukkan dimensi, bukan volume."
-        sub="24 kalkulator parametrik bergambar menghitung volume, berat, dan luas dari ukuran gambar kerja. Coba cara kerjanya di demo interaktif ini."
+        meta={t('landing.fiturb_sec_e_meta')}
+        title={t('landing.fiturb_sec_e_title')}
+        sub={t('landing.fiturb_sec_e_sub')}
         alt
       >
         <QtoDemo />
@@ -167,9 +169,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="ahsp"
         marker="F"
-        meta="AHSP 2026"
-        title="Harga yang bisa ditelusur sampai ke sumbernya."
-        sub="Analisa harga satuan bukan sekadar angka — melainkan rantai: pekerjaan, koefisien, komponen, dan harga yang saling terkait."
+        meta={t('landing.fiturb_sec_f_meta')}
+        title={t('landing.fiturb_sec_f_title')}
+        sub={t('landing.fiturb_sec_f_sub')}
       >
         <AhspSection />
       </Section>
@@ -178,9 +180,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="ai-assistant"
         marker="G"
-        meta="AI ASSISTANT"
-        title="Tiga AI, tiga peran yang jelas berbeda."
-        sub="Bukan satu fitur yang samar. Masing-masing dipakai di momen yang berbeda dalam alur kerja Anda."
+        meta={t('landing.fiturb_sec_g_meta')}
+        title={t('landing.fiturb_sec_g_title')}
+        sub={t('landing.fiturb_sec_g_sub')}
         alt
       >
         <AiRolesSection />
@@ -190,9 +192,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="dokumen-ai"
         marker="H"
-        meta="DOKUMEN AI"
-        title="Dokumen proyek yang bisa diajak bekerja."
-        sub="Unggah, proses, tinjau, dan hasilkan — dengan riwayat yang transparan."
+        meta={t('landing.fiturb_sec_h_meta')}
+        title={t('landing.fiturb_sec_h_title')}
+        sub={t('landing.fiturb_sec_h_sub')}
       >
         <DocAiSection />
       </Section>
@@ -201,9 +203,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="manajemen"
         marker="I"
-        meta="MANAJEMEN & LAPORAN"
-        title="Estimasi selesai bukan berarti pekerjaan selesai."
-        sub="Atur proyek, pantau progres dan keuangan, lalu export laporan yang siap dibagikan."
+        meta={t('landing.fiturb_sec_i_meta')}
+        title={t('landing.fiturb_sec_i_title')}
+        sub={t('landing.fiturb_sec_i_sub')}
         alt
       >
         <ProjectSection />
@@ -213,9 +215,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="untuk-siapa"
         marker="J"
-        meta="UNTUK SIAPA"
-        title="Dibangun untuk orang-orang yang menghitung bangunan."
-        sub="Enam peran, enam kebutuhan — masing-masing dengan modul yang relevan."
+        meta={t('landing.fiturb_sec_j_meta')}
+        title={t('landing.fiturb_sec_j_title')}
+        sub={t('landing.fiturb_sec_j_sub')}
       >
         <AudienceSection />
       </Section>
@@ -224,9 +226,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="mulai"
         marker="K"
-        meta="CARA MEMULAI"
-        title="Enam langkah menuju RAB pertama Anda."
-        sub="Alur onboarding mengikuti cara kerja estimator — bukan teka-teki."
+        meta={t('landing.fiturb_sec_k_meta')}
+        title={t('landing.fiturb_sec_k_title')}
+        sub={t('landing.fiturb_sec_k_sub')}
         alt
       >
         <StartSection onOpenWorkspace={onOpenWorkspace} />
@@ -236,9 +238,9 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="transparansi"
         marker="L"
-        meta="TRANSPARANSI"
-        title="Klaim yang bisa Anda periksa sendiri."
-        sub="Tanpa 'paling akurat' atau '100% otomatis'. Hanya prinsip kerja yang terbukti di implementasi."
+        meta={t('landing.fiturb_sec_l_meta')}
+        title={t('landing.fiturb_sec_l_title')}
+        sub={t('landing.fiturb_sec_l_sub')}
       >
         <TransparencySection />
       </Section>
@@ -247,8 +249,8 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
       <Section
         id="faq"
         marker="M"
-        meta="FAQ"
-        title="Pertanyaan sebelum mulai."
+        meta={t('landing.fiturb_sec_m_meta')}
+        title={t('landing.fiturb_sec_m_title')}
         alt
       >
         <div className="fp-faq-wrap">
@@ -262,14 +264,12 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
           <div className="fp-sec-head fp-reveal" aria-hidden="true">
             <span className="fp-sec-tag">N</span>
             <span className="fp-sec-rule" />
-            <span className="fp-sec-meta">MULAI DARI SINI</span>
+            <span className="fp-sec-meta">{t('landing.fiturb_sec_n_meta')}</span>
           </div>
           <h2 id="mulai-dari-sini-title" className="fp-h2 fp-reveal">
-            Kenali prosesnya. Pahami estimasinya. Kendalikan hasilnya.
+            {t('landing.fiturb_sec_n_title')}
           </h2>
-          <p className="fp-sub fp-reveal">
-            Tiga jalur untuk melanjutkan — pilih yang paling sesuai dengan kebutuhan Anda saat ini.
-          </p>
+          <p className="fp-sub fp-reveal">{t('landing.fiturb_sec_n_sub')}</p>
           <div className="fp-reveal" style={{ ['--fp-d' as any]: '0.08s' }}>
             <WayfindingSection
               onExploreFeatures={() =>
@@ -288,19 +288,15 @@ export const FeaturesPage: React.FC<FeaturesPageProps> = ({
         <div className="fp-final-ring" aria-hidden="true" />
         <div className="fp-container fp-reveal">
           <Zap size={28} className="fp-final-icon" aria-hidden="true" />
-          <h2 id="final-title" className="fp-h2">
-            Kenali Alur Kerjanya. Temukan Cara Kerja yang Lebih Terstruktur.
-          </h2>
-          <p className="fp-sub">
-            Jelajahi ekosistem EZRAB dan pilih alat yang sesuai dengan kebutuhan proyek konstruksi Anda.
-          </p>
+          <h2 id="final-title" className="fp-h2">{t('landing.fiturb_final_title')}</h2>
+          <p className="fp-sub">{t('landing.fiturb_final_sub')}</p>
           <button type="button" className="fp-btn-primary fp-btn-lg" onClick={onOpenWorkspace}>
-            Jelajahi EZRAB <ArrowRight size={16} />
+            {t('landing.fiturb_final_cta')} <ArrowRight size={16} />
           </button>
           <div className="fp-checks">
-            {['24 kalkulator QTO', 'AHSP 2026 resmi', 'Export Excel & PDF'].map((c) => (
+            {['landing.fiturb_final_check1', 'landing.fiturb_final_check2', 'landing.fiturb_final_check3'].map((c) => (
               <span key={c} className="fp-check">
-                <Check size={14} aria-hidden="true" /> {c}
+                <Check size={14} aria-hidden="true" /> {t(c)}
               </span>
             ))}
           </div>

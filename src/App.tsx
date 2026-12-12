@@ -295,6 +295,7 @@ export const App: React.FC = () => {
     if (location.pathname === paths.app()) navigateTo(paths.dashboard(), { replace: true });
   }, [location.pathname]);
 
+
   // D-04/D-35 — hash-scroll pasca-mount: pada fresh load (`/#harga`,
   // `/fitur#faq`, deep-link apa pun), scroll anchor bawaan browser
   // berjalan sebelum React me-mount section target, sehingga pengguna
@@ -309,25 +310,24 @@ export const App: React.FC = () => {
   // 'Halaman tidak ditemukan' memakai key kamus yang sudah ada
   // (auth.masuk/auth.daftar, dash.err_page_title). Judul workspace tetap
   // memakai routeLabel() — modul routes.ts tidak punya akses hook dan
-  // nilainya dikunci tes d17RouteLabels — dan judul rute publik lain
-  // (Tentang/Fitur/Harga/FAQ/Privasi/Ketentuan/Akses/Undangan/beranda)
-  // belum punya key kamus yang cocok, jadi dibiarkan apa adanya.
+  // nilainya dikunci tes d17RouteLabels. Judul rute publik lain memakai
+  // key landing.title_* (i18n sisa permukaan publik 2026-12-12).
   useEffect(() => {
     if (isBlogHost) document.title = 'Blog EZRAB';
     else if (isWorkspace) document.title = workspaceRoute.status === 'not-found' ? `${t('dash.err_page_title')} — EZRAB` : `${routeLabel(workspaceRoute)} — EZRAB`;
-    else if (isAccess) document.title = 'Akses Dashboard — EZRAB';
-    else if (invitationToken) document.title = 'Terima Undangan — EZRAB';
-    else if (isAbout) document.title = 'Tentang EZRAB';
-    else if (isFeatures) document.title = 'Kenali EZRAB — Fitur Lengkap';
-    else if (isAdvantages) document.title = 'Keunggulan EZRAB — Mengapa Memilih EZRAB';
-    else if (isPrivacy) document.title = 'Kebijakan Privasi — EZRAB';
-    else if (isTerms) document.title = 'Ketentuan Layanan — EZRAB';
-    else if (isFaq) document.title = 'Pertanyaan Umum (FAQ) — EZRAB';
-    else if (isPricing) document.title = 'Harga & Paket — EZRAB';
+    else if (isAccess) document.title = `${t('landing.title_access')} — EZRAB`;
+    else if (invitationToken) document.title = `${t('landing.title_invitation')} — EZRAB`;
+    else if (isAbout) document.title = t('landing.title_about');
+    else if (isFeatures) document.title = t('landing.title_features');
+    else if (isAdvantages) document.title = t('landing.title_advantages');
+    else if (isPrivacy) document.title = `${t('landing.title_privacy')} — EZRAB`;
+    else if (isTerms) document.title = `${t('landing.title_terms')} — EZRAB`;
+    else if (isFaq) document.title = `${t('landing.title_faq')} — EZRAB`;
+    else if (isPricing) document.title = `${t('landing.title_pricing')} — EZRAB`;
     else if (isAuthRoute) document.title = authNoticeTab === 'daftar' ? `${t('auth.daftar')} — EZRAB` : `${t('auth.masuk')} — EZRAB`;
     else if (isAuthNotice) document.title = authNoticeTab === 'daftar' ? `${t('auth.daftar')} — EZRAB` : `${t('auth.masuk')} — EZRAB`;
     else if (!isHomePath) document.title = `${t('dash.err_page_title')} — EZRAB`;
-    else document.title = 'EZRAB — RAB & Estimasi Konstruksi';
+    else document.title = t('landing.title_home');
   }, [isAbout, isFeatures, isAdvantages, isWorkspace, workspaceRoute, isPrivacy, isTerms, isFaq, isPricing, isAuthRoute, isAuthNotice, authNoticeTab, isHomePath, lang, t]);
 
   useEffect(() => {
@@ -461,7 +461,7 @@ export const App: React.FC = () => {
     // sebelumnya.
     content = (
       <ChunkErrorBoundary>
-        <Suspense fallback={<BootScreen message="Memuat workspace…" />}>
+        <Suspense fallback={<BootScreen message={t('landing.boot_loading_workspace')} />}>
           <WorkspaceShell
             authMode={AUTH_MODE}
             route={workspaceRoute}
@@ -632,7 +632,7 @@ export const App: React.FC = () => {
           {/* Banner fail-safe hanya di mode 'failsafe-demo' (AUTH_ENABLED=true
               tanpa Supabase valid). Di mode 'open'/'real-login' tidak tampil. */}
           {AUTH_MODE === 'failsafe-demo' && <AuthFailsafeBanner />}
-          <Suspense fallback={<BootScreen message="Memuat halaman…" />}>{content}</Suspense>
+          <Suspense fallback={<BootScreen message={t('landing.boot_loading_page')} />}>{content}</Suspense>
           <OnboardingTour open={tourOpen || tourPending} onClose={handleTourClose} />
           <OnboardingOrchestrator />
           <FeatureTutorialPlayer />

@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { motion, useScroll, useTransform, useSpring, useReducedMotion } from 'framer-motion';
 import { Sparkles, Database, FileSpreadsheet, CheckCircle2, Cpu, ArrowUpRight } from 'lucide-react';
+import { useI18n } from '../../../i18n';
 
 interface DrawingsToDecisionsSectionProps {
   id?: string;
@@ -11,6 +12,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
   id = 'statement',
   className = '',
 }) => {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const prefersReduced = useReducedMotion();
 
@@ -191,25 +193,25 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
             {/* Top Left Precision Origin Marker */}
             <path d="M 48,36 L 48,60 M 36,48 L 60,48" stroke="rgba(37, 99, 235, 0.35)" strokeWidth="1" />
             <text x="68" y="52" fill="rgba(37, 99, 235, 0.45)" fontSize="10" fontFamily="monospace" letterSpacing="0.1em">
-              ORIGIN [0, 0] • SCALE 1:100
+              {t('landing.aboutb_stmt_corner_origin')}
             </text>
 
             {/* Top Right Project Coordinate Marker */}
             <path d="M 1392,36 L 1392,60 M 1380,48 L 1404,48" stroke="rgba(37, 99, 235, 0.35)" strokeWidth="1" />
             <text x="1270" y="52" fill="rgba(37, 99, 235, 0.45)" fontSize="10" fontFamily="monospace" letterSpacing="0.1em">
-              MODEL REVISION 2026.04
+              {t('landing.aboutb_stmt_corner_revision')}
             </text>
 
             {/* Bottom Left Elevation Marker */}
             <path d="M 48,852 L 48,876 M 36,864 L 60,864" stroke="rgba(37, 99, 235, 0.35)" strokeWidth="1" />
             <text x="68" y="868" fill="rgba(37, 99, 235, 0.45)" fontSize="10" fontFamily="monospace" letterSpacing="0.1em">
-              DATUM LEVEL: +0.000 FFL
+              {t('landing.aboutb_stmt_corner_datum')}
             </text>
 
             {/* Bottom Right System Metric */}
             <path d="M 1392,852 L 1392,876 M 1380,864 L 1404,864" stroke="rgba(37, 99, 235, 0.35)" strokeWidth="1" />
             <text x="1260" y="868" fill="rgba(37, 99, 235, 0.45)" fontSize="10" fontFamily="monospace" letterSpacing="0.1em">
-              PIPELINE: DRAWING → DECISION
+              {t('landing.aboutb_stmt_corner_pipeline')}
             </text>
           </svg>
         </div>
@@ -337,9 +339,9 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
               />
 
               {/* Grid Axis Labels */}
-              <text x="235" y="545" fill="rgba(37, 99, 235, 0.5)" fontSize="9" fontFamily="monospace">GRID A</text>
-              <text x="600" y="735" fill="rgba(37, 99, 235, 0.5)" fontSize="9" fontFamily="monospace" textAnchor="middle">GRID B</text>
-              <text x="960" y="545" fill="rgba(37, 99, 235, 0.5)" fontSize="9" fontFamily="monospace">GRID C</text>
+              <text x="235" y="545" fill="rgba(37, 99, 235, 0.5)" fontSize="9" fontFamily="monospace">{t('landing.aboutb_stmt_grid_a')}</text>
+              <text x="600" y="735" fill="rgba(37, 99, 235, 0.5)" fontSize="9" fontFamily="monospace" textAnchor="middle">{t('landing.aboutb_stmt_grid_b')}</text>
+              <text x="960" y="545" fill="rgba(37, 99, 235, 0.5)" fontSize="9" fontFamily="monospace">{t('landing.aboutb_stmt_grid_c')}</text>
             </motion.g>
 
             {/* ---------------------------------------------------------------
@@ -468,7 +470,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
                 <rect x="0" y="0" width="130" height="26" rx="6" fill="#FFFFFF" stroke="#38BDF8" strokeWidth="1" filter="url(#ezGlowFilter)" />
                 <circle cx="14" cy="13" r="3.5" fill="#00A8FF" />
                 <text x="26" y="17" fill="#0F172A" fontSize="10" fontWeight="700" fontFamily="monospace">
-                  QTO: 142.5 m³
+                  {t('landing.aboutb_stmt_tag_qto')}
                 </text>
               </g>
 
@@ -477,7 +479,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
                 <rect x="0" y="0" width="145" height="26" rx="6" fill="#FFFFFF" stroke="#0066FF" strokeWidth="1" filter="url(#ezGlowFilter)" />
                 <circle cx="14" cy="13" r="3.5" fill="#2563EB" />
                 <text x="26" y="17" fill="#0F172A" fontSize="10" fontWeight="700" fontFamily="monospace">
-                  AHSP: 2026-B.11
+                  {t('landing.aboutb_stmt_tag_ahsp')}
                 </text>
               </g>
 
@@ -487,7 +489,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
                 <polygon points="110,12 118,8 118,16" fill="#00A8FF" />
                 <rect x="0" y="0" width="100" height="24" rx="4" fill="#0B1B33" />
                 <text x="12" y="16" fill="#38BDF8" fontSize="10" fontWeight="700" fontFamily="monospace">
-                  EL +3.600 FFL
+                  {t('landing.aboutb_stmt_tag_el')}
                 </text>
               </g>
 
@@ -495,7 +497,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
               <g transform="translate(860, 395)">
                 <rect x="0" y="0" width="140" height="24" rx="4" fill="#0B1B33" />
                 <text x="12" y="16" fill="#10B981" fontSize="10" fontWeight="700" fontFamily="monospace">
-                  STATUS: VERIFIED ✓
+                  {t('landing.aboutb_stmt_tag_status')}
                 </text>
               </g>
 
@@ -567,7 +569,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
                 fontFamily: 'monospace',
               }}
             >
-              ARCHITECTURAL INTELLIGENCE
+              {t('landing.aboutb_stmt_badge')}
             </span>
           </motion.div>
 
@@ -588,7 +590,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
               marginBottom: '6px',
             }}
           >
-            FROM DRAWINGS
+            {t('landing.aboutb_stmt_title_a')}
           </motion.div>
 
           {/* LINE 2: TO DECISIONS. (EZRAB Electric Blue Hero Scale) */}
@@ -611,7 +613,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
               marginBottom: '34px',
             }}
           >
-            TO DECISIONS.
+            {t('landing.aboutb_stmt_title_accent')}
           </motion.div>
 
           {/* Label Underneath: EZRAB WORKSPACE */}
@@ -631,7 +633,7 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
             }}
           >
             <span style={{ width: '28px', height: '1.5px', background: 'rgba(37, 99, 235, 0.4)' }} />
-            <span>EZRAB WORKSPACE</span>
+            <span>{t('landing.aboutb_stmt_brand')}</span>
             <span style={{ width: '28px', height: '1.5px', background: 'rgba(37, 99, 235, 0.4)' }} />
           </motion.div>
 
@@ -649,10 +651,10 @@ export const DrawingsToDecisionsSection: React.FC<DrawingsToDecisionsSectionProp
             }}
           >
             {[
-              { label: 'DRAWING (CAD/PDF)', icon: ArrowUpRight, active: true },
-              { label: 'STRUCTURED DATA', icon: Database, active: true },
-              { label: 'AHSP 2026 ESTIMATION', icon: FileSpreadsheet, active: true },
-              { label: 'ACTIONABLE DECISION', icon: CheckCircle2, active: true },
+              { label: t('landing.aboutb_stmt_step1'), icon: ArrowUpRight, active: true },
+              { label: t('landing.aboutb_stmt_step2'), icon: Database, active: true },
+              { label: t('landing.aboutb_stmt_step3'), icon: FileSpreadsheet, active: true },
+              { label: t('landing.aboutb_stmt_step4'), icon: CheckCircle2, active: true },
             ].map((step, idx, arr) => (
               <React.Fragment key={step.label}>
                 <div

@@ -53,10 +53,8 @@ import { useI18n } from '../../i18n/I18nContext';
 import {
   AUTH_BTN_SUCCESS_MS,
   EMAIL_FORMAT,
-  GOOGLE_CONNECTING_LABEL,
   OTP_CODE_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
-  OTP_VALIDITY_LABEL,
   PASSWORD_MIN_LENGTH,
   authErrorInfoOf,
   consumeOAuthReturnPending,
@@ -144,6 +142,59 @@ export const SlidingAuthCard: React.FC<Props> = ({
   demoOnly = false,
 }) => {
   const { t } = useI18n();
+  // i18n: pesan klasifikasi authFormShared dipetakan per kind ke kamus
+  // (authFormShared tidak diubah — lane lain); nilai id sama persis.
+  const authErrorMessage = (info: AuthErrorInfo): string => {
+    const keyByKind: Record<AuthErrorInfo['kind'], string> = {
+      server_unreachable: 'landing.authx_err_server_unreachable',
+      already_registered: 'landing.authx_err_already_registered',
+      invalid_credentials: 'landing.authx_err_invalid_credentials',
+      rate_limited: 'landing.authx_err_rate_limited',
+      email_not_confirmed: 'landing.authx_err_email_not_confirmed',
+      otp_invalid: 'landing.authx_err_otp_invalid',
+      otp_expired: 'landing.authx_err_otp_expired',
+      weak_password: 'landing.authx_err_weak_password',
+      captcha_failed: 'landing.authx_err_captcha_failed',
+      provider_disabled: 'landing.authx_err_provider_disabled',
+      invalid_email: 'landing.authx_email_invalid',
+      session_expired: 'landing.authx_err_session_expired',
+      unknown: 'landing.authx_err_unknown',
+    };
+    return t(keyByKind[info.kind]).replace('{count}', String(PASSWORD_MIN_LENGTH));
+  };
+  const localizedPasswordError = (msg: string | null): string | undefined =>
+    !msg
+      ? undefined
+      : msg.startsWith('Kata sandi minimal')
+        ? t('landing.authx_password_min').replace('{count}', String(PASSWORD_MIN_LENGTH))
+        : msg === t('landing.authx_password_required')
+          ? t('landing.authx_password_required')
+          : msg;
+  const localizedStrength = (s: ReturnType<typeof passwordStrength>): string => {
+    const label =
+      s.score === 3
+        ? t('landing.authx_strength_strong')
+        : s.score === 2
+          ? t('landing.authx_strength_medium')
+          : s.score === 1
+            ? t('landing.authx_strength_weak')
+            : s.label;
+    const missing = s.missing.map((m) =>
+      m.startsWith('minimal')
+        ? t('landing.authx_strength_missing_min').replace('{count}', String(PASSWORD_MIN_LENGTH))
+        : m === 'campuran huruf, angka, atau simbol'
+          ? t('landing.authx_strength_missing_mix')
+          : m,
+    );
+    const base = t('landing.authx_strength').replace('{label}', label);
+    return missing.length > 0
+      ? base +
+          t('landing.authx_strength_add').replace(
+            '{missing}',
+            missing.join(` ${t('landing.authx_and')} `),
+          )
+      : base;
+  };
   const [isSignUp, setIsSignUp] = useState(initialTab === 'daftar');
   // AUTH-06: mode mengikuti route — saat URL berpindah /masuk ↔ /daftar
   // (termasuk tombol kembali browser), form menyesuaikan, bukan sebaliknya.
@@ -567,7 +618,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
       return;
     }
     setErrorInfo(info);
-    setError(info.message);
+    setError(authErrorMessage(info));
     triggerShake();
   };
 
@@ -584,7 +635,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
       } else {
         setError(null);
         setErrorInfo(null);
-        setNotice('Kode konfirmasi baru sudah dikirim. Periksa kotak masuk Anda.');
+        setNotice(t('landing.authx_resend_notice'));
         setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
         // AUTHGOOGLE: tombol kirim ulang hijau sesaat "Kode terkirim".
         setResendSuccess(true);
@@ -603,7 +654,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     if (otpBusy || !awaitingConfirmation) return;
     const code = normalizeOtpInput(otpCode);
     if (!isCompleteOtp(code)) {
-      setOtpFieldError(`Masukkan ${OTP_CODE_LENGTH} digit kode dari email Anda.`);
+      setOtpFieldError(t('landing.authx_otp_enter').replace('{count}', String(OTP_CODE_LENGTH)));
       triggerShake();
       return;
     }
@@ -622,7 +673,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     // Sesi terbentuk; bootstrap workspace/SUPER_ADMIN berjalan lewat
     // listener sesi AuthContext. AUTHGOOGLE: sukses hijau ±900ms
     // pada tombol Verifikasi, lalu masuk aplikasi.
-    runBtnSuccess('Berhasil!', () => onSuccessLogin());
+    runBtnSuccess(t('landing.authx_success'), () => onSuccessLogin());
   };
 
   /** Validasi satu kolom saat blur (AUTHFIX2: inline sebelum submit).
@@ -634,23 +685,23 @@ export const SlidingAuthCard: React.FC<Props> = ({
     if (!dirtyFieldsRef.current.has(field) && !submitAttemptedRef.current) return;
     setFieldErrors((prev) => {
       const next = { ...prev };
-      if (field === 'name') next.name = isSignUp && !name.trim() ? 'Isi nama Anda.' : undefined;
+      if (field === 'name') next.name = isSignUp && !name.trim() ? t('landing.authx_name_required') : undefined;
       if (field === 'email')
         next.email = !email.trim()
-          ? 'Isi email Anda.'
+          ? t('landing.authx_email_required')
           : !EMAIL_FORMAT.test(email.trim())
-            ? 'Format email tidak valid.'
+            ? t('landing.authx_email_invalid')
             : undefined;
       if (field === 'password')
         next.password = isSignUp
-          ? (validateNewPassword(password) ?? undefined)
+          ? localizedPasswordError(validateNewPassword(password))
           : !password
-            ? 'Isi kata sandi Anda.'
+            ? t('landing.authx_password_required')
             : undefined;
       if (field === 'confirm')
         next.confirm =
           isSignUp && password && password !== confirmPassword
-            ? 'Konfirmasi kata sandi tidak sama.'
+            ? t('landing.authx_confirm_mismatch')
             : undefined;
       return next;
     });
@@ -677,15 +728,15 @@ export const SlidingAuthCard: React.FC<Props> = ({
     // Email bebas (identitas tampilan saja); yang memutuskan = kata sandi.
     if (demoOnly && ownerLogin && !forSignUp) {
       if (!email.trim()) {
-        failValidation('Isi email Anda.');
+        failValidation(t('landing.authx_email_required'));
         return;
       }
       if (!EMAIL_FORMAT.test(email.trim())) {
-        failValidation('Format email tidak valid.');
+        failValidation(t('landing.authx_email_invalid'));
         return;
       }
       if (!password) {
-        failValidation('Isi kata sandi Anda.');
+        failValidation(t('landing.authx_password_required'));
         return;
       }
       setBusy(true);
@@ -704,10 +755,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
         }
         const data = (await resp.json().catch(() => null)) as { message?: string } | null;
         setBusy(false);
-        failValidation(data?.message || 'Kata sandi salah.');
+        failValidation(data?.message || t('landing.authx_owner_password_wrong'));
       } catch {
         setBusy(false);
-        failValidation('Tidak dapat menghubungi server. Coba lagi.');
+        failValidation(t('landing.authx_server_unreachable_local'));
       }
       return;
     }
@@ -715,11 +766,11 @@ export const SlidingAuthCard: React.FC<Props> = ({
     // AUTH-02: selama demo-only formulir email nonaktif — jangan pernah
     // mengirim kredensial ke provider yang tidak terkonfigurasi.
     if (demoOnly) {
-      failValidation('Login email sedang tidak tersedia. Gunakan peran demo untuk masuk.');
+      failValidation(t('landing.authx_demo_unavailable'));
       return;
     }
     if (!isSupabaseConfigured()) {
-      failValidation('Layanan autentikasi Supabase belum terhubung atau konfigurasi belum lengkap.');
+      failValidation(t('landing.authx_supabase_unavailable'));
       return;
     }
 
@@ -727,15 +778,15 @@ export const SlidingAuthCard: React.FC<Props> = ({
     // sendiri (bukan satu pesan gabungan), dan error hilang saat diketik.
     // AUTHFIX2: kata sandi baru minimal 8 karakter (masuk tidak dibatasi).
     const nextErrors: FieldErrors = {};
-    if (forSignUp && !name.trim()) nextErrors.name = 'Isi nama Anda.';
-    if (!email.trim()) nextErrors.email = 'Isi email Anda.';
-    else if (!EMAIL_FORMAT.test(email.trim())) nextErrors.email = 'Format email tidak valid.';
+    if (forSignUp && !name.trim()) nextErrors.name = t('landing.authx_name_required');
+    if (!email.trim()) nextErrors.email = t('landing.authx_email_required');
+    else if (!EMAIL_FORMAT.test(email.trim())) nextErrors.email = t('landing.authx_email_invalid');
     if (forSignUp) {
       const pwError = validateNewPassword(password);
-      if (pwError) nextErrors.password = pwError;
-    } else if (!password) nextErrors.password = 'Isi kata sandi Anda.';
+      if (pwError) nextErrors.password = localizedPasswordError(pwError);
+    } else if (!password) nextErrors.password = t('landing.authx_password_required');
     if (forSignUp && password && password !== confirmPassword)
-      nextErrors.confirm = 'Konfirmasi kata sandi tidak sama.';
+      nextErrors.confirm = t('landing.authx_confirm_mismatch');
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
       triggerShake();
@@ -743,7 +794,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
     }
     // AUTHFIX2: captcha wajib terisi bila site key terkonfigurasi.
     if (siteKey && !captchaToken) {
-      setCaptchaError('Selesaikan verifikasi keamanan terlebih dahulu.');
+      setCaptchaError(t('landing.authx_captcha_required'));
       triggerShake();
       return;
     }
@@ -768,7 +819,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
           setAwaitingConfirmation(email.trim());
           setOtpCode('');
           setOtpFieldError(null);
-          setNotice('Email belum dikonfirmasi. Masukkan kode konfirmasi dari email Anda, atau kirim ulang kode.');
+          setNotice(t('landing.authx_err_email_not_confirmed'));
         } else {
           showServerError(info);
         }
@@ -781,13 +832,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
           // AUTHGOOGLE: sukses hijau ±900ms, lalu masuk aplikasi.
           successShown = true;
           triggerPop();
-          runBtnSuccess('Berhasil!', () => onSuccessLogin());
+          runBtnSuccess(t('landing.authx_success'), () => onSuccessLogin());
         } else {
           // AUTHFIX2/AUTHOTP: keadaan menunggu konfirmasi — tampilkan
           // panel kode konfirmasi (OTP), bukan sekadar notice.
           // AUTHGOOGLE: sukses hijau dulu, baru panel kode tampil.
           successShown = true;
-          runBtnSuccess('Berhasil!', () => {
+          runBtnSuccess(t('landing.authx_success'), () => {
             setAwaitingConfirmation(email.trim());
             setOtpCode('');
             setOtpFieldError(null);
@@ -798,7 +849,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
         // AUTHGOOGLE: sukses hijau ±900ms, lalu lanjut ke workspace.
         successShown = true;
         triggerPop();
-        runBtnSuccess('Berhasil!', () => onSuccessLogin());
+        runBtnSuccess(t('landing.authx_success'), () => onSuccessLogin());
       }
     } finally {
       submittingRef.current = false;
@@ -814,27 +865,27 @@ export const SlidingAuthCard: React.FC<Props> = ({
     // Urutan pagar sama seperti submit: demo-only tidak pernah mengirim
     // email reset (provider tidak terkonfigurasi / pendaftaran tertutup).
     if (demoOnly) {
-      setError('Login email sedang tidak tersedia. Gunakan peran demo untuk masuk.');
+      setError(t('landing.authx_demo_unavailable'));
       triggerShake();
       return;
     }
     if (!isSupabaseConfigured()) {
-      setError('Layanan autentikasi Supabase belum terhubung atau konfigurasi belum lengkap.');
+      setError(t('landing.authx_supabase_unavailable'));
       triggerShake();
       return;
     }
     if (!email.trim()) {
-      setFieldErrors((prev) => ({ ...prev, email: 'Isi email Anda untuk menerima tautan reset.' }));
+      setFieldErrors((prev) => ({ ...prev, email: t('landing.authx_email_required_reset') }));
       triggerShake();
       return;
     }
     if (!EMAIL_FORMAT.test(email.trim())) {
-      setFieldErrors((prev) => ({ ...prev, email: 'Format email tidak valid.' }));
+      setFieldErrors((prev) => ({ ...prev, email: t('landing.authx_email_invalid') }));
       triggerShake();
       return;
     }
     if (siteKey && !captchaToken) {
-      setCaptchaError('Selesaikan verifikasi keamanan terlebih dahulu.');
+      setCaptchaError(t('landing.authx_captcha_required'));
       triggerShake();
       return;
     }
@@ -850,7 +901,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
         // Pesan netral yang sama apa pun keadaan akunnya (tidak membocorkan
         // apakah email terdaftar); tautan mendarat di /masuk sebagai sesi
         // pemulihan dan ditangani SupabaseLoginPanel.
-        setNotice('Jika email terdaftar, tautan reset kata sandi sudah dikirim. Periksa kotak masuk Anda.');
+        setNotice(t('landing.authx_reset_notice'));
       }
     } finally {
       setResetBusy(false);
@@ -862,11 +913,11 @@ export const SlidingAuthCard: React.FC<Props> = ({
     setError(null);
     setNotice(null);
     if (!isSupabaseConfigured()) {
-      setError('Layanan autentikasi Supabase belum terhubung atau konfigurasi belum lengkap.');
+      setError(t('landing.authx_supabase_unavailable'));
       return;
     }
     if (demoOnly) {
-      setError('Login email sedang tidak tersedia. Gunakan peran demo untuk masuk.');
+      setError(t('landing.authx_demo_unavailable'));
       return;
     }
     setGoogleBusy(true);
@@ -981,7 +1032,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
         <img className="mh-logo" src="/images/ez-logo-glossy.png" alt="" />
         <span>
           <span className="mh-name">EZRAB</span>
-          <span className="mh-tag">RAB &amp; QTO Digital</span>
+          <span className="mh-tag">{t('landing.authx_tagline')}</span>
         </span>
       </div>
       <div
@@ -1020,30 +1071,32 @@ export const SlidingAuthCard: React.FC<Props> = ({
           {checking ? (
             <div className="sac2-state">
               <Loader2 size={22} className="animate-spin" style={{ color: 'var(--ez-color-primary)' }} />
-              <p>Memeriksa sesi…</p>
+              <p>{t('landing.authx_checking_session')}</p>
             </div>
           ) : currentUserEmail ? (
             <div className="sac2-state">
-              <h2>Sudah masuk</h2>
+              <h2>{t('landing.authx_already_signed_in')}</h2>
               <p>
-                Masuk sebagai <strong>{currentUserName || currentUserEmail}</strong>
+                {t('landing.authx_signed_in_as')} <strong>{currentUserName || currentUserEmail}</strong>
               </p>
               <div className="sac2-state-row">
                 <button type="button" className="primary-btn sac2-btn-auto" onClick={onSuccessLogin}>
-                  Lanjut ke Aplikasi
+                  {t('landing.authx_continue_app')}
                 </button>
                 <button type="button" className="sac2-btn-secondary" onClick={() => void handleSignOut()}>
-                  <LogOut size={14} /> Keluar
+                  <LogOut size={14} /> {t('landing.authx_sign_out')}
                 </button>
               </div>
             </div>
           ) : awaitingConfirmation ? (
             <div className="sac2-state">
-              <h2>Masukkan kode konfirmasi</h2>
+              <h2>{t('landing.authx_otp_title')}</h2>
               <p>
-                Akun untuk <strong>{awaitingConfirmation}</strong> sudah dibuat. Kami mengirim
-                kode {OTP_CODE_LENGTH} digit ke email itu — masukkan kodenya untuk mengaktifkan
-                akun. Kode berlaku {OTP_VALIDITY_LABEL}.
+                {t('landing.authx_otp_sent_a')}
+                <strong>{awaitingConfirmation}</strong>
+                {t('landing.authx_otp_sent_b')
+                  .replace('{count}', String(OTP_CODE_LENGTH))
+                  .replace('{validity}', t('landing.authx_otp_validity'))}
               </p>
               {error && (
                 <div className="sac2-banner sac2-banner-error" role="alert">
@@ -1056,10 +1109,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       onClick={() => void resendConfirmation(awaitingConfirmation)}
                     >
                       {resendBusy
-                        ? 'Mengirim…'
+                        ? t('landing.authx_sending')
                         : resendCooldown > 0
-                          ? `Kirim ulang (${resendCooldown} dtk)`
-                          : 'Kirim ulang kode'}
+                          ? t('landing.authx_resend_countdown').replace('{count}', String(resendCooldown))
+                          : t('landing.authx_resend_code')}
                     </button>
                   )}
                 </div>
@@ -1079,7 +1132,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     placeholder="••••••"
-                    aria-label={`Kode konfirmasi ${OTP_CODE_LENGTH} digit`}
+                    aria-label={t('landing.authx_otp_aria').replace('{count}', String(OTP_CODE_LENGTH))}
                     aria-invalid={otpFieldError ? true : undefined}
                     aria-describedby={otpFieldError ? 'sac2-otp-error' : undefined}
                     disabled={otpBusy}
@@ -1101,10 +1154,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   disabled={otpBusy || !!btnSuccess}
                   aria-busy={otpBusy}
                 >
-                  {submitBtnContent(otpBusy, 'Verifikasi Kode', 'Memverifikasi')}
+                  {submitBtnContent(otpBusy, t('landing.authx_otp_verify'), t('landing.authx_otp_verifying'))}
                 </button>
                 <p className="sac2-otp-hint">
-                  Belum menerima kode? Periksa folder spam, atau kirim ulang.
+                  {t('landing.authx_otp_hint')}
                 </p>
               </form>
               <div className="sac2-state-row">
@@ -1115,21 +1168,21 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   onClick={() => void resendConfirmation(awaitingConfirmation)}
                 >
                   {resendSuccess
-                    ? 'Kode terkirim'
+                    ? t('landing.authx_resend_sent')
                     : resendBusy
-                      ? 'Mengirim…'
+                      ? t('landing.authx_sending')
                       : resendCooldown > 0
-                        ? `Kirim ulang (${resendCooldown} dtk)`
-                        : 'Kirim ulang kode'}
+                        ? t('landing.authx_resend_countdown').replace('{count}', String(resendCooldown))
+                        : t('landing.authx_resend_code')}
                 </button>
                 <button type="button" className="sac2-otp-back" onClick={() => switchMode(false)}>
-                  Sudah konfirmasi? Masuk
+                  {t('landing.authx_otp_already_confirmed')}
                 </button>
               </div>
               {/* AUTHUI: jalur demo tetap tersedia di keadaan ini (dulu
                   tautan di bawah kartu), kini tombol di dalam kartu. */}
               <button type="button" className="demo-btn demo-btn-state" onClick={handleDemoEntry}>
-                Coba masuk sebagai peran demo
+                {t('landing.authx_demo_entry')}
               </button>
             </div>
           ) : (
@@ -1138,17 +1191,17 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 <img src="/images/ez-logo-glossy.png" alt="EZRAB" style={{ width: 46, height: 46, display: 'block' }} />
               </div>
               <div className="sac2-form-head">
-                <h2 className="sac2-form-title">{isSignUp ? 'Buat Akun EZRAB' : 'Masuk ke EZRAB'}</h2>
+                <h2 className="sac2-form-title">{isSignUp ? t('landing.authx_signup_title') : t('landing.auth_notice_signin_title')}</h2>
                 <p className="sac2-form-subtitle">
                   {demoOnly
                     ? isSignUp
-                      ? 'Pendaftaran email sedang tidak tersedia — EZRAB masih tahap pengujian. Coba lewat peran demo.'
+                      ? t('landing.authx_subtitle_demo_signup')
                       : ownerLogin
-                        ? 'Masuk dengan kata sandi pemilik — atau lewat tombol peran demo di bawah.'
-                        : 'Login email sedang tidak tersedia — masuk lewat peran demo untuk mencoba EZRAB.'
+                        ? t('landing.authx_subtitle_demo_owner')
+                        : t('landing.authx_subtitle_demo_signin')
                     : isSignUp
-                      ? 'Daftar gratis dan susun draf RAB pertama Anda dengan bantuan AI'
-                      : 'Masuk untuk melanjutkan proyek, QTO, dan RAB Anda'}
+                      ? t('landing.authx_subtitle_signup')
+                      : t('landing.authx_subtitle_signin')}
                 </p>
               </div>
 
@@ -1157,8 +1210,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     disembunyikan atas permintaan owner (2026-10-30). */}
                 {demoOnly && !ownerSignIn && !isSignUp && (
                   <div className="sac2-banner sac2-banner-ok" role="note">
-                    Formulir email nonaktif selama tahap pengujian — gunakan
-                    tombol peran demo di bawah untuk masuk.
+                    {t('landing.authx_demo_banner')}
                   </div>
                 )}
                 {/* AUTHOTP: kolom khusus Daftar mengembang/menyusut
@@ -1204,7 +1256,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                 </div>
 
                 <div className="field-group">
-                  <label className="field-label" htmlFor="sac2-email">Email</label>
+                  <label className="field-label" htmlFor="sac2-email">{t('landing.authx_email_label')}</label>
                   <div className={`input-line${fieldErrors.email ? ' has-error' : ''}`}>
                     <input
                       ref={emailRef}
@@ -1258,7 +1310,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         if (fieldErrors.password)
                           setFieldErrors((prev) => ({ ...prev, password: undefined }));
                       }}
-                      placeholder={isSignUp ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : '••••••••'}
+                      placeholder={isSignUp ? t('landing.authx_password_placeholder_min').replace('{count}', String(PASSWORD_MIN_LENGTH)) : '••••••••'}
                       autoComplete={isSignUp ? 'new-password' : 'current-password'}
                       {...fieldFocus('password', 'password')}
                     />
@@ -1270,9 +1322,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       onMouseLeave={() => setPeekToggle(false)}
                       onFocus={() => setPeekToggle(true)}
                       onBlur={() => setPeekToggle(false)}
-                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      aria-label={showPassword ? t('landing.authx_eye_hide_password') : t('landing.authx_eye_show_password')}
                       aria-pressed={showPassword}
-                      title="Tampilkan / sembunyikan kata sandi"
+                      title={t('landing.authx_eye_title_password')}
                     >
                       {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                     </button>
@@ -1289,10 +1341,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       <div className="sac2-strength-bar" data-score={strength.score}>
                         <span style={{ width: `${strength.score * 33.33}%` }} />
                       </div>
-                      <span className="sac2-strength-label">
-                        Kekuatan kata sandi: {strength.label}
-                        {strength.missing.length > 0 ? ` — tambahkan ${strength.missing.join(' dan ')}` : ''}
-                      </span>
+                      <span className="sac2-strength-label">{localizedStrength(strength)}</span>
                     </div>
                     </div>
                   </div>
@@ -1333,9 +1382,9 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         onMouseLeave={() => setPeekToggle(false)}
                         onFocus={() => setPeekToggle(true)}
                         onBlur={() => setPeekToggle(false)}
-                        aria-label={showConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'}
+                        aria-label={showConfirmPassword ? t('landing.authx_eye_hide_confirm') : t('landing.authx_eye_show_confirm')}
                         aria-pressed={showConfirmPassword}
-                        title="Tampilkan / sembunyikan konfirmasi kata sandi"
+                        title={t('landing.authx_eye_title_confirm')}
                       >
                         {showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                       </button>
@@ -1359,7 +1408,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                       onClick={() => void forgotPassword()}
                       disabled={resetBusy || busy || googleBusy}
                     >
-                      {resetBusy ? 'Mengirim…' : t('auth.lupa_password')}
+                      {resetBusy ? t('landing.authx_sending') : t('auth.lupa_password')}
                     </button>
                   </div>
                   </div>
@@ -1374,7 +1423,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         className="sac2-banner-action"
                         disabled={busy || googleBusy}
                       >
-                        Coba Lagi
+                        {t('common.coba_lagi')}
                       </button>
                     )}
                     {errorInfo?.action === 'resend_confirmation' && (
@@ -1385,10 +1434,10 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         onClick={() => void resendConfirmation(email.trim())}
                       >
                         {resendBusy
-                          ? 'Mengirim…'
+                          ? t('landing.authx_sending')
                           : resendCooldown > 0
-                            ? `Kirim ulang (${resendCooldown} dtk)`
-                            : 'Kirim ulang kode'}
+                            ? t('landing.authx_resend_countdown').replace('{count}', String(resendCooldown))
+                            : t('landing.authx_resend_code')}
                       </button>
                     )}
                   </div>
@@ -1398,13 +1447,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     Masuk (email terbawa otomatis) + Lupa password. */}
                 {registeredNotice && (
                   <div className="sac2-banner sac2-banner-info" role="status">
-                    <CheckCircle2 size={14} /> Email ini sudah terdaftar — silakan Masuk
+                    <CheckCircle2 size={14} /> {t('landing.authx_err_already_registered')}
                     <button
                       type="button"
                       className="sac2-banner-action"
                       onClick={() => switchMode(false)}
                     >
-                      Masuk
+                      {t('auth.masuk')}
                     </button>
                     <button
                       type="button"
@@ -1415,7 +1464,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         void forgotPassword();
                       }}
                     >
-                      {resetBusy ? 'Mengirim…' : 'Lupa password?'}
+                      {resetBusy ? t('landing.authx_sending') : t('auth.lupa_password')}
                     </button>
                   </div>
                 )}
@@ -1435,7 +1484,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                         if (token) setCaptchaError(null);
                       }}
                       onError={() =>
-                        setCaptchaError('Verifikasi keamanan gagal dimuat. Periksa koneksi lalu coba lagi.')
+                        setCaptchaError(t('landing.authx_captcha_load_failed'))
                       }
                     />
                     {captchaError && (
@@ -1457,7 +1506,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   {submitBtnContent(
                     busy,
                     isSignUp ? t('auth.daftar') : t('auth.masuk'),
-                    isSignUp ? 'Mendaftar' : 'Masuk'
+                    isSignUp ? t('landing.authx_signing_up') : t('auth.masuk')
                   )}
                 </button>
 
@@ -1467,7 +1516,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     keduanya di dalam kartu. */}
                 <div className="or-divider">
                   <div className="or-line" />
-                  <span className="or-text">atau</span>
+                  <span className="or-text">{t('landing.authx_or')}</span>
                 </div>
 
                 {googleAuthEnabled() && (
@@ -1485,13 +1534,13 @@ export const SlidingAuthCard: React.FC<Props> = ({
                     <span className="google-btn-label" aria-live="polite">
                       {googleBusy ? (
                         <>
-                          {GOOGLE_CONNECTING_LABEL}
+                          {t('landing.authx_google_connecting')}
                           {btnDots}
                         </>
                       ) : isSignUp ? (
-                        'Daftar dengan Google'
+                        t('landing.authx_google_signup')
                       ) : (
-                        'Masuk dengan Google'
+                        t('landing.authx_google_signin')
                       )}
                     </span>
                   </button>
@@ -1502,12 +1551,11 @@ export const SlidingAuthCard: React.FC<Props> = ({
                   className="demo-btn"
                   onClick={handleDemoEntry}
                 >
-                  Coba masuk sebagai peran demo
+                  {t('landing.authx_demo_entry')}
                 </button>
                 {ownerSignIn && (
                   <p className="sac2-owner-hint">
-                    Kode akses dikelola pemilik di pengaturan server — halaman ini
-                    tidak menyediakan reset kata sandi.
+                    {t('landing.authx_owner_hint')}
                   </p>
                 )}
               </form>
@@ -1515,7 +1563,7 @@ export const SlidingAuthCard: React.FC<Props> = ({
               <p className="signup-footer">
                 <span>{isSignUp ? t('auth.sudah_punya') : t('auth.belum_punya')}</span>
                 <button type="button" className="signup-link" onClick={() => switchMode(!isSignUp)}>
-                  {isSignUp ? t('auth.masuk') : 'Daftar gratis'}
+                  {isSignUp ? t('auth.masuk') : t('landing.authx_signup_free')}
                 </button>
               </p>
             </>

@@ -17,6 +17,7 @@
  * adegan SVG maskot z-index 2, titik z-index 3 (sliding-auth.css).
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../../i18n';
 
 export const STAGE_BACKGROUNDS = [
   { src: '/images/login-bg-kantor.webp', name: 'Kantor Estimator' },
@@ -43,6 +44,7 @@ function useMediaQuery(query: string): boolean {
 }
 
 export const StageBackgroundRotator: React.FC = () => {
+  const { t } = useI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [active, setActive] = useState(0);
   const [hoverPaused, setHoverPaused] = useState(false);
@@ -125,13 +127,13 @@ export const StageBackgroundRotator: React.FC = () => {
           aria-hidden="true"
         />
       ))}
-      <div className="stage-bg-dots" role="group" aria-label="Pilih background panel">
+      <div className="stage-bg-dots" role="group" aria-label={t('landing.authx_stage_bg_group')}>
         {STAGE_BACKGROUNDS.map((bg, i) => (
           <button
             key={bg.src}
             type="button"
             className={`stage-bg-dot${i === active ? ' is-active' : ''}`}
-            aria-label={`Background ${i + 1}: ${bg.name}`}
+            aria-label={t('landing.authx_stage_bg_label').replace('{count}', String(i + 1)).replace('{name}', t(`landing.authx_stage_bg_${i + 1}`))}
             aria-current={i === active ? 'true' : undefined}
             onClick={() => jumpTo(i)}
           />

@@ -89,10 +89,23 @@ export const PasscodeGate: React.FC<{
       if (standalone) goNext();
       else setPhase('unlocked');
     } else if (result.kind === 'not-configured') {
-      setConfigNote(result.message);
+      // Pesan fallback lokal diterjemahkan; pesan server apa adanya.
+      setConfigNote(
+        result.message === 'Gerbang akses belum dikonfigurasi di server.'
+          ? t('landing.gate_not_configured_short')
+          : result.message,
+      );
       setPhase('unconfigured');
     } else {
-      setError(result.message);
+      const fallbackKey =
+        result.message === 'Kode salah. Coba lagi.'
+          ? 'landing.gate_code_wrong'
+          : result.message === 'Terlalu banyak percobaan. Coba lagi nanti.'
+            ? 'landing.gate_rate_limited'
+            : result.message === 'Tidak dapat menghubungi server. Periksa koneksi Anda.'
+              ? 'landing.gate_network'
+              : null;
+      setError(fallbackKey ? t(fallbackKey) : result.message);
       setCode('');
     }
   };

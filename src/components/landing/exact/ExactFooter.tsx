@@ -108,7 +108,7 @@ export const ExactFooter: React.FC<ExactFooterProps> = () => {
               <ul className="ez-minimal-footer-links">
                 <li>
                   {/* Blog tinggal di subdomain — tautan absolut, tanpa SPA navigate */}
-                  <a href={getBlogBaseUrl()}>Blog</a>
+                  <a href={getBlogBaseUrl()}>{t('landing.foot_blog')}</a>
                 </li>
                 <li>
                   <a
@@ -121,7 +121,7 @@ export const ExactFooter: React.FC<ExactFooterProps> = () => {
                       }, 250);
                     }}
                   >
-                    FAQ
+                    {t('landing.foot_faq_label')}
                   </a>
                 </li>
               </ul>

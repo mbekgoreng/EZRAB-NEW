@@ -13,7 +13,7 @@ interface AdvantagesHeroProps {
  * gaya blueprint presisi. Murni SVG, tanpa WebGL.
  */
 export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflow, onOpenFeatures }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   return (
   <div className="adv-hero">
     <div className="adv-hero-grid" aria-hidden="true" />
@@ -69,10 +69,10 @@ export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflo
             <line x1="52" y1="222" x2="140" y2="222" stroke="#2563EB" strokeWidth="1" />
             <line x1="96" y1="200" x2="96" y2="244" stroke="#2563EB" strokeWidth="1" />
             <text x="96" y="292" textAnchor="middle" fontSize="11" fontWeight="700" fill="#142238" fontFamily="inherit">
-              DOKUMEN
+              {t('landing.unggulb_svg_doc')}
             </text>
             <text x="96" y="306" textAnchor="middle" fontSize="9" fill="#64748B" fontFamily="inherit">
-              gambar kerja
+              {t('landing.unggulb_svg_doc_sub')}
             </text>
           </g>
 
@@ -84,16 +84,16 @@ export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflo
             <line x1="186" y1="71" x2="186" y2="81" stroke="#64748B" strokeWidth="1" />
             <line x1="274" y1="71" x2="274" y2="81" stroke="#64748B" strokeWidth="1" />
             <text x="230" y="68" textAnchor="middle" fontSize="9" fill="#64748B" fontFamily="inherit">
-              8,00 m
+              {lang === 'id' ? '8,00 m' : '8.00 m'}
             </text>
             {/* cube */}
             <path d="M 205 150 L 230 132 L 255 150 L 255 182 L 230 200 L 205 182 Z" fill="#EFF6FF" stroke="#2563EB" strokeWidth="1.5" />
             <path d="M 205 150 L 230 168 L 255 150 M 230 168 L 230 200" fill="none" stroke="#2563EB" strokeWidth="1.2" />
             <text x="230" y="232" textAnchor="middle" fontSize="11" fontWeight="700" fill="#142238" fontFamily="inherit">
-              VOLUME
+              {t('landing.unggulb_svg_vol')}
             </text>
             <text x="230" y="246" textAnchor="middle" fontSize="9" fill="#64748B" fontFamily="inherit">
-              dari dimensi
+              {t('landing.unggulb_svg_vol_sub')}
             </text>
           </g>
 
@@ -115,7 +115,7 @@ export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflo
               RAB
             </text>
             <text x="364" y="286" textAnchor="middle" fontSize="9" fill="#64748B" fontFamily="inherit">
-              bisa ditelusur
+              {t('landing.unggulb_svg_rab_sub')}
             </text>
           </g>
 
@@ -123,11 +123,11 @@ export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflo
           <g fontFamily="inherit">
             <circle cx="150" cy="330" r="3" fill="#2563EB" />
             <text x="162" y="334" fontSize="10" fill="#475569">
-              Setiap panah = hubungan data yang tercatat
+              {t('landing.unggulb_svg_note1')}
             </text>
             <circle cx="150" cy="352" r="3" fill="none" stroke="#2563EB" strokeWidth="1.5" />
             <text x="162" y="356" fontSize="10" fill="#475569">
-              Setiap angka = membawa konteks sumbernya
+              {t('landing.unggulb_svg_note2')}
             </text>
           </g>
         </svg>

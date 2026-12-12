@@ -22,6 +22,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { getSupabaseClient, isSupabaseAuthEnabled } from '../../lib/supabase';
 import { PASSWORD_MIN_LENGTH, passwordStrength, validateNewPassword } from './authFormShared';
 import { paths } from '../../routing/routes';
+import { useI18n } from '../../i18n';
 
 type Phase =
   | { kind: 'validating' }
@@ -59,6 +60,7 @@ const primaryBtn: React.CSSProperties = {
 };
 
 export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => {
+  const { t, lang } = useI18n();
   const auth = useAuth();
   const authEnabled = isSupabaseAuthEnabled();
   const [phase, setPhase] = useState<Phase>({ kind: 'validating' });
@@ -100,7 +102,7 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
       if (!alive) return;
       if (r.ok) setPhase({ kind: 'summary', summary: r.data.summary });
       else if (r.status === 503 || r.error === 'NOT_CONFIGURED') setPhase({ kind: 'not-configured' });
-      else setPhase({ kind: 'invalid', message: r.message || 'Tautan undangan tidak valid atau sudah tidak berlaku.' });
+      else setPhase({ kind: 'invalid', message: r.message || t('landing.invite_invalid_fallback') });
     })();
     return () => { alive = false; };
   }, [token]);
@@ -110,7 +112,7 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
     if (r.ok) {
       setPhase({ kind: 'done', workspaceName: r.data.workspace.name || summary.company, role: r.data.role });
     } else {
-      setError(r.message || 'Gagal menerima undangan. Coba lagi.');
+      setError(r.message || t('landing.invite_error_redeem_fallback'));
     }
   };
 
@@ -124,16 +126,24 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
       if (mode === 'signup') {
         const pwError = validateNewPassword(password);
         if (pwError) {
-          setError(pwError);
+          // Petakan pesan validasi authFormShared yang dikenal ke kamus
+          // (tanpa mengubah authFormShared); pesan tak dikenal apa adanya.
+          setError(
+            pwError === 'Isi kata sandi Anda.'
+              ? t('landing.invite_error_password_empty')
+              : pwError === `Kata sandi minimal ${PASSWORD_MIN_LENGTH} karakter.`
+                ? t('landing.invite_error_password_min').replace('{count}', String(PASSWORD_MIN_LENGTH))
+                : pwError,
+          );
           return;
         }
         const res = await auth.signUp(cleanEmail, password, phase.summary.inviteeName || undefined);
         if (!res.ok) {
           if ((res.error || '').toLowerCase().includes('sudah terdaftar')) {
             setMode('signin');
-            setError('Email ini sudah memiliki akun. Masuk dengan kata sandi yang ada untuk menerima undangan.');
+            setError(t('landing.invite_error_already_registered'));
           } else {
-            setError(res.error || 'Gagal membuat akun.');
+            setError(res.error || t('landing.invite_error_signup_fallback'));
           }
           return;
         }
@@ -149,7 +159,7 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
       } else {
         const res = await auth.signIn(cleanEmail, password);
         if (!res.ok) {
-          setError(res.error || 'Gagal masuk.');
+          setError(res.error || t('landing.invite_error_signin_fallback'));
           return;
         }
       }
@@ -167,7 +177,7 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
       const sb = getSupabaseClient();
       const { data } = sb ? await sb.auth.getSession() : { data: { session: null } };
       if (!data.session) {
-        setError('Sesi belum aktif. Selesaikan konfirmasi email, lalu masuk melalui halaman login dan kembali ke tautan ini.');
+        setError(t('landing.invite_error_session_inactive'));
         return;
       }
       await redeemAndFinish(phase.summary);
@@ -175,6 +185,21 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
       setBusy(false);
     }
   };
+
+  // Label/missing dari passwordStrength (authFormShared) dipetakan ke kamus
+  // di sini agar authFormShared tidak perlu diubah; nilai tak dikenal lolos apa adanya.
+  const strengthLabel = (label: string): string =>
+    label === 'Lemah' ? t('landing.invite_strength_weak')
+      : label === 'Sedang' ? t('landing.invite_strength_medium')
+        : label === 'Kuat' ? t('landing.invite_strength_strong')
+          : label;
+  const strengthMissing = (item: string): string =>
+    item === 'campuran huruf, angka, atau simbol' ? t('landing.invite_strength_missing_mix')
+      : item === `minimal ${PASSWORD_MIN_LENGTH} karakter`
+        ? t('landing.invite_strength_missing_min').replace('{count}', String(PASSWORD_MIN_LENGTH))
+        : item;
+  const strength = mode === 'signup' && password.length > 0 ? passwordStrength(password) : null;
+  const dateLocale = ({ id: 'id-ID', en: 'en-US', ja: 'ja-JP', zh: 'zh-CN' } as const)[lang];
 
   return (
     <div style={{
@@ -185,13 +210,13 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
           <ShieldCheck size={22} color="var(--ez-color-primary, #2563eb)" />
           <div style={{ fontSize: 19, fontWeight: 800, color: 'var(--ez-color-text-primary, #0f2a54)' }}>
-            Undangan Workspace EZRAB
+            {t('landing.invite_title')}
           </div>
         </div>
 
         {phase.kind === 'validating' && (
           <p style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--ez-color-text-secondary, #47597a)', fontSize: 14 }}>
-            <Loader2 size={16} className="spin" /> Memeriksa tautan undangan…
+            <Loader2 size={16} className="spin" /> {t('landing.invite_validating')}
           </p>
         )}
 
@@ -201,7 +226,7 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
               <TriangleAlert size={17} style={{ flexShrink: 0, marginTop: 2 }} /> {phase.message}
             </p>
             <p style={{ fontSize: 13, color: 'var(--ez-color-text-muted, #7c8aa5)', lineHeight: 1.55 }}>
-              Hubungi administrator workspace Anda untuk meminta undangan baru.
+              {t('landing.invite_invalid_hint')}
             </p>
           </div>
         )}
@@ -210,12 +235,10 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
           <div>
             <p style={{ display: 'flex', gap: 8, alignItems: 'flex-start', color: 'var(--ez-color-warning, #b45309)', fontSize: 14, lineHeight: 1.55 }}>
               <TriangleAlert size={17} style={{ flexShrink: 0, marginTop: 2 }} />
-              Sistem undangan belum aktif pada deployment ini.
+              {t('landing.invite_not_configured_title')}
             </p>
             <p style={{ fontSize: 13, color: 'var(--ez-color-text-muted, #7c8aa5)', lineHeight: 1.55 }}>
-              Administrator belum mengaktifkan autentikasi dan database undangan di server,
-              sehingga undangan belum dapat diterima. Tidak ada akun yang dibuat dan tidak ada
-              data yang berubah. Hubungi administrator workspace Anda.
+              {t('landing.invite_not_configured_body')}
             </p>
           </div>
         )}
@@ -226,29 +249,26 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
               background: 'var(--ez-color-primary-soft, #eaf1fe)', borderRadius: 12, padding: '14px 16px', margin: '12px 0 4px',
               display: 'grid', gap: 8, fontSize: 14, color: 'var(--ez-color-text-primary, #0f2a54)',
             }}>
-              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Building2 size={15} /> Perusahaan: <strong>{phase.summary.company}</strong></span>
-              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserRound size={15} /> Role Anda: <strong>{phase.summary.role}</strong></span>
-              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Mail size={15} /> Email undangan: <strong>{phase.summary.emailMasked}</strong></span>
-              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Clock3 size={15} /> Berlaku sampai: <strong>{new Date(phase.summary.expiresAt).toLocaleString('id-ID')}</strong></span>
+              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Building2 size={15} /> {t('landing.invite_company_label')} <strong>{phase.summary.company}</strong></span>
+              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><UserRound size={15} /> {t('landing.invite_role_label')} <strong>{phase.summary.role}</strong></span>
+              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Mail size={15} /> {t('landing.invite_email_label')} <strong>{phase.summary.emailMasked}</strong></span>
+              <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Clock3 size={15} /> {t('landing.invite_expires_label')} <strong>{new Date(phase.summary.expiresAt).toLocaleString(dateLocale)}</strong></span>
             </div>
 
             {phase.kind === 'confirm-email' ? (
               <div>
                 <p style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--ez-color-text-secondary, #47597a)' }}>
-                  Akun dibuat. Provider autentikasi mewajibkan konfirmasi email — buka kotak masuk
-                  <strong> {email}</strong>, klik tautan konfirmasi, lalu kembali ke halaman ini dan lanjutkan.
-                  Undangan Anda tetap tersimpan dan belum digunakan.
+                  {t('landing.invite_confirm_body_before')}
+                  <strong> {email}</strong>{t('landing.invite_confirm_body_after')}
                 </p>
                 {error && <p style={{ color: 'var(--ez-color-danger, #dc2626)', fontSize: 13.5 }}>{error}</p>}
                 <button style={primaryBtn} disabled={busy} onClick={handleConfirmedContinue}>
-                  {busy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Saya sudah konfirmasi — selesaikan penerimaan
+                  {busy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} {t('landing.invite_confirm_button')}
                 </button>
               </div>
             ) : !authEnabled ? (
               <p style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--ez-color-warning, #b45309)', marginTop: 14 }}>
-                Undangan ini valid, tetapi login belum diaktifkan pada deployment ini oleh pemilik,
-                sehingga pembuatan kata sandi dan penerimaan undangan belum dapat diselesaikan.
-                Hubungi administrator workspace Anda.
+                {t('landing.invite_auth_disabled')}
               </p>
             ) : (
               <form onSubmit={handleSubmit}>
@@ -258,31 +278,31 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
                       border: '1px solid var(--ez-color-border, #dbe3ee)',
                       background: mode === 'signup' ? 'var(--ez-color-primary, #2563eb)' : 'transparent',
                       color: mode === 'signup' ? '#fff' : 'var(--ez-color-text-secondary, #47597a)' }}>
-                    Akun baru
+                    {t('landing.invite_mode_signup')}
                   </button>
                   <button type="button" onClick={() => setMode('signin')}
                     style={{ flex: 1, padding: '8px 10px', borderRadius: 9, fontWeight: 700, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit',
                       border: '1px solid var(--ez-color-border, #dbe3ee)',
                       background: mode === 'signin' ? 'var(--ez-color-primary, #2563eb)' : 'transparent',
                       color: mode === 'signin' ? '#fff' : 'var(--ez-color-text-secondary, #47597a)' }}>
-                    Sudah punya akun
+                    {t('landing.invite_mode_signin')}
                   </button>
                 </div>
-                <label style={label} htmlFor="inv-email">Email (harus sama dengan email undangan)</label>
+                <label style={label} htmlFor="inv-email">{t('landing.invite_email_field_label')}</label>
                 <input id="inv-email" style={inputFor(focusedField === 'email')} type="email" required value={email}
-                  onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="nama@perusahaan.co.id"
+                  onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder={t('landing.invite_email_placeholder')}
                   onFocus={() => setFocusedField('email')} onBlur={() => setFocusedField((cur) => (cur === 'email' ? null : cur))} />
-                <label style={label} htmlFor="inv-pass">{mode === 'signup' ? 'Buat kata sandi Anda' : 'Kata sandi akun Anda'}</label>
+                <label style={label} htmlFor="inv-pass">{mode === 'signup' ? t('landing.invite_password_label_signup') : t('landing.invite_password_label_signin')}</label>
                 <span style={{ position: 'relative', display: 'block' }}>
                   <input id="inv-pass" style={inputFor(focusedField === 'password')} type={showPassword ? 'text' : 'password'} required value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                    placeholder={mode === 'signup' ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : 'Kata sandi Anda'}
+                    placeholder={mode === 'signup' ? t('landing.invite_password_placeholder_signup').replace('{count}', String(PASSWORD_MIN_LENGTH)) : t('landing.invite_password_placeholder_signin')}
                     onFocus={() => setFocusedField('password')} onBlur={() => setFocusedField((cur) => (cur === 'password' ? null : cur))} />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    aria-label={showPassword ? t('landing.invite_password_hide') : t('landing.invite_password_show')}
                     aria-pressed={showPassword}
                     style={{
                       position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)',
@@ -293,30 +313,29 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </span>
-                {mode === 'signup' && password.length > 0 && (
+                {strength && (
                   <span style={{ display: 'block' }} aria-live="polite">
                     <span style={{ display: 'block', height: 5, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden', marginTop: 6 }} aria-hidden="true">
                       <span style={{
                         display: 'block', height: '100%', borderRadius: 999,
-                        width: `${passwordStrength(password).score * 33.33}%`,
-                        background: passwordStrength(password).score === 1 ? '#e11d48' : passwordStrength(password).score === 2 ? '#d97706' : '#16a34a',
+                        width: `${strength.score * 33.33}%`,
+                        background: strength.score === 1 ? '#e11d48' : strength.score === 2 ? '#d97706' : '#16a34a',
                         transition: 'width 0.25s ease',
                       }} />
                     </span>
                     <span style={{ display: 'block', marginTop: 4, fontSize: 11.5, color: '#64748b' }}>
-                      Kekuatan kata sandi: {passwordStrength(password).label}
-                      {passwordStrength(password).missing.length > 0 ? ` — tambahkan ${passwordStrength(password).missing.join(' dan ')}` : ''}
+                      {t('landing.invite_strength_label').replace('{label}', strengthLabel(strength.label))}
+                      {strength.missing.length > 0 ? t('landing.invite_strength_add').replace('{missing}', strength.missing.map(strengthMissing).join(t('landing.invite_strength_join'))) : ''}
                     </span>
                   </span>
                 )}
                 {error && <p style={{ color: 'var(--ez-color-danger, #dc2626)', fontSize: 13.5, marginTop: 12 }}>{error}</p>}
                 <button style={primaryBtn} disabled={busy} type="submit">
                   {busy ? <Loader2 size={16} className="spin" /> : <ShieldCheck size={16} />}
-                  {mode === 'signup' ? 'Buat akun & terima undangan' : 'Masuk & terima undangan'}
+                  {mode === 'signup' ? t('landing.invite_submit_signup') : t('landing.invite_submit_signin')}
                 </button>
                 <p style={{ fontSize: 12, color: 'var(--ez-color-text-muted, #7c8aa5)', lineHeight: 1.55, marginTop: 12 }}>
-                  Kata sandi Anda dibuat dan disimpan oleh penyedia autentikasi EZRAB (Supabase Auth) —
-                  bukan oleh halaman ini. Role dan workspace mengikuti undangan dan tidak dapat diubah dari halaman ini.
+                  {t('landing.invite_privacy_note')}
                 </p>
               </form>
             )}
@@ -326,11 +345,11 @@ export const AcceptInvitationPage: React.FC<{ token: string }> = ({ token }) => 
         {phase.kind === 'done' && (
           <div>
             <p style={{ fontSize: 14.5, lineHeight: 1.6, color: 'var(--ez-color-text-primary, #0f2a54)' }}>
-              Selamat datang! Anda sekarang anggota <strong>{phase.workspaceName}</strong> dengan role{' '}
-              <strong>{phase.role}</strong>.
+              {t('landing.invite_done_before')} <strong>{phase.workspaceName}</strong> {t('landing.invite_done_middle')}{' '}
+              <strong>{phase.role}</strong>{t('landing.invite_done_after')}
             </p>
             <button style={primaryBtn} onClick={() => { window.location.assign(paths.dashboard()); }}>
-              <LogIn size={16} /> Masuk ke Workspace
+              <LogIn size={16} /> {t('landing.invite_done_button')}
             </button>
           </div>
         )}

@@ -21,13 +21,16 @@
  * tidak berubah.
  */
 import React from 'react';
+import { useI18n } from '../../i18n';
 
-export const LoginMatesScene: React.FC = () => (
+export const LoginMatesScene: React.FC = () => {
+  const { t } = useI18n();
+  return (
   <svg
     className="huddle-svg strokeless-svg"
     viewBox="0 0 400 480"
     preserveAspectRatio="xMidYMax meet"
-    aria-label="Karakter konstruksi EZRAB"
+    aria-label={t('landing.authx_scene_aria')}
   >
     <defs>
       <clipPath id="stage-bottom-clip">
@@ -358,6 +361,7 @@ export const LoginMatesScene: React.FC = () => (
       </g>
     </g>
   </svg>
-);
+  );
+};
 
 export default LoginMatesScene;

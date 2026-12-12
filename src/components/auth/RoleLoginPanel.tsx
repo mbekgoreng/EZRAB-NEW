@@ -85,6 +85,10 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
   // sebelumnya return dini mendahului hooks — pelanggaran rules-of-hooks
   // yang hanya stabil karena cek konfigurasi adalah konstanta build-time).
   const { t } = useI18n();
+  // Teks kartu peran dilokalkan via landing.role_<id>_* (nilai id =
+  // copy roleAccounts.ts persis); data PIN/kemampuan tidak berubah.
+  const roleText = (id: RoleId, field: 'name' | 'title' | 'desc' | 'cap') =>
+    t(`landing.role_${id}_${field}`);
   const { loginWithPin } = useRole();
   const [selectedRole, setSelectedRole] = useState<RoleId | null>(null);
   const [pin, setPin] = useState('');
@@ -141,7 +145,7 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
       setLoading(false);
       if (result.ok) {
         const account = ROLE_ACCOUNTS.find((r) => r.id === selectedRole);
-        setSuccess(`${t('auth.berhasil_masuk_sebagai')} ${account?.name ?? selectedRole}.`);
+        setSuccess(`${t('auth.berhasil_masuk_sebagai')} ${account ? roleText(account.id, 'name') : selectedRole}.`);
         setTimeout(() => onSuccess(), 650);
       } else {
         setError(t('auth.pin_salah'));
@@ -179,7 +183,7 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
           {t('auth.judul_role')}
         </h3>
         <p style={{ fontSize: '13px', color: 'var(--ez-color-text-secondary)', margin: 0, lineHeight: 1.5 }}>
-          {selectedRole ? `${t('auth.masukkan_pin_untuk')} ${ROLE_ACCOUNTS.find((r) => r.id === selectedRole)?.name}.` : t('auth.subjudul_role')}
+          {selectedRole ? `${t('auth.masukkan_pin_untuk')} ${roleText(selectedRole, 'name')}.` : t('auth.subjudul_role')}
         </p>
       </div>
 
@@ -226,13 +230,13 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
                 >
                   <RoleAvatar roleId={role.id} size={48} />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="role-name" style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{role.name}</div>
-                    <div className="role-title" style={{ fontSize: '12px', fontWeight: 700, color }}>{role.title}</div>
+                    <div className="role-name" style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{roleText(role.id, 'name')}</div>
+                    <div className="role-title" style={{ fontSize: '12px', fontWeight: 700, color }}>{roleText(role.id, 'title')}</div>
                     <div className="role-desc" style={{ fontSize: '12.5px', color: 'var(--ez-color-text-secondary)', marginTop: '2px', lineHeight: 1.45 }}>
-                      {role.description}
+                      {roleText(role.id, 'desc')}
                     </div>
                     <div className="role-cap" style={{ fontSize: '12px', color: 'var(--ez-color-text-slate)', marginTop: '5px', lineHeight: 1.4 }}>
-                      {role.capabilityLine} · PIN demo
+                      {roleText(role.id, 'cap')} · {t('landing.role_pin_demo')}
                     </div>
                   </div>
                 </button>
@@ -280,8 +284,8 @@ export const RoleLoginPanel: React.FC<RoleLoginPanelProps> = ({ onSuccess, onBac
               >
                 <RoleAvatar roleId={role.id} size={40} />
                 <div style={{ flex: 1 }}>
-                  <div className="role-name" style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{role.name}</div>
-                  <div style={{ fontSize: '12px', color: 'var(--ez-color-text-secondary)' }}>{role.title}</div>
+                  <div className="role-name" style={{ fontSize: '14.5px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{roleText(role.id, 'name')}</div>
+                  <div style={{ fontSize: '12px', color: 'var(--ez-color-text-secondary)' }}>{roleText(role.id, 'title')}</div>
                 </div>
                 <button
                   type="button"

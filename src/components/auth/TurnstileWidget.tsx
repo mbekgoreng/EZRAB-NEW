@@ -10,6 +10,7 @@
  * sesudah setiap percobaan submit (prop `resetSignal`).
  */
 import React from 'react';
+import { useI18n } from '../../i18n';
 
 interface TurnstileApi {
   render: (
@@ -75,6 +76,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
   resetSignal = 0,
   onError,
 }) => {
+  const { t } = useI18n();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const widgetIdRef = React.useRef<string | null>(null);
   const onTokenRef = React.useRef(onToken);
@@ -129,7 +131,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
   }, [resetSignal]);
 
   if (!siteKey) return null;
-  return <div ref={containerRef} aria-label="Verifikasi keamanan" />;
+  return <div ref={containerRef} aria-label={t('landing.authx_turnstile_aria')} />;
 };
 
 export default TurnstileWidget;

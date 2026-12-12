@@ -19,6 +19,7 @@
  */
 import { readFileSync } from 'node:fs';
 import React from 'react';
+import { id as idDict } from '../i18n/dictionaries';
 import { renderMarkdown } from '../ai-tools/ezrab-ai/markdown';
 
 let passed = 0;
@@ -33,6 +34,20 @@ function check(name: string, cond: boolean): void {
 }
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+
+/* i18n sisa permukaan publik (2026-12-12): teks auth kini lewat
+   t('landing.authx_*'). Pin kabel-kunci: komponen memuat kunci itu
+   DAN nilai id-nya di dictionaries.ts sama persis dengan literal
+   lama — perlindungan label tidak dilemahkan, hanya pindah sumber. */
+const idSections = idDict as unknown as Record<string, Record<string, string>>;
+const idLanding = idSections.landing;
+const wired = (src: string, fullKey: string, idValue: string): boolean => {
+  const dot = fullKey.indexOf('.');
+  return (
+    src.includes(`t('${fullKey}')`) &&
+    idSections[fullKey.slice(0, dot)]?.[fullKey.slice(dot + 1)] === idValue
+  );
+};
 
 /** Kumpulkan semua elemen React dalam pohon (rekursif lewat props.children). */
 function collect(node: unknown, out: React.ReactElement[] = []): React.ReactElement[] {
@@ -100,7 +115,9 @@ function main(): void {
   );
   check(
     'Validasi submit tetap memeriksa semua kolom (nama wajib saat daftar)',
-    card.includes("if (forSignUp && !name.trim()) nextErrors.name = 'Isi nama Anda.';")
+    card.includes(
+      "if (forSignUp && !name.trim()) nextErrors.name = t('landing.authx_name_required');"
+    ) && wired(card, 'landing.authx_name_required', 'Isi nama Anda.')
   );
 
   /* ---- 4. Tabel RAB muat di gelembung ---- */
@@ -148,9 +165,14 @@ function main(): void {
   /* ---- Kemenangan Push #35 tetap utuh ---- */
   check(
     'Eye toggle Konfirmasi Password tetap ada',
-    card.includes('Tampilkan konfirmasi kata sandi')
+    wired(card, 'landing.authx_eye_show_confirm', 'Tampilkan konfirmasi kata sandi') &&
+      wired(card, 'landing.authx_eye_hide_confirm', 'Sembunyikan konfirmasi kata sandi')
   );
-  check('Meter kekuatan kata sandi tetap ada', card.includes('Kekuatan kata sandi:'));
+  check(
+    'Meter kekuatan kata sandi tetap ada',
+    wired(card, 'landing.authx_strength', 'Kekuatan kata sandi: {label}') &&
+      card.includes("t('landing.authx_strength').replace('{label}', label)")
+  );
 
   /* ---- 5. Desktop satu layar penuh (umpan balik owner) ---- */
   const authCss = read('src/components/auth/sliding-auth.css');
@@ -260,7 +282,17 @@ function main(): void {
   );
   check(
     'Rotasi: indikator 5 titik button ber-aria-label + aria-current, klik me-reset timer',
-    rotator.includes('aria-label={`Background ${i + 1}: ${bg.name}`}') &&
+    wired(rotator, 'landing.authx_stage_bg_label', 'Background {count}: {name}') &&
+      rotator.includes(".replace('{count}', String(i + 1))") &&
+      rotator.includes('.replace(\'{name}\', t(`landing.authx_stage_bg_${i + 1}`))') &&
+      [
+        'Kantor Estimator',
+        'Kantor + Proyek',
+        'Proyek & Blueprint',
+        'Kantor Estimator Malam',
+        'Studio Maket & Blueprint',
+      ].every((name, idx) => idLanding[`authx_stage_bg_${idx + 1}`] === name) &&
+      wired(rotator, 'landing.authx_stage_bg_group', 'Pilih background panel') &&
       rotator.includes('aria-current') &&
       rotator.includes('setCycle')
   );

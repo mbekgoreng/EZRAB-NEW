@@ -28,7 +28,7 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
       <div className="ez-about-hero-bg-layer">
         <img
           src="/images/about/about_hero_cityscape.webp"
-          alt="Indonesian Contemporary Construction Infrastructure Visual"
+          alt={t('landing.aboutb_hero_img_alt')}
           className="ez-about-hero-bg-img"
           style={{
             transform: `scale(1.04) translate(${mousePos.x * -12}px, ${mousePos.y * -8}px)`,
@@ -163,34 +163,34 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Layers size={16} color="#00A8FF" />
                 <span style={{ fontSize: '13px', fontWeight: 800, color: '#FFFFFF', letterSpacing: '0.02em' }}>
-                  MODEL 3D & QUANTITY TAKEOFF
+                  {t('landing.aboutb_hero_hud_title')}
                 </span>
               </div>
               <div className="ez-about-hud-live-pill">
                 <span className="ez-about-hud-live-dot" />
-                <span>CONNECTED</span>
+                <span>{t('landing.aboutb_hero_hud_connected')}</span>
               </div>
             </div>
 
             <div className="ez-about-hud-metrics-list">
               <div className="ez-about-hud-metric-row">
-                <span>Sektor Konstruksi</span>
+                <span>{t('landing.aboutb_hero_hud_sector')}</span>
                 <span>CIPTA KARYA • BINA MARGA • SDA</span>
               </div>
               <div className="ez-about-hud-metric-row">
-                <span>Model Presisi</span>
-                <span>SCALE 1:100 COORDINATE 3D</span>
+                <span>{t('landing.aboutb_hero_hud_precision')}</span>
+                <span>{t('landing.aboutb_hero_hud_precision_val')}</span>
               </div>
               <div className="ez-about-hud-metric-row">
-                <span>Sinkronisasi Volume</span>
-                <span>REAL-TIME TAKE-OFF ENGINE</span>
+                <span>{t('landing.aboutb_hero_hud_sync')}</span>
+                <span>{t('landing.aboutb_hero_hud_sync_val')}</span>
               </div>
             </div>
 
             <div className="ez-about-hud-footer">
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <CheckCircle2 size={13} color="#00A8FF" />
-                <span>Deterministic Calculation Guarantee</span>
+                <span>{t('landing.aboutb_hero_hud_guarantee')}</span>
               </div>
               <span>GRID B-4</span>
             </div>

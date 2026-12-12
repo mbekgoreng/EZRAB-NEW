@@ -80,6 +80,11 @@ export const GOOGLE_OAUTH_REDIRECT_PATH = '/masuk';
  *  sumber untuk kedua panel agar tidak divergen. */
 export const GOOGLE_CONNECTING_LABEL = 'Menghubungkan ke Google';
 
+/** Kunci kamus label di atas — pemanggil ber-hook memakai
+ *  t(GOOGLE_CONNECTING_LABEL_KEY); konstanta teks lama tetap ada
+ *  untuk pemanggil tanpa i18n. */
+export const GOOGLE_CONNECTING_LABEL_KEY = 'landing.autherr_google_connecting';
+
 /**
  * URL redirect OAuth lengkap mengikuti origin host yang sedang
  * dipakai (Preview per-deployment maupun ezrab.site) — tidak pernah
@@ -123,7 +128,7 @@ export function consumeOAuthReturnPending(): boolean {
  * Supabase kembali sebagai "Unsupported provider: provider is not
  * enabled". Null bila URL tidak membawa error OAuth.
  */
-export function oauthReturnErrorInfo(search: string, hash: string): AuthErrorInfo | null {
+export function oauthReturnErrorInfo(search: string, hash: string, t?: AuthTranslate): AuthErrorInfo | null {
   const fromParams = (raw: string): URLSearchParams =>
     new URLSearchParams(raw.replace(/^[#?]/, ''));
   const qs = fromParams(search || '');
@@ -132,7 +137,7 @@ export function oauthReturnErrorInfo(search: string, hash: string): AuthErrorInf
   const description = get('error_description');
   const code = get('error_code') || get('error');
   if (!description && !code) return null;
-  return classifyAuthError({ message: description || code, code: code || undefined });
+  return classifyAuthError({ message: description || code, code: code || undefined }, t);
 }
 
 /**
@@ -204,7 +209,7 @@ function defaultAuthorizeFetch(
  * info jujur — pola pesan provider menang atas code
  * validation_failed (provider_disabled, bukan invalid_email).
  */
-function classifyAuthorizeErrorBody(body: unknown, status: number): AuthErrorInfo {
+function classifyAuthorizeErrorBody(body: unknown, status: number, t?: AuthTranslate): AuthErrorInfo {
   if (body && typeof body === 'object') {
     const b = body as Record<string, unknown>;
     const message = [b.msg, b.message, b.error_description, b.error].find(
@@ -213,9 +218,9 @@ function classifyAuthorizeErrorBody(body: unknown, status: number): AuthErrorInf
     const code = [b.error_code, b.code].find(
       (v): v is string => typeof v === 'string' && v.trim() !== '',
     );
-    if (message || code) return classifyAuthError({ message, code, status });
+    if (message || code) return classifyAuthError({ message, code, status }, t);
   }
-  return classifyAuthError({ status });
+  return classifyAuthError({ status }, t);
 }
 
 /**
@@ -227,6 +232,7 @@ export async function probeGoogleAuthorizeUrl(
   url: string,
   fetchImpl: GoogleAuthorizeFetch = defaultAuthorizeFetch,
   timeoutMs: number = GOOGLE_AUTHORIZE_PROBE_TIMEOUT_MS,
+  t?: AuthTranslate,
 ): Promise<GoogleAuthorizeProbe> {
   let response: GoogleAuthorizeProbeResponse;
   try {
@@ -239,7 +245,7 @@ export async function probeGoogleAuthorizeUrl(
   } catch (e) {
     // Jaringan pemeriksaan gagal (termasuk timeout) — jangan
     // navigasi buta; pesan jujur server tak terjangkau.
-    return { status: 'unavailable', info: classifyAuthError(e as Error) };
+    return { status: 'unavailable', info: classifyAuthError(e as Error, t) };
   }
   // Redirect = provider aktif. Lintas-origin dengan redirect manual
   // tampil sebagai opaqueredirect (status 0); 3xx terbaca bila
@@ -250,9 +256,9 @@ export async function probeGoogleAuthorizeUrl(
   let info: AuthErrorInfo;
   try {
     const raw = response.text ? await response.text() : '';
-    info = classifyAuthorizeErrorBody(raw ? JSON.parse(raw) : null, response.status);
+    info = classifyAuthorizeErrorBody(raw ? JSON.parse(raw) : null, response.status, t);
   } catch {
-    info = classifyAuthError({ status: response.status });
+    info = classifyAuthError({ status: response.status }, t);
   }
   return { status: 'unavailable', info };
 }
@@ -262,6 +268,8 @@ export interface GoogleOAuthStartDeps {
   requestAuthorizeUrl: () => Promise<{ url?: string | null; error?: AuthErrorLike | null }>;
   fetchImpl?: GoogleAuthorizeFetch;
   navigate?: (url: string) => void;
+  /** Penerjemah opsional untuk pesan kegagalan (landing.autherr_*). */
+  t?: AuthTranslate;
 }
 
 /**
@@ -277,16 +285,16 @@ export async function startGoogleOAuth(
   try {
     requested = await deps.requestAuthorizeUrl();
   } catch (e) {
-    return { ok: false, info: classifyAuthError(e as Error) };
+    return { ok: false, info: classifyAuthError(e as Error, deps.t) };
   }
-  if (requested.error) return { ok: false, info: classifyAuthError(requested.error) };
+  if (requested.error) return { ok: false, info: classifyAuthError(requested.error, deps.t) };
   if (!requested.url) {
     // URL authorize tidak tersedia tanpa galat terstruktur —
     // perlakukan sebagai provider belum aktif (jalur email tetap
     // ditawarkan), bukan navigasi buta.
-    return { ok: false, info: classifyAuthError({ code: 'provider_disabled' }) };
+    return { ok: false, info: classifyAuthError({ code: 'provider_disabled' }, deps.t) };
   }
-  const probe = await probeGoogleAuthorizeUrl(requested.url, deps.fetchImpl);
+  const probe = await probeGoogleAuthorizeUrl(requested.url, deps.fetchImpl, GOOGLE_AUTHORIZE_PROBE_TIMEOUT_MS, deps.t);
   if (probe.status === 'unavailable') return { ok: false, info: probe.info };
   markOAuthReturnPending();
   const navigate =
@@ -302,6 +310,15 @@ export async function startGoogleOAuth(
 /* Kebijakan kata sandi                                                */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Penerjemah opsional dari useI18n().t. Semua fungsi pesan di berkas
+ * ini menerima parameter `t` OPSIONAL di posisi terakhir: tanpa `t`
+ * perilaku + teks Indonesia PERSIS seperti sebelumnya (pemanggil lama
+ * tidak berubah); dengan `t`, pesan diambil dari kamus landing.pw_* /
+ * landing.autherr_* ({count} diinterpolasi di sini).
+ */
+export type AuthTranslate = (key: string) => string;
+
 /** Minimum kata sandi baru (daftar & reset). Masuk TIDAK dibatasi —
  *  akun lama berkata sandi lebih pendek tetap bisa masuk. */
 export const PASSWORD_MIN_LENGTH = 8;
@@ -315,30 +332,35 @@ export interface PasswordStrength {
 }
 
 /** Penilai kekuatan sederhana tanpa library: panjang + keragaman kelas. */
-export function passwordStrength(password: string): PasswordStrength {
-  if (!password) return { score: 0, label: '', missing: [`minimal ${PASSWORD_MIN_LENGTH} karakter`] };
+export function passwordStrength(password: string, t?: AuthTranslate): PasswordStrength {
+  const missingMin = t
+    ? t('landing.pw_missing_min').replace('{count}', String(PASSWORD_MIN_LENGTH))
+    : `minimal ${PASSWORD_MIN_LENGTH} karakter`;
+  if (!password) return { score: 0, label: '', missing: [missingMin] };
   const missing: string[] = [];
-  if (password.length < PASSWORD_MIN_LENGTH) missing.push(`minimal ${PASSWORD_MIN_LENGTH} karakter`);
+  if (password.length < PASSWORD_MIN_LENGTH) missing.push(missingMin);
   const classes =
     (/[a-z]/.test(password) ? 1 : 0) +
     (/[A-Z]/.test(password) ? 1 : 0) +
     (/[0-9]/.test(password) ? 1 : 0) +
     (/[^A-Za-z0-9]/.test(password) ? 1 : 0);
-  if (classes < 2) missing.push('campuran huruf, angka, atau simbol');
+  if (classes < 2) missing.push(t ? t('landing.pw_missing_mix') : 'campuran huruf, angka, atau simbol');
   if (password.length >= PASSWORD_MIN_LENGTH && classes >= 3) {
-    return { score: 3, label: 'Kuat', missing: [] };
+    return { score: 3, label: t ? t('landing.pw_strong') : 'Kuat', missing: [] };
   }
   if (password.length >= PASSWORD_MIN_LENGTH && classes >= 2) {
-    return { score: 2, label: 'Sedang', missing: [] };
+    return { score: 2, label: t ? t('landing.pw_medium') : 'Sedang', missing: [] };
   }
-  return { score: 1, label: 'Lemah', missing };
+  return { score: 1, label: t ? t('landing.pw_weak') : 'Lemah', missing };
 }
 
 /** Pesan validasi kata sandi baru, atau null bila lolos kebijakan. */
-export function validateNewPassword(password: string): string | null {
-  if (!password) return 'Isi kata sandi Anda.';
+export function validateNewPassword(password: string, t?: AuthTranslate): string | null {
+  if (!password) return t ? t('landing.pw_empty') : 'Isi kata sandi Anda.';
   if (password.length < PASSWORD_MIN_LENGTH)
-    return `Kata sandi minimal ${PASSWORD_MIN_LENGTH} karakter.`;
+    return t
+      ? t('landing.pw_too_short').replace('{count}', String(PASSWORD_MIN_LENGTH))
+      : `Kata sandi minimal ${PASSWORD_MIN_LENGTH} karakter.`;
   return null;
 }
 
@@ -378,6 +400,31 @@ export interface AuthErrorLike {
   code?: string;
   status?: number;
   name?: string;
+}
+
+/** Kunci kamus per kelas error (landing.autherr_*); weak_password
+ *  membawa {count} = PASSWORD_MIN_LENGTH. */
+const KIND_MESSAGE_KEYS: Record<AuthErrorKind, string> = {
+  server_unreachable: 'landing.autherr_server_unreachable',
+  already_registered: 'landing.autherr_already_registered',
+  invalid_credentials: 'landing.autherr_invalid_credentials',
+  rate_limited: 'landing.autherr_rate_limited',
+  email_not_confirmed: 'landing.autherr_email_not_confirmed',
+  otp_invalid: 'landing.autherr_otp_invalid',
+  otp_expired: 'landing.autherr_otp_expired',
+  weak_password: 'landing.autherr_weak_password',
+  captcha_failed: 'landing.autherr_captcha_failed',
+  provider_disabled: 'landing.autherr_provider_disabled',
+  invalid_email: 'landing.autherr_invalid_email',
+  session_expired: 'landing.autherr_session_expired',
+  unknown: 'landing.autherr_unknown',
+};
+
+/** Pesan kelas error: terjemahan bila `t` diberikan, selain itu teks
+ *  Indonesia bawaan KIND_MESSAGES persis seperti sebelumnya. */
+function kindMessage(kind: AuthErrorKind, t?: AuthTranslate): string {
+  if (!t) return KIND_MESSAGES[kind].message;
+  return t(KIND_MESSAGE_KEYS[kind]).replace('{count}', String(PASSWORD_MIN_LENGTH));
 }
 
 const KIND_MESSAGES: Record<AuthErrorKind, { message: string; action: AuthErrorInfo['action'] }> = {
@@ -435,7 +482,7 @@ const KIND_MESSAGES: Record<AuthErrorKind, { message: string; action: AuthErrorI
  * lalu status HTTP, lalu pola pesan. Kegagalan fetch/DNS/5xx =
  * server_unreachable — TIDAK pernah menyalahkan jaringan pengguna.
  */
-export function classifyAuthError(input: string | AuthErrorLike | null | undefined): AuthErrorInfo {
+export function classifyAuthError(input: string | AuthErrorLike | null | undefined, t?: AuthTranslate): AuthErrorInfo {
   const err: AuthErrorLike = typeof input === 'string' ? { message: input } : input ?? {};
   const code = (err.code || '').toLowerCase();
   const status = typeof err.status === 'number' ? err.status : undefined;
@@ -444,7 +491,7 @@ export function classifyAuthError(input: string | AuthErrorLike | null | undefin
 
   const pick = (kind: AuthErrorKind): AuthErrorInfo => ({
     kind,
-    message: KIND_MESSAGES[kind].message,
+    message: kindMessage(kind, t),
     action: KIND_MESSAGES[kind].action,
     ...(code ? { code } : {}),
     ...(status !== undefined ? { status } : {}),
@@ -518,8 +565,8 @@ export function classifyAuthError(input: string | AuthErrorLike | null | undefin
  * petakan ke pesan aman berbahasa Indonesia. Menerima string pesan
  * (kompatibel pemanggil lama) atau objek error terstruktur.
  */
-export function friendlyAuthError(input: string | AuthErrorLike): string {
-  return classifyAuthError(input).message;
+export function friendlyAuthError(input: string | AuthErrorLike, t?: AuthTranslate): string {
+  return classifyAuthError(input, t).message;
 }
 
 /** Error auth terklasifikasi yang tetap berperilaku seperti Error
@@ -541,12 +588,12 @@ export class AuthFormError extends Error {
 }
 
 /** Bungkus error provider apa pun menjadi AuthFormError terklasifikasi. */
-export function toAuthFormError(input: string | AuthErrorLike | null | undefined): AuthFormError {
-  return new AuthFormError(classifyAuthError(input));
+export function toAuthFormError(input: string | AuthErrorLike | null | undefined, t?: AuthTranslate): AuthFormError {
+  return new AuthFormError(classifyAuthError(input, t));
 }
 
 /** Info klasifikasi dari nilai error apa pun (AuthFormError diteruskan). */
-export function authErrorInfoOf(error: unknown): AuthErrorInfo {
+export function authErrorInfoOf(error: unknown, t?: AuthTranslate): AuthErrorInfo {
   if (error instanceof AuthFormError) {
     return { kind: error.kind, message: error.message, action: error.action, code: error.code, status: error.status };
   }
@@ -555,7 +602,7 @@ export function authErrorInfoOf(error: unknown): AuthErrorInfo {
     // membawa code/status sebagai properti — jangan buang, atau
     // klasifikasi jatuh ke unknown ("Gagal autentikasi" umum).
     const like = error as Error & AuthErrorLike;
-    return classifyAuthError({ message: error.message, name: error.name, code: like.code, status: like.status });
+    return classifyAuthError({ message: error.message, name: error.name, code: like.code, status: like.status }, t);
   }
   if (error && typeof error === 'object') {
     // Objek error terstruktur polos (mis. { code: 'user_already_exists' }
@@ -563,9 +610,9 @@ export function authErrorInfoOf(error: unknown): AuthErrorInfo {
     // Sebelumnya objek seperti ini dibuang menjadi undefined →
     // unknown, penyebab pesan umum pada signup email terdaftar.
     const like = error as AuthErrorLike;
-    if (like.code || like.message || like.status !== undefined || like.name) return classifyAuthError(like);
+    if (like.code || like.message || like.status !== undefined || like.name) return classifyAuthError(like, t);
   }
-  return classifyAuthError(typeof error === 'string' ? error : undefined);
+  return classifyAuthError(typeof error === 'string' ? error : undefined, t);
 }
 
 /**
@@ -596,6 +643,10 @@ export const OTP_CODE_LENGTH = 6;
  *  expiration 86400 detik); konstanta ini hanya label jujurnya. */
 export const OTP_VALIDITY_LABEL = '1 hari';
 
+/** Kunci kamus label masa berlaku di atas (pola sama seperti
+ *  GOOGLE_CONNECTING_LABEL_KEY). */
+export const OTP_VALIDITY_LABEL_KEY = 'landing.autherr_otp_validity';
+
 /** Jeda kirim ulang kode (detik) — pola cooldown yang sudah ada. */
 export const OTP_RESEND_COOLDOWN_SECONDS = 60;
 
@@ -622,7 +673,7 @@ export function isCompleteOtp(code: string): boolean {
  * Error non-kode (rate limit, server tak terjangkau) diteruskan ke
  * klasifikasi umum agar pesannya tetap jujur.
  */
-export function classifyOtpError(input: string | AuthErrorLike | null | undefined): AuthErrorInfo {
+export function classifyOtpError(input: string | AuthErrorLike | null | undefined, t?: AuthTranslate): AuthErrorInfo {
   const err: AuthErrorLike = typeof input === 'string' ? { message: input } : input ?? {};
   const code = (err.code || '').toLowerCase();
   const status = typeof err.status === 'number' ? err.status : undefined;
@@ -630,7 +681,7 @@ export function classifyOtpError(input: string | AuthErrorLike | null | undefine
 
   const pick = (kind: AuthErrorKind): AuthErrorInfo => ({
     kind,
-    message: KIND_MESSAGES[kind].message,
+    message: kindMessage(kind, t),
     action: KIND_MESSAGES[kind].action,
     ...(code ? { code } : {}),
     ...(status !== undefined ? { status } : {}),
@@ -644,5 +695,5 @@ export function classifyOtpError(input: string | AuthErrorLike | null | undefine
     return pick('otp_invalid');
   }
   if (code === 'otp_invalid' || code === 'invalid_otp') return pick('otp_invalid');
-  return classifyAuthError(err);
+  return classifyAuthError(err, t);
 }

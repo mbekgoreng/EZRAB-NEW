@@ -14,102 +14,94 @@ import {
   CheckCircle2,
   ArrowRight
 } from 'lucide-react';
+import { useI18n } from '../../i18n';
 
 interface WorkflowStep {
   id: string;
-  name: string;
-  sub: string;
+  nameKey: string;
   icon: React.ReactNode;
-  detailTitle: string;
-  detailDesc: string;
-  telemetry: string;
+  detailTitleKey: string;
+  detailDescKey: string;
+  telemetryKey: string;
 }
 
 const WORKFLOW_STEPS: WorkflowStep[] = [
   {
     id: '1',
-    name: 'GAMBAR KERJA',
-    sub: 'CAD / PDF',
+    nameKey: 'landing.aboutb_wf_s1_name',
     icon: <FileText size={18} />,
-    detailTitle: 'Spesifikasi Gambar Kerja Terbaca',
-    detailDesc: 'Ekstraksi denah lantai, elevasi fondasi, dimensi balok, dan potongan arsitektur langsung dari file teknis.',
-    telemetry: 'INPUT DWG / PDF DETECTED',
+    detailTitleKey: 'landing.aboutb_wf_s1_title',
+    detailDescKey: 'landing.aboutb_wf_s1_desc',
+    telemetryKey: 'landing.aboutb_wf_s1_telemetry',
   },
   {
     id: '2',
-    name: 'VOLUME',
-    sub: 'Ekstraksi Dimensi',
+    nameKey: 'landing.aboutb_wf_s2_name',
     icon: <Maximize2 size={18} />,
-    detailTitle: 'Kalkulasi Dimensi Geometris',
-    detailDesc: 'Perhitungan panjang linier dinding, luas pasangan bata, kubikasi pembetonan kolom, dan tonase tulangan besi.',
-    telemetry: 'FORMULA ENGINE: 28 ITEM AKTIF',
+    detailTitleKey: 'landing.aboutb_wf_s2_title',
+    detailDescKey: 'landing.aboutb_wf_s2_desc',
+    telemetryKey: 'landing.aboutb_wf_s2_telemetry',
   },
   {
     id: '3',
-    name: 'QTO',
-    sub: 'Takeoff Terstruktur',
+    nameKey: 'landing.aboutb_wf_s3_name',
     icon: <Table size={18} />,
-    detailTitle: 'Quantity Takeoff Terintegrasi',
-    detailDesc: 'Tabel daftar kuantitas sistematis yang dikelompokkan berdasarkan zona lantai dan jenis pekerjaan konstruksi.',
-    telemetry: 'AUDIT LOG: ZERO ORPHAN ITEMS',
+    detailTitleKey: 'landing.aboutb_wf_s3_title',
+    detailDescKey: 'landing.aboutb_wf_s3_desc',
+    telemetryKey: 'landing.aboutb_wf_s3_telemetry',
   },
   {
     id: '4',
-    name: 'AHSP',
-    sub: 'Analisa Satuan',
+    nameKey: 'landing.aboutb_wf_s4_name',
     icon: <Database size={18} />,
-    detailTitle: 'Analisa Harga Satuan Pekerjaan Standar',
-    detailDesc: 'Penerapan koefisien resmi PUPR (Cipta Karya, Bina Marga, SDA) mencakup tenaga kerja, bahan, dan sewa alat.',
-    telemetry: 'PUPR STANDARDS LOADED: 100%',
+    detailTitleKey: 'landing.aboutb_wf_s4_title',
+    detailDescKey: 'landing.aboutb_wf_s4_desc',
+    telemetryKey: 'landing.aboutb_wf_s4_telemetry',
   },
   {
     id: '5',
-    name: 'RAB',
-    sub: 'Kalkulasi Total',
+    nameKey: 'landing.aboutb_wf_s5_name',
     icon: <Calculator size={18} />,
-    detailTitle: 'Rencana Anggaran Biaya Real-Time',
-    detailDesc: 'Pengalian otomatis volume QTO dengan harga satuan AHSP, simulasi overhead profit, dan pembulatan pajak PPN 11%.',
-    telemetry: 'CALC ENGINE: DETERMINISTIC PRECISION',
+    detailTitleKey: 'landing.aboutb_wf_s5_title',
+    detailDescKey: 'landing.aboutb_wf_s5_desc',
+    telemetryKey: 'landing.aboutb_wf_s5_telemetry',
   },
   {
     id: '6',
-    name: 'BOQ',
-    sub: 'Bill of Quantities',
+    nameKey: 'landing.aboutb_wf_s6_name',
     icon: <FileSpreadsheet size={18} />,
-    detailTitle: 'Bill of Quantities Dokumen Tender',
-    detailDesc: 'Format baku penawaran tender lelang dengan susunan kode WBS (Work Breakdown Structure) yang terstandarisasi.',
-    telemetry: 'WBS COMPLIANT HIERARCHY',
+    detailTitleKey: 'landing.aboutb_wf_s6_title',
+    detailDescKey: 'landing.aboutb_wf_s6_desc',
+    telemetryKey: 'landing.aboutb_wf_s6_telemetry',
   },
   {
     id: '7',
-    name: 'REKAPITULASI',
-    sub: 'Ringkasan Biaya',
+    nameKey: 'landing.aboutb_wf_s7_name',
     icon: <PieChart size={18} />,
-    detailTitle: 'Rekapitulasi Total Proyek',
-    detailDesc: 'Ringkasan per divisi (Pekerjaan Persiapan, Struktur, Arsitektur, MEP) untuk keputusan manajemen eksekutif.',
-    telemetry: 'EXECUTIVE SUMMARY READY',
+    detailTitleKey: 'landing.aboutb_wf_s7_title',
+    detailDescKey: 'landing.aboutb_wf_s7_desc',
+    telemetryKey: 'landing.aboutb_wf_s7_telemetry',
   },
   {
     id: '8',
-    name: 'KURVA S',
-    sub: 'Jadwal & Progres',
+    nameKey: 'landing.aboutb_wf_s8_name',
     icon: <TrendingUp size={18} />,
-    detailTitle: 'Jadwal Pelaksanaan & Bobot Mingguan',
-    detailDesc: 'Distribusi bobot persentase biaya ke dalam timeline kalender proyek membentuk Kurva S dinamis.',
-    telemetry: 'S-CURVE CUMULATIVE: 100.00%',
+    detailTitleKey: 'landing.aboutb_wf_s8_title',
+    detailDescKey: 'landing.aboutb_wf_s8_desc',
+    telemetryKey: 'landing.aboutb_wf_s8_telemetry',
   },
   {
     id: '9',
-    name: 'LAPORAN',
-    sub: 'Audit Excel / PDF',
+    nameKey: 'landing.aboutb_wf_s9_name',
     icon: <FileCheck2 size={18} />,
-    detailTitle: 'Dokumentasi & Ekspor Laporan',
-    detailDesc: 'Hasil akhir siap diekspor ke format multi-sheet Excel (.xlsx) dengan rumus formula hidup atau format PDF resmi bertanda tangan.',
-    telemetry: 'EXCEL & PDF ENGINE STANDBY',
+    detailTitleKey: 'landing.aboutb_wf_s9_title',
+    detailDescKey: 'landing.aboutb_wf_s9_desc',
+    telemetryKey: 'landing.aboutb_wf_s9_telemetry',
   },
 ];
 
 export const AboutWorkflowSection: React.FC = () => {
+  const { t } = useI18n();
   const [activeStep, setActiveStep] = useState(0);
 
   // Auto-cycle through the 9 steps every 3.5 seconds
@@ -135,16 +127,16 @@ export const AboutWorkflowSection: React.FC = () => {
         >
           <div className="ez-about-section-tag-light">
             <Workflow size={13} />
-            <span>ONE CONNECTED WORKFLOW</span>
+            <span>{t('landing.aboutb_wf_tag')}</span>
           </div>
 
           <h2 className="ez-about-workflow-headline">
-            Satu Data.<br />
-            Banyak Kemungkinan.
+            {t('landing.aboutb_wf_title_a')}<br />
+            {t('landing.aboutb_wf_title_b')}
           </h2>
 
           <p className="ez-about-workflow-subhead">
-            Ketika data proyek saling terhubung, perubahan tidak harus berarti pekerjaan yang berulang. Satu penyesuaian dimensi langsung memperbarui seluruh dokumen turunan.
+            {t('landing.aboutb_wf_sub')}
           </p>
         </motion.div>
 
@@ -164,7 +156,7 @@ export const AboutWorkflowSection: React.FC = () => {
               >
                 <span className="ez-about-pipeline-index">0{idx + 1}</span>
                 <div className="ez-about-pipeline-icon">{step.icon}</div>
-                <div className="ez-about-pipeline-title">{step.name}</div>
+                <div className="ez-about-pipeline-title">{t(step.nameKey)}</div>
               </motion.div>
             );
           })}
@@ -193,10 +185,10 @@ export const AboutWorkflowSection: React.FC = () => {
             </div>
             <div>
               <div style={{ fontSize: '15px', fontWeight: 800, color: '#0B1B33', marginBottom: '3px' }}>
-                Tahap {activeStep + 1}: {current.detailTitle}
+                {t('landing.aboutb_wf_stage')} {activeStep + 1}: {t(current.detailTitleKey)}
               </div>
               <div style={{ fontSize: '13.5px', color: 'var(--ez-color-text-muted)', maxWidth: '680px' }}>
-                {current.detailDesc}
+                {t(current.detailDescKey)}
               </div>
             </div>
           </div>
@@ -214,7 +206,7 @@ export const AboutWorkflowSection: React.FC = () => {
             border: '1px solid #BFDBFE'
           }}>
             <CheckCircle2 size={15} color="#10B981" />
-            <span>{current.telemetry}</span>
+            <span>{t(current.telemetryKey)}</span>
           </div>
         </motion.div>
       </div>

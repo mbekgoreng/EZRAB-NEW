@@ -73,21 +73,25 @@ console.log('\n[1] START_STEPS (nilai runtime, bukan sekadar teks sumber):');
 test('langkah 2 memakai wording berkode-akses OD-05', () => {
   const step2 = START_STEPS.find((s) => s.no === '2');
   ok(step2, 'langkah 2 tidak ditemukan');
+  // Copy kini di kamus i18n (badan /fitur 2026-12-12): kunci kabel
+  // descKey + nilai id kamus, pola sama seperti AiShowcase di bawah.
+  eq(step2!.descKey, 'landing.fiturb_start2_desc', 'descKey langkah 2');
   eq(
-    step2!.desc,
+    idLanding.fiturb_start2_desc,
     'Minta akses demo — workspace dibuka dengan kode akses selama masa pratinjau.',
-    'desc langkah 2'
+    'desc langkah 2 (kamus id)'
   );
 });
 test('langkah 3 mengualifikasi tutorial: sesudah akses diberikan', () => {
   const step3 = START_STEPS.find((s) => s.no === '3');
   ok(step3, 'langkah 3 tidak ditemukan');
+  eq(step3!.descKey, 'landing.fiturb_start3_desc', 'descKey langkah 3');
   ok(
-    step3!.desc.includes('Setelah akses diberikan'),
-    `langkah 3 tidak terkualifikasi: ${JSON.stringify(step3!.desc)}`
+    idLanding.fiturb_start3_desc.includes('Setelah akses diberikan'),
+    `langkah 3 tidak terkualifikasi: ${JSON.stringify(idLanding.fiturb_start3_desc)}`
   );
   ok(
-    step3!.desc.includes('tutorial terpandu'),
+    idLanding.fiturb_start3_desc.includes('tutorial terpandu'),
     'langkah 3 kehilangan penyebutan tutorial'
   );
 });
@@ -107,7 +111,11 @@ test('FeatureSections: tanpa "langsung bisa dicoba"', () => {
 });
 test('FeatureSections: catatan wayfinding memakai wording berkode-akses', () => {
   ok(
-    featureSectionsSrc.includes('Demo dibuka dengan kode akses selama masa pratinjau'),
+    featureSectionsSrc.includes("t('landing.fiturb_way_note')"),
+    'kabel kunci fiturb_way_note tidak ada di FeatureSections.tsx'
+  );
+  ok(
+    idLanding.fiturb_way_note.includes('Demo dibuka dengan kode akses selama masa pratinjau'),
     'catatan wayfinding tidak memakai wording berkode-akses'
   );
 });

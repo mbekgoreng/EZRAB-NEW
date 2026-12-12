@@ -1,54 +1,56 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Ruler, Calculator, HardHat, Compass, Users2, ArrowUpRight } from 'lucide-react';
+import { useI18n } from '../../i18n';
 
 interface RoleItem {
   id: string;
-  title: string;
-  subtitle: string;
-  desc: string;
+  titleKey: string;
+  subtitleKey: string;
+  descKey: string;
   icon: React.ReactNode;
 }
 
 const ROLES: RoleItem[] = [
   {
     id: 'qs',
-    title: 'Quantity Surveyor',
-    subtitle: 'Presisi Volume & BoQ',
-    desc: 'Ekstraksi kuantitas pekerjaan dari denah gambar kerja dan penyusunan BoQ terstruktur tanpa rumus manual berulang.',
+    titleKey: 'landing.aboutb_role_qs_title',
+    subtitleKey: 'landing.aboutb_role_qs_sub',
+    descKey: 'landing.aboutb_role_qs_desc',
     icon: <Ruler size={20} />,
   },
   {
     id: 'estimator',
-    title: 'Estimator',
-    subtitle: 'Analisa AHSP Cepat',
-    desc: 'Penyesuaian koefisien bahan, upah tenaga kerja lokal, dan simulasi harga penawaran proyek dalam satu alur kerja terstruktur.',
+    titleKey: 'landing.aboutb_role_estimator_title',
+    subtitleKey: 'landing.aboutb_role_estimator_sub',
+    descKey: 'landing.aboutb_role_estimator_desc',
     icon: <Calculator size={20} />,
   },
   {
     id: 'kontraktor',
-    title: 'Kontraktor',
-    subtitle: 'Pengendalian Biaya',
-    desc: 'Pengawasan anggaran pelaksanaan, pengendalian cash flow mingguan, serta monitoring kurva S real-time.',
+    titleKey: 'landing.aboutb_role_kontraktor_title',
+    subtitleKey: 'landing.aboutb_role_kontraktor_sub',
+    descKey: 'landing.aboutb_role_kontraktor_desc',
     icon: <HardHat size={20} />,
   },
   {
     id: 'konsultan',
-    title: 'Konsultan Perencana',
-    subtitle: 'Owner Estimate (OE)',
-    desc: 'Penyusunan dokumen Engineer Estimate dan HPS yang transparan, akuntabel, serta siap diaudit oleh pemberi tugas.',
+    titleKey: 'landing.aboutb_role_konsultan_title',
+    subtitleKey: 'landing.aboutb_role_konsultan_sub',
+    descKey: 'landing.aboutb_role_konsultan_desc',
     icon: <Compass size={20} />,
   },
   {
     id: 'team',
-    title: 'Project Team',
-    subtitle: 'Kolaborasi Terpadu',
-    desc: 'Sinkronisasi menyeluruh antara divisi engineering lapangan, pengadaan material, dan bagian keuangan proyek.',
+    titleKey: 'landing.aboutb_role_team_title',
+    subtitleKey: 'landing.aboutb_role_team_sub',
+    descKey: 'landing.aboutb_role_team_desc',
     icon: <Users2 size={20} />,
   },
 ];
 
 export const AboutRolesSection: React.FC = () => {
+  const { t } = useI18n();
   return (
     <section className="ez-about-roles-section" id="roles">
       <div className="ez-about-roles-container">
@@ -62,12 +64,12 @@ export const AboutRolesSection: React.FC = () => {
         >
           <div className="ez-about-section-tag-light">
             <Compass size={13} />
-            <span>DIRANCANG UNTUK PROFESIONAL</span>
+            <span>{t('landing.aboutb_roles_tag')}</span>
           </div>
 
           <h2 className="ez-about-roles-headline">
-            Dibangun untuk mereka yang bekerja<br />
-            di balik angka-angka konstruksi.
+            {t('landing.aboutb_roles_title_a')}<br />
+            {t('landing.aboutb_roles_title_b')}
           </h2>
         </motion.div>
 
@@ -90,14 +92,14 @@ export const AboutRolesSection: React.FC = () => {
               </div>
 
               <div>
-                <div className="ez-about-role-title">{role.title}</div>
+                <div className="ez-about-role-title">{t(role.titleKey)}</div>
                 <div style={{ fontSize: '11.5px', color: 'var(--ez-color-primary)', fontWeight: 650, marginTop: '2px' }}>
-                  {role.subtitle}
+                  {t(role.subtitleKey)}
                 </div>
               </div>
 
               <div className="ez-about-role-desc">
-                {role.desc}
+                {t(role.descKey)}
               </div>
             </motion.div>
           ))}

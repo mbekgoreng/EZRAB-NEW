@@ -201,7 +201,7 @@ export const ExactNavbar: React.FC<ExactNavbarProps> = ({
           </a>
           {/* Blog tinggal di subdomain — tautan absolut */}
           <a href={getBlogBaseUrl()} className="ez-nav-link">
-            Blog
+            {t('landing.foot_blog')}
           </a>
         </nav>
 

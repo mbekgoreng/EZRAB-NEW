@@ -723,3 +723,187 @@ export function buildFaqPageJsonLd(items: FaqItem[]): Record<string, unknown> {
     })),
   };
 }
+
+/**
+ * Lokalisasi badan FAQ (i18n 2026-12-12): teks terlihat diambil dari kamus
+ * `landing.faqb_*` (id = copy kanonis di atas persis). Dataset FAQ_ITEMS /
+ * FAQ_CATEGORIES tetap kanonis Indonesia untuk JSON-LD, tes integritas, dan
+ * fallback; permukaan tampil (FaqPage, FaqAccordion di beranda//fitur)
+ * me-resolve lewat helper ini. Kunci ditulis literal agar penjaga paritas
+ * kamus dapat memverifikasi keberadaannya.
+ */
+export type FaqTranslate = (key: string) => string;
+
+export function localizeFaqCategoryLabel(categoryId: string, t: FaqTranslate): string {
+  switch (categoryId) {
+    case 'mengenal':
+      return t('landing.faqb_cat1');
+    case 'rab':
+      return t('landing.faqb_cat2');
+    case 'ai':
+      return t('landing.faqb_cat3');
+    case 'ahsp':
+      return t('landing.faqb_cat4');
+    case 'qto':
+      return t('landing.faqb_cat5');
+    case 'laporan':
+      return t('landing.faqb_cat6');
+    case 'proyek':
+      return t('landing.faqb_cat7');
+    case 'akun':
+      return t('landing.faqb_cat8');
+    case 'keamanan':
+      return t('landing.faqb_cat9');
+    default:
+      return FAQ_CATEGORY_LABEL[categoryId] ?? categoryId;
+  }
+}
+
+export function localizeFaqItem(item: FaqItem, t: FaqTranslate): FaqItem {
+  switch (item.id) {
+    case 'mengenal-apa-itu-ezrab':
+      return { ...item, question: t('landing.faqb_q1'), answer: t('landing.faqb_a1') };
+    case 'mengenal-tujuan':
+      return { ...item, question: t('landing.faqb_q2'), answer: t('landing.faqb_a2') };
+    case 'mengenal-siapa-pengguna':
+      return { ...item, question: t('landing.faqb_q3'), answer: t('landing.faqb_a3') };
+    case 'mengenal-hanya-kontraktor':
+      return { ...item, question: t('landing.faqb_q4'), answer: t('landing.faqb_a4') };
+    case 'mengenal-pemula':
+      return { ...item, question: t('landing.faqb_q5'), answer: t('landing.faqb_a5') };
+    case 'mengenal-berbasis-web':
+      return { ...item, question: t('landing.faqb_q6'), answer: t('landing.faqb_a6') };
+    case 'mengenal-jenis-proyek':
+      return { ...item, question: t('landing.faqb_q7'), answer: t('landing.faqb_a7') };
+    case 'mengenal-vs-spreadsheet':
+      return { ...item, question: t('landing.faqb_q8'), answer: t('landing.faqb_a8') };
+    case 'rab-apa-itu-rab':
+      return { ...item, question: t('landing.faqb_q9'), answer: t('landing.faqb_a9') };
+    case 'rab-membantu-membuat':
+      return { ...item, question: t('landing.faqb_q10'), answer: t('landing.faqb_a10') };
+    case 'rab-manual':
+      return { ...item, question: t('landing.faqb_q11'), answer: t('landing.faqb_a11') };
+    case 'rab-total-anggaran':
+      return { ...item, question: t('landing.faqb_q12'), answer: t('landing.faqb_a12') };
+    case 'rab-ubah-volume':
+      return { ...item, question: t('landing.faqb_q13'), answer: t('landing.faqb_a13') };
+    case 'rab-item-sendiri':
+      return { ...item, question: t('landing.faqb_q14'), answer: t('landing.faqb_a14') };
+    case 'rab-analisis-harga':
+      return { ...item, question: t('landing.faqb_q15'), answer: t('landing.faqb_a15') };
+    case 'rab-dokumen-kontrak':
+      return { ...item, question: t('landing.faqb_q16'), answer: t('landing.faqb_a16') };
+    case 'ai-apa-itu-magic-ai':
+      return { ...item, question: t('landing.faqb_q17'), answer: t('landing.faqb_a17') };
+    case 'ai-buat-rab-otomatis':
+      return { ...item, question: t('landing.faqb_q18'), answer: t('landing.faqb_a18') };
+    case 'ai-baca-ded':
+      return { ...item, question: t('landing.faqb_q19'), answer: t('landing.faqb_a19') };
+    case 'ai-kenali-item-dokumen':
+      return { ...item, question: t('landing.faqb_q20'), answer: t('landing.faqb_a20') };
+    case 'ai-harga-material-otomatis':
+      return { ...item, question: t('landing.faqb_q21'), answer: t('landing.faqb_a21') };
+    case 'ai-ubah-ahsp':
+      return { ...item, question: t('landing.faqb_q22'), answer: t('landing.faqb_a22') };
+    case 'ai-langsung-diterapkan':
+      return { ...item, question: t('landing.faqb_q23'), answer: t('landing.faqb_a23') };
+    case 'ai-gantikan-estimator':
+      return { ...item, question: t('landing.faqb_q24'), answer: t('landing.faqb_a24') };
+    case 'ai-selalu-benar':
+      return { ...item, question: t('landing.faqb_q25'), answer: t('landing.faqb_a25') };
+    case 'ai-perbedaan-chat-ded':
+      return { ...item, question: t('landing.faqb_q26'), answer: t('landing.faqb_a26') };
+    case 'ahsp-apa-itu':
+      return { ...item, question: t('landing.faqb_q27'), answer: t('landing.faqb_a27') };
+    case 'ahsp-2026':
+      return { ...item, question: t('landing.faqb_q28'), answer: t('landing.faqb_a28') };
+    case 'ahsp-semua-resmi':
+      return { ...item, question: t('landing.faqb_q29'), answer: t('landing.faqb_a29') };
+    case 'ahsp-harga-belum-tersedia':
+      return { ...item, question: t('landing.faqb_q30'), answer: t('landing.faqb_a30') };
+    case 'ahsp-sama-seindonesia':
+      return { ...item, question: t('landing.faqb_q31'), answer: t('landing.faqb_a31') };
+    case 'ahsp-koefisien-diubah':
+      return { ...item, question: t('landing.faqb_q32'), answer: t('landing.faqb_a32') };
+    case 'ahsp-ketidaksesuaian':
+      return { ...item, question: t('landing.faqb_q33'), answer: t('landing.faqb_a33') };
+    case 'qto-apa-itu':
+      return { ...item, question: t('landing.faqb_q34'), answer: t('landing.faqb_a34') };
+    case 'qto-hubungan-rab':
+      return { ...item, question: t('landing.faqb_q35'), answer: t('landing.faqb_a35') };
+    case 'qto-hitung-volume':
+      return { ...item, question: t('landing.faqb_q36'), answer: t('landing.faqb_a36') };
+    case 'qto-baca-pdf':
+      return { ...item, question: t('landing.faqb_q37'), answer: t('landing.faqb_a37') };
+    case 'qto-scan':
+      return { ...item, question: t('landing.faqb_q38'), answer: t('landing.faqb_a38') };
+    case 'qto-otomatis-benar':
+      return { ...item, question: t('landing.faqb_q39'), answer: t('landing.faqb_a39') };
+    case 'laporan-excel':
+      return { ...item, question: t('landing.faqb_q40'), answer: t('landing.faqb_a40') };
+    case 'laporan-pdf':
+      return { ...item, question: t('landing.faqb_q41'), answer: t('landing.faqb_a41') };
+    case 'laporan-identitas-perusahaan':
+      return { ...item, question: t('landing.faqb_q42'), answer: t('landing.faqb_a42') };
+    case 'laporan-diperbarui':
+      return { ...item, question: t('landing.faqb_q43'), answer: t('landing.faqb_a43') };
+    case 'proyek-lebih-dari-satu':
+      return { ...item, question: t('landing.faqb_q44'), answer: t('landing.faqb_a44') };
+    case 'proyek-tim':
+      return { ...item, question: t('landing.faqb_q45'), answer: t('landing.faqb_a45') };
+    case 'proyek-hak-akses':
+      return { ...item, question: t('landing.faqb_q46'), answer: t('landing.faqb_a46') };
+    case 'proyek-dipisahkan':
+      return { ...item, question: t('landing.faqb_q47'), answer: t('landing.faqb_a47') };
+    case 'akun-sudah-dibuka':
+      return { ...item, question: t('landing.faqb_q48'), answer: t('landing.faqb_a48') };
+    case 'akun-gratis':
+      return { ...item, question: t('landing.faqb_q49'), answer: t('landing.faqb_a49') };
+    case 'akun-berlangganan':
+      return { ...item, question: t('landing.faqb_q50'), answer: t('landing.faqb_a50') };
+    case 'akun-info-terbaru':
+      return { ...item, question: t('landing.faqb_q51'), answer: t('landing.faqb_a51') };
+    case 'keamanan-data-aman':
+      return { ...item, question: t('landing.faqb_q52'), answer: t('landing.faqb_a52') };
+    case 'keamanan-dibagikan':
+      return { ...item, question: t('landing.faqb_q53'), answer: t('landing.faqb_a53') };
+    case 'keamanan-profesional':
+      return { ...item, question: t('landing.faqb_q54'), answer: t('landing.faqb_a54') };
+    case 'keamanan-acuan-final':
+      return { ...item, question: t('landing.faqb_q55'), answer: t('landing.faqb_a55') };
+    case 'keamanan-lapor-kesalahan':
+      return { ...item, question: t('landing.faqb_q56'), answer: t('landing.faqb_a56') };
+    case 'keamanan-pembaruan':
+      return { ...item, question: t('landing.faqb_q57'), answer: t('landing.faqb_a57') };
+    default:
+      return item;
+  }
+}
+
+/**
+ * Pencarian FAQ atas teks TERJEMAHAN bahasa aktif: item + label kategori
+ * di-resolve via t() terlebih dahulu, baru dicocokkan (keywords kanonis
+ * tetap ikut agar istilah teknis Indonesia tetap ketemu).
+ */
+export function searchLocalizedFaqs(
+  query: string,
+  categoryId: string,
+  t: FaqTranslate
+): FaqItem[] {
+  const pool = (
+    categoryId === 'semua' ? FAQ_ITEMS : FAQ_ITEMS.filter((f) => f.category === categoryId)
+  ).map((item) => localizeFaqItem(item, t));
+  const tokens = normalizeFaqText(query).split(' ').filter(Boolean);
+  if (tokens.length === 0) return pool;
+  return pool.filter((item) => {
+    const haystack = normalizeFaqText(
+      [
+        item.question,
+        item.answer,
+        localizeFaqCategoryLabel(item.category, t),
+        ...item.keywords,
+      ].join(' ')
+    );
+    return tokens.every((token) => haystack.includes(token));
+  });
+}

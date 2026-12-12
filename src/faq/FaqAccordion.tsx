@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import type { FaqItem } from './faqData';
+import { localizeFaqItem, type FaqItem } from './faqData';
+import { useI18n } from '../i18n';
 import '../styles/faq.css';
 
 interface FaqAccordionProps {
@@ -17,11 +18,15 @@ interface FaqAccordionProps {
  * untuk prefers-reduced-motion.
  */
 export const FaqAccordion: React.FC<FaqAccordionProps> = ({ items, idPrefix }) => {
+  const { t } = useI18n();
   const [openId, setOpenId] = useState<string | null>(null);
 
   return (
     <div className="faq-acc-list">
-      {items.map((item) => {
+      {items.map((rawItem) => {
+        // Teks terlihat dari kamus landing.faqb_* bahasa aktif (item kanonis
+        // Indonesia tetap sumber JSON-LD/tes di faqData.ts).
+        const item = localizeFaqItem(rawItem, t);
         const open = openId === item.id;
         const btnId = `${idPrefix}-q-${item.id}`;
         const panelId = `${idPrefix}-a-${item.id}`;

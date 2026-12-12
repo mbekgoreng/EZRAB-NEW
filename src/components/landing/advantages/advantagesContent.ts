@@ -2,8 +2,17 @@
  * /keunggulan — copy & data.
  * Semua klaim merujuk pada kemampuan aktual aplikasi. Tanpa statistik fiktif,
  * tanpa testimoni, tanpa persentase penghematan.
+ *
+ * i18n: field teks berisi kunci kamus `landing.unggulb_*` (copy id/en/ja/zh
+ * di src/i18n/dictionaries.ts); konsumen menerjemahkannya via t(). Nilai yang
+ * TIDAK berawalan `landing.` adalah nama produk/istilah yang sama di semua
+ * bahasa (mis. 'RAB', 'DED Estimate AI') dan ditampilkan apa adanya.
  */
 import { AHSP_ACTIVE_ITEM_COUNT_FORMATTED } from '../../../data/ahspPublicCounts';
+
+/** Jumlah item master AHSP aktif (terformat id-ID) untuk contoh kategori harga;
+ *  disisipkan konsumen menggantikan `{count}` pada kunci unggulb_price1_ex. */
+export const AHSP_MASTER_COUNT_FORMATTED = AHSP_ACTIVE_ITEM_COUNT_FORMATTED;
 
 export interface WorkflowStep {
   no: string;
@@ -13,42 +22,12 @@ export interface WorkflowStep {
 }
 
 export const WORKFLOW_STEPS: WorkflowStep[] = [
-  {
-    no: '01',
-    title: 'Dokumen / Deskripsi',
-    desc: 'Mulai dari gambar kerja, dokumen proyek, atau deskripsi pekerjaan yang Anda miliki.',
-    tag: 'INPUT',
-  },
-  {
-    no: '02',
-    title: 'AI Assistance',
-    desc: 'AI membantu membaca dokumen dan menyusun usulan item pekerjaan — selalu sebagai draf yang bisa ditinjau.',
-    tag: 'BANTUAN AI',
-  },
-  {
-    no: '03',
-    title: 'QTO / Volume',
-    desc: 'Kalkulator volume parametrik menghitung dari dimensi gambar: panjang, lebar, tinggi, diameter.',
-    tag: 'HITUNG',
-  },
-  {
-    no: '04',
-    title: 'AHSP & Harga',
-    desc: 'Setiap item dicocokkan dengan referensi AHSP 2026 dan database harga — lengkap dengan status sumbernya.',
-    tag: 'REFERENSI',
-  },
-  {
-    no: '05',
-    title: 'RAB',
-    desc: 'Volume × harga satuan tersusun menjadi RAB per divisi pekerjaan, siap direkap dan diekspor.',
-    tag: 'OUTPUT',
-  },
-  {
-    no: '06',
-    title: 'Review / Output',
-    desc: 'Anda meninjau, mengoreksi, dan menyetujui. Dokumen final: PDF, Excel, dan laporan proyek.',
-    tag: 'VALIDASI',
-  },
+  { no: '01', title: 'landing.unggulb_wf1_title', desc: 'landing.unggulb_wf1_desc', tag: 'landing.unggulb_wf1_tag' },
+  { no: '02', title: 'landing.unggulb_wf2_title', desc: 'landing.unggulb_wf2_desc', tag: 'landing.unggulb_wf2_tag' },
+  { no: '03', title: 'landing.unggulb_wf3_title', desc: 'landing.unggulb_wf3_desc', tag: 'landing.unggulb_wf3_tag' },
+  { no: '04', title: 'landing.unggulb_wf4_title', desc: 'landing.unggulb_wf4_desc', tag: 'landing.unggulb_wf4_tag' },
+  { no: '05', title: 'RAB', desc: 'landing.unggulb_wf5_desc', tag: 'landing.unggulb_wf5_tag' },
+  { no: '06', title: 'landing.unggulb_wf6_title', desc: 'landing.unggulb_wf6_desc', tag: 'landing.unggulb_wf6_tag' },
 ];
 
 export interface PriceCategory {
@@ -62,44 +41,44 @@ export interface PriceCategory {
 
 export const PRICE_CATEGORIES: PriceCategory[] = [
   {
-    name: 'Referensi Resmi',
-    desc: 'Harga dari dokumen analisa resmi yang terdaftar di sistem, mis. AHSP 2026.',
+    name: 'landing.unggulb_price1_name',
+    desc: 'landing.unggulb_price1_desc',
     color: '#1D4ED8',
     bg: '#EFF6FF',
     border: '#BFDBFE',
-    example: `AHSP 2026 · ${AHSP_ACTIVE_ITEM_COUNT_FORMATTED} item master`,
+    example: 'landing.unggulb_price1_ex',
   },
   {
-    name: 'Referensi Pasar',
-    desc: 'Harga pasar hasil kurasi — tercatat sebagai referensi, bukan harga resmi.',
+    name: 'landing.unggulb_price2_name',
+    desc: 'landing.unggulb_price2_desc',
     color: '#047857',
     bg: '#ECFDF5',
     border: '#A7F3D0',
-    example: 'Database harga material & upah',
+    example: 'landing.unggulb_price2_ex',
   },
   {
-    name: 'Asumsi',
-    desc: 'Nilai asumsi yang ditandai jelas — terlihat sebagai asumsi di setiap tampilannya.',
+    name: 'landing.unggulb_price3_name',
+    desc: 'landing.unggulb_price3_desc',
     color: '#92400E',
     bg: '#FFFBEB',
     border: '#FDE68A',
-    example: 'Selalu berlabel, tidak disamarkan',
+    example: 'landing.unggulb_price3_ex',
   },
   {
-    name: 'Input Manual',
-    desc: 'Harga yang Anda isi sendiri — tercatat sebagai keputusan pengguna.',
+    name: 'landing.unggulb_price4_name',
+    desc: 'landing.unggulb_price4_desc',
     color: '#6D28D9',
     bg: '#F5F3FF',
     border: '#DDD6FE',
-    example: 'Tertulis atas nama Anda',
+    example: 'landing.unggulb_price4_ex',
   },
   {
-    name: 'Belum Tersedia',
-    desc: 'Harga yang belum ada referensinya. Ditampilkan sebagai "belum diisi" — tidak pernah dianggap nol.',
+    name: 'landing.unggulb_price5_name',
+    desc: 'landing.unggulb_price5_desc',
     color: '#92400E',
     bg: '#FEF3C7',
     border: '#FCD34A',
-    example: 'Bukan Rp0 · wajib diisi manual',
+    example: 'landing.unggulb_price5_ex',
   },
 ];
 
@@ -111,24 +90,29 @@ export interface Ecostage {
 
 export const ECOSYSTEM_STAGES: Ecostage[] = [
   {
-    stage: 'Baca & Pahami',
-    desc: 'Memahami dokumen dan kebutuhan proyek.',
-    modules: ['DED Estimate AI', 'Ezrab Chat AI', 'Dokumen AI'],
+    stage: 'landing.unggulb_eco1_stage',
+    desc: 'landing.unggulb_eco1_desc',
+    modules: ['DED Estimate AI', 'Ezrab Chat AI', 'landing.unggulb_eco1_m3'],
   },
   {
-    stage: 'Hitung Volume',
-    desc: 'Mengubah dimensi gambar menjadi angka.',
-    modules: ['QTO & 24 Kalkulator Volume', 'Kurva S & Schedule'],
+    stage: 'landing.unggulb_eco2_stage',
+    desc: 'landing.unggulb_eco2_desc',
+    modules: ['landing.unggulb_eco2_m1', 'landing.unggulb_eco2_m2'],
   },
   {
-    stage: 'Tentukan Harga',
-    desc: 'Mencocokkan dengan referensi yang bisa ditelusur.',
-    modules: ['AHSP 2026', 'Database Harga', 'Template RAB'],
+    stage: 'landing.unggulb_eco3_stage',
+    desc: 'landing.unggulb_eco3_desc',
+    modules: ['AHSP 2026', 'landing.unggulb_eco3_m2', 'landing.unggulb_eco3_m3'],
   },
   {
-    stage: 'Susun & Kelola',
-    desc: 'Merakit RAB dan mengelola proyek berjalan.',
-    modules: ['RAB & Estimasi', 'Manajemen Proyek', 'Keuangan & Termin', 'Laporan & Ekspor'],
+    stage: 'landing.unggulb_eco4_stage',
+    desc: 'landing.unggulb_eco4_desc',
+    modules: [
+      'landing.unggulb_eco4_m1',
+      'landing.unggulb_eco4_m2',
+      'landing.unggulb_eco4_m3',
+      'landing.unggulb_eco4_m4',
+    ],
   },
 ];
 
@@ -142,103 +126,48 @@ export interface Role {
 export const ROLES: Role[] = [
   {
     id: 'estimator',
-    label: 'Estimator / QS',
-    scenario:
-      'Anda menerima gambar kerja pada Senin pagi dan RAB harus siap Jumat. EZRAB membantu memecah gambar menjadi item pekerjaan, menghitung volume dari dimensi, dan mencocokkannya dengan AHSP — sehingga waktu tersisa untuk memeriksa, bukan mengetik ulang.',
-    points: [
-      'Usulan item pekerjaan dari analisis gambar',
-      'Volume dari dimensi, bukan tebakan',
-      'Rantai harga yang bisa ditelusur per item',
-    ],
+    label: 'landing.unggulb_role1_label',
+    scenario: 'landing.unggulb_role1_scenario',
+    points: ['landing.unggulb_role1_p1', 'landing.unggulb_role1_p2', 'landing.unggulb_role1_p3'],
   },
   {
     id: 'kontraktor',
-    label: 'Kontraktor',
-    scenario:
-      'Penawaran harus kompetitif tapi tidak boleh rugi. EZRAB menyusun estimasi dari referensi yang jelas, lalu membantu memantau arus kas termin terhadap belanja aktual selama proyek berjalan.',
-    points: [
-      'Estimasi penawaran yang terstruktur',
-      'Termin & arus kas terpantau',
-      'Rekapitulasi siap presentasi ke owner',
-    ],
+    label: 'landing.unggulb_role2_label',
+    scenario: 'landing.unggulb_role2_scenario',
+    points: ['landing.unggulb_role2_p1', 'landing.unggulb_role2_p2', 'landing.unggulb_role2_p3'],
   },
   {
     id: 'konsultan',
-    label: 'Konsultan Perencana',
-    scenario:
-      'DED yang Anda susun perlu dilengkapi engineer’s estimate yang bisa dipertanggungjawabkan. Setiap angka di EZRAB membawa konteks sumbernya — memudahkan diskusi dengan owner maupun auditor.',
-    points: [
-      'Dokumentasi estimasi yang rapi',
-      'Sumber harga terdokumentasi',
-      'Ekspor laporan profesional',
-    ],
+    label: 'landing.unggulb_role3_label',
+    scenario: 'landing.unggulb_role3_scenario',
+    points: ['landing.unggulb_role3_p1', 'landing.unggulb_role3_p2', 'landing.unggulb_role3_p3'],
   },
   {
     id: 'arsitek',
-    label: 'Arsitek / Engineer',
-    scenario:
-      'Desain berubah — volume ikut berubah. Dengan kalkulator parametrik, revisi dimensi langsung menghitung ulang volume terkait tanpa mengulang dari nol.',
-    points: [
-      'Revisi dimensi → volume terhitung ulang',
-      'Hubungan desain–estimasi terjaga',
-      'Cek cepat kelayakan biaya desain',
-    ],
+    label: 'landing.unggulb_role4_label',
+    scenario: 'landing.unggulb_role4_scenario',
+    points: ['landing.unggulb_role4_p1', 'landing.unggulb_role4_p2', 'landing.unggulb_role4_p3'],
   },
   {
     id: 'mahasiswa',
-    label: 'Mahasiswa',
-    scenario:
-      'Belajar estimasi bukan sekadar menghafal rumus. EZRAB memperlihatkan alur lengkap: dari item pekerjaan, koefisien AHSP, sampai menjadi RAB — cara kerja yang sama dipakai di proyek nyata.',
-    points: [
-      'Alur estimasi end-to-end',
-      'Memahami struktur AHSP',
-      'Praktik dengan studi kasus',
-    ],
+    label: 'landing.unggulb_role5_label',
+    scenario: 'landing.unggulb_role5_scenario',
+    points: ['landing.unggulb_role5_p1', 'landing.unggulb_role5_p2', 'landing.unggulb_role5_p3'],
   },
 ];
 
 export const TRANSPARENCY_PRINCIPLES = [
-  {
-    title: 'Sumber harga harus jelas',
-    desc: 'Setiap harga satuan membawa label sumbernya: resmi, pasar, asumsi, atau manual.',
-  },
-  {
-    title: 'Satuan harus sesuai',
-    desc: 'Satuan yang tidak kompatibel tidak dikalikan diam-diam — sistem menandainya untuk diperiksa.',
-  },
-  {
-    title: 'Hasil AI dapat ditinjau',
-    desc: 'Usulan AI selalu berupa draf. Tidak ada angka AI yang lolos tanpa persetujuan Anda.',
-  },
-  {
-    title: 'Input manual dapat dibedakan',
-    desc: 'Angka yang Anda isi tercatat sebagai keputusan pengguna, terpisah dari referensi sistem.',
-  },
-  {
-    title: 'Yang belum ada, dikatakan belum ada',
-    desc: 'Harga tanpa referensi tampil sebagai "belum diisi" — bukan nol, bukan angka karangan.',
-  },
+  { title: 'landing.unggulb_tr1_title', desc: 'landing.unggulb_tr1_desc' },
+  { title: 'landing.unggulb_tr2_title', desc: 'landing.unggulb_tr2_desc' },
+  { title: 'landing.unggulb_tr3_title', desc: 'landing.unggulb_tr3_desc' },
+  { title: 'landing.unggulb_tr4_title', desc: 'landing.unggulb_tr4_desc' },
+  { title: 'landing.unggulb_tr5_title', desc: 'landing.unggulb_tr5_desc' },
 ];
 
 export const PROBLEMS = [
-  {
-    title: 'Data proyek tersebar',
-    desc: 'Gambar di satu folder, harga di spreadsheet lain, termin di catatan terpisah. Estimasi disusun dari ingatan, bukan dari sumber yang terhubung.',
-  },
-  {
-    title: 'Item vs referensi tidak cocok',
-    desc: 'Pekerjaan di gambar harus dicocokkan manual dengan analisa harga yang sesuai. Satu kode salah, seluruh harga ikut salah.',
-  },
-  {
-    title: 'Revisi dimensi = hitung ulang',
-    desc: 'Desain berubah sedikit, volume harus dihitung ulang dari awal. Pekerjaan berulang yang memakan hari.',
-  },
-  {
-    title: 'Harga tanpa konteks',
-    desc: 'Angka di spreadsheet tidak bercerita dari mana asalnya. Saat ditanya owner, jawabannya "kira-kira".',
-  },
-  {
-    title: 'Dokumen tidak konsisten',
-    desc: 'RAB final, rekapitulasi, dan laporan dibuat terpisah — versinya berbeda-beda saat dibutuhkan.',
-  },
+  { title: 'landing.unggulb_prob1_title', desc: 'landing.unggulb_prob1_desc' },
+  { title: 'landing.unggulb_prob2_title', desc: 'landing.unggulb_prob2_desc' },
+  { title: 'landing.unggulb_prob3_title', desc: 'landing.unggulb_prob3_desc' },
+  { title: 'landing.unggulb_prob4_title', desc: 'landing.unggulb_prob4_desc' },
+  { title: 'landing.unggulb_prob5_title', desc: 'landing.unggulb_prob5_desc' },
 ];

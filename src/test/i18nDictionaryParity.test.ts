@@ -216,6 +216,58 @@ async function main(): Promise<void> {
   check('enhanceLandingMotion jalan ulang saat lang berubah',
     enhancerHosts.every((src) => src.includes('}, [lang]);')));
 
+  console.log('\n[9] Badan halaman publik /faq /fitur /keunggulan /about (2026-12-12):');
+  const bodyPrefixes: Record<string, number> = {
+    'landing.faqb_': 133, 'landing.fiturb_': 273,
+    'landing.unggulb_': 155, 'landing.aboutb_': 135,
+  };
+  for (const [prefix, min] of Object.entries(bodyPrefixes)) {
+    const n = Object.keys(flat.id).filter((k) => k.startsWith(prefix)).length;
+    check(`kunci ${prefix}* >= ${min} di id (aktual ${n})`, n >= min);
+  }
+  check('nilai id badan = copy Indonesia lama persis',
+    flat.id['landing.faqb_cat1'] === 'Mengenal EZRAB' &&
+    flat.id['landing.faqb_cta_h'] === 'Masih belum menemukan jawaban?' &&
+    flat.id['landing.fiturb_anchor_begin'] === 'Mulai' &&
+    flat.id['landing.unggulb_s02_meta'] === 'MASALAH NYATA');
+  check('badan terjemah 4 locale (bukan Indonesia di en/ja/zh)',
+    flat.ja['landing.faqb_cat1'] === 'EZRABについて' &&
+    flat.en['landing.faqb_cta_h'] === "Still haven't found an answer?" &&
+    flat.zh['landing.unggulb_s02_meta'] === '真正的问题' &&
+    flat.ja['landing.aboutb_stmt_corner_origin'].includes('原点'));
+
+  console.log('\n[10] Sisa permukaan publik: undangan/auth/peran/boot/judul tab (2026-12-12):');
+  const sisaPrefixes: Record<string, number> = {
+    'landing.invite_': 46, 'landing.authx_': 113, 'landing.role_': 25,
+    'landing.boot_': 7, 'landing.title_': 10, 'landing.pw_': 7,
+    'landing.autherr_': 15, 'landing.gate_code_wrong': 1,
+  };
+  for (const [prefix, min] of Object.entries(sisaPrefixes)) {
+    const n = Object.keys(flat.id).filter((k) => k.startsWith(prefix)).length;
+    check(`kunci ${prefix}* >= ${min} di id (aktual ${n})`, n >= min);
+  }
+  check('nilai id sisa = copy Indonesia lama persis',
+    flat.id['landing.invite_title'] === 'Undangan Workspace EZRAB' &&
+    flat.id['landing.authx_google_signin'] === 'Masuk dengan Google' &&
+    flat.id['landing.authx_demo_banner'].startsWith('Formulir email nonaktif') &&
+    flat.id['landing.title_home'] === 'EZRAB — RAB & Estimasi Konstruksi' &&
+    flat.id['landing.boot_retry'] === 'Muat Ulang');
+  check('sisa terjemah 4 locale (bukan Indonesia di en/ja/zh)',
+    flat.ja['landing.invite_title'] === 'EZRABワークスペースへの招待' &&
+    flat.en['landing.authx_google_signin'] === 'Sign in with Google' &&
+    flat.zh['landing.title_privacy'] === '隐私政策' &&
+    flat.ja['landing.role_direksi_name'] === '経営陣');
+  const sisaSrc = ['src/components/auth/AcceptInvitationPage.tsx',
+    'src/components/auth/SlidingAuthCard.tsx', 'src/components/auth/SupabaseLoginPanel.tsx',
+    'src/components/auth/RoleLoginPanel.tsx', 'src/components/common/BootScreen.tsx',
+    'src/auth/PasscodeGate.tsx', 'src/App.tsx']
+    .map((f) => readFileSync(join(repoRoot, f), 'utf8')).join('\n');
+  check('permukaan sisa terkabel t(landing.*)',
+    ['landing.invite_title', 'landing.authx_demo_banner', 'landing.role_pin_demo',
+     'landing.boot_loading_workspace', 'landing.title_home']
+      .every((k) => sisaSrc.includes(`t('${k}')`)) &&
+    sisaSrc.includes("'landing.gate_code_wrong'"));
+
   console.log(`\nHasil: ${passed} lolos, ${failed} gagal`);
   if (failed > 0) { console.log('GAGAL:', failures.join(' | ')); process.exitCode = 1; }
   else console.log('SEMUA TEST I18N DICTIONARY PARITY LOLOS');

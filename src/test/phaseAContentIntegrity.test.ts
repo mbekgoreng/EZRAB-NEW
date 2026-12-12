@@ -60,8 +60,15 @@ console.log('=== AUTH-02: pesan demo-only eksplisit di kartu ===');
 const card = read('src/components/auth/SlidingAuthCard.tsx');
 // Pin diperbarui 2026-12-07: sistem akun siap & diuji bertahap (Fase 0), frasa
 // jujur di mode demoOnly kini "sedang tidak tersedia", bukan "belum dibuka".
-check('subjudul daftar menyebut pendaftaran email sedang tidak tersedia', card.includes('Pendaftaran email sedang tidak tersedia'));
-check('catatan formulir nonaktif selama demo tampil', card.includes('Formulir email nonaktif selama tahap pengujian'));
+// RE-PIN i18n 2026-12-12: copy kartu kini lewat kunci authx_* — kabel
+// kunci di komponen + nilai id persis di kamus (pola sama seperti
+// re-pin nightly 2026-12-02 di atas).
+check('subjudul daftar menyebut pendaftaran email sedang tidak tersedia',
+  card.includes("t('landing.authx_subtitle_demo_signup')") &&
+  dict.includes("authx_subtitle_demo_signup: 'Pendaftaran email sedang tidak tersedia — EZRAB masih tahap pengujian. Coba lewat peran demo.'"));
+check('catatan formulir nonaktif selama demo tampil',
+  card.includes("t('landing.authx_demo_banner')") &&
+  dict.includes("authx_demo_banner: 'Formulir email nonaktif selama tahap pengujian — gunakan tombol peran demo di bawah untuk masuk.'"));
 check('submit ter-guard demoOnly', card.includes("if (demoOnly) {"));
 // AUTHOTP 2026-12-08: kolom Nama/Konfirmasi kini tetap terpasang
 // (animasi mengembang mode) dengan disabled={demoOnly || !isSignUp}
@@ -72,7 +79,9 @@ check('input dinonaktifkan saat demoOnly', card.includes('disabled={demoOnly || 
 console.log('=== AUTH-06/AUTH-05/AUTH-09/AUTH-10/A11Y-01/PERF-01 di kartu & route ===');
 check('kartu punya callback onModeChange', card.includes('onModeChange'));
 check('mode tersinkron dari initialTab', card.includes('setIsSignUp(initialTab === \'daftar\');'));
-check('validasi format email per-field', card.includes('Format email tidak valid.'));
+check('validasi format email per-field',
+  card.includes("t('landing.authx_email_invalid')") &&
+  dict.includes("authx_email_invalid: 'Format email tidak valid.'"));
 check('pesan gabungan lama hilang', !card.includes('Isi email valid dan kata sandi min. 6 karakter.'));
 check('error provider dipetakan terklasifikasi (AUTHFIX2: authErrorInfoOf)', card.includes('authErrorInfoOf(r.error)'));
 check('daftar sadar konfirmasi email (r.session)', card.includes('if (r.session) {'));
@@ -175,12 +184,18 @@ check('privasi ZH tidak lagi menyatakan tanpa akaun', !dictionariesAll.includes(
 check('privasi MS tidak lagi menyatakan beroperasi tanpa akaun', !dictionariesAll.includes('beroperasi tanpa akaun'));
 check('privasi ID menyatakan akun dibuka bertahap', dictionariesAll.includes('Akun EZRAB dibuka bertahap selama masa pengujian'));
 const advantageSections = read('src/components/landing/advantages/AdvantageSections.tsx');
-check('CTA akhir /keunggulan mengungkap gerbang kode akses', advantageSections.includes('Demo dibuka dengan kode akses selama masa pratinjau'));
+// Copy badan /keunggulan kini di kamus i18n (2026-12-12): kabel kunci
+// unggulb_final_note + nilai id kamus mengungkap gerbang kode akses.
+check('CTA akhir /keunggulan mengungkap gerbang kode akses',
+  advantageSections.includes("t('landing.unggulb_final_note')") &&
+  dictionariesAll.includes("unggulb_final_note: 'Tanpa kartu kredit · Demo dibuka dengan kode akses selama masa pratinjau'"));
 // Audit Preview nightly 2026-12-11: CTA akhir /about ("Mulai Gratis")
 // belum mengungkap gerbang kode akses, tidak konsisten dengan /fitur,
 // /keunggulan, dan landing.
 const aboutCta = read('src/components/about/AboutCtaSection.tsx');
-check('CTA akhir /about mengungkap gerbang kode akses', aboutCta.includes('Demo dibuka dengan kode akses selama masa pratinjau'));
+check('CTA akhir /about mengungkap gerbang kode akses',
+  aboutCta.includes("t('landing.aboutb_cta_note')") &&
+  dictionariesAll.includes("aboutb_cta_note: 'Tanpa kartu kredit · Demo dibuka dengan kode akses selama masa pratinjau'"));
 
 console.log('=== QTO-DEMO-01: artefak float tidak bocor ke input demo ===');
 // Nightly 2026-12-06: step native input number menghasilkan

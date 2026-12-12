@@ -5,6 +5,7 @@ import '../../../styles/landing-critical.css';
 import { ExactFooter } from '../exact/ExactFooter';
 import { ExactNavbar } from '../exact/ExactNavbar';
 import { AdvantagesHero } from './AdvantagesHero';
+import { useI18n } from '../../../i18n';
 import {
   ProblemSection,
   WorkflowSection,
@@ -59,6 +60,7 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
   onOpenWorkspace,
   onOpenFeatures,
 }) => {
+  const { t } = useI18n();
   // ExactNavbar/ExactFooter memakai exact-landing.css (pola sama dengan
   // PricingPage/landing): tanpa impor ini, masuk langsung ke halaman ini
   // me-render footer tanpa gaya (temuan audit Preview nightly 2026-12-02).
@@ -116,8 +118,8 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <Section
         id="masalah"
         no="02"
-        meta="MASALAH NYATA"
-        title="Masalahnya Bukan Hanya Menghitung. Tetapi Menjaga Semuanya Tetap Terhubung."
+        meta={t('landing.unggulb_s02_meta')}
+        title={t('landing.unggulb_s02_title')}
       >
         <ProblemSection />
       </Section>
@@ -126,9 +128,9 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <Section
         id="alur"
         no="03"
-        meta="ALUR KERJA"
-        title="Dari Informasi Proyek Menuju Estimasi yang Lebih Terstruktur."
-        sub="Enam tahap dengan peran yang berbeda — setiap tahap menjelaskan apa yang dikerjakan dan oleh siapa."
+        meta={t('landing.unggulb_s03_meta')}
+        title={t('landing.unggulb_s03_title')}
+        sub={t('landing.unggulb_s03_sub')}
       >
         <WorkflowSection onOpenWorkspace={onOpenWorkspace} />
       </Section>
@@ -137,9 +139,9 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <Section
         id="integritas-harga"
         no="04"
-        meta="INTEGRITAS HARGA"
-        title="Setiap Angka Harus Punya Konteks."
-        sub="Nilai estimasi tidak cukup terlihat meyakinkan. Sumber, satuan, dan status harga harus dapat dibedakan."
+        meta={t('landing.unggulb_s04_meta')}
+        title={t('landing.unggulb_s04_title')}
+        sub={t('landing.unggulb_s04_sub')}
         dark
       >
         <PriceIntegritySection />
@@ -149,8 +151,8 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <Section
         id="ai"
         no="05"
-        meta="AI & KEPUTUSAN"
-        title="AI Membantu Pekerjaan. Keputusan Tetap di Tangan Anda."
+        meta={t('landing.unggulb_s05_meta')}
+        title={t('landing.unggulb_s05_title')}
       >
         <AiOversightSection />
       </Section>
@@ -159,9 +161,9 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <Section
         id="ekosistem"
         no="06"
-        meta="EKOSISTEM"
-        title="Satu Ekosistem untuk Berbagai Kebutuhan Estimasi."
-        sub="Modul-modul EZRAB dikelompokkan menurut tahap alur kerja — bukan daftar fitur yang berdiri sendiri."
+        meta={t('landing.unggulb_s06_meta')}
+        title={t('landing.unggulb_s06_title')}
+        sub={t('landing.unggulb_s06_sub')}
       >
         <EcosystemSection />
       </Section>
@@ -170,9 +172,9 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <Section
         id="peran"
         no="07"
-        meta="UNTUK SIAPA"
-        title="Dirancang untuk Cara Kerja yang Berbeda."
-        sub="Lima peran, lima kebutuhan konkret — tanpa testimoni fiktif."
+        meta={t('landing.unggulb_s07_meta')}
+        title={t('landing.unggulb_s07_title')}
+        sub={t('landing.unggulb_s07_sub')}
       >
         <RolesSection />
       </Section>
@@ -181,8 +183,8 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <Section
         id="transparansi"
         no="08"
-        meta="TRANSPARANSI"
-        title="Dirancang untuk Membantu Anda Memeriksa, Bukan Sekadar Mempercayai."
+        meta={t('landing.unggulb_s08_meta')}
+        title={t('landing.unggulb_s08_title')}
       >
         <TransparencySection />
       </Section>
@@ -191,7 +193,7 @@ export const AdvantagesPage: React.FC<AdvantagesPageProps> = ({
       <section className="adv-section adv-final-section" aria-labelledby="final-title">
         <div className="adv-container">
           <h2 id="final-title" className="adv-sr-only">
-            Mulai menggunakan EZRAB
+            {t('landing.unggulb_s09_sr_title')}
           </h2>
           <FinalCtaSection onOpenFeatures={onOpenFeatures} onOpenWorkspace={onOpenWorkspace} />
         </div>

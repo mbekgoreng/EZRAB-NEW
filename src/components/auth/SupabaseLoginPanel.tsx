@@ -11,10 +11,8 @@ import { logoutSessionsOnly } from '../../auth/logoutAll';
 import {
   AUTH_BTN_SUCCESS_MS,
   EMAIL_FORMAT,
-  GOOGLE_CONNECTING_LABEL,
   OTP_CODE_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
-  OTP_VALIDITY_LABEL,
   PASSWORD_MIN_LENGTH,
   consumeOAuthReturnPending,
   displayNameOfUser,
@@ -28,6 +26,7 @@ import {
   type AuthErrorKind,
 } from './authFormShared';
 import { TurnstileWidget } from './TurnstileWidget';
+import { useI18n } from '../../i18n';
 
 interface Props {
   onSuccess: () => void;
@@ -48,6 +47,81 @@ function GoogleIcon() {
 }
 
 export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, initialMode = 'signin' }) => {
+  const { t } = useI18n();
+  // i18n: pesan klasifikasi authFormShared (lewat AuthContext) dipetakan
+  // per kind ke kamus bila teksnya persis pesan klasifikasi dikenal;
+  // pesan server lain tampil apa adanya. authFormShared tidak diubah.
+  const localizedKindMessage = (
+    kind: AuthErrorKind | undefined,
+    message: string | undefined,
+  ): string | undefined => {
+    if (!kind || !message) return message;
+    const known = new Set([
+      'Server login sedang tidak terjangkau. Coba lagi beberapa saat.',
+      'Email ini sudah terdaftar — silakan Masuk',
+      'Email atau kata sandi salah.',
+      'Terlalu banyak percobaan. Tunggu sebentar, lalu coba lagi.',
+      'Email belum dikonfirmasi. Masukkan kode konfirmasi dari email Anda, atau kirim ulang kode.',
+      'Kode konfirmasi salah. Periksa kode 6 digit di email Anda, lalu coba lagi.',
+      'Kode salah atau sudah kedaluwarsa. Masukkan kode terbaru dari email Anda, atau kirim ulang kode.',
+      `Kata sandi tidak memenuhi syarat (minimal ${PASSWORD_MIN_LENGTH} karakter, campur huruf dan angka).`,
+      'Verifikasi keamanan gagal. Selesaikan verifikasi, lalu coba lagi.',
+      'Masuk dengan Google belum aktif. Gunakan email dan kata sandi untuk saat ini.',
+      'Format email tidak valid.',
+      'Tautan sudah kedaluwarsa. Minta tautan baru, lalu coba lagi.',
+      'Gagal autentikasi. Coba lagi.',
+    ]);
+    if (!known.has(message)) return message;
+    const keyByKind: Record<AuthErrorKind, string> = {
+      server_unreachable: 'landing.authx_err_server_unreachable',
+      already_registered: 'landing.authx_err_already_registered',
+      invalid_credentials: 'landing.authx_err_invalid_credentials',
+      rate_limited: 'landing.authx_err_rate_limited',
+      email_not_confirmed: 'landing.authx_err_email_not_confirmed',
+      otp_invalid: 'landing.authx_err_otp_invalid',
+      otp_expired: 'landing.authx_err_otp_expired',
+      weak_password: 'landing.authx_err_weak_password',
+      captcha_failed: 'landing.authx_err_captcha_failed',
+      provider_disabled: 'landing.authx_err_provider_disabled',
+      invalid_email: 'landing.authx_email_invalid',
+      session_expired: 'landing.authx_err_session_expired',
+      unknown: 'landing.authx_err_unknown',
+    };
+    return t(keyByKind[kind]).replace('{count}', String(PASSWORD_MIN_LENGTH));
+  };
+  const localizedPasswordError = (msg: string | null): string | undefined =>
+    !msg
+      ? undefined
+      : msg.startsWith('Kata sandi minimal')
+        ? t('landing.authx_password_min').replace('{count}', String(PASSWORD_MIN_LENGTH))
+        : msg === t('landing.authx_password_required')
+          ? t('landing.authx_password_required')
+          : msg;
+  const localizedStrength = (s: ReturnType<typeof passwordStrength>): string => {
+    const label =
+      s.score === 3
+        ? t('landing.authx_strength_strong')
+        : s.score === 2
+          ? t('landing.authx_strength_medium')
+          : s.score === 1
+            ? t('landing.authx_strength_weak')
+            : s.label;
+    const missing = s.missing.map((m) =>
+      m.startsWith('minimal')
+        ? t('landing.authx_strength_missing_min').replace('{count}', String(PASSWORD_MIN_LENGTH))
+        : m === 'campuran huruf, angka, atau simbol'
+          ? t('landing.authx_strength_missing_mix')
+          : m,
+    );
+    const base = t('landing.authx_strength').replace('{label}', label);
+    return missing.length > 0
+      ? base +
+          t('landing.authx_strength_add').replace(
+            '{missing}',
+            missing.join(` ${t('landing.authx_and')} `),
+          )
+      : base;
+  };
   const { user, loading, signIn, signUp, signInWithGoogle, signOut, updatePassword, resetPassword, resendConfirmation, verifySignupOtp } = useAuth();
   const { logoutRole } = useRole();
   const [mode, setMode] = useState<'signin' | 'signup'>(initialMode);
@@ -114,7 +188,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       setRegisteredInfo(true);
       return;
     }
-    setError(r.error || 'Gagal. Coba lagi.');
+    setError(localizedKindMessage(r.kind, r.error) || t('landing.authx_generic_failed'));
     setErrorKind(r.kind ?? null);
   };
 
@@ -126,7 +200,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       if (r.ok) {
         setError(null);
         setErrorKind(null);
-        setNotice('Kode konfirmasi baru sudah dikirim. Periksa kotak masuk Anda.');
+        setNotice(t('landing.authx_resend_notice'));
         setResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
         // AUTHGOOGLE: tombol kirim ulang hijau sesaat "Kode terkirim".
         setResendSuccess(true);
@@ -148,7 +222,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     if (otpBusy || !awaitingConfirmation) return;
     const code = normalizeOtpInput(otpCode);
     if (!isCompleteOtp(code)) {
-      setOtpFieldError(`Masukkan ${OTP_CODE_LENGTH} digit kode dari email Anda.`);
+      setOtpFieldError(t('landing.authx_otp_enter').replace('{count}', String(OTP_CODE_LENGTH)));
       return;
     }
     setOtpFieldError(null);
@@ -163,10 +237,10 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       return;
     }
     // AUTHGOOGLE: sukses hijau ±900ms, lalu keadaan masuk tampil.
-    runBtnSuccess('Berhasil!', () => {
+    runBtnSuccess(t('landing.authx_success'), () => {
       setAwaitingConfirmation(null);
       setOtpCode('');
-      setNotice('Email terkonfirmasi. Anda sudah masuk.');
+      setNotice(t('landing.authx_email_confirmed_notice'));
     });
   };
 
@@ -255,12 +329,12 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     onFocus: () => setFocusedField(id),
     onBlur: () => setFocusedField((cur) => (cur === id ? null : cur)),
   });
-  const eyeButton = (shown: boolean, toggle: () => void, label: string, tabIndex?: number) => (
+  const eyeButton = (shown: boolean, toggle: () => void, showLabel: string, hideLabel: string, tabIndex?: number) => (
     <button
       type="button"
       onClick={toggle}
       tabIndex={tabIndex}
-      aria-label={shown ? `Sembunyikan ${label}` : `Tampilkan ${label}`}
+      aria-label={shown ? hideLabel : showLabel}
       aria-pressed={shown}
       style={eyeBtn}
     >
@@ -281,10 +355,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             }}
           />
         </span>
-        <span style={strengthText}>
-          Kekuatan kata sandi: {s.label}
-          {s.missing.length > 0 ? ` — tambahkan ${s.missing.join(' dan ')}` : ''}
-        </span>
+        <span style={strengthText}>{localizedStrength(s)}</span>
       </span>
     );
   };
@@ -292,7 +363,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
   if (loading) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '24px 0', color: '#64748b' }}>
-        <Loader2 size={18} className="animate-spin" /> Memeriksa sesi…
+        <Loader2 size={18} className="animate-spin" /> {t('landing.authx_checking_session')}
       </div>
     );
   }
@@ -303,11 +374,11 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       if (submittingRef.current) return;
       const pwError = validateNewPassword(newPassword);
       if (pwError) {
-        setError(pwError);
+        setError(localizedPasswordError(pwError) ?? pwError);
         return;
       }
       if (newPassword !== newConfirm) {
-        setError('Konfirmasi kata sandi tidak sama.');
+        setError(t('landing.authx_confirm_mismatch'));
         return;
       }
       submittingRef.current = true;
@@ -326,43 +397,43 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         setRecovery(false);
         setNewPassword('');
         setNewConfirm('');
-        setNotice('Kata sandi berhasil diganti. Anda sudah masuk dengan kata sandi baru.');
+        setNotice(t('landing.authx_recovery_done_notice'));
       } else {
-        setError(r.error || 'Gagal mengganti kata sandi. Tautan reset mungkin sudah kedaluwarsa — minta tautan baru.');
+        setError(r.error || t('landing.authx_password_change_failed'));
       }
     };
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div>
           <h3 style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
-            Atur kata sandi baru
+            {t('landing.authx_recovery_title')}
           </h3>
           <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
-            Anda membuka tautan reset kata sandi. Pasang kata sandi baru untuk akun Anda.
+            {t('landing.authx_recovery_desc')}
           </p>
         </div>
         <form noValidate onSubmit={submitRecovery} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <label style={field}>
-            <span style={labelRow}><Lock size={14} /> Kata sandi baru</span>
+            <span style={labelRow}><Lock size={14} /> {t('landing.authx_new_password_label')}</span>
             <span style={inputWrap}>
               <input
                 type={showNewPassword ? 'text' : 'password'} value={newPassword} onChange={(e) => { setNewPassword(e.target.value); if (error) setError(null); }}
-                placeholder={`Min. ${PASSWORD_MIN_LENGTH} karakter`} style={inputStyle(focusedField === 'newPassword', false)} autoComplete="new-password"
+                placeholder={t('landing.authx_password_placeholder_min').replace('{count}', String(PASSWORD_MIN_LENGTH))} style={inputStyle(focusedField === 'newPassword', false)} autoComplete="new-password"
                 {...focusProps('newPassword')}
               />
-              {eyeButton(showNewPassword, () => setShowNewPassword((v) => !v), 'kata sandi baru')}
+              {eyeButton(showNewPassword, () => setShowNewPassword((v) => !v), t('landing.authx_eye_show_new'), t('landing.authx_eye_hide_new'))}
             </span>
             {newPassword.length > 0 && strengthBar(newPassword)}
           </label>
           <label style={field}>
-            <span style={labelRow}><Lock size={14} /> Konfirmasi kata sandi baru</span>
+            <span style={labelRow}><Lock size={14} /> {t('landing.authx_new_confirm_label')}</span>
             <span style={inputWrap}>
               <input
                 type={showNewConfirm ? 'text' : 'password'} value={newConfirm} onChange={(e) => { setNewConfirm(e.target.value); if (error) setError(null); }}
                 placeholder="••••••••" style={inputStyle(focusedField === 'newConfirm', false)} autoComplete="new-password"
                 {...focusProps('newConfirm')}
               />
-              {eyeButton(showNewConfirm, () => setShowNewConfirm((v) => !v), 'konfirmasi kata sandi baru')}
+              {eyeButton(showNewConfirm, () => setShowNewConfirm((v) => !v), t('landing.authx_eye_show_new_confirm'), t('landing.authx_eye_hide_new_confirm'))}
             </span>
           </label>
           {error && (
@@ -376,12 +447,12 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             </div>
           )}
           <button type="submit" disabled={busy} aria-busy={busy} style={primaryBtn}>
-            {busyContent(busy, 'Simpan kata sandi baru')}
+            {busyContent(busy, t('landing.authx_recovery_save'))}
           </button>
         </form>
         <div>
           <button type="button" onClick={onBackToLogin} style={linkBtn}>
-            <ArrowLeft size={14} /> Kembali
+            <ArrowLeft size={14} /> {t('auth.kembali')}
           </button>
         </div>
       </div>
@@ -393,11 +464,11 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <p style={{ fontSize: 14, color: '#334155', margin: 0 }}>
-          Masuk sebagai <strong>{displayName}</strong>
+          {t('landing.authx_signed_in_as')} <strong>{displayName}</strong>
         </p>
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" onClick={onSuccess} style={primaryBtn}>
-            Lanjut ke Aplikasi
+            {t('landing.authx_continue_app')}
           </button>
           <button
             type="button"
@@ -419,7 +490,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             }}
             style={ghostBtn}
           >
-            <LogOut size={14} /> Keluar
+            <LogOut size={14} /> {t('landing.authx_sign_out')}
           </button>
         </div>
       </div>
@@ -431,12 +502,14 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div>
           <h3 style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
-            Masukkan kode konfirmasi
+            {t('landing.authx_otp_title')}
           </h3>
           <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
-            Akun untuk <strong>{awaitingConfirmation}</strong> sudah dibuat. Kami mengirim kode{' '}
-            {OTP_CODE_LENGTH} digit ke email itu — masukkan kodenya untuk mengaktifkan akun.
-            Kode berlaku {OTP_VALIDITY_LABEL}.
+            {t('landing.authx_otp_sent_a')}
+            <strong>{awaitingConfirmation}</strong>
+            {t('landing.authx_otp_sent_b')
+              .replace('{count}', String(OTP_CODE_LENGTH))
+              .replace('{validity}', t('landing.authx_otp_validity'))}
           </p>
         </div>
         {error && (
@@ -448,7 +521,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
                 disabled={resendBusy || resendCooldown > 0}
                 onClick={() => void doResendConfirmation(awaitingConfirmation)}
               >
-                {resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang kode'}
+                {resendBusy ? t('landing.authx_sending') : resendCooldown > 0 ? t('landing.authx_resend_countdown').replace('{count}', String(resendCooldown)) : t('landing.authx_resend_code')}
               </button>
             )}
           </div>
@@ -460,11 +533,11 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         )}
         <form noValidate onSubmit={(e) => void verifyOtp(e)} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <label style={field}>
-            <span style={labelRow}><Mail size={14} /> Kode konfirmasi</span>
+            <span style={labelRow}><Mail size={14} /> {t('landing.authx_otp_label')}</span>
             <input
               type="text" value={otpCode} autoFocus
               inputMode="numeric" autoComplete="one-time-code"
-              aria-label={`Kode konfirmasi ${OTP_CODE_LENGTH} digit`}
+              aria-label={t('landing.authx_otp_aria').replace('{count}', String(OTP_CODE_LENGTH))}
               aria-invalid={otpFieldError ? true : undefined}
               disabled={otpBusy}
               onChange={(e) => { setOtpCode(normalizeOtpInput(e.target.value)); if (otpFieldError) setOtpFieldError(null); if (error) setError(null); }}
@@ -476,10 +549,10 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             {otpFieldError && <span style={fieldErrorText} role="alert">{otpFieldError}</span>}
           </label>
           <button type="submit" disabled={otpBusy || !!btnSuccess} aria-busy={otpBusy} className="ezrab-btn-anim" style={btnSuccess ? primaryBtnSuccess : primaryBtn}>
-            {busyContent(otpBusy, 'Verifikasi Kode', 'Memverifikasi')}
+            {busyContent(otpBusy, t('landing.authx_otp_verify'), t('landing.authx_otp_verifying'))}
           </button>
           <span style={{ fontSize: 11.5, color: '#64748b', textAlign: 'center' }}>
-            Belum menerima kode? Periksa folder spam, atau kirim ulang.
+            {t('landing.authx_otp_hint')}
           </span>
         </form>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -489,14 +562,14 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             disabled={resendBusy || resendCooldown > 0}
             onClick={() => void doResendConfirmation(awaitingConfirmation)}
           >
-            {resendSuccess ? 'Kode terkirim' : resendBusy ? 'Mengirim…' : resendCooldown > 0 ? `Kirim ulang (${resendCooldown} dtk)` : 'Kirim ulang kode'}
+            {resendSuccess ? t('landing.authx_resend_sent') : resendBusy ? t('landing.authx_sending') : resendCooldown > 0 ? t('landing.authx_resend_countdown').replace('{count}', String(resendCooldown)) : t('landing.authx_resend_code')}
           </button>
           <button
             type="button"
             style={linkBtn}
             onClick={() => { setAwaitingConfirmation(null); setMode('signin'); setError(null); setErrorKind(null); setNotice(null); setOtpCode(''); setOtpFieldError(null); }}
           >
-            Sudah konfirmasi? Masuk
+            {t('landing.authx_otp_already_confirmed')}
           </button>
         </div>
       </div>
@@ -509,19 +582,19 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     if (submittingRef.current || busy) return;
     // AUTHFIX2: validasi inline per kolom.
     const nextErrors: typeof fieldErrors = {};
-    if (mode === 'signup' && !name.trim()) nextErrors.name = 'Isi nama Anda.';
-    if (!email.trim()) nextErrors.email = 'Isi email Anda.';
-    else if (!EMAIL_FORMAT.test(email.trim())) nextErrors.email = 'Format email tidak valid.';
+    if (mode === 'signup' && !name.trim()) nextErrors.name = t('landing.authx_name_required');
+    if (!email.trim()) nextErrors.email = t('landing.authx_email_required');
+    else if (!EMAIL_FORMAT.test(email.trim())) nextErrors.email = t('landing.authx_email_invalid');
     if (mode === 'signup') {
       const pwError = validateNewPassword(password);
-      if (pwError) nextErrors.password = pwError;
-    } else if (!password) nextErrors.password = 'Isi kata sandi Anda.';
+      if (pwError) nextErrors.password = localizedPasswordError(pwError);
+    } else if (!password) nextErrors.password = t('landing.authx_password_required');
     if (mode === 'signup' && password && password !== confirmPassword)
-      nextErrors.confirm = 'Konfirmasi kata sandi tidak sama.';
+      nextErrors.confirm = t('landing.authx_confirm_mismatch');
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
     if (siteKey && !captchaToken) {
-      setCaptchaError('Selesaikan verifikasi keamanan terlebih dahulu.');
+      setCaptchaError(t('landing.authx_captcha_required'));
       return;
     }
     setCaptchaError(null);
@@ -539,17 +612,17 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         if (mode === 'signup') {
           if (r.needsConfirmation) {
             // AUTHGOOGLE: sukses hijau dulu, baru panel kode tampil.
-            runBtnSuccess('Berhasil!', () => setAwaitingConfirmation(email.trim()));
+            runBtnSuccess(t('landing.authx_success'), () => setAwaitingConfirmation(email.trim()));
           } else {
             // Konfirmasi nonaktif: sesi langsung terbentuk; panel
             // menampilkan status login lewat `user`.
-            runBtnSuccess('Berhasil!', () => {
+            runBtnSuccess(t('landing.authx_success'), () => {
               setMode('signin');
-              setNotice('Akun dibuat dan Anda sudah masuk.');
+              setNotice(t('landing.authx_account_created_notice'));
             });
           }
         } else {
-          runBtnSuccess('Berhasil!', () => onSuccess());
+          runBtnSuccess(t('landing.authx_success'), () => onSuccess());
         }
       } else if (mode === 'signin' && r.kind === 'email_not_confirmed') {
         // AUTHOTP: masuk dengan email belum terkonfirmasi diarahkan
@@ -557,7 +630,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         setAwaitingConfirmation(email.trim());
         setOtpCode('');
         setOtpFieldError(null);
-        setNotice('Email belum dikonfirmasi. Masukkan kode konfirmasi dari email Anda, atau kirim ulang kode.');
+        setNotice(t('landing.authx_err_email_not_confirmed'));
       } else {
         showResultError(r);
       }
@@ -581,7 +654,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       } else {
         setError(null);
         setErrorKind(null);
-        setNotice('Jika email terdaftar, tautan reset kata sandi sudah dikirim. Periksa kotak masuk Anda.');
+        setNotice(t('landing.authx_reset_notice'));
       }
     } finally {
       setResetBusy(false);
@@ -596,7 +669,7 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
     const r = await signInWithGoogle();
     if (!r.ok) {
       setGoogleBusy(false);
-      showResultError({ error: r.error || 'Gagal membuka login Google.', kind: r.kind });
+      showResultError({ error: r.error || t('landing.authx_google_open_failed'), kind: r.kind });
     }
     // Jika ok, browser redirect ke Google — tidak ada lanjutan di sini.
   };
@@ -645,12 +718,12 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
       `}</style>
       <div>
         <h3 style={{ fontSize: 20, fontWeight: 800, color: '#0f172a', margin: '0 0 6px' }}>
-          {mode === 'signin' ? 'Masuk ke EZRAB' : 'Buat Akun EZRAB'}
+          {mode === 'signin' ? t('landing.auth_notice_signin_title') : t('landing.authx_signup_title')}
         </h3>
         <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
           {mode === 'signin'
-            ? 'Masuk untuk mengelola proyek dan RAB Anda.'
-            : 'Daftar gratis untuk mulai menyusun RAB.'}
+            ? t('landing.authx_subtitle_signin_panel')
+            : t('landing.authx_subtitle_signup_panel')}
         </p>
       </div>
 
@@ -669,20 +742,20 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
             <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center' }} aria-live="polite">
               {googleBusy ? (
                 <>
-                  {GOOGLE_CONNECTING_LABEL}
+                  {t('landing.authx_google_connecting')}
                   {btnDots}
                 </>
               ) : mode === 'signup' ? (
-                'Daftar dengan Google'
+                t('landing.authx_google_signup')
               ) : (
-                'Masuk dengan Google'
+                t('landing.authx_google_signin')
               )}
             </span>
           </button>
 
           <div style={divider}>
             <span style={dividerLine} />
-            <span style={{ fontSize: 12, color: '#94a3b8' }}>atau</span>
+            <span style={{ fontSize: 12, color: '#94a3b8' }}>{t('landing.authx_or')}</span>
             <span style={dividerLine} />
           </div>
         </>
@@ -694,41 +767,41 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         <div style={collapseStyle(mode === 'signup')} aria-hidden={mode !== 'signup'}>
           <div style={collapseInner}>
           <label style={field}>
-            <span style={labelRow}><User size={14} /> Nama</span>
+            <span style={labelRow}><User size={14} /> {t('landing.authx_name_label')}</span>
             <input
               type="text" value={name}
               disabled={mode !== 'signup'} tabIndex={mode === 'signup' ? 0 : -1}
               onChange={(e) => { setName(e.target.value); if (error) setError(null); if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined })); }}
               onFocus={() => setFocusedField('name')}
-              onBlur={() => { setFocusedField((cur) => (cur === 'name' ? null : cur)); setFieldErrors((p) => ({ ...p, name: !name.trim() ? 'Isi nama Anda.' : undefined })); }}
-              placeholder="Nama lengkap" style={inputStyle(focusedField === 'name', !!fieldErrors.name)} autoComplete="name"
+              onBlur={() => { setFocusedField((cur) => (cur === 'name' ? null : cur)); setFieldErrors((p) => ({ ...p, name: !name.trim() ? t('landing.authx_name_required') : undefined })); }}
+              placeholder={t('landing.authx_name_placeholder_panel')} style={inputStyle(focusedField === 'name', !!fieldErrors.name)} autoComplete="name"
             />
             {fieldErrors.name && <span style={fieldErrorText} role="alert">{fieldErrors.name}</span>}
           </label>
           </div>
         </div>
         <label style={field}>
-          <span style={labelRow}><Mail size={14} /> Email</span>
+          <span style={labelRow}><Mail size={14} /> {t('landing.authx_email_label')}</span>
           <input
             type="email" value={email}
             onChange={(e) => { setEmail(e.target.value); if (error) setError(null); if (registeredInfo) setRegisteredInfo(false); if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined })); }}
             onFocus={() => setFocusedField('email')}
-            onBlur={() => { setFocusedField((cur) => (cur === 'email' ? null : cur)); setFieldErrors((p) => ({ ...p, email: !email.trim() ? 'Isi email Anda.' : !EMAIL_FORMAT.test(email.trim()) ? 'Format email tidak valid.' : undefined })); }}
-            placeholder="nama@perusahaan.id" style={inputStyle(focusedField === 'email', !!fieldErrors.email)} autoComplete="email"
+            onBlur={() => { setFocusedField((cur) => (cur === 'email' ? null : cur)); setFieldErrors((p) => ({ ...p, email: !email.trim() ? t('landing.authx_email_required') : !EMAIL_FORMAT.test(email.trim()) ? t('landing.authx_email_invalid') : undefined })); }}
+            placeholder={t('landing.authx_email_placeholder_panel')} style={inputStyle(focusedField === 'email', !!fieldErrors.email)} autoComplete="email"
           />
           {fieldErrors.email && <span style={fieldErrorText} role="alert">{fieldErrors.email}</span>}
         </label>
         <label style={field}>
-          <span style={labelRow}><Lock size={14} /> Kata sandi</span>
+          <span style={labelRow}><Lock size={14} /> {t('landing.authx_password_label')}</span>
           <span style={inputWrap}>
             <input
               type={showPassword ? 'text' : 'password'} value={password}
               onChange={(e) => { setPassword(e.target.value); if (error) setError(null); if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined })); }}
               onFocus={() => setFocusedField('password')}
-              onBlur={() => { setFocusedField((cur) => (cur === 'password' ? null : cur)); setFieldErrors((p) => ({ ...p, password: mode === 'signup' ? (validateNewPassword(password) ?? undefined) : !password ? 'Isi kata sandi Anda.' : undefined })); }}
-              placeholder={mode === 'signup' ? `Min. ${PASSWORD_MIN_LENGTH} karakter` : '••••••••'} style={inputStyle(focusedField === 'password', !!fieldErrors.password)} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+              onBlur={() => { setFocusedField((cur) => (cur === 'password' ? null : cur)); setFieldErrors((p) => ({ ...p, password: mode === 'signup' ? localizedPasswordError(validateNewPassword(password)) : !password ? t('landing.authx_password_required') : undefined })); }}
+              placeholder={mode === 'signup' ? t('landing.authx_password_placeholder_min').replace('{count}', String(PASSWORD_MIN_LENGTH)) : '••••••••'} style={inputStyle(focusedField === 'password', !!fieldErrors.password)} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
             />
-            {eyeButton(showPassword, () => setShowPassword((v) => !v), 'kata sandi')}
+            {eyeButton(showPassword, () => setShowPassword((v) => !v), t('landing.authx_eye_show_password'), t('landing.authx_eye_hide_password'))}
           </span>
           {fieldErrors.password && <span style={fieldErrorText} role="alert">{fieldErrors.password}</span>}
           {mode === 'signup' && password.length > 0 && strengthBar(password)}
@@ -737,14 +810,14 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
           <div role="alert" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', color: '#DC2626', fontSize: 12.5 }}>
             <AlertCircle size={14} /> {error}
             {(errorKind === 'server_unreachable' || errorKind === 'rate_limited' || errorKind === 'captcha_failed') && (
-              <button type="submit" style={actionBtn} disabled={busy || googleBusy}>Coba Lagi</button>
+              <button type="submit" style={actionBtn} disabled={busy || googleBusy}>{t('common.coba_lagi')}</button>
             )}
             {errorKind === 'email_not_confirmed' && (
               <button
                 type="button" style={actionBtn}
                 onClick={() => { setAwaitingConfirmation(email.trim()); setOtpCode(''); setOtpFieldError(null); setError(null); setErrorKind(null); }}
               >
-                Masukkan kode konfirmasi
+                {t('landing.authx_otp_title')}
               </button>
             )}
           </div>
@@ -761,18 +834,18 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
               borderRadius: 10, padding: '8px 12px', fontSize: 12.5, fontWeight: 500,
             }}
           >
-            <CheckCircle2 size={14} /> Email ini sudah terdaftar — silakan Masuk
+            <CheckCircle2 size={14} /> {t('landing.authx_err_already_registered')}
             <button
               type="button" style={actionBtn}
               onClick={() => { setMode('signin'); setRegisteredInfo(false); setError(null); setErrorKind(null); setPassword(''); setConfirmPassword(''); }}
             >
-              Masuk
+              {t('auth.masuk')}
             </button>
             <button
               type="button" style={actionBtn} disabled={resetBusy || busy}
               onClick={() => void requestReset()}
             >
-              {resetBusy ? 'Mengirim…' : 'Lupa password?'}
+              {resetBusy ? t('landing.authx_sending') : t('auth.lupa_password')}
             </button>
           </div>
         )}
@@ -784,17 +857,17 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
         <div style={collapseStyle(mode === 'signup')} aria-hidden={mode !== 'signup'}>
           <div style={collapseInner}>
           <label style={field}>
-            <span style={labelRow}><Lock size={14} /> Konfirmasi kata sandi</span>
+            <span style={labelRow}><Lock size={14} /> {t('landing.authx_confirm_label')}</span>
             <span style={inputWrap}>
               <input
                 type={showConfirm ? 'text' : 'password'} value={confirmPassword}
                 disabled={mode !== 'signup'} tabIndex={mode === 'signup' ? 0 : -1}
                 onChange={(e) => { setConfirmPassword(e.target.value); if (error) setError(null); if (fieldErrors.confirm) setFieldErrors((p) => ({ ...p, confirm: undefined })); }}
                 onFocus={() => setFocusedField('confirm')}
-                onBlur={() => { setFocusedField((cur) => (cur === 'confirm' ? null : cur)); setFieldErrors((p) => ({ ...p, confirm: password && password !== confirmPassword ? 'Konfirmasi kata sandi tidak sama.' : undefined })); }}
+                onBlur={() => { setFocusedField((cur) => (cur === 'confirm' ? null : cur)); setFieldErrors((p) => ({ ...p, confirm: password && password !== confirmPassword ? t('landing.authx_confirm_mismatch') : undefined })); }}
                 placeholder="••••••••" style={inputStyle(focusedField === 'confirm', !!fieldErrors.confirm)} autoComplete="new-password"
               />
-              {eyeButton(showConfirm, () => setShowConfirm((v) => !v), 'konfirmasi kata sandi', mode === 'signup' ? 0 : -1)}
+              {eyeButton(showConfirm, () => setShowConfirm((v) => !v), t('landing.authx_eye_show_confirm'), t('landing.authx_eye_hide_confirm'), mode === 'signup' ? 0 : -1)}
             </span>
             {fieldErrors.confirm && <span style={fieldErrorText} role="alert">{fieldErrors.confirm}</span>}
           </label>
@@ -806,25 +879,25 @@ export const SupabaseLoginPanel: React.FC<Props> = ({ onSuccess, onBackToLogin, 
               siteKey={siteKey}
               resetSignal={captchaReset}
               onToken={(token) => { setCaptchaToken(token); if (token) setCaptchaError(null); }}
-              onError={() => setCaptchaError('Verifikasi keamanan gagal dimuat. Periksa koneksi lalu coba lagi.')}
+              onError={() => setCaptchaError(t('landing.authx_captcha_load_failed'))}
             />
             {captchaError && <span style={fieldErrorText} role="alert">{captchaError}</span>}
           </div>
         )}
         <button type="submit" disabled={busy || googleBusy || !!btnSuccess} aria-busy={busy} className="ezrab-btn-anim" style={btnSuccess ? primaryBtnSuccess : primaryBtn}>
-          {busyContent(busy, mode === 'signin' ? 'Masuk' : 'Daftar', mode === 'signin' ? 'Masuk' : 'Mendaftar')}
+          {busyContent(busy, mode === 'signin' ? t('auth.masuk') : t('auth.daftar'), mode === 'signin' ? t('auth.masuk') : t('landing.authx_signing_up'))}
         </button>
       </form>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <button type="button" onClick={onBackToLogin} style={linkBtn}>
-          <ArrowLeft size={14} /> Kembali
+          <ArrowLeft size={14} /> {t('auth.kembali')}
         </button>
         <button
           type="button"
           onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setError(null); setErrorKind(null); setRegisteredInfo(false); setFieldErrors({}); setNotice(null); setPassword(''); setConfirmPassword(''); setShowPassword(false); setShowConfirm(false); setCaptchaError(null); setCaptchaToken(null); setCaptchaReset((v) => v + 1); setOtpCode(''); setOtpFieldError(null); }}
           style={linkBtn}
         >
-          {mode === 'signin' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}
+          {mode === 'signin' ? t('landing.authx_toggle_to_signup') : t('landing.authx_toggle_to_signin')}
         </button>
       </div>
     </div>

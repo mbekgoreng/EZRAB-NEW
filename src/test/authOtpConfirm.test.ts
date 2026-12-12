@@ -22,6 +22,7 @@
  * Run: npx tsx src/test/authOtpConfirm.test.ts
  */
 import { readFileSync } from 'node:fs';
+import { id as idDict } from '../i18n/dictionaries';
 import {
   OTP_CODE_LENGTH,
   OTP_RESEND_COOLDOWN_SECONDS,
@@ -42,6 +43,20 @@ function check(name: string, cond: boolean): void {
     console.error(`FAIL: ${name}`);
   }
 }
+
+/* i18n sisa permukaan publik (2026-12-12): teks auth kini lewat
+   t('landing.authx_*'). Pin kabel-kunci: komponen memuat kunci itu
+   DAN nilai id-nya di dictionaries.ts sama persis dengan literal
+   lama — perlindungan label tidak dilemahkan, hanya pindah sumber. */
+const idSections = idDict as unknown as Record<string, Record<string, string>>;
+const idLanding = idSections.landing;
+const wired = (src: string, fullKey: string, idValue: string): boolean => {
+  const dot = fullKey.indexOf('.');
+  return (
+    src.includes(`t('${fullKey}')`) &&
+    idSections[fullKey.slice(0, dot)]?.[fullKey.slice(dot + 1)] === idValue
+  );
+};
 
 function main(): void {
   /* ---- 1. Klasifikasi error kode ---- */
@@ -102,22 +117,30 @@ function main(): void {
   );
   check(
     'panel kode di kartu: judul + berlaku 1 hari + input one-time-code',
-    card.includes('Masukkan kode konfirmasi') &&
-      card.includes('Kode berlaku {OTP_VALIDITY_LABEL}') &&
+    wired(card, 'landing.authx_otp_title', 'Masukkan kode konfirmasi') &&
+      wired(card, 'landing.authx_otp_sent_b', ' sudah dibuat. Kami mengirim kode {count} digit ke email itu — masukkan kodenya untuk mengaktifkan akun. Kode berlaku {validity}.') &&
+      card.includes(".replace('{count}', String(OTP_CODE_LENGTH))") &&
+      card.includes(".replace('{validity}', t('landing.authx_otp_validity'))") &&
+      idLanding.authx_otp_validity === OTP_VALIDITY_LABEL &&
+      idLanding.autherr_otp_validity === OTP_VALIDITY_LABEL &&
       card.includes('autoComplete="one-time-code"') &&
       card.includes('normalizeOtpInput')
   );
   check(
     'panel kode di panel login: judul + berlaku 1 hari + input one-time-code',
-    panel.includes('Masukkan kode konfirmasi') &&
-      panel.includes('Kode berlaku {OTP_VALIDITY_LABEL}') &&
+    wired(panel, 'landing.authx_otp_title', 'Masukkan kode konfirmasi') &&
+      wired(panel, 'landing.authx_otp_sent_b', ' sudah dibuat. Kami mengirim kode {count} digit ke email itu — masukkan kodenya untuk mengaktifkan akun. Kode berlaku {validity}.') &&
+      panel.includes(".replace('{count}', String(OTP_CODE_LENGTH))") &&
+      panel.includes(".replace('{validity}', t('landing.authx_otp_validity'))") &&
+      idLanding.authx_otp_validity === OTP_VALIDITY_LABEL &&
+      idLanding.autherr_otp_validity === OTP_VALIDITY_LABEL &&
       panel.includes('autoComplete="one-time-code"') &&
       panel.includes('normalizeOtpInput')
   );
   check(
     'kirim ulang kode + cooldown konstanta di kedua panel',
-    card.includes('Kirim ulang kode') &&
-      panel.includes('Kirim ulang kode') &&
+    wired(card, 'landing.authx_resend_code', 'Kirim ulang kode') &&
+      wired(panel, 'landing.authx_resend_code', 'Kirim ulang kode') &&
       card.includes('OTP_RESEND_COOLDOWN_SECONDS') &&
       panel.includes('OTP_RESEND_COOLDOWN_SECONDS')
   );
@@ -135,7 +158,10 @@ function main(): void {
   );
   check(
     'kode belum lengkap → pesan inline 6 digit di kedua panel',
-    card.includes('digit kode dari email Anda') && panel.includes('digit kode dari email Anda')
+    wired(card, 'landing.authx_otp_enter', 'Masukkan {count} digit kode dari email Anda.') &&
+      wired(panel, 'landing.authx_otp_enter', 'Masukkan {count} digit kode dari email Anda.') &&
+      card.includes("t('landing.authx_otp_enter').replace('{count}', String(OTP_CODE_LENGTH))") &&
+      panel.includes("t('landing.authx_otp_enter').replace('{count}', String(OTP_CODE_LENGTH))")
   );
   check(
     'tidak ada lagi janji tautan konfirmasi di kedua panel',
@@ -148,7 +174,11 @@ function main(): void {
     'alur reset kata sandi tetap tautan (tidak diubah AUTHOTP)',
     svc.includes('resetPasswordForEmail') &&
       card.includes('requestPasswordReset') &&
-      card.includes('tautan reset kata sandi sudah dikirim')
+      wired(
+        card,
+        'landing.authx_reset_notice',
+        'Jika email terdaftar, tautan reset kata sandi sudah dikirim. Periksa kotak masuk Anda.'
+      )
   );
   check(
     'klasifikasi OTP terpusat di authFormShared',

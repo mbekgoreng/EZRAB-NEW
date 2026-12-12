@@ -19,6 +19,7 @@
  * Run: npx tsx src/test/authFormFixes.test.ts
  */
 import { readFileSync } from 'node:fs';
+import { id as idDict } from '../i18n/dictionaries';
 import {
   PASSWORD_MIN_LENGTH,
   authErrorInfoOf,
@@ -41,6 +42,20 @@ function check(name: string, cond: boolean): void {
     console.error(`FAIL: ${name}`);
   }
 }
+
+/* i18n sisa permukaan publik (2026-12-12): teks auth kini lewat
+   t('landing.authx_*'). Pin kabel-kunci: komponen memuat kunci itu
+   DAN nilai id-nya di dictionaries.ts sama persis dengan literal
+   lama — perlindungan label tidak dilemahkan, hanya pindah sumber. */
+const idSections = idDict as unknown as Record<string, Record<string, string>>;
+const idLanding = idSections.landing;
+const wired = (src: string, fullKey: string, idValue: string): boolean => {
+  const dot = fullKey.indexOf('.');
+  return (
+    src.includes(`t('${fullKey}')`) &&
+    idSections[fullKey.slice(0, dot)]?.[fullKey.slice(dot + 1)] === idValue
+  );
+};
 
 function main(): void {
   /* ---- 1. Klasifikasi error per kelas ---- */
@@ -192,12 +207,13 @@ function main(): void {
   check(
     // AUTHOTP 2026-12-08: konfirmasi kini KODE (keputusan owner) —
     // label kirim ulang berubah 'Kirim ulang email konfirmasi' →
-    // 'Kirim ulang kode'; pin mengikuti label baru.
+    // 'Kirim ulang kode'; pin mengikuti label baru. i18n 2026-12-12:
+    // label itu kini lewat kunci authx_resend_code (nilai id sama).
     'keadaan menunggu konfirmasi + kirim ulang di kedua panel',
     card.includes('awaitingConfirmation') &&
       panel.includes('awaitingConfirmation') &&
-      card.includes('Kirim ulang kode') &&
-      panel.includes('Kirim ulang kode')
+      wired(card, 'landing.authx_resend_code', 'Kirim ulang kode') &&
+      wired(panel, 'landing.authx_resend_code', 'Kirim ulang kode')
   );
   check(
     'aksi error terklasifikasi tampil (retry/resend/switch)',

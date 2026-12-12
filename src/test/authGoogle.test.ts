@@ -29,6 +29,7 @@
  * Run: npx tsx src/test/authGoogle.test.ts
  */
 import { readFileSync } from 'node:fs';
+import { id as idDict } from '../i18n/dictionaries';
 import {
   AUTH_BTN_SUCCESS_MS,
   GOOGLE_CONNECTING_LABEL,
@@ -59,6 +60,20 @@ function check(name: string, cond: boolean): void {
     console.error(`FAIL: ${name}`);
   }
 }
+
+/* i18n sisa permukaan publik (2026-12-12): teks auth kini lewat
+   t('landing.authx_*'). Pin kabel-kunci: komponen memuat kunci itu
+   DAN nilai id-nya di dictionaries.ts sama persis dengan literal
+   lama — perlindungan label tidak dilemahkan, hanya pindah sumber. */
+const idSections = idDict as unknown as Record<string, Record<string, string>>;
+const idLanding = idSections.landing;
+const wired = (src: string, fullKey: string, idValue: string): boolean => {
+  const dot = fullKey.indexOf('.');
+  return (
+    src.includes(`t('${fullKey}')`) &&
+    idSections[fullKey.slice(0, dot)]?.[fullKey.slice(dot + 1)] === idValue
+  );
+};
 
 async function main(): Promise<void> {
   /* ---- 1. Kebijakan tampil: selalu ---- */
@@ -349,8 +364,8 @@ async function main(): Promise<void> {
   check(
     'kartu: tombol Google tampil dengan label per mode',
     card.includes('googleAuthEnabled() && (') &&
-      card.includes("'Daftar dengan Google'") &&
-      card.includes("'Masuk dengan Google'")
+      wired(card, 'landing.authx_google_signup', 'Daftar dengan Google') &&
+      wired(card, 'landing.authx_google_signin', 'Masuk dengan Google')
   );
   check(
     'kartu: logo Google multiwarna resmi (4 warna)',
@@ -372,8 +387,8 @@ async function main(): Promise<void> {
   check(
     'panel: tombol Google tampil dengan label per mode',
     panel.includes('googleAuthEnabled() && (') &&
-      panel.includes("'Daftar dengan Google'") &&
-      panel.includes("'Masuk dengan Google'")
+      wired(panel, 'landing.authx_google_signup', 'Daftar dengan Google') &&
+      wired(panel, 'landing.authx_google_signin', 'Masuk dengan Google')
   );
   check(
     'panel: kembali dari OAuth + sesi → onSuccess; error URL jujur',
@@ -389,8 +404,8 @@ async function main(): Promise<void> {
     'kartu: email terdaftar = pemberitahuan info (bukan error) + Masuk + Lupa password',
     card.includes('sac2-banner-info') &&
       card.includes('registeredNotice') &&
-      card.includes('Email ini sudah terdaftar — silakan Masuk') &&
-      card.includes('Lupa password?') &&
+      wired(card, 'landing.authx_err_already_registered', 'Email ini sudah terdaftar — silakan Masuk') &&
+      wired(card, 'auth.lupa_password', 'Lupa password?') &&
       card.includes('forgotPassword()')
   );
   check(
@@ -404,8 +419,8 @@ async function main(): Promise<void> {
   check(
     'panel: email terdaftar = pemberitahuan info + Masuk + Lupa password',
     panel.includes('registeredInfo') &&
-      panel.includes('Email ini sudah terdaftar — silakan Masuk') &&
-      panel.includes('Lupa password?') &&
+      wired(panel, 'landing.authx_err_already_registered', 'Email ini sudah terdaftar — silakan Masuk') &&
+      wired(panel, 'auth.lupa_password', 'Lupa password?') &&
       panel.includes('resetPassword(email.trim()') &&
       panel.includes("background: '#eff6ff'")
   );
@@ -447,18 +462,20 @@ async function main(): Promise<void> {
   );
   check(
     'kartu: tombol punya keadaan is-busy + is-success + label proses + titik',
-    card.includes("' is-success'") &&
+    card.includes("' is-busy'") &&
+      card.includes("' is-success'") &&
       card.includes('submitBtnContent') &&
       card.includes('btn-dots') &&
-      card.includes("'Mendaftar'") &&
-      card.includes("'Memverifikasi'")
+      wired(card, 'landing.authx_signing_up', 'Mendaftar') &&
+      wired(card, 'landing.authx_otp_verifying', 'Memverifikasi')
   );
   check(
     'kartu: sukses hijau mendahului panel kode & masuk aplikasi',
-    card.includes("runBtnSuccess('Berhasil!', () => {") &&
-      card.includes("runBtnSuccess('Berhasil!', () => onSuccessLogin())") &&
+    card.includes("runBtnSuccess(t('landing.authx_success'), () => {") &&
+      card.includes("runBtnSuccess(t('landing.authx_success'), () => onSuccessLogin())") &&
+      wired(card, 'landing.authx_success', 'Berhasil!') &&
       card.includes('setResendSuccess(true)') &&
-      card.includes('Kode terkirim')
+      wired(card, 'landing.authx_resend_sent', 'Kode terkirim')
   );
   check(
     'panel: sukses hijau + keyframes + reduced-motion',
@@ -467,15 +484,17 @@ async function main(): Promise<void> {
       panel.includes('ezrabBtnCheckDraw') &&
       panel.includes('ezrabBtnDot') &&
       panel.includes('prefers-reduced-motion: reduce') &&
-      panel.includes("runBtnSuccess('Berhasil!'")
+      panel.includes("runBtnSuccess(t('landing.authx_success')") &&
+      wired(panel, 'landing.authx_success', 'Berhasil!')
   );
 
   /* ---- GOOGLELOADING: animasi loading tombol Google ---- */
   check(
     'label proses Google satu sumber (Menghubungkan ke Google)',
     GOOGLE_CONNECTING_LABEL === 'Menghubungkan ke Google' &&
-      card.includes('GOOGLE_CONNECTING_LABEL') &&
-      panel.includes('GOOGLE_CONNECTING_LABEL')
+      wired(card, 'landing.authx_google_connecting', 'Menghubungkan ke Google') &&
+      wired(panel, 'landing.authx_google_connecting', 'Menghubungkan ke Google') &&
+      idLanding.autherr_google_connecting === 'Menghubungkan ke Google'
   );
   check(
     'CSS: cincin spinner mengelilingi logo + shimmer tombol Google',

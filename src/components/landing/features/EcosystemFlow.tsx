@@ -14,7 +14,8 @@ import {
   ScanSearch, MessagesSquare, Ruler, Calculator, FileSpreadsheet,
   Database, Tags, FileBarChart, ArrowRight, MousePointerClick,
 } from 'lucide-react';
-import { ECOSYSTEM_MODULES } from './featuresContent';
+import { ECOSYSTEM_MODULES, ecosystemModuleDesc } from './featuresContent';
+import { useI18n } from '../../../i18n';
 
 interface FlowNode {
   id: string;
@@ -22,26 +23,26 @@ interface FlowNode {
   tier: 'ai' | 'core' | 'data' | 'output';
   step?: number;
   x: number; y: number; w: number; h: number;
-  role: string;
+  roleKey: string;
 }
 
 const TIER = {
-  ai: { color: '#a855f7', bg: 'rgba(168,85,247,0.10)', label: 'AI' },
-  core: { color: '#3b82f6', bg: 'rgba(59,130,246,0.10)', label: 'Proses Inti' },
-  data: { color: '#14b8a6', bg: 'rgba(20,184,166,0.10)', label: 'Data Referensi' },
-  output: { color: '#f59e0b', bg: 'rgba(245,158,11,0.10)', label: 'Output' },
+  ai: { color: '#a855f7', bg: 'rgba(168,85,247,0.10)', labelKey: 'landing.fiturb_flow_tier_ai' },
+  core: { color: '#3b82f6', bg: 'rgba(59,130,246,0.10)', labelKey: 'landing.fiturb_flow_tier_core' },
+  data: { color: '#14b8a6', bg: 'rgba(20,184,166,0.10)', labelKey: 'landing.fiturb_flow_tier_data' },
+  output: { color: '#f59e0b', bg: 'rgba(245,158,11,0.10)', labelKey: 'landing.fiturb_flow_tier_output' },
 } as const;
 
 // viewBox 1200x620. Jalur utama y=300; pendukung vertikal tanpa silangan.
 const NODES: FlowNode[] = [
-  { id: 'ded-ai', icon: <ScanSearch size={22} />, tier: 'ai', step: 1, x: 40, y: 245, w: 210, h: 118, role: 'AI membaca desain' },
-  { id: 'qto', icon: <Ruler size={22} />, tier: 'core', step: 2, x: 330, y: 245, w: 210, h: 118, role: 'Ukur volume' },
-  { id: 'rab', icon: <FileSpreadsheet size={22} />, tier: 'core', step: 3, x: 620, y: 245, w: 210, h: 118, role: 'Susun estimasi' },
-  { id: 'laporan', icon: <FileBarChart size={22} />, tier: 'output', step: 4, x: 910, y: 245, w: 210, h: 118, role: 'Hasilkan laporan' },
-  { id: 'kalkulator', icon: <Calculator size={20} />, tier: 'core', x: 350, y: 60, w: 170, h: 100, role: 'Hitung parametrik' },
-  { id: 'chat-ai', icon: <MessagesSquare size={20} />, tier: 'ai', x: 640, y: 60, w: 170, h: 100, role: 'AI pendamping' },
-  { id: 'ahsp', icon: <Database size={20} />, tier: 'data', x: 560, y: 460, w: 170, h: 100, role: 'Acuan resmi' },
-  { id: 'harga', icon: <Tags size={20} />, tier: 'data', x: 770, y: 460, w: 170, h: 100, role: 'Harga sendiri' },
+  { id: 'ded-ai', icon: <ScanSearch size={22} />, tier: 'ai', step: 1, x: 40, y: 245, w: 210, h: 118, roleKey: 'landing.fiturb_flow_role_ded_ai' },
+  { id: 'qto', icon: <Ruler size={22} />, tier: 'core', step: 2, x: 330, y: 245, w: 210, h: 118, roleKey: 'landing.fiturb_flow_role_qto' },
+  { id: 'rab', icon: <FileSpreadsheet size={22} />, tier: 'core', step: 3, x: 620, y: 245, w: 210, h: 118, roleKey: 'landing.fiturb_flow_role_rab' },
+  { id: 'laporan', icon: <FileBarChart size={22} />, tier: 'output', step: 4, x: 910, y: 245, w: 210, h: 118, roleKey: 'landing.fiturb_flow_role_laporan' },
+  { id: 'kalkulator', icon: <Calculator size={20} />, tier: 'core', x: 350, y: 60, w: 170, h: 100, roleKey: 'landing.fiturb_flow_role_kalkulator' },
+  { id: 'chat-ai', icon: <MessagesSquare size={20} />, tier: 'ai', x: 640, y: 60, w: 170, h: 100, roleKey: 'landing.fiturb_flow_role_chat_ai' },
+  { id: 'ahsp', icon: <Database size={20} />, tier: 'data', x: 560, y: 460, w: 170, h: 100, roleKey: 'landing.fiturb_flow_role_ahsp' },
+  { id: 'harga', icon: <Tags size={20} />, tier: 'data', x: 770, y: 460, w: 170, h: 100, roleKey: 'landing.fiturb_flow_role_harga' },
 ];
 
 interface Edge { from: string; to: string; kind: 'main' | 'feed' | 'support'; label?: string; }
@@ -51,7 +52,7 @@ const EDGES: Edge[] = [
   { from: 'qto', to: 'rab', kind: 'main' },
   { from: 'rab', to: 'laporan', kind: 'main' },
   { from: 'kalkulator', to: 'qto', kind: 'feed' },
-  { from: 'chat-ai', to: 'rab', kind: 'support', label: 'pendamping' },
+  { from: 'chat-ai', to: 'rab', kind: 'support', label: 'landing.fiturb_flow_edge_support' },
   { from: 'ahsp', to: 'rab', kind: 'feed' },
   { from: 'harga', to: 'rab', kind: 'feed' },
 ];
@@ -85,6 +86,7 @@ interface Props {
 }
 
 export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatures }) => {
+  const { t, lang } = useI18n();
   const [hovered, setHovered] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const active = hovered || selected;
@@ -104,7 +106,7 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
     <div className="ecoflow-wrap">
       {/* ===== Desktop: SVG ===== */}
       <svg className="ecoflow-svg" viewBox="0 0 1200 620" role="img"
-        aria-label="Diagram alur ekosistem EZRAB: DED ke RAB AI, Quantity Take-Off, RAB dan Estimasi, Laporan sebagai jalur utama">
+        aria-label={t('landing.fiturb_flow_aria')}>
         <defs>
           {(['ai', 'core', 'data', 'output'] as const).map((t) => (
             <marker key={t} id={`ecoflow-arrow-${t}`} viewBox="0 0 10 10" refX="8" refY="5"
@@ -120,7 +122,7 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
 
         {/* Edges */}
         {EDGES.map((e) => {
-          const f = nodeById(e.from), t = nodeById(e.to);
+          const f = nodeById(e.from), target = nodeById(e.to);
           const isRel = !active || e.from === active || e.to === active;
           const color = TIER[f.tier].color;
           const main = e.kind === 'main';
@@ -128,7 +130,7 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
             <g key={`${e.from}-${e.to}`} opacity={isRel ? 1 : 0.18}
               style={{ transition: 'opacity 0.2s ease' }}>
               <path
-                d={edgePath(f, t)}
+                d={edgePath(f, target)}
                 fill="none"
                 stroke={isRel ? color : '#475569'}
                 strokeWidth={main ? 3.5 : 2.5}
@@ -138,8 +140,8 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
                 strokeLinecap="round"
               />
               {e.label && (
-                <text x={(f.x + f.w / 2 + t.x + t.w / 2) / 2 + 8} y={(f.y + t.y) / 2 + 4}
-                  fontSize="11" fill="#94a3b8" fontStyle="italic">{e.label}</text>
+                <text x={(f.x + f.w / 2 + target.x + target.w / 2) / 2 + 8} y={(f.y + target.y) / 2 + 4}
+                  fontSize="11" fill="#94a3b8" fontStyle="italic">{t(e.label)}</text>
               )}
             </g>
           );
@@ -174,13 +176,13 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
                 {n.icon}
               </g>
               <text x={n.x + 18} y={n.y + (n.step ? 78 : 52)} fontSize="15" fontWeight="800" fill="#f1f5f9">
-                {mod.name.length > 20 ? mod.name.slice(0, 20) + '…' : mod.name}
+                {t(mod.nameKey).length > 20 ? t(mod.nameKey).slice(0, 20) + '…' : t(mod.nameKey)}
               </text>
               <text x={n.x + 18} y={n.y + (n.step ? 98 : 72)} fontSize="11.5" fill="#94a3b8">
-                {n.role}
+                {t(n.roleKey)}
               </text>
               <text x={n.x + n.w - 14} y={n.y + 20} textAnchor="end" fontSize="10"
-                fontWeight="700" fill={tc.color} letterSpacing="1">{tc.label.toUpperCase()}</text>
+                fontWeight="700" fill={tc.color} letterSpacing="1">{t(tc.labelKey).toUpperCase()}</text>
             </g>
           );
         })}
@@ -197,8 +199,8 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
                 <span className="ecoflow-mstep" style={{ background: tc.color }}>{i + 1}</span>
                 <span className="ecoflow-micon" style={{ color: tc.color }}>{n.icon}</span>
                 <span>
-                  <span className="ecoflow-mname">{mod.name}</span>
-                  <span className="ecoflow-mdesc">{mod.desc}</span>
+                  <span className="ecoflow-mname">{t(mod.nameKey)}</span>
+                  <span className="ecoflow-mdesc">{ecosystemModuleDesc(t, mod, lang)}</span>
                 </span>
               </button>
               {i < arr.length - 1 && <span className="ecoflow-marrow" style={{ color: tc.color }}>↓</span>}
@@ -213,8 +215,8 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
                 style={{ borderColor: tc.color }} onClick={() => setSelected(selected === id ? null : id)}>
                 <span className="ecoflow-micon" style={{ color: tc.color }}>{n.icon}</span>
                 <span>
-                  <span className="ecoflow-mname">{mod.name}</span>
-                  <span className="ecoflow-mdesc">{n.role}</span>
+                  <span className="ecoflow-mname">{t(mod.nameKey)}</span>
+                  <span className="ecoflow-mdesc">{t(n.roleKey)}</span>
                 </span>
               </button>
             );
@@ -224,12 +226,12 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
 
       {/* Kontrol + legenda */}
       <div className="ecoflow-bar">
-        <span className="ecoflow-hint"><MousePointerClick size={13} /> Arahkan atau ketuk modul untuk detail</span>
+        <span className="ecoflow-hint"><MousePointerClick size={13} /> {t('landing.fiturb_flow_hint')}</span>
         <span className="ecoflow-legend">
           {(Object.keys(TIER) as (keyof typeof TIER)[]).map((k) => (
             <span key={k} className="ecoflow-legend-item">
               <span className="ecoflow-legend-dot" style={{ background: TIER[k].color }} />
-              {TIER[k].label}
+              {t(TIER[k].labelKey)}
             </span>
           ))}
         </span>
@@ -240,17 +242,17 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
         <div className="ecoflow-detail" style={{ borderColor: TIER[sel.tier].color }}>
           <div>
             <div className="ecoflow-detail-tier" style={{ color: TIER[sel.tier].color }}>
-              {TIER[sel.tier].label} · {sel.role}
-              {sel.step ? ` · Langkah ${sel.step} dari 4` : ''}
+              {t(TIER[sel.tier].labelKey)} · {t(sel.roleKey)}
+              {sel.step ? ` · ${t('landing.fiturb_flow_step_of').replace('{n}', String(sel.step))}` : ''}
             </div>
-            <div className="ecoflow-detail-name">{selMod.name}</div>
-            <p className="ecoflow-detail-desc">{selMod.desc}</p>
+            <div className="ecoflow-detail-name">{t(selMod.nameKey)}</div>
+            <p className="ecoflow-detail-desc">{ecosystemModuleDesc(t, selMod, lang)}</p>
           </div>
           <div className="ecoflow-detail-actions">
             <button type="button" className="ecoflow-cta" onClick={onOpenWorkspace}>
-              Coba EZRAB <ArrowRight size={15} />
+              {t('landing.fiturb_flow_try')} <ArrowRight size={15} />
             </button>
-            <button type="button" className="ecoflow-btn" onClick={() => setSelected(null)}>Tutup</button>
+            <button type="button" className="ecoflow-btn" onClick={() => setSelected(null)}>{t('landing.fiturb_flow_close')}</button>
           </div>
         </div>
       )}
@@ -258,19 +260,19 @@ export const EcosystemFlow: React.FC<Props> = ({ onOpenWorkspace, onExploreFeatu
       {/* Ringkasan alur */}
       <div className="ecoflow-flow">
         <div className="ecoflow-flow-steps">
-          {['Pahami desain', 'Hitung volume', 'Susun estimasi', 'Periksa referensi harga', 'Hasilkan laporan'].map((s, i, arr) => (
+          {['landing.fiturb_flow_step1', 'landing.fiturb_flow_step2', 'landing.fiturb_flow_step3', 'landing.fiturb_flow_step4', 'landing.fiturb_flow_step5'].map((s, i, arr) => (
             <React.Fragment key={s}>
-              <span className="ecoflow-flow-step">{s}</span>
+              <span className="ecoflow-flow-step">{t(s)}</span>
               {i < arr.length - 1 && <span className="ecoflow-flow-arrow">→</span>}
             </React.Fragment>
           ))}
         </div>
-        <p className="ecoflow-flow-note">Setiap tahap memakai peran berbeda — AI membaca dan mengusulkan, Anda meninjau dan memutuskan.</p>
+        <p className="ecoflow-flow-note">{t('landing.fiturb_flow_note')}</p>
         <div className="ecoflow-flow-ctas">
           <button type="button" className="ecoflow-cta" onClick={onOpenWorkspace}>
-            Coba EZRAB <ArrowRight size={15} />
+            {t('landing.fiturb_flow_try')} <ArrowRight size={15} />
           </button>
-          <button type="button" className="ecoflow-btn" onClick={onExploreFeatures}>Jelajahi Fitur</button>
+          <button type="button" className="ecoflow-btn" onClick={onExploreFeatures}>{t('landing.fiturb_flow_explore')}</button>
         </div>
       </div>
     </div>

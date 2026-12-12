@@ -21,6 +21,7 @@ export const FeaturesHero: React.FC<FeaturesHeroProps> = ({ onOpenWorkspace }) =
       ekosistem: 'landing.fitur_anchor_eco',
       'untuk-siapa': 'landing.fitur_anchor_who',
       mulai: 'landing.fitur_anchor_start',
+      'mulai-dari-sini': 'landing.fiturb_anchor_begin',
     };
     return key[id] ? t(key[id]) : fallback;
   };

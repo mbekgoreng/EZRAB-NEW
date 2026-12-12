@@ -8,7 +8,8 @@ import { useI18n } from '../i18n';
 import {
   FAQ_CATEGORIES,
   FAQ_ITEMS,
-  searchFaqs,
+  searchLocalizedFaqs,
+  localizeFaqCategoryLabel,
   buildFaqPageJsonLd,
 } from './faqData';
 import '../styles/faq.css';
@@ -140,7 +141,11 @@ export const FaqPage: React.FC<FaqPageProps> = ({
     };
   }, []);
 
-  const results = useMemo(() => searchFaqs(query, category), [query, category]);
+  // Pencarian atas teks terjemahan bahasa aktif (resolve t() dulu, baru filter).
+  const results = useMemo(
+    () => searchLocalizedFaqs(query, category, t),
+    [query, category, t]
+  );
   const searching = query.trim().length > 0;
 
   const groups = useMemo(
@@ -203,14 +208,14 @@ export const FaqPage: React.FC<FaqPageProps> = ({
           </p>
         </section>
 
-        <nav className="faq-cats" aria-label="Kategori pertanyaan" data-reveal>
+        <nav className="faq-cats" aria-label={t('landing.faqb_cats_aria')} data-reveal>
           <button
             type="button"
             className={`faq-chip${category === 'semua' ? ' on' : ''}`}
             aria-pressed={category === 'semua'}
             onClick={() => setCategory('semua')}
           >
-            Semua Pertanyaan
+            {t('landing.faqb_all')}
           </button>
           {FAQ_CATEGORIES.map((cat) => (
             <button
@@ -220,38 +225,34 @@ export const FaqPage: React.FC<FaqPageProps> = ({
               aria-pressed={category === cat.id}
               onClick={() => setCategory(cat.id)}
             >
-              {cat.label}
+              {localizeFaqCategoryLabel(cat.id, t)}
             </button>
           ))}
         </nav>
 
         {groups.map(({ cat, items }) => (
           <section className="faq-group" key={cat.id} data-reveal aria-labelledby={`faq-cat-${cat.id}`}>
-            <h2 id={`faq-cat-${cat.id}`}>{cat.label}</h2>
-            <p className="faq-group-count">{items.length} pertanyaan</p>
+            <h2 id={`faq-cat-${cat.id}`}>{localizeFaqCategoryLabel(cat.id, t)}</h2>
+            <p className="faq-group-count">
+              {t('landing.faqb_group_count').replace('{count}', String(items.length))}
+            </p>
             <FaqAccordion items={items} idPrefix={`faq-${cat.id}`} />
           </section>
         ))}
 
         {results.length === 0 && (
           <div className="faq-empty">
-            <h2>Tidak ada pertanyaan yang cocok</h2>
-            <p>
-              Coba kata kunci yang lebih umum — misalnya "RAB", "AHSP", atau "AI" — atau
-              jelajahi semua kategori dari awal.
-            </p>
+            <h2>{t('landing.faqb_empty_h')}</h2>
+            <p>{t('landing.faqb_empty_p')}</p>
             <button type="button" className="faq-clear" onClick={resetSearch}>
-              <X size={14} aria-hidden="true" /> Hapus pencarian &amp; filter
+              <X size={14} aria-hidden="true" /> {t('landing.faqb_empty_clear')}
             </button>
           </div>
         )}
 
         <section className="faq-cta" data-reveal>
-          <h2>Masih belum menemukan jawaban?</h2>
-          <p>
-            Hubungi tim EZRAB melalui kanal komunikasi resmi kami. Pengumuman fitur dan
-            pembukaan akses diterbitkan pertama kali di Blog EZRAB.
-          </p>
+          <h2>{t('landing.faqb_cta_h')}</h2>
+          <p>{t('landing.faqb_cta_p')}</p>
           <div className="faq-cta-row">
             <a
               className="primary"
@@ -259,10 +260,10 @@ export const FaqPage: React.FC<FaqPageProps> = ({
               target="_blank"
               rel="noreferrer"
             >
-              Baca Blog EZRAB <ArrowRight size={16} aria-hidden="true" />
+              {t('landing.faqb_cta_blog')} <ArrowRight size={16} aria-hidden="true" />
             </a>
             <a className="ghost" href="/fitur">
-              Pelajari Fitur EZRAB
+              {t('landing.faqb_cta_features')}
             </a>
           </div>
         </section>

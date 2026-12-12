@@ -248,8 +248,11 @@ describe('FAQ component contracts', () => {
 
   it('faq page implements search, category nav, and empty state', () => {
     expect(pageSrc.includes('role="search"')).toBe(true);
-    expect(pageSrc.includes('aria-label="Kategori pertanyaan"')).toBe(true);
-    expect(pageSrc.includes('Tidak ada pertanyaan yang cocok')).toBe(true);
+    // Copy badan /faq kini di kamus i18n (2026-12-12): kabel kunci
+    // faqb_cats_aria/faqb_empty_h; nilai id = teks lama persis
+    // (dijaga i18nDictionaryParity §9).
+    expect(pageSrc.includes("aria-label={t('landing.faqb_cats_aria')}")).toBe(true);
+    expect(pageSrc.includes("t('landing.faqb_empty_h')")).toBe(true);
     expect(pageSrc.includes('aria-pressed')).toBe(true);
   });
 });

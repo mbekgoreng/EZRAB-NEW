@@ -1,8 +1,10 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Sparkles } from 'lucide-react';
+import { useI18n } from '../../i18n';
 
 export const AboutAiSection: React.FC = () => {
+  const { t } = useI18n();
   return (
     <section className="ez-about-ai-section" id="ai">
       <div className="ez-about-ai-container">
@@ -19,12 +21,12 @@ export const AboutAiSection: React.FC = () => {
           </div>
 
           <h2 className="ez-about-ai-headline">
-            AI untuk mempercepat.<br />
-            Anda tetap memegang kendali.
+            {t('landing.aboutb_ai_title_a')}<br />
+            {t('landing.aboutb_ai_title_b')}
           </h2>
 
           <p className="ez-about-ai-subhead">
-            EZRAB memosisikan AI sebagai akselerator cerdas: membantu membaca gambar kerja, mengenali elemen struktur, dan menyusun draft awal estimasi. Seluruh perhitungan numerik tetap dieksekusi oleh mesin kalkulasi deterministik yang transparan dan dapat diaudit.
+            {t('landing.aboutb_ai_sub')}
           </p>
 
           <div className="ez-about-ai-stages-list">
@@ -36,13 +38,13 @@ export const AboutAiSection: React.FC = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.1 }}
             >
-              <span className="ez-about-ai-stage-tag">01 READ</span>
+              <span className="ez-about-ai-stage-tag">{t('landing.aboutb_ai_s1_tag')}</span>
               <div>
                 <h4 style={{ fontSize: '15px', fontWeight: 750, color: '#FFFFFF', marginBottom: '4px' }}>
-                  Membaca Gambar & Denah CAD/PDF
+                  {t('landing.aboutb_ai_s1_title')}
                 </h4>
                 <p style={{ fontSize: '13.5px', color: '#94A3B8', margin: 0, lineHeight: 1.5 }}>
-                  Memindai lembar gambar kerja, layer denah, dan teks notasi elevasi untuk mengekstrak parameter fisik bangunan secara cepat.
+                  {t('landing.aboutb_ai_s1_desc')}
                 </p>
               </div>
             </motion.div>
@@ -55,13 +57,13 @@ export const AboutAiSection: React.FC = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.2 }}
             >
-              <span className="ez-about-ai-stage-tag">02 ASSIST</span>
+              <span className="ez-about-ai-stage-tag">{t('landing.aboutb_ai_s2_tag')}</span>
               <div>
                 <h4 style={{ fontSize: '15px', fontWeight: 750, color: '#FFFFFF', marginBottom: '4px' }}>
-                  Identifikasi Pekerjaan & Draft QTO
+                  {t('landing.aboutb_ai_s2_title')}
                 </h4>
                 <p style={{ fontSize: '13.5px', color: '#94A3B8', margin: 0, lineHeight: 1.5 }}>
-                  Menyarankan item pekerjaan (pondasi, kolom, dinding, atap) dan memetakan volume ke kode AHSP standar yang sesuai.
+                  {t('landing.aboutb_ai_s2_desc')}
                 </p>
               </div>
             </motion.div>
@@ -74,13 +76,13 @@ export const AboutAiSection: React.FC = () => {
               viewport={{ once: true }}
               transition={{ duration: 0.5, delay: 0.3 }}
             >
-              <span className="ez-about-ai-stage-tag">03 REVIEW</span>
+              <span className="ez-about-ai-stage-tag">{t('landing.aboutb_ai_s3_tag')}</span>
               <div>
                 <h4 style={{ fontSize: '15px', fontWeight: 750, color: '#FFFFFF', marginBottom: '4px' }}>
-                  Verifikasi Penuh oleh Estimator
+                  {t('landing.aboutb_ai_s3_title')}
                 </h4>
                 <p style={{ fontSize: '13.5px', color: '#94A3B8', margin: 0, lineHeight: 1.5 }}>
-                  Setiap angka, koefisien, dan harga satuan dapat ditinjau dan disesuaikan langsung oleh tim estimator sebelum penerbitan dokumen resmi.
+                  {t('landing.aboutb_ai_s3_desc')}
                 </p>
               </div>
             </motion.div>
