@@ -1,0 +1,133 @@
+# vps-staging-artifact.yml — membangun artefak staging VPS EZRAB dan
+# menerbitkannya sebagai aset GitHub Release bertag tetap `vps-staging`.
+#
+# Cara pakai (sesudah berkas ini ter-commit ke .github/workflows/ repo
+# beserta folder vps-staging/ dari paket staging):
+#   GitHub → Actions → "Artefak staging VPS" → Run workflow.
+# Hasilnya bisa diunduh server tanpa token (repo publik):
+#   https://github.com/mbekgoreng/EZRAB-NEW/releases/download/vps-staging/ezrab-vps-staging.tar.gz
+#
+# Batas yang disengaja:
+# - workflow_dispatch SAJA — tidak jalan tiap push, tidak auto-deploy.
+# - Tanpa secret repo; satu-satunya token adalah GITHUB_TOKEN otomatis
+#   (izin contents:write) untuk menulis Release. Env server diisi owner
+#   di server, tidak pernah lewat CI.
+# - Tanpa langkah deploy/SSH — server mengunduh artefak sendiri.
+name: Artefak staging VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch/commit yang dibangun"
+        required: true
+        default: "integrasi/unified-ui-engine"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vps-staging-artifact
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependensi (npm ci)
+        run: npm ci --no-audit --no-fund
+
+      - name: Gerbang tipe (tsc)
+        run: NODE_OPTIONS=--max-old-space-size=6144 npx tsc --noEmit --skipLibCheck
+
+      - name: Build Vite
+        run: |
+          NODE_OPTIONS=--max-old-space-size=6144 npx vite build --sourcemap false
+          test -f dist/index.html || { echo "::error::dist/index.html tidak ada sesudah build"; exit 1; }
+
+      - name: Rakit tarball staging
+        run: |
+          set -euo pipefail
+          COMMIT=$(git rev-parse --short HEAD)
+          test -f vps-staging/app/server.mjs || { echo "::error::folder vps-staging/ belum ada di repo — commit paket staging dulu"; exit 1; }
+          mkdir -p stage/app
+          cp vps-staging/app/server.mjs vps-staging/app/package.json vps-staging/app/Dockerfile stage/app/
+          cp -r api stage/app/api
+          cp -r dist stage/app/dist
+          cp vps-staging/docker-compose.yml vps-staging/Caddyfile vps-staging/.env.example vps-staging/install.sh vps-staging/test-adapter.sh stage/
+          echo "$COMMIT" > stage/COMMIT.txt
+          tar -czf ezrab-vps-staging.tar.gz -C stage .
+          sha256sum ezrab-vps-staging.tar.gz > ezrab-vps-staging.tar.gz.sha256
+          # Cek isi sama seperti yang dituntut install.sh di server.
+          tar -tzf ezrab-vps-staging.tar.gz | grep -qx './app/server.mjs'
+          tar -tzf ezrab-vps-staging.tar.gz | grep -qx './app/dist/index.html'
+          tar -tzf ezrab-vps-staging.tar.gz | grep -qx './COMMIT.txt'
+          ls -lh ezrab-vps-staging.tar.gz
+          cat ezrab-vps-staging.tar.gz.sha256
+
+      - name: Terbitkan ke Release bertag tetap vps-staging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          COMMIT=$(git rev-parse --short HEAD)
+          SHA=$(git rev-parse HEAD)
+          SIZE=$(du -h ezrab-vps-staging.tar.gz | cut -f1)
+          CHECKSUM=$(cut -d' ' -f1 ezrab-vps-staging.tar.gz.sha256)
+          NOTES="Artefak staging VPS EZRAB — kanal bergulir (tag tetap, aset diperbarui tiap run).
+
+          - Commit: \`$COMMIT\` ($SHA)
+          - Ref: ${{ inputs.ref }}
+          - Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - Ukuran: $SIZE
+          - SHA256: \`$CHECKSUM\`
+
+          Commit otoritatif ada di COMMIT.txt di dalam tarball. Unduh di server:
+          \`curl -fL https://github.com/${{ github.repository }}/releases/download/vps-staging/ezrab-vps-staging.tar.gz -o /tmp/ezrab-vps-staging.tar.gz\`"
+          if gh release view vps-staging >/dev/null 2>&1; then
+            gh release upload vps-staging ezrab-vps-staging.tar.gz ezrab-vps-staging.tar.gz.sha256 --clobber
+            gh release edit vps-staging --notes "$NOTES"
+          else
+            gh release create vps-staging ezrab-vps-staging.tar.gz ezrab-vps-staging.tar.gz.sha256 \
+              --title "EZRAB VPS staging (kanal bergulir)" \
+              --target "$SHA" \
+              --notes "$NOTES"
+          fi
+
+      - name: Ringkasan run
+        run: |
+          COMMIT=$(git rev-parse --short HEAD)
+          URL="https://github.com/${{ github.repository }}/releases/download/vps-staging/ezrab-vps-staging.tar.gz"
+          {
+            echo "## Artefak staging VPS siap"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Berkas | \`ezrab-vps-staging.tar.gz\` |"
+            echo "| URL unduh (publik, tanpa token) | $URL |"
+            echo "| Checksum | $URL.sha256 |"
+            echo "| Commit | \`$COMMIT\` |"
+            echo "| Ukuran | $(du -h ezrab-vps-staging.tar.gz | cut -f1) |"
+            echo ""
+            echo "Di server (EC2 Instance Connect):"
+            echo ""
+            echo '```bash'
+            echo "curl -fL $URL -o /tmp/ezrab-vps-staging.tar.gz"
+            echo "curl -fL $URL.sha256 -o /tmp/ezrab-vps-staging.tar.gz.sha256"
+            echo "cd /tmp && sha256sum -c ezrab-vps-staging.tar.gz.sha256"
+            echo "mkdir -p /tmp/ezrab-pkg && tar -xzf /tmp/ezrab-vps-staging.tar.gz -C /tmp/ezrab-pkg"
+            echo "bash /tmp/ezrab-pkg/install.sh /tmp/ezrab-vps-staging.tar.gz"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

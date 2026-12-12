@@ -1,0 +1,22 @@
+# EZRAB staging — host sslip.io memetakan langsung ke Elastic IP EC2,
+# jadi HTTPS jalan tanpa mengubah DNS ezrab.site sama sekali.
+# Ganti host ini bila subdomain staging.ezrab.site sudah dibuat.
+54-169-167-130.sslip.io {
+	encode zstd gzip
+
+	reverse_proxy app:3000 {
+		# SSE (streaming jawaban AI) harus mengalir tanpa buffering.
+		flush_interval -1
+		transport http {
+			# Gateway AI beranggaran 240 dtk; DED bisa menunggu lebih lama.
+			response_header_timeout 300s
+			read_timeout 600s
+		}
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options SAMEORIGIN
+	}
+}

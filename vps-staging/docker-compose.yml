@@ -1,0 +1,48 @@
+# EZRAB staging di EC2 t3.small (2 vCPU / RAM 2 GB).
+# app = adapter Node (dist/ + api/ repo), caddy = HTTPS otomatis.
+# Semua nilai rahasia datang dari .env di server (tidak pernah di image).
+services:
+  app:
+    build: ./app
+    image: ezrab-staging-app:latest
+    container_name: ezrab-staging-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "3000"
+      # Di belakang Caddy: cookie sesi Secure + IP klien dari header proxy.
+      EZRAB_TRUST_PROXY: "1"
+    expose:
+      - "3000"
+    mem_limit: 768m
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: ezrab-staging-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 256m
+    depends_on:
+      - app
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

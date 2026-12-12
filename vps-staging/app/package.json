@@ -1,0 +1,1 @@
+{"dependencies":{"@supabase/supabase-js":"^2.116.0"},"description":"EZRAB staging runtime: adapter Node + handler api/ repo apa adanya + dist/. Satu-satunya dependensi eksternal handler adalah @supabase/supabase-js (versi sama dengan repo).","name":"ezrab-staging-app","private":true,"scripts":{"start":"node server.mjs"},"type":"module","version":"1.0.0"}
