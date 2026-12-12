@@ -13,6 +13,8 @@ Allow: /
 Allow: /fitur
 Allow: /faq
 Allow: /about
+Allow: /keunggulan
+Allow: /harga
 Disallow: /app/
 Disallow: /masuk
 Disallow: /daftar

@@ -11,6 +11,11 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://ezrab.site/harga</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://ezrab.site/faq</loc>
     <lastmod>2026-11-02</lastmod>
     <changefreq>monthly</changefreq>
