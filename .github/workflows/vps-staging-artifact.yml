@@ -16,6 +16,8 @@
 name: Artefak staging VPS
 
 on:
+  push:
+    branches: [staging-vps-2026-12-12]
   workflow_dispatch:
     inputs:
       ref:
