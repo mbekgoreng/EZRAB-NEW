@@ -104,20 +104,57 @@ test('(c-lama) #8498AF di atas putih memang gagal (≈2,96:1)', () => {
   console.log(`      rasio lama terhitung: ${r.toFixed(2)}:1`);
   ok(r < AA, `rasio lama ${r.toFixed(2)}:1 ternyata lolos — asumsi audit salah`);
 });
-test('(f) caption kejujuran stage #94a3b8 solid di atas hero #071426 ≥ 4,5:1', () => {
-  // Audit nightly 2026-12-12: .ch-honest-caption--stage memakai
-  // rgba(148,163,184,0.85) — efektif ≈5,5:1 di atas #071426 dan
-  // lebih tipis di area glow; caption disclosure demo kini solid.
-  const r = contrast('#94a3b8', '#071426');
-  console.log(`      rasio terhitung: ${r.toFixed(2)}:1`);
-  ok(r >= AA, `rasio ${r.toFixed(2)}:1 di bawah AA`);
+test('(f) caption kejujuran stage #cbd5e1 ≥ 7:1 di atas wash glow nyata + hero', () => {
+  // Verifikasi live Push #54 (2026-12-12): deklarasi solid #94a3b8
+  // tetap pucat — latar nyata di belakang caption adalah wash glow
+  // terukur ~rgb(23,52,79) = #17344f, di mana #94a3b8 hanya 4,99:1.
+  // #cbd5e1: 8,62:1 di atas wash glow, 12,44:1 di atas #071426.
+  const rGlow = contrast('#cbd5e1', '#17344f');
+  const rHero = contrast('#cbd5e1', '#071426');
+  console.log(`      rasio vs wash glow: ${rGlow.toFixed(2)}:1, vs hero: ${rHero.toFixed(2)}:1`);
+  ok(rGlow >= 7, `rasio vs wash glow ${rGlow.toFixed(2)}:1 di bawah 7:1`);
+  ok(rHero >= 7, `rasio vs hero ${rHero.toFixed(2)}:1 di bawah 7:1`);
+  ok(contrast('#94a3b8', '#17344f') < 7, '#94a3b8 ternyata ≥7:1 di atas wash glow — asumsi salah');
 });
-test('(f) .ch-honest-caption--stage solid #94a3b8 (bukan rgba)', () => {
+test('(f) rantai efektif caption: di atas frame+glow, tanpa peredam', () => {
+  // Akar pucat live (reproduksi headless 2026-12-12): caption statis
+  // dicat di bawah elemen berposisi — bayangan kotak frame tablet
+  // (z-index 1) + wash glow (z-index 0) menimpa teks, piksel
+  // #94a3b8 teredam ke ~(62,106,132). Pin rantai efektifnya, bukan
+  // hanya deklarasi warna: caption wajib berposisi dengan z-index
+  // di atas frame DAN glow, tanpa opacity/filter sendiri.
   const cineCss = stripComments(read('../components/landing/cinematic/cinematic-hero.css'));
-  const m = cineCss.match(/\.ch-honest-caption--stage\s*\{([^}]*)\}/);
-  ok(m, 'aturan .ch-honest-caption--stage tidak ditemukan');
-  ok(/color:\s*#94a3b8/i.test(m![1]), 'warna caption stage bukan solid #94a3b8');
-  ok(!/rgba\(/.test(m![1]), 'warna caption stage masih rgba');
+  const rule = (sel: string) => {
+    const m = cineCss.match(new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{([^}]*)\\}'));
+    ok(m, `aturan ${sel} tidak ditemukan`);
+    return m![1];
+  };
+  const zOf = (body: string) => {
+    const m = body.match(/z-index:\s*(-?\d+)/);
+    return m ? parseInt(m[1], 10) : null;
+  };
+  const caption = rule('.ch-honest-caption--stage');
+  ok(/color:\s*#cbd5e1/i.test(caption), 'warna caption stage bukan solid #cbd5e1');
+  ok(!/rgba\(/.test(caption), 'warna caption stage masih rgba');
+  ok(/position:\s*relative/.test(caption), 'caption stage tidak berposisi — kalah urutan cat dari frame/glow');
+  const capZ = zOf(caption);
+  ok(capZ !== null, 'caption stage tanpa z-index');
+  // .ch-stage-frame dideklarasikan dua kali (blok utama + baris
+  // position/z-index) — ambil z-index terbesar dari semua aturannya.
+  const frameZs = [...cineCss.matchAll(/\.ch-stage-frame\s*\{([^}]*)\}/g)]
+    .map((m) => zOf(m[1]))
+    .filter((z): z is number => z !== null);
+  ok(frameZs.length > 0, 'z-index .ch-stage-frame tidak ditemukan');
+  const frameZ = Math.max(...frameZs);
+  const glowZ = zOf(rule('.ch-stage-glow'));
+  const glowWhiteZ = zOf(rule('.ch-stage-glow-white'));
+  ok(frameZ !== null && capZ! > frameZ, `z caption ${capZ} tidak di atas frame ${frameZ} (bayangan frame meredam teks)`);
+  ok(glowZ !== null && capZ! > glowZ, `z caption ${capZ} tidak di atas glow ${glowZ}`);
+  ok(glowWhiteZ !== null && capZ! > glowWhiteZ, `z caption ${capZ} tidak di atas glow-white ${glowWhiteZ}`);
+  ok(!/opacity:\s*0/.test(caption), 'caption stage punya opacity peredam');
+  ok(!/filter:/.test(caption), 'caption stage punya filter peredam');
+  const fsMatch = caption.match(/font-size:\s*([\d.]+)px/);
+  ok(fsMatch && parseFloat(fsMatch[1]) >= 12, 'font caption stage di bawah 12px');
 });
 
 console.log('\n[2] (a) Tombol workflow kini solid:');

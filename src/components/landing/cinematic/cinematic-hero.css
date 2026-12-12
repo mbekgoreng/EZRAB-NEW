@@ -411,10 +411,22 @@
 
 .ch-honest-caption--stage {
   text-align: center;
-  /* Solid (bukan rgba 0.85): caption kejujuran demo wajib terbaca
-     penuh — rasio naik 5,5:1 → 7,16:1 di atas latar hero #071426
-     (audit nightly 2026-12-12; diuji d08Contrast). */
-  color: #94a3b8;
+  /* Caption kejujuran demo wajib terbaca penuh. Dua peredam nyata
+     (terbukti reproduksi headless 2026-12-12, piksel teks teredam
+     #94a3b8 → ~(62,106,132)):
+     1. Urutan cat: caption statis dicat DI BAWAH elemen berposisi —
+        bayangan kotak frame tablet (z-index 1, 0 40px 90px
+        rgba(2,6,17,0.65)) dan wash glow (z-index 0) menimpa teks.
+        position+z-index 2 mengangkat caption ke atas keduanya
+        (sejajar .ch-hero-copy; badge orbit tetap z-index 3).
+     2. Latar nyata di belakang caption adalah wash glow
+        (~rgb(23,52,79)), bukan #071426 polos — #94a3b8 hanya
+        4,99:1 di sana. #cbd5e1 = 8,62:1 di atas wash glow dan
+        12,44:1 di atas #071426 (diuji d08Contrast). */
+  position: relative;
+  z-index: 2;
+  font-size: 12px;
+  color: #cbd5e1;
 }
 
 /* ---- Dashboard mock (light EZRAB chrome) ----------------------------- */
