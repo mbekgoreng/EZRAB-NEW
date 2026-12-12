@@ -411,7 +411,10 @@
 
 .ch-honest-caption--stage {
   text-align: center;
-  color: rgba(148, 163, 184, 0.85);
+  /* Solid (bukan rgba 0.85): caption kejujuran demo wajib terbaca
+     penuh — rasio naik 5,5:1 → 7,16:1 di atas latar hero #071426
+     (audit nightly 2026-12-12; diuji d08Contrast). */
+  color: #94a3b8;
 }
 
 /* ---- Dashboard mock (light EZRAB chrome) ----------------------------- */

@@ -11,12 +11,16 @@ import { FaqAccordion } from '../../../faq/FaqAccordion';
 import { getFaqsByIds, FAQ_FITUR_IDS } from '../../../faq/faqData';
 // D-02: harga paket di halaman ini WAJIB dari plans.ts (kanonis) —
 // string harga hardcode pernah menampilkan Starter Rp 59.999 (salah;
-// kanonis Rp 54.999). D-31: jumlah AHSP dari konstanta publik yang
+// kanonis Rp54.999). D-31: jumlah AHSP dari konstanta publik yang
 // dipin tes terhadap dataset kanonis.
 import { getPlanDefinition } from '../../../billing/plans';
 import { AHSP_ACTIVE_ITEM_COUNT_FORMATTED } from '../../../data/ahspPublicCounts';
 
-const formatPlanPriceIdr = (n: number) => 'Rp ' + n.toLocaleString('id-ID');
+// Format kanonis harga publik = 'Rp' + angka tanpa spasi, sama dengan
+// PricingBlocks.formatIdr di /harga & kartu landing (audit nightly
+// 2026-12-12: 'Rp ' + di sini membuat /fitur satu-satunya permukaan
+// publik yang menampilkan "Rp 54.999").
+const formatPlanPriceIdr = (n: number) => 'Rp' + n.toLocaleString('id-ID');
 
 /* ---------- B — Mengapa EZRAB: pernyataan editorial ---------- */
 export const WhySection: React.FC = () => (

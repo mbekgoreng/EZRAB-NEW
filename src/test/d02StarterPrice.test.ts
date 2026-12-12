@@ -89,16 +89,29 @@ test('teks harga diturunkan dari getPlanDefinition (starter + professional)', ()
     'tidak mengimpor plans.ts'
   );
 });
-test('teks hasil turunan sama dengan string lama yang benar', () => {
-  const fmt = (n: number) => 'Rp ' + n.toLocaleString('id-ID');
+test('teks hasil turunan sama dengan string kanonis publik (Rp tanpa spasi)', () => {
+  const fmt = (n: number) => 'Rp' + n.toLocaleString('id-ID');
   const desc =
     `Free untuk mencoba · Starter ${fmt(getPlanDefinition('starter').monthlyPriceIdr)}/bln · ` +
     `Professional ${fmt(getPlanDefinition('professional').monthlyPriceIdr)}/bln · ` +
     `Business ${fmt(getPlanDefinition('business').monthlyPriceIdr)}/bln.`;
   eq(
     desc,
-    'Free untuk mencoba · Starter Rp 54.999/bln · Professional Rp 79.999/bln · Business Rp 159.999/bln.',
+    'Free untuk mencoba · Starter Rp54.999/bln · Professional Rp79.999/bln · Business Rp159.999/bln.',
     'teks turunan'
+  );
+});
+test('formatter FeatureSections memakai format kanonis Rp tanpa spasi', () => {
+  // Audit nightly 2026-12-12: 'Rp ' + membuat /fitur menampilkan
+  // "Rp 54.999" sementara /harga & kartu landing menampilkan
+  // "Rp54.999" (PricingBlocks.formatIdr). Pin format kanonis di sini.
+  ok(
+    featureSectionsSrc.includes("'Rp' + n.toLocaleString('id-ID')"),
+    'formatter kanonis tidak ada di FeatureSections'
+  );
+  ok(
+    !featureSectionsSrc.includes("'Rp ' +"),
+    "formatter 'Rp ' + (spasi) masih ada di FeatureSections"
   );
 });
 

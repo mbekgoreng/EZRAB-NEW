@@ -104,6 +104,21 @@ test('(c-lama) #8498AF di atas putih memang gagal (≈2,96:1)', () => {
   console.log(`      rasio lama terhitung: ${r.toFixed(2)}:1`);
   ok(r < AA, `rasio lama ${r.toFixed(2)}:1 ternyata lolos — asumsi audit salah`);
 });
+test('(f) caption kejujuran stage #94a3b8 solid di atas hero #071426 ≥ 4,5:1', () => {
+  // Audit nightly 2026-12-12: .ch-honest-caption--stage memakai
+  // rgba(148,163,184,0.85) — efektif ≈5,5:1 di atas #071426 dan
+  // lebih tipis di area glow; caption disclosure demo kini solid.
+  const r = contrast('#94a3b8', '#071426');
+  console.log(`      rasio terhitung: ${r.toFixed(2)}:1`);
+  ok(r >= AA, `rasio ${r.toFixed(2)}:1 di bawah AA`);
+});
+test('(f) .ch-honest-caption--stage solid #94a3b8 (bukan rgba)', () => {
+  const cineCss = stripComments(read('../components/landing/cinematic/cinematic-hero.css'));
+  const m = cineCss.match(/\.ch-honest-caption--stage\s*\{([^}]*)\}/);
+  ok(m, 'aturan .ch-honest-caption--stage tidak ditemukan');
+  ok(/color:\s*#94a3b8/i.test(m![1]), 'warna caption stage bukan solid #94a3b8');
+  ok(!/rgba\(/.test(m![1]), 'warna caption stage masih rgba');
+});
 
 console.log('\n[2] (a) Tombol workflow kini solid:');
 test("background '#1D4ED8' + color '#ffffff'", () => {
