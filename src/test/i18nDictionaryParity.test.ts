@@ -189,6 +189,33 @@ async function main(): Promise<void> {
   check('PricingBlocks format angka sel mengikuti lang (formatNum(..., lang))',
     (blocksSrc.match(/formatNum\([^)]*, lang\)/g) ?? []).length >= 5);
 
+  // §8 Judul/header publik (2026-12-12): kunci header /harga, /fitur,
+  // /keunggulan, /faq, /about ada di 4 locale; nilai id = copy lama persis;
+  // judul split-text di-remount per bahasa agar tidak beku di bahasa awal.
+  const headerKeys = ['harga_eyebrow','harga_title_a','harga_title_accent','harga_sub','harga_demo_note',
+    'fitur_h1_a','fitur_h1_b','fitur_h1_c','fitur_h1_accent','fitur_lead','fitur_cta_explore','fitur_cta_try',
+    'unggul_eyebrow','unggul_h1_a','unggul_h1_accent','unggul_h1_b','unggul_lead',
+    'faq_eyebrow','faq_h1','faq_sub','about_badge','about_hero_h1_a','about_hero_h1_accent','about_hero_h1_b','about_hero_sub']
+    .map((k) => `landing.${k}`);
+  const headerMissing = headerKeys.filter((k) => !langs.every((l) => typeof flat[l][k] === 'string' && flat[l][k].length > 0));
+  check(`kunci judul/header publik ada di 4 locale (${headerKeys.length} kunci)`, headerMissing.length === 0,
+    headerMissing.join(', '));
+  check('nilai id judul = copy Indonesia lama persis',
+    flat.id['landing.harga_title_a'] + flat.id['landing.harga_title_accent'] === 'Paket mengikuti kebutuhan AI Anda.' &&
+    flat.id['landing.fitur_h1_a'] === 'Dari Gambar Kerja' &&
+    flat.id['landing.faq_h1'] === 'Ada yang ingin kamu ketahui tentang EZRAB?' &&
+    flat.ja['landing.harga_title_accent'] === 'プラン。');
+  const splitSrc = ['src/components/landing/cinematic/CinematicHero.tsx',
+    'src/components/landing/exact/ExactWorkflow.tsx', 'src/faq/FaqPage.tsx']
+    .map((f) => readFileSync(join(repoRoot, f), 'utf8'));
+  check('judul split-text key={lang} (tidak beku bahasa awal)',
+    splitSrc.every((src) => src.includes('key={lang}')));
+  const enhancerHosts = ['src/components/landing/ExactLandingPage.tsx',
+    'src/components/landing/pricing/PricingPage.tsx', 'src/faq/FaqPage.tsx']
+    .map((f) => readFileSync(join(repoRoot, f), 'utf8'));
+  check('enhanceLandingMotion jalan ulang saat lang berubah',
+    enhancerHosts.every((src) => src.includes('}, [lang]);')));
+
   console.log(`\nHasil: ${passed} lolos, ${failed} gagal`);
   if (failed > 0) { console.log('GAGAL:', failures.join(' | ')); process.exitCode = 1; }
   else console.log('SEMUA TEST I18N DICTIONARY PARITY LOLOS');

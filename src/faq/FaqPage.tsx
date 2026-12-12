@@ -4,6 +4,7 @@ import { ExactNavbar } from '../components/landing/exact/ExactNavbar';
 import { ExactFooter } from '../components/landing/exact/ExactFooter';
 import { FaqAccordion } from './FaqAccordion';
 import { enhanceLandingMotion } from '../components/landing/exact/motionEnhancer';
+import { useI18n } from '../i18n';
 import {
   FAQ_CATEGORIES,
   FAQ_ITEMS,
@@ -49,6 +50,7 @@ export const FaqPage: React.FC<FaqPageProps> = ({
   onOpenAbout,
   onOpenAdvantages,
 }) => {
+  const { t, lang } = useI18n();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string>('semua');
   const pageRef = useRef<HTMLDivElement>(null);
@@ -65,7 +67,7 @@ export const FaqPage: React.FC<FaqPageProps> = ({
   useEffect(() => {
     if (!pageRef.current) return;
     return enhanceLandingMotion(pageRef.current);
-  }, []);
+  }, [lang]);
 
   useEffect(() => {
     const restores: Array<() => void> = [];
@@ -165,12 +167,10 @@ export const FaqPage: React.FC<FaqPageProps> = ({
       />
       <main className="faq-main">
         <section className="faq-hero">
-          <span className="faq-eyebrow">Pusat Bantuan</span>
-          <h1 data-split>Ada yang ingin kamu ketahui tentang EZRAB?</h1>
+          <span className="faq-eyebrow">{t('landing.faq_eyebrow')}</span>
+          <h1 key={lang} data-split>{t('landing.faq_h1')}</h1>
           <p className="faq-sub" data-reveal>
-            Cari jawaban tentang RAB, AHSP 2026, Magic AI, sampai keamanan data. Semua
-            jawaban ditulis sesuai kondisi EZRAB yang sebenarnya — termasuk fitur yang
-            masih dalam tahap persiapan.
+            {t('landing.faq_sub')}
           </p>
           <form
             className="faq-search"
@@ -183,19 +183,23 @@ export const FaqPage: React.FC<FaqPageProps> = ({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari pertanyaan… misalnya: AHSP, ekspor PDF, harga"
-              aria-label="Cari pertanyaan umum EZRAB"
+              placeholder={t('landing.faq_search_ph')}
+              aria-label={t('landing.faq_search_aria')}
             />
             {searching && (
               <button type="button" className="faq-clear" onClick={() => setQuery('')}>
-                <X size={14} aria-hidden="true" /> Hapus
+                <X size={14} aria-hidden="true" /> {t('landing.faq_clear')}
               </button>
             )}
           </form>
           <p className="faq-count" role="status">
             {searching || category !== 'semua'
-              ? `Menampilkan ${results.length} dari ${FAQ_ITEMS.length} pertanyaan`
-              : `${FAQ_ITEMS.length} pertanyaan dalam ${FAQ_CATEGORIES.length} kategori`}
+              ? t('landing.faq_count_some')
+                  .replace('{shown}', String(results.length))
+                  .replace('{total}', String(FAQ_ITEMS.length))
+              : t('landing.faq_count_all')
+                  .replace('{total}', String(FAQ_ITEMS.length))
+                  .replace('{cats}', String(FAQ_CATEGORIES.length))}
           </p>
         </section>
 

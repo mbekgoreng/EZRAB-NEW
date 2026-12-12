@@ -1,6 +1,7 @@
 import React, { Suspense } from 'react';
 import { ArrowRight, ArrowDown } from 'lucide-react';
 import { ANCHORS } from './featuresContent';
+import { useI18n } from '../../../i18n';
 
 const ArchitecturalBackground = React.lazy(() =>
   import('../architectural/ArchitecturalBackground').then((m) => ({
@@ -13,6 +14,16 @@ interface FeaturesHeroProps {
 }
 
 export const FeaturesHero: React.FC<FeaturesHeroProps> = ({ onOpenWorkspace }) => {
+  const { t } = useI18n();
+  const anchorLabel = (id: string, fallback: string): string => {
+    const key: Record<string, string> = {
+      mengapa: 'landing.fitur_anchor_why',
+      ekosistem: 'landing.fitur_anchor_eco',
+      'untuk-siapa': 'landing.fitur_anchor_who',
+      mulai: 'landing.fitur_anchor_start',
+    };
+    return key[id] ? t(key[id]) : fallback;
+  };
   const scrollTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -37,31 +48,27 @@ export const FeaturesHero: React.FC<FeaturesHeroProps> = ({ onOpenWorkspace }) =
           <span className="fh-dim-tick" />
         </div>
         <h1 id="fh-title" className="fh-title">
-          Dari Gambar Kerja
+          {t('landing.fitur_h1_a')}
           <br />
-          Menjadi Rencana Anggaran
+          {t('landing.fitur_h1_b')}
           <br />
-          yang <span className="fh-accent">Terstruktur.</span>
+          {t('landing.fitur_h1_c')}<span className="fh-accent">{t('landing.fitur_h1_accent')}</span>
         </h1>
-        <p className="fh-lead">
-          EZRAB membantu proses estimasi konstruksi melalui AI, perhitungan
-          volume, referensi AHSP, penyusunan RAB, dan pengelolaan data proyek
-          dalam satu ekosistem kerja.
-        </p>
+        <p className="fh-lead">{t('landing.fitur_lead')}</p>
         <div className="fh-cta-row">
           <button type="button" className="fh-btn-primary" onClick={() => scrollTo('ekosistem')}>
-            Jelajahi Fitur EZRAB <ArrowDown size={16} />
+            {t('landing.fitur_cta_explore')} <ArrowDown size={16} />
           </button>
           <button type="button" className="fh-btn-ghost" onClick={onOpenWorkspace}>
-            Coba EZRAB <ArrowRight size={16} />
+            {t('landing.fitur_cta_try')} <ArrowRight size={16} />
           </button>
         </div>
 
         {/* Anchor navigation */}
-        <nav className="fh-anchors" aria-label="Navigasi bagian halaman">
+        <nav className="fh-anchors" aria-label={t('landing.fitur_anchors_aria')}>
           {ANCHORS.map((a) => (
             <button key={a.id} type="button" className="fh-anchor" onClick={() => scrollTo(a.id)}>
-              {a.label}
+              {anchorLabel(a.id, a.label)}
             </button>
           ))}
         </nav>
@@ -71,7 +78,7 @@ export const FeaturesHero: React.FC<FeaturesHeroProps> = ({ onOpenWorkspace }) =
         type="button"
         className="fh-scroll"
         onClick={() => scrollTo('mengapa')}
-        aria-label="Gulir ke bagian berikutnya"
+        aria-label={t('landing.fitur_scroll_aria')}
       >
         <span className="fh-scroll-line" aria-hidden="true" />
       </button>

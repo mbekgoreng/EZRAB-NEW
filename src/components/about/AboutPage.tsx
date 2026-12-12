@@ -11,6 +11,7 @@ import { AboutPhilosophySection } from './AboutPhilosophySection';
 import { AboutStatementSection } from './AboutStatementSection';
 import { AboutCtaSection } from './AboutCtaSection';
 import { ExactFooter } from '../landing/exact/ExactFooter';
+import { useI18n } from '../../i18n';
 
 interface AboutPageProps {
   onBackToLanding: () => void;
@@ -23,6 +24,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
   onOpenWorkspace,
   onOpenFeatures,
 }) => {
+  const { t } = useI18n();
   // ExactFooter memakai exact-landing.css (pola sama dengan
   // PricingPage/landing): tanpa impor ini, masuk langsung ke halaman ini
   // me-render footer tanpa gaya (temuan audit Preview nightly 2026-12-02).
@@ -45,7 +47,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
           <button
             onClick={onBackToLanding}
             className="ez-about-nav-logo"
-            aria-label="Kembali ke Beranda EZRAB"
+            aria-label={t('landing.about_logo_aria')}
           >
             <div className="ez-about-logo-mark">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
@@ -55,28 +57,28 @@ export const AboutPage: React.FC<AboutPageProps> = ({
             </div>
             <span className="ez-about-logo-text">EZRAB</span>
           </button>
-          <span className="ez-about-nav-badge">TENTANG</span>
+          <span className="ez-about-nav-badge">{t('landing.about_badge')}</span>
         </div>
 
         {/* Section Jump Links for fast navigation */}
-        <nav className="ez-about-nav-links" aria-label="Navigasi Halaman Tentang">
+        <nav className="ez-about-nav-links" aria-label={t('landing.about_nav_aria')}>
           <button onClick={() => scrollToSection('hero')} className="ez-about-nav-link">
-            Visi
+            {t('landing.about_nav_vision')}
           </button>
           <button onClick={() => scrollToSection('why')} className="ez-about-nav-link">
-            Mengapa EZRAB
+            {t('landing.about_nav_why')}
           </button>
           <button onClick={() => scrollToSection('workflow')} className="ez-about-nav-link">
-            Alur Kerja
+            {t('landing.about_nav_workflow')}
           </button>
           <button onClick={() => scrollToSection('ai')} className="ez-about-nav-link">
             Magic AI
           </button>
           <button onClick={() => scrollToSection('roles')} className="ez-about-nav-link">
-            Profesional
+            {t('landing.about_nav_roles')}
           </button>
           <button onClick={() => scrollToSection('philosophy')} className="ez-about-nav-link">
-            Filosofi
+            {t('landing.about_nav_philosophy')}
           </button>
         </nav>
 
@@ -84,18 +86,18 @@ export const AboutPage: React.FC<AboutPageProps> = ({
           <button
             onClick={onBackToLanding}
             className="ez-about-nav-btn-back"
-            aria-label="Kembali ke Beranda"
+            aria-label={t('landing.about_back_aria')}
           >
             <ArrowLeft size={15} />
-            <span>Beranda</span>
+            <span>{t('landing.about_back')}</span>
           </button>
 
           <button
             onClick={onOpenWorkspace}
             className="ez-about-nav-btn-cta"
-            aria-label="Mulai Gratis"
+            aria-label={t('landing.about_cta_start')}
           >
-            <span>Mulai Gratis</span>
+            <span>{t('landing.about_cta_start')}</span>
             <ArrowRight size={14} />
           </button>
         </div>

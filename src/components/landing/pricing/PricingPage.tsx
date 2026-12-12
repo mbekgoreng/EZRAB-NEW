@@ -6,6 +6,7 @@ import { ExactNavbar } from '../exact/ExactNavbar';
 import { ExactFooter } from '../exact/ExactFooter';
 import { PricingCards, PricingComparison } from '../exact/PricingBlocks';
 import { enhanceLandingMotion } from '../exact/motionEnhancer';
+import { useI18n } from '../../../i18n';
 
 interface PricingPageProps {
   onOpenAuth: (tab?: 'masuk' | 'daftar') => void;
@@ -31,10 +32,11 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   }, []);
 
   const pageRef = useRef<HTMLDivElement>(null);
+  const { t, lang } = useI18n();
   useEffect(() => {
     if (!pageRef.current) return;
     return enhanceLandingMotion(pageRef.current);
-  }, []);
+  }, [lang]);
 
   return (
     <div ref={pageRef} style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--ez-color-surface)' }}>
@@ -50,18 +52,16 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             <div className="grid-bg"></div>
             <div className="wrap" style={{ position: 'relative' }}>
               <div className="center">
-                <span className="eyebrow">Harga & Paket</span>
-                <h2>Paket mengikuti <span className="bl">kebutuhan AI Anda.</span></h2>
+                <span className="eyebrow">{t('landing.harga_eyebrow')}</span>
+                <h2>{t('landing.harga_title_a')}<span className="bl">{t('landing.harga_title_accent')}</span></h2>
                 <p className="sub" style={{ margin: '0 auto' }}>
-                  Semua paket memakai mesin hitung dan ketepatan numerik yang sama. Yang berbeda:
-                  akses AHSP, jatah kredit AI, kuota ekspor, dan kolaborasi tim.
-                  Free gratis selamanya — bukan uji coba berbatas waktu.
+                  {t('landing.harga_sub')}
                 </p>
               </div>
               <PricingCards onOpenAuth={onOpenAuth} />
               <PricingComparison />
               <p className="demo-note" style={{ textAlign: 'center' }}>
-                Mode simulasi — langganan belum aktif, belum ada penagihan nyata.
+                {t('landing.harga_demo_note')}
               </p>
             </div>
           </section>

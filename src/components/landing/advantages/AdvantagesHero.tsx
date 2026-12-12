@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowRight, ArrowDown } from 'lucide-react';
+import { useI18n } from '../../../i18n';
 
 interface AdvantagesHeroProps {
   onExploreWorkflow: () => void;
@@ -11,36 +12,35 @@ interface AdvantagesHeroProps {
  * Visual: diagram isometrik Dokumen → Volume → RAB dengan garis dimensi,
  * gaya blueprint presisi. Murni SVG, tanpa WebGL.
  */
-export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflow, onOpenFeatures }) => (
+export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflow, onOpenFeatures }) => {
+  const { t } = useI18n();
+  return (
   <div className="adv-hero">
     <div className="adv-hero-grid" aria-hidden="true" />
     <div className="adv-container adv-hero-inner">
       <div className="adv-hero-copy">
-        <p className="adv-eyebrow adv-reveal">Keunggulan EZRAB</p>
+        <p className="adv-eyebrow adv-reveal">{t('landing.unggul_eyebrow')}</p>
         <h1 className="adv-h1 adv-reveal" style={{ ['--adv-d' as any]: '0.06s' }}>
-          Estimasi Konstruksi Harus Bisa <span className="adv-h1-accent">Ditelusuri</span>, Bukan Sekadar
-          Dihasilkan.
+          {t('landing.unggul_h1_a')}<span className="adv-h1-accent">{t('landing.unggul_h1_accent')}</span>{t('landing.unggul_h1_b')}
         </h1>
         <p className="adv-lead adv-reveal" style={{ ['--adv-d' as any]: '0.12s' }}>
-          EZRAB membantu menghubungkan proses estimasi, perhitungan volume, referensi AHSP, dan pengelolaan
-          proyek agar Anda bekerja dengan alur yang lebih terstruktur — dan setiap angka bisa dijelaskan
-          asalnya.
+          {t('landing.unggul_lead')}
         </p>
         <div className="adv-hero-ctas adv-reveal" style={{ ['--adv-d' as any]: '0.18s' }}>
           <button type="button" className="adv-btn-primary" onClick={onExploreWorkflow}>
-            Jelajahi Cara Kerja <ArrowDown size={15} />
+            {t('landing.unggul_cta_workflow')} <ArrowDown size={15} />
           </button>
           <button type="button" className="adv-btn-ghost" onClick={onOpenFeatures}>
-            Lihat Fitur EZRAB <ArrowRight size={15} />
+            {t('landing.unggul_cta_features')} <ArrowRight size={15} />
           </button>
         </div>
         <p className="adv-hero-note adv-reveal" style={{ ['--adv-d' as any]: '0.24s' }}>
-          <span className="adv-note-no">01</span> Pernyataan pembuka — gambar kerja
+          <span className="adv-note-no">01</span> {t('landing.unggul_note')}
         </p>
       </div>
 
       <div className="adv-hero-visual adv-reveal" style={{ ['--adv-d' as any]: '0.15s' }}>
-        <svg viewBox="0 0 460 420" role="img" aria-label="Diagram alur dokumen menjadi volume menjadi RAB">
+        <svg viewBox="0 0 460 420" role="img" aria-label={t('landing.unggul_svg_aria')}>
           {/* faint blueprint grid */}
           <defs>
             <pattern id="adv-grid" width="23" height="23" patternUnits="userSpaceOnUse">
@@ -134,4 +134,5 @@ export const AdvantagesHero: React.FC<AdvantagesHeroProps> = ({ onExploreWorkflo
       </div>
     </div>
   </div>
-);
+  );
+};

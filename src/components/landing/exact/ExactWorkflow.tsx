@@ -23,7 +23,7 @@ interface WorkflowStep {
 }
 
 export const ExactWorkflow: React.FC = () => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   // Langkah workflow — label/sublabel diterjemahkan di sini (literal t()
   // agar terdeteksi suite parity); id/num/ikon tetap stabil.
   const steps: WorkflowStep[] = [
@@ -110,7 +110,7 @@ export const ExactWorkflow: React.FC = () => {
             <span>{t('landing.wf_eyebrow')}</span>
           </div>
 
-          <h2 className="ez-wf-heading">
+          <h2 key={lang} className="ez-wf-heading">
             {t('landing.wf_title_a')}
             <br />
             {t('landing.wf_title_b')}

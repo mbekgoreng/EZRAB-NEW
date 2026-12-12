@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowDown, ArrowRight, Compass, Layers, CheckCircle2 } from 'lucide-react';
+import { useI18n } from '../../i18n';
 
 interface AboutHeroSectionProps {
   onScrollToWhy: () => void;
@@ -11,6 +12,7 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
   onScrollToWhy,
   onStartFree,
 }) => {
+  const { t } = useI18n();
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -76,7 +78,7 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
             transition={{ duration: 0.7, delay: 0.1 }}
           >
             <Compass size={13} />
-            <span>CONSTRUCTION ESTIMATION WORKSPACE</span>
+            <span>{t('landing.about_hero_tag')}</span>
           </motion.div>
 
           <motion.h1
@@ -85,9 +87,9 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.85, delay: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
-            MEMBANGUN CARA<br />
-            <span className="highlight-blue">YANG LEBIH BAIK</span><br />
-            UNTUK MENGHITUNG PROYEK.
+            {t('landing.about_hero_h1_a')}<br />
+            <span className="highlight-blue">{t('landing.about_hero_h1_accent')}</span><br />
+            {t('landing.about_hero_h1_b')}
           </motion.h1>
 
           <motion.p
@@ -96,7 +98,7 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.85, delay: 0.35, ease: [0.16, 1, 0.3, 1] }}
           >
-            EZRAB menghubungkan gambar kerja, volume, QTO, AHSP, harga, RAB, BOQ, rekapitulasi, kurva S, hingga laporan proyek dalam satu ekosistem terpadu. Dari gambar kerja hingga keputusan penawaran.
+            {t('landing.about_hero_sub')}
           </motion.p>
 
           <motion.div
@@ -108,18 +110,18 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
             <button
               onClick={onStartFree || onScrollToWhy}
               className="ez-about-hero-cta-primary"
-              aria-label="Mulai Gratis"
+              aria-label={t('landing.about_cta_start')}
             >
-              <span>Mulai Gratis</span>
+              <span>{t('landing.about_cta_start')}</span>
               <ArrowRight size={16} />
             </button>
 
             <button
               onClick={onScrollToWhy}
               className="ez-about-hero-cta-secondary"
-              aria-label="Lihat Cara Kerja"
+              aria-label={t('landing.about_cta_how')}
             >
-              <span>Lihat Cara Kerja</span>
+              <span>{t('landing.about_cta_how')}</span>
               <ArrowDown size={14} />
             </button>
           </motion.div>
@@ -132,16 +134,16 @@ export const AboutHeroSection: React.FC<AboutHeroSectionProps> = ({
             transition={{ duration: 0.9, delay: 0.65 }}
           >
             <div className="ez-about-hero-stat-item">
-              <span className="ez-about-hero-stat-val">9 TAHAP</span>
-              <span className="ez-about-hero-stat-label">Alur Terintegrasi</span>
+              <span className="ez-about-hero-stat-val">{t('landing.about_stat1_val')}</span>
+              <span className="ez-about-hero-stat-label">{t('landing.about_stat1_label')}</span>
             </div>
             <div className="ez-about-hero-stat-item">
               <span className="ez-about-hero-stat-val">100%</span>
-              <span className="ez-about-hero-stat-label">Audit Formula Hidup</span>
+              <span className="ez-about-hero-stat-label">{t('landing.about_stat2_label')}</span>
             </div>
             <div className="ez-about-hero-stat-item">
               <span className="ez-about-hero-stat-val">PUPR</span>
-              <span className="ez-about-hero-stat-label">Database AHSP Nasional</span>
+              <span className="ez-about-hero-stat-label">{t('landing.about_stat3_label')}</span>
             </div>
           </motion.div>
         </motion.div>

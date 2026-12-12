@@ -13,6 +13,7 @@ import { ExactWorkflow } from './exact/ExactWorkflow';
 import { AiShowcase } from './exact/AiShowcase';
 import { enhanceLandingMotion } from './exact/motionEnhancer';
 import { CookieConsentBanner } from './CookieConsentBanner';
+import { useI18n } from '../../i18n';
 
 interface ExactLandingPageProps {
   onOpenWorkspace: () => void;
@@ -45,10 +46,13 @@ export const ExactLandingPage: React.FC<ExactLandingPageProps> = ({
   // Lapisan animasi advanced (split-text, tilt, magnetic, parallax) —
   // diterapkan ke DOM landing setelah mount; cleanup saat unmount.
   const pageRef = useRef<HTMLDivElement>(null);
+  const { lang } = useI18n();
   useEffect(() => {
     if (!pageRef.current) return;
     return enhanceLandingMotion(pageRef.current);
-  }, []);
+    // lang: judul split-text di-remount per bahasa (key={lang}); enhancer
+    // harus jalan lagi agar kata-per-kata terbelah dalam bahasa baru.
+  }, [lang]);
 
   return (
     <div ref={pageRef} style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: '#ffffff' }}>

@@ -25,7 +25,7 @@ interface CinematicHeroProps {
  * No backend calls; all demo figures are labelled demo data.
  */
 export const CinematicHero: React.FC<CinematicHeroProps> = ({ onStartFree, onOpenDemo }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   /** Feature icon row under the CTAs (mirrors the reference hero). */
   const featureIcons = [
@@ -63,7 +63,7 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({ onStartFree, onOpe
 
       <div className="ch-hero-inner">
         <div className="ch-hero-copy">
-          <h1 className="ch-headline">
+          <h1 key={lang} className="ch-headline">
             {t('landing.cine_headline_a')}
             <br />
             {t('landing.cine_headline_b')}
