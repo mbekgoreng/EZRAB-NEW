@@ -86,7 +86,7 @@ console.log('g2DashboardSettings (D-30, D-33/34, NEW-07, D-76, D-78, D-80, D-81,
 
 // --- D-30 ------------------------------------------------------------------
 test('D-30: prompt analisis membawa hitungan item di keempat bahasa', () => {
-  for (const lang of ['id', 'en', 'zh', 'ms']) {
+  for (const lang of ['id', 'en', 'zh', 'ja']) {
     const p = unpricedAnalysisPrompt(17, lang);
     assert(p.includes('17'), `${lang}: prompt must carry the count`);
     assert(p.length > 40, `${lang}: prompt must be a real analysis request, not a stub`);

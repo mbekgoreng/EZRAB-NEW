@@ -38,8 +38,12 @@ export type PricingCell =
   | { t: 'limited' }
   | { t: 'no' }
   | { t: 'text'; v: string }
-  /** Kuota terukur, dirender sebagai ✓ + teks (mis. '15/bulan'). */
-  | { t: 'quota'; v: string }
+  /** Kuota terukur, dirender ✓ + angka locale + akhiran kamus (/bulan, /siklus). */
+  | { t: 'quota'; n: number; per: 'month' | 'cycle' }
+  /** Tanpa batas (teks dari kamus landing.cmp_unlimited). */
+  | { t: 'unlimited' }
+  /** Kredit sekali di awal (angka + akhiran kamus landing.cmp_once). */
+  | { t: 'once'; n: number }
   /** Diselesaikan dari plans.ts: batas proyek (null = Tanpa batas). */
   | { t: 'projects' }
   /** Diselesaikan dari plans.ts: kredit periodik per bulan untuk paket
@@ -48,6 +52,8 @@ export type PricingCell =
   | { t: 'credits' };
 
 export interface PricingRow {
+  /** Slug stabil → kunci kamus landing.cmp_row_<id>; label = sumber teks id. */
+  id: string;
   label: string;
   values: Record<PlanId, PricingCell>;
 }
@@ -63,7 +69,8 @@ const Y: PricingCell = { t: 'yes' };
 const L: PricingCell = { t: 'limited' };
 const N: PricingCell = { t: 'no' };
 const T = (v: string): PricingCell => ({ t: 'text', v });
-const Q = (v: string): PricingCell => ({ t: 'quota', v });
+const Q = (n: number, per: 'month' | 'cycle'): PricingCell => ({ t: 'quota', n, per });
+const U: PricingCell = { t: 'unlimited' };
 
 /** Nama tampil mengikuti konfigurasi kanonis plans.ts (diselaraskan 2026-11-23:
     Spec v1.0 menamai paket tertinggi 'Advanced', tapi plans.ts, knowledge base
@@ -98,13 +105,13 @@ export const PRICING_CATEGORIES: PricingCategory[] = [
     title: 'A. RAB & Manajemen Proyek',
     note: 'Semua paket memakai mesin hitung dan ketepatan numerik yang sama — akurasi perhitungan tidak pernah diturunkan untuk paket apa pun.',
     rows: [
-      { label: 'RAB Manual', values: { free: Y, starter: Y, professional: Y, business: Y } },
-      { label: 'Perhitungan Volume', values: { free: L, starter: Y, professional: Y, business: Y } },
-      { label: 'QTO', values: { free: L, starter: L, professional: Y, business: Y } },
-      { label: 'Template RAB', values: { free: L, starter: Y, professional: Y, business: Y } },
-      { label: 'Manajemen Proyek', values: { free: L, starter: L, professional: Y, business: Y } },
-      { label: 'Laporan Proyek', values: { free: L, starter: L, professional: Y, business: Y } },
-      { label: 'Proyek Aktif', values: { free: { t: 'projects' }, starter: { t: 'projects' }, professional: { t: 'projects' }, business: { t: 'projects' } } },
+      { id: 'rab_manual', label: 'RAB Manual', values: { free: Y, starter: Y, professional: Y, business: Y } },
+      { id: 'volume', label: 'Perhitungan Volume', values: { free: L, starter: Y, professional: Y, business: Y } },
+      { id: 'qto', label: 'QTO', values: { free: L, starter: L, professional: Y, business: Y } },
+      { id: 'template_rab', label: 'Template RAB', values: { free: L, starter: Y, professional: Y, business: Y } },
+      { id: 'manajemen_proyek', label: 'Manajemen Proyek', values: { free: L, starter: L, professional: Y, business: Y } },
+      { id: 'laporan_proyek', label: 'Laporan Proyek', values: { free: L, starter: L, professional: Y, business: Y } },
+      { id: 'proyek_aktif', label: 'Proyek Aktif', values: { free: { t: 'projects' }, starter: { t: 'projects' }, professional: { t: 'projects' }, business: { t: 'projects' } } },
     ],
   },
   {
@@ -112,11 +119,11 @@ export const PRICING_CATEGORIES: PricingCategory[] = [
     title: 'B. Akses AHSP 2026',
     note: 'Harga yang belum tersedia tetap ditahan sebagai belum tersedia — tidak pernah ditampilkan sebagai harga resmi atau diganti angka karangan, di semua paket.',
     rows: [
-      { label: 'AHSP Cipta Karya', values: { free: Y, starter: Y, professional: Y, business: Y } },
-      { label: 'AHSP Sumber Daya Air', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'AHSP Bina Marga', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'AHSP SMKK', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Item Manual / Non-AHSP', values: { free: Y, starter: Y, professional: Y, business: Y } },
+      { id: 'ahsp_cipta_karya', label: 'AHSP Cipta Karya', values: { free: Y, starter: Y, professional: Y, business: Y } },
+      { id: 'ahsp_sda', label: 'AHSP Sumber Daya Air', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'ahsp_bina_marga', label: 'AHSP Bina Marga', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'ahsp_smkk', label: 'AHSP SMKK', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'item_manual', label: 'Item Manual / Non-AHSP', values: { free: Y, starter: Y, professional: Y, business: Y } },
     ],
   },
   {
@@ -124,11 +131,11 @@ export const PRICING_CATEGORIES: PricingCategory[] = [
     title: 'C. Fitur AI',
     note: 'AI membantu membaca dokumen, mengidentifikasi item pekerjaan, mencocokkan referensi, dan menyusun draf. Koefisien, harga resmi, volume, dan total RAB selalu berasal dari database dan mesin hitung EZRAB — bukan dari AI. Kredit AI dihitung dari pemakaian aktual, bukan jumlah generasi.',
     rows: [
-      { label: 'RAB AI', values: { free: N, starter: L, professional: Y, business: Y } },
-      { label: 'Chat AI', values: { free: L, starter: L, professional: Y, business: Y } },
-      { label: 'Dokumen AI', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Custom Instructions', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Kredit AI', values: { free: T('100 (sekali)'), starter: { t: 'credits' }, professional: { t: 'credits' }, business: { t: 'credits' } } },
+      { id: 'rab_ai', label: 'RAB AI', values: { free: N, starter: L, professional: Y, business: Y } },
+      { id: 'chat_ai', label: 'Chat AI', values: { free: L, starter: L, professional: Y, business: Y } },
+      { id: 'dokumen_ai', label: 'Dokumen AI', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'custom_instructions', label: 'Custom Instructions', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'kredit_ai', label: 'Kredit AI', values: { free: { t: 'once', n: 100 }, starter: { t: 'credits' }, professional: { t: 'credits' }, business: { t: 'credits' } } },
     ],
   },
   {
@@ -136,28 +143,29 @@ export const PRICING_CATEGORIES: PricingCategory[] = [
     title: 'D. Ekspor',
     note: 'Kuota Free diperbarui setiap bulan kalender; kuota paket berbayar diperbarui setelah siklus tagihan berhasil dibayar. Hanya ekspor yang berhasil yang mengurangi kuota. Ekspor tanpa batas tetap tunduk pada pencegahan penyalahgunaan yang wajar.',
     rows: [
-      { label: 'Ekspor PDF', values: { free: Q('15/bulan'), starter: Q('50/siklus'), professional: T('Tanpa batas'), business: T('Tanpa batas') } },
-      { label: 'Ekspor Excel', values: { free: Q('1/bulan'), starter: Q('30/siklus'), professional: T('Tanpa batas'), business: T('Tanpa batas') } },
+      { id: 'ekspor_pdf', label: 'Ekspor PDF', values: { free: Q(15, 'month'), starter: Q(50, 'cycle'), professional: U, business: U } },
+      { id: 'ekspor_excel', label: 'Ekspor Excel', values: { free: Q(1, 'month'), starter: Q(30, 'cycle'), professional: U, business: U } },
     ],
   },
   {
     id: 'tim',
     title: 'E. Role Team & Kolaborasi',
     rows: [
-      { label: 'Role Team', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Undangan Anggota Tim', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Akses Proyek Bersama', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Izin Berbasis Peran', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Riwayat Aktivitas', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Pembagian Tanggung Jawab Tugas', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Pemantauan Perubahan RAB', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Review & Persetujuan', values: { free: N, starter: N, professional: Y, business: Y } },
-      { label: 'Total Seat (termasuk Owner/Admin)', values: { free: T(String(PLAN_TOTAL_SEATS.free)), starter: T(String(PLAN_TOTAL_SEATS.starter)), professional: T(String(PLAN_TOTAL_SEATS.professional)), business: T(String(PLAN_TOTAL_SEATS.business)) } },
+      { id: 'role_team', label: 'Role Team', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'undangan_tim', label: 'Undangan Anggota Tim', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'akses_bersama', label: 'Akses Proyek Bersama', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'izin_peran', label: 'Izin Berbasis Peran', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'riwayat_aktivitas', label: 'Riwayat Aktivitas', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'pembagian_tugas', label: 'Pembagian Tanggung Jawab Tugas', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'pemantauan_rab', label: 'Pemantauan Perubahan RAB', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'review_persetujuan', label: 'Review & Persetujuan', values: { free: N, starter: N, professional: Y, business: Y } },
+      { id: 'total_seat', label: 'Total Seat (termasuk Owner/Admin)', values: { free: T(String(PLAN_TOTAL_SEATS.free)), starter: T(String(PLAN_TOTAL_SEATS.starter)), professional: T(String(PLAN_TOTAL_SEATS.professional)), business: T(String(PLAN_TOTAL_SEATS.business)) } },
     ],
   },
 ];
 
-/** Ketentuan billing transparan (Spec v1.0 §4–§11), ditampilkan apa adanya. */
+/** Ketentuan billing transparan (Spec v1.0 §4–§11). Teks tampil dari kamus
+ *  landing.cmp_bill_<n> (urutan sama); string di sini = sumber teks id. */
 export const BILLING_TRANSPARENCY_POINTS: string[] = [
   'Paket Free berlaku selamanya — bukan uji coba berbatas waktu dan tidak memiliki tanggal kedaluwarsa.',
   'Paket Free menerima 100 kredit AI sekali di awal — bukan per bulan. Bila habis, kredit tidak terisi otomatis dan top-up tidak tersedia untuk paket Free. Pada paket Free, fitur AI yang aktif hanya Chat AI.',

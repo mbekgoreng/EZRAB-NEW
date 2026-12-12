@@ -128,15 +128,15 @@ ATURAN WAJIB:
  * tetap Indonesia) atau TRANSLATE (punya targetLanguage sendiri).
  */
 export function responseLanguageInstruction(
-  language: 'id' | 'en' | 'zh' | 'ms' | undefined,
+  language: 'id' | 'en' | 'zh' | 'ja' | undefined,
 ): string {
   switch (language) {
     case 'en':
       return '\n\nBAHASA JAWABAN: Tulis SELURUH jawaban dalam Bahasa Inggris (English) — bukan Bahasa Indonesia. Kutipan dari dokumen boleh tetap dalam bahasa aslinya, tetapi penjelasan, ringkasan, dan struktur jawaban memakai Bahasa Inggris.';
     case 'zh':
       return '\n\nBAHASA JAWABAN: Tulis SELURUH jawaban dalam Bahasa Mandarin Sederhana (Simplified Chinese, 简体中文) — bukan Bahasa Indonesia. Kutipan dari dokumen boleh tetap dalam bahasa aslinya, tetapi penjelasan, ringkasan, dan struktur jawaban memakai Bahasa Mandarin Sederhana.';
-    case 'ms':
-      return '\n\nBAHASA JAWABAN: Tulis SELURUH jawaban dalam Bahasa Melayu (Malay) — bukan Bahasa Indonesia. Kutipan dari dokumen boleh tetap dalam bahasa aslinya, tetapi penjelasan, ringkasan, dan struktur jawaban memakai Bahasa Melayu.';
+    case 'ja':
+      return '\n\nBAHASA JAWABAN: Tulis SELURUH jawaban dalam Bahasa Jepang (Japanese, 日本語) — bukan Bahasa Indonesia. Kutipan dari dokumen boleh tetap dalam bahasa aslinya, tetapi penjelasan, ringkasan, dan struktur jawaban memakai Bahasa Jepang.';
     case 'id':
     default:
       return '';

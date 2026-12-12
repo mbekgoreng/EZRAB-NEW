@@ -280,7 +280,7 @@ const diskusiKeys = [
   'cat_teknis', 'cat_jadwal', 'cat_umum', 'status_terbuka', 'status_menunggu', 'status_selesai',
   'vis_internal', 'vis_klien', 'conclusion', 'create_proposal', 'proposal_waiting', 'client_note',
 ];
-for (const lang of ['id', 'en', 'zh', 'ms'] as const) {
+for (const lang of ['id', 'en', 'zh', 'ja'] as const) {
   const block = (dictionaries[lang] as Record<string, unknown>).diskusi as Record<string, string> | undefined;
   check(`kamus ${lang} punya blok diskusi lengkap`, !!block && diskusiKeys.every((k) => typeof block[k] === 'string' && block[k].length > 0));
 }

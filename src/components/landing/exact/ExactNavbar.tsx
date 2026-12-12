@@ -7,7 +7,7 @@ import type { Lang } from '../../../i18n';
 import '../../../styles/exact-landing-nav-mobile.css';
 
 /** Singkatan bahasa untuk tombol pemilih bahasa (pola TopBar). */
-const LANG_SHORT: Record<Lang, string> = { id: 'ID', en: 'EN', zh: '中文', ms: 'MY' };
+const LANG_SHORT: Record<Lang, string> = { id: 'ID', en: 'EN', zh: '中文', ja: '日本' };
 
 interface ExactNavbarProps {
   onOpenAuth: (tab: 'masuk' | 'daftar') => void;
@@ -174,7 +174,7 @@ export const ExactNavbar: React.FC<ExactNavbarProps> = ({
         >
           <img
             src="/images/ez-logo.png"
-            alt="EZRAB - AI Construction Estimator"
+            alt={t('landing.alt_logo_nav')}
             className="ez-nav-brand-logo"
             fetchPriority="high"
             decoding="async"

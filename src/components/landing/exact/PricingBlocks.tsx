@@ -19,14 +19,15 @@ import {
  */
 
 const formatIdr = (n: number) => 'Rp' + n.toLocaleString('id-ID');
-const formatNum = (n: number) => n.toLocaleString('id-ID');
+const formatNum = (n: number, lang: string = 'id') =>
+  n.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US');
 
 interface PricingCardsProps {
   onOpenAuth: (tab?: 'masuk' | 'daftar') => void;
 }
 
 export const PricingCards: React.FC<PricingCardsProps> = ({ onOpenAuth }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   // Teks kartu paket diterjemahkan (tagline/bullet/CTA dari kamus landing.price_*).
   const PLAN_BULLETS: Record<PlanId, string[]> = {
     free: [t('landing.price_bullet_free_1'), t('landing.price_bullet_free_2'), t('landing.price_bullet_free_3'), t('landing.price_bullet_free_4')],
@@ -62,8 +63,8 @@ export const PricingCards: React.FC<PricingCardsProps> = ({ onOpenAuth }) => {
           </div>
           <div className="cred">
             {p.credits.kind === 'periodic'
-              ? `${formatNum(p.credits.credits)} ${t('landing.price_credits_month')}`
-              : `${formatNum(p.credits.credits)} ${t('landing.price_credits_once')}`}
+              ? `${formatNum(p.credits.credits, lang)} ${t('landing.price_credits_month')}`
+              : `${formatNum(p.credits.credits, lang)} ${t('landing.price_credits_once')}`}
           </div>
           <ul>
             {PLAN_BULLETS[id].map((b) => (
@@ -84,50 +85,65 @@ export const PricingCards: React.FC<PricingCardsProps> = ({ onOpenAuth }) => {
   );
 };
 
-const renderCell = (cell: PricingCell, planId: PlanId) => {
+type TFn = (key: string) => string;
+
+const renderCell = (cell: PricingCell, planId: PlanId, t: TFn, lang: string) => {
   switch (cell.t) {
     case 'yes':
-      return <span className="cmp-yes" role="img" aria-label="Tersedia">✓</span>;
+      return <span className="cmp-yes" role="img" aria-label={t('landing.cmp_yes')}>✓</span>;
     case 'limited':
-      return <span className="cmp-lim">✓ Terbatas</span>;
+      return <span className="cmp-lim">✓ {t('landing.cmp_limited')}</span>;
     case 'no':
-      return <span className="cmp-no" role="img" aria-label="Tidak tersedia">×</span>;
+      return <span className="cmp-no" role="img" aria-label={t('landing.cmp_no')}>×</span>;
     case 'text':
       return <span className="cmp-txt">{cell.v}</span>;
     case 'quota':
       return (
         <span className="cmp-txt">
-          <span className="cmp-yes" aria-hidden="true">✓</span> {cell.v}
+          <span className="cmp-yes" aria-hidden="true">✓</span>{' '}
+          {formatNum(cell.n, lang)}{t(cell.per === 'month' ? 'landing.cmp_per_month' : 'landing.cmp_per_cycle')}
         </span>
       );
+    case 'unlimited':
+      return <span className="cmp-txt">{t('landing.cmp_unlimited')}</span>;
+    case 'once':
+      return <span className="cmp-txt">{formatNum(cell.n, lang)} {t('landing.cmp_once')}</span>;
     case 'projects': {
       const limit = PLAN_DEFINITIONS[planId].projectLimit;
-      return <span className="cmp-txt">{limit === null ? 'Tanpa batas' : formatNum(limit)}</span>;
+      return <span className="cmp-txt">{limit === null ? t('landing.cmp_unlimited') : formatNum(limit, lang)}</span>;
     }
     case 'credits': {
       const c = PLAN_DEFINITIONS[planId].credits;
-      return <span className="cmp-txt">{c.kind === 'periodic' ? `${formatNum(c.credits)}/bulan` : `${formatNum(c.credits)} (sekali)`}</span>;
+      return (
+        <span className="cmp-txt">
+          {c.kind === 'periodic'
+            ? `${formatNum(c.credits, lang)}${t('landing.cmp_per_month')}`
+            : `${formatNum(c.credits, lang)} ${t('landing.cmp_once')}`}
+        </span>
+      );
     }
   }
 };
 
-export const PricingComparison: React.FC = () => (
+export const PricingComparison: React.FC = () => {
+  const { t, lang } = useI18n();
+  return (
   <div className="cmp-wrap" id="banding-fitur">
-    <h3 className="cmp-title">Perbandingan fitur lengkap</h3>
+    <h3 className="cmp-title">{t('landing.cmp_title')}</h3>
     <p className="cmp-legend">
-      <span><b className="cmp-yes">✓</b> Tersedia</span>
-      <span><b className="cmp-lim">✓ Terbatas</b> Tersedia dengan batasan</span>
-      <span><b className="cmp-no">×</b> Tidak tersedia</span>
+      <span><b className="cmp-yes">✓</b> {t('landing.cmp_yes')}</span>
+      <span><b className="cmp-lim">✓ {t('landing.cmp_limited')}</b> {t('landing.cmp_limited_desc')}</span>
+      <span><b className="cmp-no">×</b> {t('landing.cmp_no')}</span>
     </p>
     <div className="cmp-scroll">
-      <table className="cmp" aria-label="Perbandingan fitur paket EZRAB">
+      <table className="cmp" aria-label={t('landing.cmp_table_aria')}>
         <thead>
           <tr>
-            <th scope="col">Fitur</th>
+            <th scope="col">{t('landing.cmp_feature')}</th>
             {PLAN_IDS.map((id) => (
               <th scope="col" key={id} className={id === 'professional' ? 'cmp-pop' : undefined}>
                 {PLAN_DISPLAY_NAME[id]}
-                <small>{formatIdr(PLAN_DEFINITIONS[id].monthlyPriceIdr)}{PLAN_DEFINITIONS[id].monthlyPriceIdr > 0 ? '/bln' : ''}</small>
+                <small>{formatIdr(PLAN_DEFINITIONS[id].monthlyPriceIdr)}{PLAN_DEFINITIONS[id].monthlyPriceIdr > 0 ? t('landing.price_per_month') : ''}</small>
               </th>
             ))}
           </tr>
@@ -135,21 +151,21 @@ export const PricingComparison: React.FC = () => (
         {PRICING_CATEGORIES.map((cat) => (
           <tbody key={cat.id}>
             <tr className="cmp-cat">
-              <th colSpan={PLAN_IDS.length + 1} scope="colgroup">{cat.title}</th>
+              <th colSpan={PLAN_IDS.length + 1} scope="colgroup">{t(`landing.cmp_cat_${cat.id}_title`)}</th>
             </tr>
             {cat.rows.map((row) => (
-              <tr key={row.label}>
-                <th scope="row">{row.label}</th>
+              <tr key={row.id}>
+                <th scope="row">{t(`landing.cmp_row_${row.id}`)}</th>
                 {PLAN_IDS.map((id) => (
                   <td key={id} className={id === 'professional' ? 'cmp-pop' : undefined}>
-                    {renderCell(row.values[id], id)}
+                    {renderCell(row.values[id], id, t, lang)}
                   </td>
                 ))}
               </tr>
             ))}
             {cat.note && (
               <tr className="cmp-note">
-                <td colSpan={PLAN_IDS.length + 1}>{cat.note}</td>
+                <td colSpan={PLAN_IDS.length + 1}>{t(`landing.cmp_cat_${cat.id}_note`)}</td>
               </tr>
             )}
           </tbody>
@@ -157,12 +173,13 @@ export const PricingComparison: React.FC = () => (
       </table>
     </div>
     <div className="bill-notes">
-      <h4>Ketentuan billing yang transparan</h4>
+      <h4>{t('landing.cmp_billing_title')}</h4>
       <ul>
-        {BILLING_TRANSPARENCY_POINTS.map((point) => (
-          <li key={point}>{point}</li>
+        {BILLING_TRANSPARENCY_POINTS.map((point, i) => (
+          <li key={point}>{t(`landing.cmp_bill_${i + 1}`)}</li>
         ))}
       </ul>
     </div>
   </div>
-);
+  );
+};

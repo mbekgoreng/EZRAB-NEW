@@ -13,9 +13,9 @@ import { dictionaries } from './dictionaries';
  * - 'id'  : Bahasa Indonesia (default)
  * - 'en'  : English
  * - 'zh'  : 简体中文 (Mandarin Sederhana)
- * - 'ms'  : Bahasa Melayu
+ * - 'ja'  : 日本語 (Bahasa Jepang)
  */
-export type Lang = 'id' | 'en' | 'zh' | 'ms';
+export type Lang = 'id' | 'en' | 'zh' | 'ja';
 
 /** Kunci penyimpanan bahasa di localStorage. */
 export const LANG_STORAGE_KEY = 'ezrab_lang_v1';
@@ -24,11 +24,11 @@ export const LANG_STORAGE_KEY = 'ezrab_lang_v1';
 export const LANG_OPTIONS: Array<{ id: Lang; nativeName: string }> = [
   { id: 'id', nativeName: 'Indonesia' },
   { id: 'en', nativeName: 'English' },
+  { id: 'ja', nativeName: '日本語' },
   { id: 'zh', nativeName: '简体中文' },
-  { id: 'ms', nativeName: 'Melayu' },
 ];
 
-const VALID_LANGS: Lang[] = ['id', 'en', 'zh', 'ms'];
+const VALID_LANGS: Lang[] = ['id', 'en', 'zh', 'ja'];
 
 const readStoredLang = (): Lang => {
   try {
@@ -132,10 +132,17 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   // Sinkronkan atribut lang pada <html> agar screen reader & STT mengenali bahasa aktif.
+  // Judul tab + meta description ikut bahasa terpilih (index.html statis
+  // Indonesia tetap jadi fallback awal sebelum bundle termuat).
   useEffect(() => {
-    const htmlLang: Record<Lang, string> = { id: 'id', en: 'en', zh: 'zh-CN', ms: 'ms' };
+    const htmlLang: Record<Lang, string> = { id: 'id', en: 'en', zh: 'zh-CN', ja: 'ja' };
     try {
       document.documentElement.lang = htmlLang[lang];
+      const title = resolveKey(dictionaries[lang], 'landing.meta_title');
+      if (title) document.title = title;
+      const desc = resolveKey(dictionaries[lang], 'landing.meta_description');
+      const meta = document.querySelector('meta[name="description"]');
+      if (desc && meta) meta.setAttribute('content', desc);
     } catch {
       /* abaikan */
     }

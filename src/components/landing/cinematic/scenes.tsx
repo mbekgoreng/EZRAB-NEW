@@ -1,9 +1,7 @@
 import React, { memo } from 'react';
 import { DashboardMock } from './DashboardMock';
+import { useI18n } from '../../../i18n';
 import {
-  DEMO_BADGE,
-  DEMO_PROJECT_NAME,
-  demoAiEstimateSteps,
   demoCurveS,
   demoProjects,
   demoRabItems,
@@ -23,6 +21,46 @@ const fade = (p: number, a: number, b: number): React.CSSProperties => ({
   transition: 'none',
 });
 
+/** Kunci kamus nama item RAB demo per indeks demoRabItems/demoRabRows. */
+const RAB_ITEM_KEYS = [
+  'landing.frame_rab_item1', 'landing.frame_rab_item2', 'landing.frame_rab_item3',
+  'landing.frame_rab_item4', 'landing.frame_rab_item5', 'landing.frame_rab_item6',
+  'landing.frame_rab_item7', 'landing.frame_rab_item8', 'landing.frame_rab_item9',
+  'landing.frame_rab_item10',
+] as const;
+
+const STATUS_KEYS: Record<string, string> = {
+  Aktif: 'landing.frame_status_active',
+  Draft: 'landing.frame_status_draft',
+  Selesai: 'landing.frame_status_done',
+};
+
+const PROJECT_NAME_KEYS: Record<string, string> = {
+  'demo-p1': 'landing.frame_proj1_name',
+  'demo-p2': 'landing.frame_proj2_name',
+  'demo-p3': 'landing.frame_proj3_name',
+};
+
+const RESOURCE_NAME_KEYS: Record<string, string> = {
+  Pekerja: 'landing.frame_res_worker',
+  Mandor: 'landing.frame_res_foreman',
+  'Papan bouwplank': 'landing.frame_res_bouwplank',
+};
+
+const RESOURCE_KIND_KEYS: Record<string, string> = {
+  Material: 'landing.frame_res_material',
+  Upah: 'landing.frame_res_wage',
+  Alat: 'landing.frame_res_tool',
+};
+
+const UNIT_KEYS: Record<string, string> = {
+  hari: 'landing.frame_unit_day',
+  zak: 'landing.frame_unit_bag',
+  bh: 'landing.frame_unit_piece',
+  btg: 'landing.frame_unit_bar',
+  paket: 'landing.frame_unit_package',
+};
+
 interface SceneProps {
   progress: number;
   reduced: boolean;
@@ -32,14 +70,15 @@ interface SceneProps {
 /* S1 — Project Intelligence                                           */
 /* ------------------------------------------------------------------ */
 export const SceneProjectIntelligence: React.FC<SceneProps> = memo(({ progress, reduced }) => {
+  const { t, lang } = useI18n();
   const p = reduced ? 1 : progress;
   const selected = seg(p, 0.25, 0.45) > 0.5;
   const detailIn = seg(p, 0.5, 0.75);
   return (
     <DashboardMock activeMenuId="proyek">
       <div className="ch-scene-head">
-        <h3>Proyek</h3>
-        <span className="ch-demo-chip">{DEMO_BADGE}</span>
+        <h3>{t('landing.frame_nav_projects')}</h3>
+        <span className="ch-demo-chip">{t('landing.frame_demo_badge')}</span>
       </div>
       <div className="ch-project-cards">
         {demoProjects.map((proj, i) => (
@@ -49,9 +88,9 @@ export const SceneProjectIntelligence: React.FC<SceneProps> = memo(({ progress, 
             style={fade(p, 0.05 + i * 0.12, 0.2 + i * 0.12)}
           >
             <div className="ch-project-card-top">
-              <strong>{proj.name}</strong>
+              <strong>{t(PROJECT_NAME_KEYS[proj.id] ?? proj.name)}</strong>
               <span className={`ch-status ch-status--${proj.status === 'Aktif' ? 'active' : proj.status === 'Selesai' ? 'done' : 'draft'}`}>
-                {proj.status}
+                {t(STATUS_KEYS[proj.status] ?? proj.status)}
               </span>
             </div>
             <p className="ch-muted">{proj.location}</p>
@@ -63,14 +102,14 @@ export const SceneProjectIntelligence: React.FC<SceneProps> = memo(({ progress, 
       </div>
       <div className="ch-project-detail" style={{ opacity: detailIn, pointerEvents: detailIn > 0.5 ? 'auto' : 'none' }}>
         <div className="ch-detail-banner" style={fade(p, 0.55, 0.7)}>
-          <strong>{DEMO_PROJECT_NAME}</strong>
-          <span className="ch-muted">Ringkasan proyek terpilih — {DEMO_BADGE.toLowerCase()}</span>
+          <strong>{t('landing.frame_proj1_name')}</strong>
+          <span className="ch-muted">{t('landing.frame_selected_summary')}</span>
         </div>
         <div className="ch-kpi-row">
           {[
-            { label: 'Item RAB', value: String(demoRabRows.length) },
-            { label: 'Volume beton', value: formatVolume(demoRabRows[1].volume, 'm³') },
-            { label: 'Subtotal contoh', value: formatRupiah(demoSubtotal) },
+            { label: t('landing.frame_kpi_rab_items'), value: String(demoRabRows.length) },
+            { label: t('landing.frame_kpi_concrete_volume'), value: formatVolume(demoRabRows[1].volume, 'm³', lang) },
+            { label: t('landing.frame_kpi_example_subtotal'), value: formatRupiah(demoSubtotal) },
           ].map((kpi, i) => (
             <div key={kpi.label} className="ch-kpi" style={fade(p, 0.6 + i * 0.1, 0.72 + i * 0.1)}>
               <span className="ch-kpi-value">{kpi.value}</span>
@@ -88,6 +127,7 @@ SceneProjectIntelligence.displayName = 'SceneProjectIntelligence';
 /* S2 — AI Estimate                                                    */
 /* ------------------------------------------------------------------ */
 export const SceneAiEstimate: React.FC<SceneProps> = memo(({ progress, reduced }) => {
+  const { t, lang } = useI18n();
   const p = reduced ? 1 : progress;
   const stepActive = p < 0.35 ? 0 : p < 0.6 ? 1 : 2;
   const rowsVisible = Math.floor(seg(p, 0.6, 0.95) * (demoRabRows.length + 0.999));
@@ -95,18 +135,18 @@ export const SceneAiEstimate: React.FC<SceneProps> = memo(({ progress, reduced }
     <DashboardMock activeMenuId="ded-estimate-ai">
       <div className="ch-scene-head">
         <h3>AI Estimate</h3>
-        <span className="ch-demo-chip">{DEMO_BADGE}</span>
+        <span className="ch-demo-chip">{t('landing.frame_demo_badge')}</span>
       </div>
       <div className="ch-ai-form" style={fade(p, 0.05, 0.2)}>
-        <span className="ch-muted">Tipe proyek</span>
+        <span className="ch-muted">{t('landing.frame_project_type')}</span>
         <div className="ch-chip-row">
-          <span className="ch-type-chip is-picked">Rumah tinggal</span>
-          <span className="ch-type-chip">Ruko</span>
-          <span className="ch-type-chip">Gedung</span>
+          <span className="ch-type-chip is-picked">{t('landing.frame_type_house')}</span>
+          <span className="ch-type-chip">{t('landing.frame_type_shophouse')}</span>
+          <span className="ch-type-chip">{t('landing.frame_type_building')}</span>
         </div>
       </div>
       <ol className="ch-ai-steps">
-        {demoAiEstimateSteps.map((step, i) => (
+        {[t('landing.frame_ai_step1'), t('landing.frame_ai_step2'), t('landing.frame_ai_step3')].map((step, i) => (
           <li
             key={step}
             className={`ch-ai-step${i < stepActive ? ' is-done' : i === stepActive ? ' is-active' : ''}`}
@@ -122,25 +162,25 @@ export const SceneAiEstimate: React.FC<SceneProps> = memo(({ progress, reduced }
         <table className="ch-mini-table">
           <thead>
             <tr>
-              <th>Pekerjaan</th>
-              <th>Vol.</th>
-              <th>Subtotal contoh</th>
+              <th>{t('landing.frame_th_work')}</th>
+              <th>{t('landing.frame_th_volume')}</th>
+              <th>{t('landing.frame_th_example_subtotal')}</th>
             </tr>
           </thead>
           <tbody>
             {demoRabRows.map((row, i) => (
               <tr key={row.code} style={{ opacity: i < rowsVisible ? 1 : 0 }}>
                 <td>
-                  <span className="ch-code">{row.code}</span> {row.name}
+                  <span className="ch-code">{row.code}</span> {t(RAB_ITEM_KEYS[i])}
                 </td>
-                <td>{formatVolume(row.volume, row.unit)}</td>
+                <td>{formatVolume(row.volume, UNIT_KEYS[row.unit] ? t(UNIT_KEYS[row.unit]) : row.unit, lang)}</td>
                 <td>{formatRupiah(row.subtotal)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="ch-honest-caption">Simulasi tampilan — bukan panggilan AI sungguhan.</p>
+      <p className="ch-honest-caption">{t('landing.frame_caption_ai_sim')}</p>
     </DashboardMock>
   );
 });
@@ -149,12 +189,14 @@ SceneAiEstimate.displayName = 'SceneAiEstimate';
 /* ------------------------------------------------------------------ */
 /* S3 — DED & AI Dokumen                                               */
 /* ------------------------------------------------------------------ */
-const BlueprintThumb: React.FC<{ active: boolean; page: number }> = ({ active, page }) => (
+const BlueprintThumb: React.FC<{ active: boolean; page: number }> = ({ active, page }) => {
+  const { t } = useI18n();
+  return (
   <svg
     viewBox="0 0 80 100"
     className={`ch-doc-thumb${active ? ' is-active' : ''}`}
     role="img"
-    aria-label={`Halaman ${page}`}
+    aria-label={`${t('landing.frame_page')} ${page}`}
   >
     <rect x="4" y="4" width="72" height="92" fill={active ? '#DBEAFE' : '#F1F5F9'} stroke="#2563EB" strokeWidth="1.5" />
     <rect x="12" y="14" width="56" height="30" fill="none" stroke="#2563EB" strokeWidth="1" strokeDasharray="4 3" />
@@ -162,23 +204,25 @@ const BlueprintThumb: React.FC<{ active: boolean; page: number }> = ({ active, p
     <line x1="12" y1="68" x2="52" y2="68" stroke="#94A3B8" strokeWidth="1.5" />
     <line x1="12" y1="78" x2="60" y2="78" stroke="#94A3B8" strokeWidth="1.5" />
     <text x="40" y="92" textAnchor="middle" fontSize="9" fill="#475569">
-      Hlm {page}
+      {t('landing.frame_page_short')} {page}
     </text>
   </svg>
-);
+  );
+};
 
 export const SceneDedDokumen: React.FC<SceneProps> = memo(({ progress, reduced }) => {
+  const { t } = useI18n();
   const p = reduced ? 1 : progress;
   const activePage = p < 0.33 ? 1 : p < 0.66 ? 2 : 3;
   return (
     <DashboardMock activeMenuId="ai-document">
       <div className="ch-scene-head">
-        <h3>AI Dokumen</h3>
-        <span className="ch-demo-chip">{DEMO_BADGE}</span>
+        <h3>{t('landing.cine_scene_ai_dokumen')}</h3>
+        <span className="ch-demo-chip">{t('landing.frame_demo_badge')}</span>
       </div>
       <div className="ch-doc-layout">
         <div className="ch-doc-viewer" style={fade(p, 0.05, 0.2)}>
-          <p className="ch-muted">DED_Rumah-Tipe36.pdf — {DEMO_BADGE.toLowerCase()}</p>
+          <p className="ch-muted">{t('landing.frame_doc_file_line')}</p>
           <div className="ch-doc-thumbs">
             {[1, 2, 3].map((page) => (
               <BlueprintThumb key={page} page={page} active={page === activePage} />
@@ -187,22 +231,22 @@ export const SceneDedDokumen: React.FC<SceneProps> = memo(({ progress, reduced }
         </div>
         <div className="ch-doc-analysis">
           {[
-            { page: 1, text: 'Denah tipe 36 — 2 kamar tidur, 1 kamar mandi.' },
-            { page: 2, text: 'Pondasi batu kali, sloof 15/30, kolom 15/15.' },
-            { page: 3, text: 'Rencana atap pelana, rangka baja ringan.' },
+            { page: 1, text: t('landing.frame_doc_analysis1') },
+            { page: 2, text: t('landing.frame_doc_analysis2') },
+            { page: 3, text: t('landing.frame_doc_analysis3') },
           ].map((item, i) => (
             <div
               key={item.page}
               className={`ch-analysis-item${item.page === activePage ? ' is-active' : ''}`}
               style={fade(p, 0.25 + i * 0.15, 0.38 + i * 0.15)}
             >
-              <span className="ch-page-marker">[Halaman {item.page}]</span>
+              <span className="ch-page-marker">[{t('landing.frame_page')} {item.page}]</span>
               <p>{item.text}</p>
             </div>
           ))}
         </div>
       </div>
-      <p className="ch-honest-caption">Dokumen contoh — hasil analisis ilustratif, bukan OCR sungguhan.</p>
+      <p className="ch-honest-caption">{t('landing.frame_caption_doc_example')}</p>
     </DashboardMock>
   );
 });
@@ -212,6 +256,9 @@ SceneDedDokumen.displayName = 'SceneDedDokumen';
 /* S4 — QTO & Kalkulasi Volume                                         */
 /* ------------------------------------------------------------------ */
 export const SceneQtoVolume: React.FC<SceneProps> = memo(({ progress, reduced }) => {
+  const { t, lang } = useI18n();
+  const dec = (n: number): string =>
+    n.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const p = reduced ? 1 : progress;
   // Animate pondasi dims: panjang 16 → 18.75, lebar 0.50 → 0.60, tinggi 0.80 tetap
   const dimT = seg(p, 0.1, 0.55);
@@ -224,33 +271,33 @@ export const SceneQtoVolume: React.FC<SceneProps> = memo(({ progress, reduced })
   return (
     <DashboardMock activeMenuId="kalkulator-volume">
       <div className="ch-scene-head">
-        <h3>Kalkulator Volume</h3>
-        <span className="ch-demo-chip">{DEMO_BADGE}</span>
+        <h3>{t('landing.bento_calc_t')}</h3>
+        <span className="ch-demo-chip">{t('landing.frame_demo_badge')}</span>
       </div>
       <div className="ch-qto-panel" style={fade(p, 0.05, 0.2)}>
-        <p className="ch-muted">Pondasi batu kali — dimensi (m)</p>
+        <p className="ch-muted">{t('landing.frame_qto_panel_title')}</p>
         <div className="ch-qto-inputs">
           {[
-            { label: 'Panjang', value: panjang },
-            { label: 'Lebar', value: lebar },
-            { label: 'Tinggi', value: tinggi },
+            { label: t('landing.frame_dim_length'), value: panjang },
+            { label: t('landing.frame_dim_width'), value: lebar },
+            { label: t('landing.frame_dim_height'), value: tinggi },
           ].map((f) => (
             <label key={f.label} className="ch-qto-field">
               <span>{f.label}</span>
-              <strong>{f.value.toFixed(2)}</strong>
+              <strong>{dec(f.value)}</strong>
             </label>
           ))}
         </div>
         <p className="ch-qto-formula">
-          V = p × l × t = {panjang.toFixed(2)} × {lebar.toFixed(2)} × {tinggi.toFixed(2)}
+          V = p × l × t = {dec(panjang)} × {dec(lebar)} × {dec(tinggi)}
         </p>
         <p className="ch-qto-result">
-          Volume = <strong>{volume.toFixed(2)} m³</strong>
+          {t('landing.frame_volume_label')} = <strong>{dec(volume)} m³</strong>
         </p>
       </div>
       <div className="ch-qto-send" style={{ opacity: sentFlash }}>
         <span className={`ch-send-btn${sent ? ' is-sent' : ''}`}>
-          {sent ? '✓ Terkirim ke RAB' : 'Kirim ke RAB'}
+          {sent ? t('landing.frame_sent_to_rab') : t('landing.frame_send_to_rab')}
         </span>
       </div>
       {sent && (
@@ -258,9 +305,9 @@ export const SceneQtoVolume: React.FC<SceneProps> = memo(({ progress, reduced })
           <tbody>
             <tr>
               <td>
-                <span className="ch-code">{demoRabItems[2].code}</span> {demoRabItems[2].name}
+                <span className="ch-code">{demoRabItems[2].code}</span> {t(RAB_ITEM_KEYS[2])}
               </td>
-              <td>{formatVolume(demoRabRows[2].volume, 'm³')}</td>
+              <td>{formatVolume(demoRabRows[2].volume, 'm³', lang)}</td>
               <td>{formatRupiah(demoRabRows[2].subtotal)}</td>
             </tr>
           </tbody>
@@ -275,22 +322,23 @@ SceneQtoVolume.displayName = 'SceneQtoVolume';
 /* S5 — AHSP & RAB                                                     */
 /* ------------------------------------------------------------------ */
 export const SceneAhspRab: React.FC<SceneProps> = memo(({ progress, reduced }) => {
+  const { t, lang } = useI18n();
   const p = reduced ? 1 : progress;
   const expanded = seg(p, 0.3, 0.5) > 0.5;
   const showTotal = seg(p, 0.72, 0.9);
   return (
     <DashboardMock activeMenuId="rab-estimasi">
       <div className="ch-scene-head">
-        <h3>RAB &amp; Estimasi</h3>
-        <span className="ch-demo-chip">{DEMO_BADGE}</span>
+        <h3>{t('landing.frame_nav_rab_estimate')}</h3>
+        <span className="ch-demo-chip">{t('landing.frame_demo_badge')}</span>
       </div>
       <table className="ch-mini-table ch-rab-table">
         <thead>
           <tr>
-            <th>Kode AHSP</th>
-            <th>Pekerjaan</th>
-            <th>Vol.</th>
-            <th>Subtotal</th>
+            <th>{t('landing.frame_th_ahsp_code')}</th>
+            <th>{t('landing.frame_th_work')}</th>
+            <th>{t('landing.frame_th_volume')}</th>
+            <th>{t('landing.frame_th_subtotal')}</th>
           </tr>
         </thead>
         <tbody>
@@ -300,8 +348,8 @@ export const SceneAhspRab: React.FC<SceneProps> = memo(({ progress, reduced }) =
                 <td>
                   <span className="ch-code">{row.code}</span>
                 </td>
-                <td>{row.name}</td>
-                <td>{formatVolume(row.volume, row.unit)}</td>
+                <td>{t(RAB_ITEM_KEYS[i])}</td>
+                <td>{formatVolume(row.volume, UNIT_KEYS[row.unit] ? t(UNIT_KEYS[row.unit]) : row.unit, lang)}</td>
                 <td>{formatRupiah(row.subtotal)}</td>
               </tr>
               {i === 0 && expanded && (
@@ -310,7 +358,7 @@ export const SceneAhspRab: React.FC<SceneProps> = memo(({ progress, reduced }) =
                     <div className="ch-breakdown" style={fade(p, 0.32, 0.48)}>
                       {demoRabItems[0].resources.map((r) => (
                         <span key={r.name} className={`ch-res ch-res--${r.kind === 'Material' ? 'mat' : r.kind === 'Upah' ? 'wage' : 'tool'}`}>
-                          {r.kind}: {r.name} × {r.coef} {r.unit}
+                          {t(RESOURCE_KIND_KEYS[r.kind] ?? r.kind)}: {RESOURCE_NAME_KEYS[r.name] ? t(RESOURCE_NAME_KEYS[r.name]) : r.name} × {r.coef} {UNIT_KEYS[r.unit] ? t(UNIT_KEYS[r.unit]) : r.unit}
                         </span>
                       ))}
                     </div>
@@ -322,10 +370,10 @@ export const SceneAhspRab: React.FC<SceneProps> = memo(({ progress, reduced }) =
         </tbody>
       </table>
       <div className="ch-total-band" style={{ opacity: showTotal }}>
-        <span>Subtotal {demoRabRows.length} item</span>
+        <span>{t('landing.frame_subtotal_items')} {demoRabRows.length} {t('landing.frame_item_unit')}</span>
         <strong>{formatRupiah(demoSubtotal)}</strong>
       </div>
-      <p className="ch-honest-caption">Harga contoh (bukan harga resmi) — untuk keperluan demonstrasi.</p>
+      <p className="ch-honest-caption">{t('landing.frame_caption_example_price')}</p>
     </DashboardMock>
   );
 });
@@ -348,6 +396,7 @@ function curvePath(points: number[]): string {
 }
 
 export const SceneLaporanKurvaS: React.FC<SceneProps> = memo(({ progress, reduced }) => {
+  const { t } = useI18n();
   const p = reduced ? 1 : progress;
   const drawT = seg(p, 0.1, 0.75);
   const d = curvePath(demoCurveS);
@@ -355,11 +404,11 @@ export const SceneLaporanKurvaS: React.FC<SceneProps> = memo(({ progress, reduce
   return (
     <DashboardMock activeMenuId="laporan">
       <div className="ch-scene-head">
-        <h3>Laporan — Kurva S</h3>
-        <span className="ch-demo-chip">{DEMO_BADGE}</span>
+        <h3>{t('landing.frame_reports_curve')}</h3>
+        <span className="ch-demo-chip">{t('landing.frame_demo_badge')}</span>
       </div>
       <div className="ch-curve-wrap" style={fade(p, 0.05, 0.2)}>
-        <svg viewBox={`0 0 ${CURVE_W} ${CURVE_H}`} className="ch-curve" role="img" aria-label="Kurva S demonstrasi">
+        <svg viewBox={`0 0 ${CURVE_W} ${CURVE_H}`} className="ch-curve" role="img" aria-label={t('landing.alt_kurva_s_demo')}>
           {[0, 25, 50, 75, 100].map((g) => {
             const y = CURVE_H - 16 - (g / 100) * (CURVE_H - 36);
             return (
@@ -396,13 +445,13 @@ export const SceneLaporanKurvaS: React.FC<SceneProps> = memo(({ progress, reduce
             );
           })}
         </svg>
-        <p className="ch-muted ch-curve-note">Bobot kumulatif rencana — {DEMO_BADGE.toLowerCase()}</p>
+        <p className="ch-muted ch-curve-note">{t('landing.frame_curve_note')}</p>
       </div>
       <div className="ch-kpi-row">
         {[
-          { label: 'Subtotal contoh', value: formatRupiah(demoSubtotal) },
-          { label: 'Item terverifikasi', value: `${demoRabRows.length} item` },
-          { label: 'Progres rencana', value: '100%' },
+          { label: t('landing.frame_kpi_example_subtotal'), value: formatRupiah(demoSubtotal) },
+          { label: t('landing.frame_kpi_verified_items'), value: `${demoRabRows.length} ${t('landing.frame_item_unit')}` },
+          { label: t('landing.frame_kpi_planned_progress'), value: '100%' },
         ].map((kpi, i) => (
           <div key={kpi.label} className="ch-kpi" style={fade(p, 0.55 + i * 0.12, 0.68 + i * 0.12)}>
             <span className="ch-kpi-value">{kpi.value}</span>

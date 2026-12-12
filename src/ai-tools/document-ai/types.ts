@@ -12,7 +12,7 @@ export type DocAiMode = 'SUMMARY' | 'QA' | 'EXTRACT' | 'COMPARE' | 'CHAT' | 'CHE
  *  ANALISIS (SUMMARY/QA/CHAT/EXTRACT/COMPARE/CHECKLIST) — DRAFT tetap
  *  berbahasa Indonesia (dokumen resmi konstruksi Indonesia),
  *  TRANSLATE memakai targetLanguage-nya sendiri. */
-export type DocAiResponseLanguage = 'id' | 'en' | 'zh' | 'ms';
+export type DocAiResponseLanguage = 'id' | 'en' | 'zh' | 'ja';
 
 export type ChatTurn = { role: 'user' | 'ai'; text: string };
 

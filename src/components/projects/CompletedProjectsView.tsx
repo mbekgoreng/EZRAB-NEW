@@ -102,7 +102,7 @@ export const CompletedProjectsView: React.FC<CompletedProjectsViewProps> = ({
       id: 'Buat BAST di Dokumen Proyek',
       en: 'Create BAST in Project Documents',
       zh: '在项目文件中创建 BAST',
-      ms: 'Buat BAST di Dokumen Projek',
+      ja: 'プロジェクト文書でBASTを作成',
     })[lang] ?? 'Buat BAST di Dokumen Proyek';
 
   const handleOpenBastDocs = (proj: Project) => {

@@ -37,7 +37,7 @@ interface EzrabAiDashboardViewClassicProps {
 
 /** BCP47 locale untuk bahasa antarmuka yang sedang aktif. */
 const localeForLang = (lang: string): string =>
-  ({ id: 'id-ID', en: 'en-US', zh: 'zh-CN', ms: 'ms-MY' } as Record<string, string>)[lang] ?? 'id-ID';
+  ({ id: 'id-ID', en: 'en-US', zh: 'zh-CN', ja: 'ja-JP' } as Record<string, string>)[lang] ?? 'id-ID';
 
 const formatProjectDate = (dateStr: string | undefined, lang: string): string => {
   if (!dateStr) return '-';

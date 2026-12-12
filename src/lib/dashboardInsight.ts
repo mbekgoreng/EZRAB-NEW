@@ -26,8 +26,8 @@ export function unpricedInsightText(count: number, lang: string): string {
       return `${count} RAB items across your projects do not have an official price yet — still reference prices or unfilled.`;
     case 'zh':
       return `您所有项目中共有 ${count} 个 RAB 条目尚无正式价格——仍为参考价格或未填写。`;
-    case 'ms':
-      return `${count} item RAB merentas projek anda belum mempunyai harga rasmi — masih harga rujukan atau belum diisi.`;
+    case 'ja':
+      return `すべてのプロジェクトで ${count} 件の RAB 項目にまだ正式価格がありません — 参考価格のままか未入力です。`;
     default:
       return `${count} item RAB di proyek Anda belum memiliki harga resmi — masih harga referensi atau belum terisi.`;
   }
@@ -47,8 +47,8 @@ export function unpricedAnalysisPrompt(count: number, lang: string): string {
       return `${count} RAB items across my projects do not have an official price yet — still reference prices or unfilled. Analyze which items have the biggest impact on the total estimate and suggest price-verification steps for each.`;
     case 'zh':
       return `我所有项目中共有 ${count} 个 RAB 条目尚无正式价格——仍为参考价格或未填写。请分析哪些条目对总估算影响最大，并为每条目建议价格核实步骤。`;
-    case 'ms':
-      return `${count} item RAB merentas projek saya belum mempunyai harga rasmi — masih harga rujukan atau belum diisi. Analisis item mana yang paling memberi kesan kepada jumlah anggaran dan cadangkan langkah pengesahan harga untuk setiap satu.`;
+    case 'ja':
+      return `私のすべてのプロジェクトで ${count} 件の RAB 項目にまだ正式価格がありません — 参考価格のままか未入力です。合計見積への影響が大きい項目を分析し、各項目の価格確認手順を提案してください。`;
     default:
       return `${count} item RAB di proyek saya belum memiliki harga resmi — masih harga referensi atau belum terisi. Analisis item mana yang paling berdampak pada total estimasi dan sarankan langkah verifikasi harga untuk masing-masing.`;
   }

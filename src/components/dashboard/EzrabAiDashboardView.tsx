@@ -41,7 +41,7 @@ interface EzrabAiDashboardViewProps {
 
 /** BCP47 locale untuk bahasa antarmuka yang sedang aktif. */
 const localeForLang = (lang: string): string =>
-  ({ id: 'id-ID', en: 'en-US', zh: 'zh-CN', ms: 'ms-MY' } as Record<string, string>)[lang] ?? 'id-ID';
+  ({ id: 'id-ID', en: 'en-US', zh: 'zh-CN', ja: 'ja-JP' } as Record<string, string>)[lang] ?? 'id-ID';
 
 /** Tanggal panjang mengikuti bahasa antarmuka, mis. "Rabu, 14 Oktober 2026". */
 const formatDateLong = (d: Date, lang: string): string =>

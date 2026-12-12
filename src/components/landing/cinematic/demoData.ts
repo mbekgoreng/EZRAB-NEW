@@ -226,5 +226,6 @@ export const demoAiEstimateSteps = [
 export const formatRupiah = (n: number): string =>
   'Rp' + Math.round(n).toLocaleString('id-ID');
 
-export const formatVolume = (n: number, unit: string): string =>
-  `${n.toLocaleString('id-ID', { maximumFractionDigits: 2 })} ${unit}`;
+/** Volume demo mengikuti format angka bahasa aktif (id: 5,7 — en/ja/zh: 5.7). */
+export const formatVolume = (n: number, unit: string, lang: string = 'id'): string =>
+  `${n.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 2 })} ${unit}`;

@@ -28,7 +28,10 @@ const formatNum = (n: number) => n.toLocaleString('id-ID');
  * Semua ilustrasi adalah SIMULASI animasi CSS — diberi label sebagai ilustrasi.
  */
 export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, onOpenFaq, onOpenPricing }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  // Desimal mock showcase mengikuti bahasa (id: 12,40 — en/ja/zh: 12.40).
+  const dec = (n: number): string =>
+    n.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // Animasi transisi: teks & gambar muncul berjenjang (fade + naik) saat
   // masuk viewport. Kelas .rv/.rv-on diatur di landing-ai-showcase.css;
   // prefers-reduced-motion menonaktifkannya dari sisi CSS.
@@ -123,7 +126,7 @@ export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, 
       </div></div>
       <div><div className="win"><div className="win-head"><span className="dot" style={{background: '#F87171'}}></span><span className="dot" style={{background: '#FBBF24'}}></span><span className="dot" style={{background: '#34D399'}}></span><span className="win-title">{t('landing.ded_win_title')}</span></div><div className="sim sim-ded" style={{borderRadius: '0 0 19px 19px', overflow: 'hidden'}}>
       <div className="planbox simfade12">
-      <svg viewBox="0 0 340 236" style={{width: '100%', display: 'block'}} role="img" aria-label="Denah lantai 1">
+      <svg viewBox="0 0 340 236" style={{width: '100%', display: 'block'}} role="img" aria-label={t('landing.alt_denah')}>
       <rect x="12" y="12" width="316" height="212" fill="#FFFFFF"/>
       <rect className="rm" style={{animationDelay: '.8s'}} x="14" y="14" width="178" height="130" fill="#2563EB" fillOpacity=".13"/>
       <rect className="rm" style={{animationDelay: '1.7s'}} x="198" y="14" width="128" height="130" fill="#2563EB" fillOpacity=".13"/>
@@ -154,11 +157,11 @@ export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, 
       </div>
       <div className="resbox simfade12">
       <div className="rhead"><b>{t('landing.ded_result_title')}</b><span className="cnt">{t('landing.ded_result_count')}</span></div>
-      <div className="rrow" style={{animationDelay: '5s'}}><span style={{flex: '1'}}>{t('landing.ded_item_foundation')}</span><span className="rv">12,40 m³</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
-      <div className="rrow" style={{animationDelay: '5.8s'}}><span style={{flex: '1'}}>{t('landing.ded_item_wall')}</span><span className="rv">96,20 m²</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
-      <div className="rrow" style={{animationDelay: '6.6s'}}><span style={{flex: '1'}}>{t('landing.ded_item_plaster')}</span><span className="rv">192,40 m²</span><span className="chip ok">{t('landing.ded_chip_official')}</span></div>
-      <div className="rrow" style={{animationDelay: '7.4s'}}><span style={{flex: '1'}}>{t('landing.ded_item_ceramic')}</span><span className="rv">84,00 m²</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
-      <div className="rrow" style={{animationDelay: '8.2s'}}><span style={{flex: '1'}}>{t('landing.ded_item_paint')}</span><span className="rv">210,50 m²</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
+      <div className="rrow" style={{animationDelay: '5s'}}><span style={{flex: '1'}}>{t('landing.ded_item_foundation')}</span><span className="rv">{dec(12.4)} m³</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
+      <div className="rrow" style={{animationDelay: '5.8s'}}><span style={{flex: '1'}}>{t('landing.ded_item_wall')}</span><span className="rv">{dec(96.2)} m²</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
+      <div className="rrow" style={{animationDelay: '6.6s'}}><span style={{flex: '1'}}>{t('landing.ded_item_plaster')}</span><span className="rv">{dec(192.4)} m²</span><span className="chip ok">{t('landing.ded_chip_official')}</span></div>
+      <div className="rrow" style={{animationDelay: '7.4s'}}><span style={{flex: '1'}}>{t('landing.ded_item_ceramic')}</span><span className="rv">{dec(84)} m²</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
+      <div className="rrow" style={{animationDelay: '8.2s'}}><span style={{flex: '1'}}>{t('landing.ded_item_paint')}</span><span className="rv">{dec(210.5)} m²</span><span className="chip ai">{t('landing.ded_chip_ai')}</span></div>
       {/* D-05: dulu <button> tanpa onClick — tampak aktif tapi tidak
           berbuat apa-apa. Tidak ada alur nyata yang bermakna dari
           ilustrasi landing ini (tanpa konteks proyek; demo terkunci
@@ -189,8 +192,8 @@ export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, 
       <div className="bub a typing2" style={{animationDelay: '1.2s'}}><i></i><i></i><i></i></div>
       <div className="bub a anim-bub" style={{animationDuration: '14s', animationDelay: '9.9s'}}>{t('landing.chat_a2_intro')}
       <table className="mtab">
-      <tr><td>{t('landing.ded_item_wall')}</td><td>96,20 m²</td></tr>
-      <tr><td>{t('landing.ded_item_plaster')}</td><td>192,40 m²</td></tr>
+      <tr><td>{t('landing.ded_item_wall')}</td><td>{dec(96.2)} m²</td></tr>
+      <tr><td>{t('landing.ded_item_plaster')}</td><td>{dec(192.4)} m²</td></tr>
       </table>
       <p style={{fontSize: '12px', color: '#5A718C', marginTop: '7px'}}>{t('landing.chat_note')}</p>
       <span className="abtn">{t('landing.chat_cta')}</span></div>
@@ -272,7 +275,7 @@ export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, 
       </div>
       </div>
       <div style={{position: 'relative'}}>
-      <img className="mascot-hero" src={mascotFullbody} alt="Maskot EZRAB" />
+      <img className="mascot-hero" src={mascotFullbody} alt={t('landing.alt_maskot')} />
       <div className="win">
       <div className="win-head"><span className="dot" style={{background: '#F87171'}}></span><span className="dot" style={{background: '#FBBF24'}}></span><span className="dot" style={{background: '#34D399'}}></span><span className="win-title">{t('landing.asst_win_title')}</span></div>
       <div className="sim" style={{borderRadius: '0 0 19px 19px', overflow: 'hidden'}}>
@@ -335,16 +338,16 @@ export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, 
       <div className="center"><span className="eyebrow">{t('landing.faqsec_eyebrow')}</span><h2 style={{fontSize: '32px'}}>{t('landing.faqsec_title_a')} <span className="bl">{t('landing.faqsec_title_b')}</span></h2></div>
       <div style={{maxWidth: '860px', margin: '34px auto 0'}}><FaqAccordion items={featuredFaqs} idPrefix="home-faq" /></div>
       <div className="center" style={{marginTop: '26px'}}><button type="button" className="btn" onClick={() => onOpenFaq?.()}>{t('landing.faqsec_all')}</button></div>
-      <div className="cta-box" style={{marginTop: '132px'}}><img className="mascot-cta" src={mascotSitting} alt="Maskot EZRAB" /><span className="eyebrow" style={{background: 'rgba(255,255,255,.14)', borderColor: 'rgba(255,255,255,.3)', color: '#DCEBFF'}}> {t('landing.cta_eyebrow')}</span>
+      <div className="cta-box" style={{marginTop: '132px'}}><img className="mascot-cta" src={mascotSitting} alt={t('landing.alt_maskot')} /><span className="eyebrow" style={{background: 'rgba(255,255,255,.14)', borderColor: 'rgba(255,255,255,.3)', color: '#DCEBFF'}}> {t('landing.cta_eyebrow')}</span>
       <h2>{t('landing.cta_ai_title_a')}<br/>{t('landing.cta_ai_title_b')}</h2>
       <p className="sub" style={{margin: '0 auto 30px', color: '#C9DCF7'}}>{t('landing.cta_ai_sub')}</p>
       <div style={{display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap'}}><button className="btn" style={{background: '#fff', color: '#1E40AF'}} onClick={onOpenDemo}>{t('landing.cta_demo')}</button><button className="btn ghost" onClick={() => onOpenAuth('daftar')}>{t('landing.cta_daftar_gratis')}</button></div></div>
       </div></section>
       <footer className="ezai-footer"><div className="wrap"><div className="fgrid">
-      <div><div style={{display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px'}}><img src={logoImg} alt="Logo EZRAB" style={{width: '38px', height: '38px', borderRadius: '9px', objectFit: 'cover'}} /><b style={{margin: '0', fontSize: '16px'}}>EZRAB</b></div>
+      <div><div style={{display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px'}}><img src={logoImg} alt={t('landing.alt_logo')} style={{width: '38px', height: '38px', borderRadius: '9px', objectFit: 'cover'}} /><b style={{margin: '0', fontSize: '16px'}}>EZRAB</b></div>
       <p style={{fontSize: '13.5px', lineHeight: '1.65', color: '#5F7694', maxWidth: '300px'}}>{t('landing.foot_desc')}</p></div>
       <div><b>{t('landing.foot_ai')}</b><a href="#ded">DED Estimate AI</a><a href="#chat">Ezrab Chat AI</a><a href="#dokumen">AI Document</a><a href="#smart-rab">Smart RAB</a></div>
-      <div><b>{t('landing.foot_product')}</b><a href="#kalkulator-volume">Kalkulator Volume</a><a href="#ahsp-2026">AHSP 2026</a><a href="#spreadsheet-rab">Spreadsheet RAB</a><a href="#kurva-s">Kurva S</a></div>
+      <div><b>{t('landing.foot_product')}</b><a href="#kalkulator-volume">{t('landing.bento_calc_t')}</a><a href="#ahsp-2026">AHSP 2026</a><a href="#spreadsheet-rab">{t('landing.bento_sheet_t')}</a><a href="#kurva-s">{t('landing.cine_scene_kurva_s')}</a></div>
       <div><b>{t('landing.foot_company')}</b><a href="#harga">{t('landing.foot_price')}</a><a href="#faq">{t('landing.foot_faq')}</a><a href="/privacy" onClick={(e) => { e.preventDefault(); navigateTo('/privacy'); window.scrollTo({ top: 0 }); }}>{t('landing.foot_privacy')}</a><a href="/terms" onClick={(e) => { e.preventDefault(); navigateTo('/terms'); window.scrollTo({ top: 0 }); }}>{t('landing.foot_terms')}</a><button type="button" onClick={() => onOpenAuth('masuk')}>{t('landing.foot_login')}</button>
       <button type="button" onClick={() => onOpenAuth('daftar')}>{t('landing.foot_signup')}</button></div>
       </div>

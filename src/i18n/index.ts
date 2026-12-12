@@ -5,5 +5,5 @@ export {
   LANG_OPTIONS,
 } from './I18nContext';
 export type { Lang, I18nValue } from './I18nContext';
-export { id, en, zh, ms, dictionaries, STT_LOCALES } from './dictionaries';
+export { id, en, zh, ja, dictionaries, STT_LOCALES } from './dictionaries';
 export type { Dictionary } from './dictionaries';

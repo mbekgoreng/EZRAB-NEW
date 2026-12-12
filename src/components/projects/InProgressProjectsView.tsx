@@ -115,7 +115,7 @@ export const InProgressProjectsView: React.FC<InProgressProjectsViewProps> = ({
   };
 
   const noScheduleText =
-    ({ id: 'Belum ada data jadwal', en: 'No schedule data', zh: '暂无进度数据', ms: 'Belum ada data jadual' })[lang] ??
+    ({ id: 'Belum ada data jadwal', en: 'No schedule data', zh: '暂无进度数据', ja: 'スケジュールデータがありません' })[lang] ??
     'Belum ada data jadwal';
 
   const handleMarkAsCompleted = (proj: Project) => {

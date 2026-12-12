@@ -44,7 +44,7 @@ const THEME_OPTIONS: { id: PremiumTheme; name: string; desc: string; swatch: str
 ];
 
 /** Label ringkas bahasa untuk tombol selector bahasa. */
-const LANG_SHORT: Record<Lang, string> = { id: 'ID', en: 'EN', zh: '中文', ms: 'MY' };
+const LANG_SHORT: Record<Lang, string> = { id: 'ID', en: 'EN', zh: '中文', ja: '日本' };
 
 /** Satu baris hasil pada palet pencarian global. */
 interface SearchResultItem {
@@ -1761,7 +1761,7 @@ color: 'var(--ez-hue-violet-text)', background: 'var(--ez-hue-violet-bg)',
                       cookie gerbang + kunci transien, lalu kembali
                       ke landing. Kembali tanpa sesi berarti gerbang
                       terkunci lagi. */}
-                  <span>{{ id: 'Kembali ke Beranda', en: 'Back to Home', zh: '返回首页', ms: 'Kembali ke Laman Utama' }[lang]}</span>
+                  <span>{{ id: 'Kembali ke Beranda', en: 'Back to Home', zh: '返回首页', ja: 'ホームに戻る' }[lang]}</span>
                 </button>
               </div>
             </div>

@@ -31,7 +31,7 @@ async function main() {
   console.log('\n[1] Helper responseLanguageInstruction (prompt.ts):');
   check("en → menyebut 'Bahasa Inggris'", responseLanguageInstruction('en').includes('Bahasa Inggris'));
   check("zh → menyebut 'Mandarin'", responseLanguageInstruction('zh').includes('Mandarin'));
-  check("ms → menyebut 'Melayu'", responseLanguageInstruction('ms').includes('Melayu'));
+  check("ja → menyebut 'Bahasa Jepang'", responseLanguageInstruction('ja').includes('Bahasa Jepang'));
   check("id → string kosong (perilaku lama)", responseLanguageInstruction('id') === '');
   check('undefined → string kosong', responseLanguageInstruction(undefined) === '');
 
@@ -108,17 +108,17 @@ async function main() {
     `calls=${calls.length}`,
   );
 
-  // compareDocuments + ms: map kedua dokumen + reduce membawa instruksi Melayu.
+  // compareDocuments + ja: map kedua dokumen + reduce membawa instruksi Jepang.
   calls.length = 0;
   const cmpMs = await service.compareDocuments(
     { fileName: 'A.pdf', text: docText },
     { fileName: 'B.pdf', text: '[Halaman 1]\nPekerjaan pengecoran kolom lantai tiga menggunakan beton K-350.' },
-    { language: 'ms' },
+    { language: 'ja' },
   );
-  check('COMPARE+ms sukses', cmpMs.success === true);
+  check('COMPARE+ja sukses', cmpMs.success === true);
   check(
-    'COMPARE+ms: SEMUA panggilan membawa instruksi Melayu',
-    calls.length >= 1 && calls.every((c) => (c.systemPrompt || '').includes('Melayu')),
+    'COMPARE+ja: SEMUA panggilan membawa instruksi Jepang',
+    calls.length >= 1 && calls.every((c) => (c.systemPrompt || '').includes('Bahasa Jepang')),
     `calls=${calls.length}`,
   );
 

@@ -55,12 +55,12 @@ for (const t of ['BANGUNAN', 'GEDUNG', 'BANGUNAN AIR', 'JALAN', 'PAVING', 'BENDU
   check(`gate validasi menerima ${t}`, isProjectTypeSupported(t));
 }
 check('gate menolak tipe tak dikenal', !isProjectTypeSupported('UNKNOWN_XYZ') && !isProjectTypeSupported(''));
-const dict = (lang: 'id' | 'en' | 'zh' | 'ms', key: string) =>
+const dict = (lang: 'id' | 'en' | 'zh' | 'ja', key: string) =>
   (dictionaries as any)[lang]?.ai?.ded?.input?.[key];
 check('i18n id bendungan/irigasi', dict('id', 'type_bendungan') === 'Bendungan / Bendung' && dict('id', 'type_irigasi') === 'Irigasi');
 check('i18n en bendungan/irigasi', dict('en', 'type_bendungan') === 'Dam / Weir' && dict('en', 'type_irigasi') === 'Irrigation');
 check('i18n zh bendungan/irigasi', dict('zh', 'type_bendungan') === '水坝 / 堰' && dict('zh', 'type_irigasi') === '灌溉');
-check('i18n ms bendungan/irigasi', dict('ms', 'type_bendungan') === 'Empangan' && dict('ms', 'type_irigasi') === 'Pengairan');
+check('i18n ja bendungan/irigasi', dict('ja', 'type_bendungan') === 'ダム / 堰' && dict('ja', 'type_irigasi') === '灌漑');
 check('label registry bendungan/irigasi', aiModelRegistry.projectTypeLabel('BENDUNGAN') === 'Bendungan' && aiModelRegistry.projectTypeLabel('IRIGASI') === 'Irigasi');
 check('label registry tak dikenal = apa adanya', aiModelRegistry.projectTypeLabel('CAMPURAN') === 'CAMPURAN');
 const fastBdm = createFastSystemPrompt({ projectType: 'BENDUNGAN', pricingPolicy: 'DATABASE' });

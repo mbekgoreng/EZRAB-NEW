@@ -58,7 +58,7 @@ function stripComments(src: string): string {
     .replace(/(^|\s)\/\/.*$/gm, '$1');
 }
 
-const LANGS: Lang[] = ['id', 'en', 'zh', 'ms'];
+const LANGS: Lang[] = ['id', 'en', 'zh', 'ja'];
 
 const CHECKLIST_KEYS = [
   'progres_kamu', 'mulai_dengan', 'item_dashboard', 'item_proyek',
