@@ -55,15 +55,19 @@ const gateSrc = stripComments(read('../auth/PasscodeGate.tsx'));
 console.log('D-09/D-11/D-13 — Footer legal, disabled, gerbang kode:');
 
 console.log('\n[1] D-09 — Tautan legal di footer landing:');
-test('footer landing punya Privacy Policy → /privacy', () => {
+test('footer landing punya Kebijakan Privasi → /privacy', () => {
   ok(showcaseSrc.includes('href="/privacy"'), 'tautan /privacy tidak ada');
   ok(showcaseSrc.includes("t('landing.foot_privacy')"), 'kabel kunci foot_privacy tidak ada');
-  ok(idLanding.foot_privacy === 'Privacy Policy', 'label Privacy Policy tidak ada di kamus');
+  // Nightly 2026-12-13: label ID diselaraskan dengan footer subhalaman
+  // (footer_privacy); sebelumnya satu-satunya bahasa berlabel Inggris.
+  ok(idLanding.foot_privacy === 'Kebijakan Privasi', 'label Kebijakan Privasi tidak ada di kamus');
+  ok(idLanding.foot_privacy === idLanding.footer_privacy, 'label privasi footer landing ≠ subhalaman');
 });
-test('footer landing punya Terms of Service → /terms', () => {
+test('footer landing punya Ketentuan Layanan → /terms', () => {
   ok(showcaseSrc.includes('href="/terms"'), 'tautan /terms tidak ada');
   ok(showcaseSrc.includes("t('landing.foot_terms')"), 'kabel kunci foot_terms tidak ada');
-  ok(idLanding.foot_terms === 'Terms of Service', 'label Terms of Service tidak ada di kamus');
+  ok(idLanding.foot_terms === 'Ketentuan Layanan', 'label Ketentuan Layanan tidak ada di kamus');
+  ok(idLanding.foot_terms === idLanding.footer_terms, 'label ketentuan footer landing ≠ subhalaman');
 });
 test('tautan memakai navigasi SPA yang sama dengan ExactFooter', () => {
   ok(showcaseSrc.includes("navigateTo('/privacy')"), 'navigateTo(/privacy) tidak ada');

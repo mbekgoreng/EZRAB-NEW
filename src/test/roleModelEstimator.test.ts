@@ -192,7 +192,14 @@ const panel = read('src/components/auth/RoleLoginPanel.tsx');
 // luas layar — aturan auto-fit 2 kolomnya sama.
 const panelCss = read('src/components/auth/role-panel.css');
 check('Panel: grid auto-fit 2 kolom lebar', panelCss.includes('repeat(auto-fit, minmax(min(300px, 100%), 1fr))'));
-check('Panel: baris kemampuan nyata per kartu', panel.includes('role.capabilityLine'));
+// I18N (pin berubah, alasan tertulis): baris kemampuan kini dari kamus
+// landing.role_<id>_cap (nilai id identik capabilityLine roleAccounts).
+const dictSrc = read('src/i18n/dictionaries.ts');
+check(
+  'Panel: baris kemampuan nyata per kartu',
+  panel.includes("roleText(role.id, 'cap')") &&
+    ROLE_ACCOUNTS.every((r) => dictSrc.includes(`role_${r.id}_cap: '${r.capabilityLine}'`)),
+);
 check('Panel: strip klien terpisah + masuk sebagai klien', panel.includes("t('auth.klien_judul')") && panel.includes("storeTryoutRole('CLIENT')"));
 check('Panel: Direksi memakai ubin inisial (tanpa gambar karangan)', panel.includes('ROLE_INITIALS') && panel.includes("direksi: 'DR'"));
 const routePage = read('src/components/auth/AuthRoutePage.tsx');

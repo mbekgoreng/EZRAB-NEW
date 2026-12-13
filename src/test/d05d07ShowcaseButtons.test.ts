@@ -110,16 +110,25 @@ test('"Smart RAB" menunjuk #smart-rab (bukan #dokumen)', () => {
   ok(showcaseSrc.includes('<a href="#smart-rab">Smart RAB</a>'), 'tautan Smart RAB salah target');
 });
 test('keempat tautan Produk menunjuk tile masing-masing', () => {
+  // Sejak i18n 4 bahasa (Push #56) label footer berasal dari kamus;
+  // href tetap dipin persis dan nilai kamus id dipin sama dengan label lama.
+  const dictSrc = read('../i18n/dictionaries.ts');
   ok(
-    showcaseSrc.includes('<a href="#kalkulator-volume">Kalkulator Volume</a>'),
+    showcaseSrc.includes('<a href="#kalkulator-volume">{t(\'landing.bento_calc_t\')}</a>'),
     'Kalkulator Volume salah target'
   );
+  ok(dictSrc.includes("bento_calc_t: 'Kalkulator Volume'"), 'kamus id bento_calc_t berubah');
   ok(showcaseSrc.includes('<a href="#ahsp-2026">AHSP 2026</a>'), 'AHSP 2026 salah target');
   ok(
-    showcaseSrc.includes('<a href="#spreadsheet-rab">Spreadsheet RAB</a>'),
+    showcaseSrc.includes('<a href="#spreadsheet-rab">{t(\'landing.bento_sheet_t\')}</a>'),
     'Spreadsheet RAB salah target'
   );
-  ok(showcaseSrc.includes('<a href="#kurva-s">Kurva S</a>'), 'Kurva S salah target');
+  ok(dictSrc.includes("bento_sheet_t: 'Spreadsheet RAB'"), 'kamus id bento_sheet_t berubah');
+  ok(
+    showcaseSrc.includes('<a href="#kurva-s">{t(\'landing.cine_scene_kurva_s\')}</a>'),
+    'Kurva S salah target'
+  );
+  ok(dictSrc.includes("cine_scene_kurva_s: 'Kurva S'"), 'kamus id cine_scene_kurva_s berubah');
 });
 test('semua href anchor footer unik per label', () => {
   // Ambil blok footer saja, lalu semua href="#..." di dalamnya.
