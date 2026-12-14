@@ -224,3 +224,81 @@
   .aic-page { padding: 16px; }
   .aic-balance .aic-plan { display: none; }
 }
+
+/* ---- Modal top-up v2 (desain ACC owner 2026-12-13) ---- */
+.aic-topup-panel {
+  width: min(440px, 100%); border-radius: 24px; padding: 22px; color: #fff;
+  background: linear-gradient(160deg, #0b2a6b, #1d4ed8 55%, #2563eb);
+  box-shadow: 0 18px 40px rgba(29,78,216,.35);
+  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+  max-height: calc(100dvh - 40px); overflow-y: auto;
+}
+.aic-topup-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.aic-topup-head h3 { margin: 0; font-size: 21px; letter-spacing: -.02em; color: #fff; }
+.aic-topup-sub { margin: 4px 0 0; font-size: 12.5px; color: #bfdbfe; line-height: 1.45; }
+.aic-topup-x {
+  border: 0; background: rgba(255,255,255,.16); color: #fff; flex-shrink: 0;
+  width: 32px; height: 32px; border-radius: 10px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.aic-topup-balance {
+  margin-top: 16px; background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.22); border-radius: 16px;
+  padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+}
+.aic-topup-balance small { color: #bfdbfe; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.aic-topup-balance b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.aic-topup-balance .after { text-align: right; }
+.aic-topup-balance .after b { color: #fbbf24; }
+.aic-topup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.aic-topup-card {
+  position: relative; background: #fff; color: #0f172a; border: 2px solid transparent;
+  border-radius: 16px; padding: 14px; cursor: pointer; text-align: left; font: inherit;
+  transition: transform .15s, box-shadow .15s;
+}
+.aic-topup-card:hover { transform: translateY(-1px); }
+.aic-topup-card.sel { border-color: #f59e0b; box-shadow: 0 8px 20px rgba(245,158,11,.35); }
+.aic-topup-card .cr { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.aic-topup-card .pr { font-size: 13px; color: #64748b; margin-top: 2px; }
+.aic-topup-card .per { font-size: 11px; color: #2563eb; font-weight: 700; margin-top: 6px; }
+.aic-topup-badge {
+  position: absolute; top: -9px; right: 10px; background: #f59e0b; color: #fff;
+  font-size: 10px; font-weight: 800; padding: 3px 8px; border-radius: 999px; letter-spacing: .04em;
+}
+.aic-topup-total { margin-top: 14px; display: flex; justify-content: space-between; font-size: 13.5px; color: #dbeafe; }
+.aic-topup-total b { color: #fff; font-variant-numeric: tabular-nums; }
+.aic-topup-pay {
+  width: 100%; margin-top: 12px; border: 0; border-radius: 14px; padding: 15px;
+  background: #f59e0b; color: #1c1005; font-size: 16px; font-weight: 800; cursor: pointer;
+  box-shadow: 0 10px 22px rgba(245,158,11,.4); font-family: inherit;
+}
+.aic-topup-pay:disabled { opacity: .65; cursor: wait; }
+.aic-topup-methods { display: flex; gap: 6px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+.aic-topup-methods span {
+  font-size: 10.5px; font-weight: 700; background: rgba(255,255,255,.14);
+  border: 1px solid rgba(255,255,255,.2); padding: 4px 9px; border-radius: 999px; color: #dbeafe;
+}
+.aic-topup-note { margin-top: 12px; font-size: 11px; color: #bfdbfe; text-align: center; line-height: 1.5; }
+.aic-topup-sim {
+  width: 100%; margin-top: 8px; background: transparent;
+  border: 1px dashed rgba(255,255,255,.4); color: #bfdbfe; border-radius: 12px;
+  padding: 9px; font-size: 12px; cursor: pointer; font-family: inherit;
+}
+.aic-topup-banner {
+  margin-top: 14px; display: flex; gap: 8px; font-size: 12.5px; line-height: 1.55;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22);
+  border-radius: 14px; padding: 12px 14px; color: #dbeafe;
+}
+.aic-topup-done { margin-top: 16px; display: flex; gap: 10px; align-items: center;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22);
+  border-radius: 14px; padding: 14px; }
+.aic-topup-progress { height: 8px; border-radius: 999px; background: rgba(255,255,255,.18); margin-top: 10px; overflow: hidden; }
+.aic-topup-progress > div { height: 100%; border-radius: 999px; background: #f59e0b; transition: width .3s; }
+.aic-topup-plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+@media (max-width: 420px) { .aic-topup-plans { grid-template-columns: 1fr; } }
+.aic-topup-benefits { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 7px; font-size: 13px; color: #dbeafe; }
+.aic-topup-benefits li { display: flex; gap: 8px; align-items: center; }
+.aic-topup-later {
+  width: 100%; margin-top: 8px; background: transparent; border: 0; color: #bfdbfe;
+  padding: 9px; font-size: 13px; cursor: pointer; font-family: inherit;
+}
