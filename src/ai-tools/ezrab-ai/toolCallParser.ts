@@ -45,6 +45,160 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/* ------------------------------------------------------------------ */
+/* DSML tool-call format (kebocoran live 2026-12-14)                   */
+/*                                                                     */
+/* Sebagian model di rantai Chat Cepat mengeluarkan tool call dalam   */
+/* format DSML sebagai TEKS, bukan protokol JSON EZRAB:               */
+/*   < | DSML | calls>                                                 */
+/*   < | DSML | invoke name="cari_template_rab">                       */
+/*   < | DSML | parameter name="args" string="false">                  */
+/*   {"kata_kunci": "rumah tipe 36"}                                   */
+/*   </ | DSML | parameter>                                            */
+/*   </ | DSML | invoke>                                               */
+/*   </ | DSML | calls>                                                */
+/* Parser JSON lama tidak mengenalnya (objek args di dalamnya tidak   */
+/* punya kunci "tool"), sehingga seluruh blok lolos sebagai prosa ke  */
+/* pengguna. Blok DSML kini diparse menjadi panggilan yang sama      */
+/* seperti protokol JSON (dijalankan lewat registry yang sama), dan   */
+/* blok yang tidak valid dibuang + ditandai malformed — teks DSML     */
+/* tidak pernah sampai ke pengguna dari jalur mana pun.               */
+/* Varian yang diterima: pemisah '|' atau '｜' (fullwidth), spasi      */
+/* bebas di sekitar pemisah, pembungkus calls/function_calls.         */
+/* ------------------------------------------------------------------ */
+
+const DSML_SEP = '[|｜]';
+const DSML_MARKER_RE = new RegExp(`<\\s*/?\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}`);
+const DSML_INVOKE_RE = new RegExp(
+  `<\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}\\s*invoke\\s+name="([^"]+)"\\s*>([\\s\\S]*?)<\\s*/\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}\\s*invoke\\s*>`,
+  'g',
+);
+const DSML_PARAM_RE = new RegExp(
+  `<\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}\\s*parameter\\s+name="([^"]+)"[^>]*>([\\s\\S]*?)<\\s*/\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}\\s*parameter\\s*>`,
+  'g',
+);
+const DSML_WRAPPER_OPEN_RE = new RegExp(
+  `<\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}\\s*(?:function_)?calls\\s*>`,
+  'g',
+);
+const DSML_WRAPPER_CLOSE_RE = new RegExp(
+  `<\\s*/\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}\\s*(?:function_)?calls\\s*>`,
+  'g',
+);
+const DSML_ANY_TAG_RE = new RegExp(
+  `<\\s*/?\\s*${DSML_SEP}\\s*DSML\\s*${DSML_SEP}[^>]*>`,
+  'g',
+);
+
+export function containsDsml(text: string): boolean {
+  return !!text && DSML_MARKER_RE.test(text);
+}
+
+/**
+ * Buang semua blok/tag DSML dari teks tampil (penjaga akhir untuk jalur
+ * yang tidak melewati scanToolCalls, mis. giliran komposisi). Tidak
+ * menjalankan apa pun.
+ */
+export function stripDsmlBlocks(text: string): string {
+  if (!containsDsml(text)) return text;
+  const scan = scanDsml(text);
+  return removeRangesFrom(text, scan.ranges);
+}
+
+function removeRangesFrom(content: string, ranges: Array<[number, number]>): string {
+  if (!ranges.length) return content;
+  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let last = 0;
+  for (const [s, e] of sorted) {
+    if (s < last) continue;
+    out += content.slice(last, s);
+    last = e;
+  }
+  out += content.slice(last);
+  return out.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+interface DsmlScan {
+  calls: Array<{ pos: number; call: ParsedToolCall }>;
+  malformed: boolean;
+  ranges: Array<[number, number]>;
+}
+
+function parseDsmlInvokeArgs(body: string): Record<string, unknown> | null {
+  const args: Record<string, unknown> = {};
+  let sawParam = false;
+  for (const m of body.matchAll(DSML_PARAM_RE)) {
+    sawParam = true;
+    const name = m[1];
+    const raw = m[2].trim();
+    if (name === 'args') {
+      // Parameter args membawa objek JSON utuh (konvensi EZRAB).
+      try {
+        const parsed: unknown = JSON.parse(raw.replace(/,\s*([}\]])/g, '$1'));
+        if (!isPlainObject(parsed)) return null;
+        Object.assign(args, parsed);
+      } catch {
+        return null;
+      }
+    } else {
+      // Parameter bernama lain: JSON bila bisa, kalau tidak string apa adanya.
+      try {
+        args[name] = JSON.parse(raw);
+      } catch {
+        args[name] = raw;
+      }
+    }
+  }
+  // Badan invoke tanpa parameter yang bisa dibaca tapi berisi teks
+  // bukan-kosong = bentuk tak dikenal → malformed, jangan jalankan.
+  if (!sawParam && body.replace(DSML_ANY_TAG_RE, '').trim() !== '') return null;
+  return args;
+}
+
+function scanDsml(content: string): DsmlScan {
+  const calls: DsmlScan['calls'] = [];
+  const ranges: Array<[number, number]> = [];
+  let malformed = false;
+  if (!containsDsml(content)) return { calls, malformed, ranges };
+
+  for (const m of content.matchAll(DSML_INVOKE_RE)) {
+    const start = m.index ?? 0;
+    ranges.push([start, start + m[0].length]);
+    const args = parseDsmlInvokeArgs(m[2]);
+    if (args === null) {
+      malformed = true;
+    } else {
+      calls.push({ pos: start, call: { toolName: m[1], args } });
+    }
+  }
+  // Pembungkus calls/function_calls ikut dibuang.
+  for (const m of content.matchAll(DSML_WRAPPER_OPEN_RE)) {
+    const start = m.index ?? 0;
+    ranges.push([start, start + m[0].length]);
+  }
+  for (const m of content.matchAll(DSML_WRAPPER_CLOSE_RE)) {
+    const start = m.index ?? 0;
+    ranges.push([start, start + m[0].length]);
+  }
+  // Sisa tag DSML apa pun (invoke/parameter yatim, blok terpotong di
+  // tengah jalan) tidak boleh tampil: buang dari tag pertama yang belum
+  // tercakup sampai akhir teks bila ia membuka invoke/parameter tanpa
+  // penutup; tag lepas lain dibuang per tag.
+  const covered = (pos: number) => ranges.some(([s, e]) => pos >= s && pos < e);
+  for (const m of content.matchAll(DSML_ANY_TAG_RE)) {
+    const start = m.index ?? 0;
+    if (covered(start)) continue;
+    malformed = true;
+    if (/\b(?:invoke|parameter)\b/.test(m[0]) && !/^<\s*\//.test(m[0])) {
+      ranges.push([start, content.length]);
+      break;
+    }
+    ranges.push([start, start + m[0].length]);
+  }
+  return { calls, malformed, ranges };
+}
+
 /** Heuristic: does this balanced span look like an attempted tool call? */
 function looksLikeToolCall(spanText: string): boolean {
   return /"tool"\s*:/.test(spanText);
@@ -55,10 +209,25 @@ export function scanToolCalls(content: string): ToolCallScan {
   let malformed = false;
   if (!content) return { calls, malformed, cleanText: '' };
 
-  const removeRanges: Array<[number, number]> = [];
+  // Blok DSML diparse/dibuang lebih dulu; pemindaian JSON melompati
+  // rentangnya agar objek args di dalamnya tidak diproses dua kali.
+  const dsml = scanDsml(content);
+  malformed = dsml.malformed;
+  const removeRanges: Array<[number, number]> = [...dsml.ranges];
+  const positioned: Array<{ pos: number; call: ParsedToolCall }> = [...dsml.calls];
+  const dsmlRangeEndAt = (pos: number): number => {
+    for (const [s, e] of dsml.ranges) if (pos >= s && pos < e) return e;
+    return -1;
+  };
+
   let i = 0;
   let scanned = 0;
   while (i < content.length && scanned < 200) {
+    const skipTo = dsmlRangeEndAt(i);
+    if (skipTo !== -1) {
+      i = skipTo;
+      continue;
+    }
     if (content[i] !== '{') {
       i++;
       continue;
@@ -92,12 +261,13 @@ export function scanToolCalls(content: string): ToolCallScan {
           isPlainObject((parsed as Record<string, unknown>).args));
       if (valid) {
         const obj = parsed as Record<string, unknown>;
-        if (calls.length < MAX_TOOL_CALLS) {
-          calls.push({
+        positioned.push({
+          pos: i,
+          call: {
             toolName: obj.tool as string,
             args: isPlainObject(obj.args) ? obj.args : {},
-          });
-        }
+          },
+        });
         removeRanges.push([i, end]);
       } else {
         malformed = true;
@@ -110,16 +280,11 @@ export function scanToolCalls(content: string): ToolCallScan {
     i++;
   }
 
-  let cleanText = content;
-  if (removeRanges.length) {
-    let out = '';
-    let last = 0;
-    for (const [s, e] of removeRanges) {
-      out += content.slice(last, s);
-      last = e;
-    }
-    out += content.slice(last);
-    cleanText = out.replace(/\n{3,}/g, '\n\n').trim();
-  }
+  // Panggilan JSON + DSML digabung menurut urutan kemunculan, dibatasi
+  // MAX_TOOL_CALLS; yang melewati batas tetap dibuang dari teks tampil.
+  positioned.sort((a, b) => a.pos - b.pos);
+  for (const p of positioned.slice(0, MAX_TOOL_CALLS)) calls.push(p.call);
+
+  const cleanText = removeRanges.length ? removeRangesFrom(content, removeRanges) : content;
   return { calls, malformed, cleanText };
 }

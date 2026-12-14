@@ -19,7 +19,7 @@ import {
 } from './canonicalContext';
 import { EzrabAiRequest, EzrabAiResponse, EzrabAiToolCall, EzrabAiToolResult } from './types';
 import { aiToolsError } from '../types';
-import { scanToolCalls } from './toolCallParser';
+import { scanToolCalls, containsDsml, stripDsmlBlocks } from './toolCallParser';
 import { resolveAccountSectionForSend } from './accountContext';
 import { isCatalogListText, catalogDumpFallbackText, isSearchDumpText, searchDumpFallbackText } from './catalogDumpGuard';
 import { detectChatLanguage } from './chatLanguage';
@@ -150,7 +150,10 @@ async function composeFromCatalogOutputs(opts: {
     // E-02: komposisi terpotong plafon token tidak boleh menjadi
     // jawaban — jatuh ke fallback deterministik pemanggil.
     if (res.truncated === true) return null;
-    const text = (res.content ?? '').trim();
+    // Kebocoran DSML (2026-12-14): giliran komposisi tidak melewati
+    // scanToolCalls — blok DSML dibuang di sini; bila sesudah dibuang
+    // tidak ada prosa tersisa, komposisi dianggap gagal (fallback).
+    const text = stripDsmlBlocks((res.content ?? '').trim());
     if (!text) return null;
     if (isCatalogListText(text)) return null;
     if (isSearchDumpText(text)) return null;
@@ -482,6 +485,9 @@ export class EzrabAiService {
     }
 
     let reply = toolReply ?? fallbackText;
+    // Penjaga akhir DSML (2026-12-14): dari jalur mana pun reply berasal
+    // (prosa model, komposisi, output tool), teks DSML tidak boleh tampil.
+    if (containsDsml(reply)) reply = stripDsmlBlocks(reply);
     // Penjaga bentuk akhir (keputusan owner 2026-11-28 21:09): daftar
     // katalog mentah tidak boleh lolos sebagai jawaban dari jalur mana
     // pun — termasuk model yang menempel daftar itu sebagai prosa.
