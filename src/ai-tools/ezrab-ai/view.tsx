@@ -117,7 +117,7 @@ import { formatRupiah } from './budgetFeasibility';
 import { activateRevisionResolvingProject } from './revisionActivation';
 /* FASE 7 — gerbang kualitas respons: verifikasi jawaban LLM sebelum
  * ditampilkan (modul murni, tanpa fetch/provider). */
-import { checkResponseQuality, buildQualityGateEvidence, formatQualityGateNotice } from './responseQualityGate';
+import { checkResponseQuality, buildQualityGateEvidence, formatQualityGateNotice, formatQualityGateWarningNote } from './responseQualityGate';
 /* GATE 4 (5D) — integrasi DED/QTO: konsumsi lampiran DED, umpan
  * balik berlabel, koreksi QTO + revisi spek DED via pratinjau dan
  * konfirmasi eksplisit (pola Gate 3), dan seksi DED/QTO ke builder
@@ -4631,6 +4631,12 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
             // draft aktif yang tak berhubungan; angka advisory
             // engine untuk permintaan ini adalah angka sah.
             requestText: msg,
+            // Angka/material yang disebut pengguna di percakapan ini
+            // bukan asumsi AI (false-positive live 2026-12-14).
+            conversationUserTexts: messagesRef.current
+              .filter((m) => m.role === 'user')
+              .slice(-10)
+              .map((m) => m.content),
             // Audit pra-push #31: konteks percakapan diteruskan agar
             // follow-up advisory ("terlalu mahal") ikut memasok angka
             // engine yang sah.
@@ -4668,6 +4674,10 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
               heldReplyNotice = formatQualityGateNotice(verdict);
               res.reply = heldReplyNotice;
             }
+          } else if (verdict.warnings.length > 0) {
+            // Lolos dengan peringatan (mis. Rp0 placeholder): jawaban
+            // tampil apa adanya + catatan jujur, bukan ditahan total.
+            res.reply = `${res.reply ?? ''}\n${formatQualityGateWarningNote(verdict)}`;
           }
         } catch (gateErr) {
           try { console.warn('[response-quality-gate] fail-open:', gateErr); } catch { /* abaikan */ }

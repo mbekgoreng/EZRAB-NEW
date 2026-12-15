@@ -30,6 +30,8 @@ import {
   checkResponseQuality,
   buildQualityGateEvidence,
   formatQualityGateNotice,
+  formatQualityGateWarningNote,
+  isManualModeRequest,
   emptyQualityGateEvidence,
   parseIdNumber,
   isRoundedForm,
@@ -829,6 +831,96 @@ async function main(): Promise<void> {
     // Fail-open: pengecualian gate tidak boleh memblokir tampil.
     assert.ok(viewSrc.includes('[response-quality-gate] fail-open'), 'fail-open gate tercatat di view');
     assert.ok(viewSrc.includes('heldReplyNotice'), 'jawaban yang ditahan diganti pesan penahanan');
+  });
+
+  /* ============ (O) False-positive live 2026-12-14 ============ */
+
+  await test('F7-O1 "type 960 2 lantai": angka pengguna sendiri bukan asumsi (I)', () => {
+    const ev = buildQualityGateEvidence({
+      draft: null, intake: null, snapshot: null, toolResults: [],
+      requestText: 'type 960 2 lantai',
+    });
+    assert.equal(ev.dimensions.buildingAreaM2, 960, 'type N = luas bangunan yang dinyatakan pengguna');
+    const v = checkResponseQuality(
+      'Baik, rumah Anda luas bangunan 960 m² dengan 2 lantai. Mau dilanjutkan ke susunan RAB-nya?',
+      ev,
+    );
+    assert.equal(v.passed, true, JSON.stringify(v.violations));
+  });
+
+  await test('F7-O2 angka dari percakapan sebelumnya bukan asumsi (I)', () => {
+    const ev = buildQualityGateEvidence({
+      draft: null, intake: null, snapshot: null, toolResults: [],
+      requestText: 'lanjutkan saja',
+      conversationUserTexts: ['saya ingin buatkan rumah dengan type 960 bisa ga'],
+    });
+    // specTruth perlu ada agar aturan I berjalan: lantai dari draft lama.
+    ev.dimensions.floors = 2;
+    const v = checkResponseQuality('Rumah Anda luas bangunan 960 m².', ev);
+    assert.ok(!hasRule(v, 'I'), JSON.stringify(v.violations));
+  });
+
+  await test('F7-O3 kontrol negatif: asumsi karangan AI tetap ditahan (I)', () => {
+    const ev = buildQualityGateEvidence({
+      draft: null, intake: null, snapshot: null, toolResults: [],
+      requestText: 'buatkan rumah 2 lantai',
+    });
+    const v = checkResponseQuality('Rumah Anda luas bangunan 450 m² dengan 2 lantai.', ev);
+    assert.equal(v.passed, false);
+    assert.ok(hasCheck(v, 'I1'), JSON.stringify(v.violations));
+  });
+
+  await test('F7-O4 Rp0 placeholder tidak menahan jawaban (peringatan A0)', () => {
+    const ev = fixtureEvidence();
+    const v = checkResponseQuality(
+      'Biaya proyek untuk item beton masih Rp 0 karena harganya belum tersedia di database.',
+      ev,
+    );
+    assert.equal(v.passed, true, JSON.stringify(v.violations));
+    assert.ok(v.warnings.some((w) => w.check === 'A0' || w.check === 'C0'), JSON.stringify(v.warnings));
+    assert.ok(formatQualityGateWarningNote(v).includes('bukan biaya nol'));
+  });
+
+  await test('F7-O5 kontrol negatif: harga karangan berjangkar tetap ditahan (A2)', () => {
+    const v = checkResponseQuality('Biaya proyek rumah ini Rp 790.000.000.', fixtureEvidence());
+    assert.equal(v.passed, false);
+    assert.ok(hasCheck(v, 'A2'), JSON.stringify(v.violations));
+  });
+
+  await test('F7-O6 manual eksplisit: susunan AI berlabel asumsi lolos', () => {
+    assert.equal(isManualModeRequest('jangan pakai database buatkan secara manual dari kamu'), true);
+    const ev = buildQualityGateEvidence({
+      draft: null, intake: null, snapshot: null, toolResults: [],
+      requestText: 'jangan pakai database buatkan secara manual dari kamu',
+      conversationUserTexts: ['type 960 2 lantai'],
+    });
+    assert.equal(ev.manualMode, true);
+    const v = checkResponseQuality(
+      'Berikut susunan manual dari saya dengan asumsi harga sendiri, bukan harga resmi EZRAB. ' +
+      'Biaya bangun rumah type 960 saya asumsikan Rp 5.000.000 per m², sehingga biaya proyek sekitar Rp 4.800.000.000.',
+      ev,
+    );
+    assert.equal(v.passed, true, JSON.stringify(v.violations));
+  });
+
+  await test('F7-O7 manual tanpa label tetap ditahan; klaim resmi tetap dilarang', () => {
+    const ev = buildQualityGateEvidence({
+      draft: null, intake: null, snapshot: null, toolResults: [],
+      requestText: 'jangan pakai database buatkan secara manual dari kamu',
+    });
+    const unlabeled = checkResponseQuality('Biaya proyek rumah ini Rp 4.800.000.000.', ev);
+    assert.equal(unlabeled.passed, false, 'manual tanpa label asumsi tetap karangan terselubung');
+    assert.ok(hasCheck(unlabeled, 'A2'), JSON.stringify(unlabeled.violations));
+    // Tanpa permintaan manual, label saja tidak memaafkan harga karangan.
+    const evNormal = buildQualityGateEvidence({
+      draft: null, intake: null, snapshot: null, toolResults: [],
+      requestText: 'berapa biaya rumah type 960?',
+    });
+    const normal = checkResponseQuality(
+      'Biaya proyek rumah ini asumsi Rp 4.800.000.000.',
+      evNormal,
+    );
+    assert.equal(normal.passed, false, 'di luar mode manual harga karangan berlabel tetap ditahan');
   });
 
   console.log(`\nRESPONSE QUALITY (FASE 7): ${passed} PASS, ${failed} FAIL`);

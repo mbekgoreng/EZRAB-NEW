@@ -143,6 +143,15 @@ export interface QualityGateViolation {
 export interface QualityGateVerdict {
   passed: boolean;
   violations: QualityGateViolation[];
+  /**
+   * Temuan non-penahan (perbaikan 2026-12-14): klaim yang tidak
+   * menyesatkan sebagai fakta biaya — mis. Rp0 sebagai placeholder
+   * "harga belum tersedia" — tidak menahan seluruh jawaban;
+   * pemanggil menampilkan jawaban + catatan jujur
+   * (formatQualityGateWarningNote). Penahanan total hanya untuk
+   * violations (harga/spek karangan yang disajikan sebagai fakta).
+   */
+  warnings: QualityGateViolation[];
   /** Aturan yang benar-benar dievaluasi (bukti tersedia). */
   checked: QualityRuleId[];
   /** Aturan yang dilewati karena bukti tidak tersedia. */
@@ -233,6 +242,25 @@ export interface QualityGateEvidence {
    * cocok dengannya berdasar, bukan karangan (perbaikan Fix29-B1).
    */
   extraFigures: Array<{ value: number; label: string }>;
+  /**
+   * Angka yang dinyatakan PENGGUNA sendiri (pesan saat ini +
+   * percakapan sebelumnya). Menggemakan angka pengguna bukan
+   * asumsi karangan AI (aturan I) dan bukan harga karangan
+   * (aturan A) — perbaikan false-positive live 2026-12-14
+   * ("type 960" ditahan sebagai asumsi tanpa label).
+   */
+  userStatedNumbers: number[];
+  /** Teks pengguna (huruf kecil, tergabung) untuk token material. */
+  userStatedText: string;
+  /**
+   * Pengguna secara eksplisit minta pengerjaan manual/full AI
+   * ("jangan pakai database, buatkan secara manual dari kamu") —
+   * keputusan owner 2026-11-20 + 2026-12-14: AI boleh menyusun
+   * sendiri asal berlabel asumsi/estimasi; gate tidak menahan
+   * hanya karena tidak berasal dari database/template. Klaim
+   * resmi EZRAB/AHSP tetap dilarang (aturan H).
+   */
+  manualMode: boolean;
 }
 
 /** Bukti kosong — percakapan umum tanpa draft/spek/proyek. */
@@ -262,6 +290,9 @@ export function emptyQualityGateEvidence(): QualityGateEvidence {
     toolResults: [],
     hasTransferReceipt: false,
     extraFigures: [],
+    userStatedNumbers: [],
+    userStatedText: '',
+    manualMode: false,
   };
 }
 
@@ -1104,12 +1135,30 @@ function isPriceAnchoredSentence(sentence: string): boolean {
   return /\b(biaya|harga)\b/i.test(sentence) && /\b(rumah|bangun|m²|m2|satuan|per\s*m)/i.test(sentence);
 }
 
+/** Apakah nilai ini dinyatakan pengguna sendiri (bukan karangan AI)? */
+function isUserStated(ev: QualityGateEvidence, value: number): boolean {
+  return (ev.userStatedNumbers ?? []).some((n) => figuresEqual(n, value));
+}
+
+/**
+ * Label manual tingkat-jawaban: disclaimer asumsi/manual di awal
+ * jawaban melabeli seluruh susunan manual di bawahnya (keputusan
+ * owner Full AI 2026-11-20). Hanya berlaku bila pengguna memang
+ * minta manual (ev.manualMode).
+ */
+function hasManualDisclaimer(ev: QualityGateEvidence, reply: string): boolean {
+  return ev.manualMode &&
+    /\b(asumsi|estimasi|manual|perkiraan|bukan\s+(harga|data|angka)\s+resmi)\b/i.test(reply);
+}
+
 function checkPriceRules(
+  reply: string,
   ev: QualityGateEvidence,
   figures: RupiahFigure[],
   specClaims: SpecClaim[],
   totalClaims: TotalClaim[],
   violations: QualityGateViolation[],
+  warnings: QualityGateViolation[],
 ): void {
   const known = knownFigures(ev);
   // Total & budget ditangani aturan G & D — bukan di sini. Yang
@@ -1132,6 +1181,29 @@ function checkPriceRules(
   }
   for (const fig of figures) {
     const sentence = fig.sentence;
+    // Rp0 bukan harga karangan: ia placeholder "harga belum
+    // tersedia". Menahan seluruh jawaban karenanya menghukum
+    // jawaban yang substansinya benar (false-positive live
+    // 2026-12-14) — jadikan peringatan + catatan jujur. Klaim
+    // TOTAL Rp0 tetap ditahan aturan C4, bukan di sini.
+    if (fig.value === 0) {
+      if (isPriceAnchoredSentence(sentence) || attributeItemToSentence(sentence, ev.items)) {
+        warnings.push({
+          rule: 'A',
+          check: 'A0',
+          detail: 'Angka Rp0 muncul sebagai penanda harga yang belum tersedia — itu bukan biaya nol; harga yang belum ada bukan Rp0.',
+        });
+      }
+      continue;
+    }
+    // Angka yang dinyatakan pengguna sendiri (budget/harga yang ia
+    // sebut) boleh digemakan AI — bukan karangan.
+    if (isUserStated(ev, fig.value)) continue;
+    // Mode manual atas permintaan eksplisit pengguna: harga susunan
+    // AI sendiri boleh tampil ASAL berlabel asumsi/estimasi (per
+    // kalimat atau disclaimer manual tingkat-jawaban). Tanpa label
+    // tetap ditahan di bawah.
+    if (ev.manualMode && (fig.labeled || hasManualDisclaimer(ev, reply))) continue;
     if ((totalValuesBySentence.get(sentence) ?? []).some((v) => figuresEqual(v, fig.value))) continue;
     if ((budgetValuesBySentence.get(sentence) ?? []).some((v) => figuresEqual(v, fig.value))) continue;
     const item = attributeItemToSentence(sentence, ev.items);
@@ -1193,16 +1265,31 @@ function checkPriceRules(
 /* ------------------------------------------------------------------ */
 
 function checkPriceStatus(
+  reply: string,
   ev: QualityGateEvidence,
   figures: RupiahFigure[],
   totalClaims: TotalClaim[],
   violations: QualityGateViolation[],
+  warnings: QualityGateViolation[],
 ): void {
   // C1: harga diklaim untuk item tanpa harga.
   for (const fig of figures) {
     const item = attributeItemToSentence(fig.sentence, ev.items);
     if (!item) continue;
     if (item.unitPrice == null || item.priceStatus === 'PRICE_UNRESOLVED') {
+      // Rp0 untuk item tanpa harga = placeholder jujur arahnya
+      // (belum ada harga), bukan harga karangan — peringatan saja.
+      // Mode manual berlabel: harga asumsi AI untuk item tanpa
+      // harga database memang yang diminta pengguna.
+      if (ev.manualMode && (fig.labeled || hasManualDisclaimer(ev, reply))) continue;
+      if (fig.value === 0) {
+        warnings.push({
+          rule: 'C',
+          check: 'C0',
+          detail: `"${item.description}" belum memiliki harga — Rp0 di jawaban berarti harga belum tersedia, bukan biaya nol.`,
+        });
+        continue;
+      }
       violations.push({
         rule: 'C',
         check: 'C1',
@@ -1872,7 +1959,14 @@ function checkUnlabeledAdditions(
   for (const claim of specClaims) {
     const expected = expectedSpecValue(ev, claim.field);
     if (expected != null) continue; // Diketahui → wilayah aturan D, bukan I.
+    // Angka yang disebut pengguna sendiri bukan asumsi AI —
+    // termasuk bentuk "type/tipe N" yang tidak tertangkap parser
+    // spek permintaan (false-positive live 2026-12-14).
+    if (isUserStated(ev, claim.value)) continue;
     if (claim.labeled) continue;
+    // Susunan manual ber-disclaimer asumsi: spek di dalamnya
+    // berlabel tingkat-jawaban, bukan fakta proyek diam-diam.
+    if (hasManualDisclaimer(ev, reply)) continue;
     if (isQuestion(claim.sentence)) continue;
     if (RECOMMENDATION_MARKER_RE.test(claim.sentence)) continue;
     if (isTemplateNameMention(reply, claim)) continue;
@@ -1886,7 +1980,10 @@ function checkUnlabeledAdditions(
   for (const a of materialAssertions) {
     const expectedTokens = confirmedMaterialTokens(ev, a.aspect);
     if (expectedTokens) continue; // Spek ada → wilayah aturan D, bukan I.
+    // Material yang disebut pengguna sendiri bukan pilihan karangan AI.
+    if (a.tokens.some((t) => (ev.userStatedText ?? '').includes(t))) continue;
     if (a.labeled) continue;
+    if (hasManualDisclaimer(ev, reply)) continue;
     if (isQuestion(a.sentence)) continue;
     if (RECOMMENDATION_MARKER_RE.test(a.sentence) || /lebih\s+baik/i.test(a.sentence)) continue;
     if (!isProjectAnchored(a.sentence)) continue;
@@ -2019,9 +2116,10 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
   if (text.trim() === '') {
     // Tidak ada klaim → tidak ada yang dapat diperiksa (jujur: semua
     // aturan "tidak berlaku", bukan "lolos").
-    return { passed: true, violations: [], checked: [], notApplicable: [...ALL_RULES] };
+    return { passed: true, violations: [], warnings: [], checked: [], notApplicable: [...ALL_RULES] };
   }
   const violations: QualityGateViolation[] = [];
+  const warnings: QualityGateViolation[] = [];
   const figures = extractRupiahFigures(text);
   const specClaims = extractSpecClaims(text);
   const totalClaims = extractTotalClaims(text);
@@ -2042,10 +2140,10 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
   // "tidak berlaku" (pin F7-A6), bukan lolos diam-diam.
   const priceApplicable = hasKnownFigures || figures.some((f) => isPriceAnchoredSentence(f.sentence));
   if (priceApplicable) {
-    checkPriceRules(ev, figures, specClaims, totalClaims, violations);
+    checkPriceRules(text, ev, figures, specClaims, totalClaims, violations, warnings);
   }
   if (ev.hasDraft) {
-    checkPriceStatus(ev, figures, totalClaims, violations);
+    checkPriceStatus(text, ev, figures, totalClaims, violations, warnings);
     checkCompletenessClaim(text, ev, violations);
     checkAhspClaims(text, ev, violations);
   }
@@ -2061,13 +2159,17 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
   checkActionClaims(text, ev, violations);
 
   // Dedup: klaim yang sama disebut dua kali = satu pelanggaran.
-  const seen = new Set<string>();
-  const deduped = violations.filter((v) => {
-    const key = `${v.rule}|${v.check}|${v.detail}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const dedup = (list: QualityGateViolation[]) => {
+    const seen = new Set<string>();
+    return list.filter((v) => {
+      const key = `${v.rule}|${v.check}|${v.detail}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const deduped = dedup(violations);
+  const dedupedWarnings = dedup(warnings);
 
   const checked: QualityRuleId[] = [];
   const notApplicable: QualityRuleId[] = [];
@@ -2086,7 +2188,7 @@ export function checkResponseQuality(reply: string, ev: QualityGateEvidence): Qu
   mark('I', specTruth);
   mark('J', true);
 
-  return { passed: deduped.length === 0, violations: deduped, checked, notApplicable };
+  return { passed: deduped.length === 0, violations: deduped, warnings: dedupedWarnings, checked, notApplicable };
 }
 
 /* ------------------------------------------------------------------ */
@@ -2113,10 +2215,48 @@ export interface QualityGateStateInput {
    */
   requestText?: string | null;
   /**
+   * Pesan-pesan pengguna sebelumnya dalam percakapan ini (terbaru
+   * secukupnya). Angka/material yang ia sebut di sana adalah
+   * pernyataan pengguna, bukan asumsi AI (aturan I/A).
+   */
+  conversationUserTexts?: string[];
+  /**
    * Angka engine yang sah untuk permintaan ini (mis. total advisory
    * budget dari budgetAdvisory.advisoryGateFigures).
    */
   extraKnownFigures?: Array<{ value: number; label: string }>;
+}
+
+/**
+ * Semua angka yang dinyatakan pengguna dalam satu teks, termasuk
+ * pengali (jt/juta/ribu/miliar) dan bentuk "type/tipe N". Dipakai
+ * hanya sebagai pengecualian "ini kata pengguna sendiri" — bukan
+ * sebagai kebenaran spek/harga.
+ */
+/**
+ * Permintaan eksplisit pengerjaan manual/full AI oleh pengguna.
+ * Hanya bentuk perintah yang jelas — menyebut kata "manual" saja
+ * (mis. bertanya apa itu manual) tidak cukup.
+ */
+export function isManualModeRequest(text: string): boolean {
+  const t = (text ?? '').toLowerCase();
+  return (
+    /\b(jangan|tidak usah|tanpa|bukan)\b[^.\n]{0,40}\b(database|template|data ezrab|ahsp)\b/.test(t) ||
+    /\b(buatkan|buat|susun|hitung|kerjakan|bikin)\b[^.\n]{0,40}\b(manual|sendiri|dari kamu|full ai|full-ai)\b/.test(t) ||
+    /\bsecara manual\b/.test(t) ||
+    /\bfull\s*-?\s*ai\b/.test(t) ||
+    /\bmanual\s+(aja|saja|dari kamu)\b/.test(t)
+  );
+}
+
+export function extractUserStatedNumbers(text: string): number[] {
+  const out: number[] = [];
+  for (const m of (text ?? '').matchAll(/(\d[\d.,]*)\s*(miliar|milyar|juta|jt|ribu|rb)?\b/gi)) {
+    const base = parseIdNumber(m[1]);
+    if (base == null || !Number.isFinite(base)) continue;
+    out.push(base * rupiahMultiplier(m[2]));
+  }
+  return out;
 }
 
 /**
@@ -2267,7 +2407,21 @@ export function buildQualityGateEvidence(input: QualityGateStateInput): QualityG
     if (lastByField.has('bedrooms')) replaceCount('building-bedrooms', 'Kamar tidur', 'kamar tidur', lastByField.get('bedrooms')!);
     if (lastByField.has('capacity')) replaceCount('kandang-capacity', 'Kapasitas kandang', 'ekor', lastByField.get('capacity')!);
     if (lastByField.has('units')) replaceCount('cluster-units', 'Jumlah unit', 'unit', lastByField.get('units')!);
+    // "type/tipe N" pada rumah Indonesia = luas bangunan N m² yang
+    // dinyatakan pengguna ("type 960 2 lantai"). Tanpa ini parser
+    // spek permintaan tidak mengenalinya dan jawaban yang
+    // menggemakannya ditahan sebagai asumsi (live 2026-12-14).
+    if (!lastByField.has('buildingArea')) {
+      const typeMatch = requestText.match(/\b(?:type|tipe)\s*[-_]?\s*(\d[\d.,]*)\b/i);
+      const typeArea = typeMatch ? parseIdNumber(typeMatch[1]) : null;
+      if (typeArea != null && typeArea > 0) d.buildingAreaM2 = typeArea;
+    }
   }
+  // Pernyataan pengguna: permintaan saat ini + percakapan sebelumnya.
+  const userTexts = [requestText ?? '', ...(input.conversationUserTexts ?? [])].filter(Boolean);
+  ev.userStatedText = userTexts.join('\n').toLowerCase();
+  ev.userStatedNumbers = userTexts.flatMap((t) => extractUserStatedNumbers(t));
+  ev.manualMode = userTexts.some((t) => isManualModeRequest(t));
   ev.extraFigures = (input.extraKnownFigures ?? []).filter((f) => Number.isFinite(f.value));
   // Audit pra-push #31 — angka Rupiah yang BENAR-BENAR dikembalikan
   // tool pada respons ini adalah data EZRAB yang sah (harga katalog
@@ -2327,6 +2481,19 @@ export function buildQualityGateEvidence(input: QualityGateStateInput): QualityG
  * asli TIDAK ditampilkan (bukan diperbaiki diam-diam), dan mengajak
  * pengguna mengirim ulang. Tidak pernah memuat isi jawaban asli.
  */
+/**
+ * Catatan jujur yang DITEMPEL di bawah jawaban yang lolos dengan
+ * peringatan (mis. Rp0 placeholder) — jawaban tetap tampil,
+ * klaimnya dilabeli, bukan ditahan total. Kosong bila tak ada
+ * peringatan.
+ */
+export function formatQualityGateWarningNote(verdict: QualityGateVerdict): string {
+  if (!verdict.warnings || verdict.warnings.length === 0) return '';
+  const lines = ['', 'Catatan pemeriksaan kualitas:'];
+  for (const w of verdict.warnings) lines.push(`• ${w.detail}`);
+  return lines.join('\n');
+}
+
 export function formatQualityGateNotice(verdict: QualityGateVerdict): string {
   const lines: string[] = [
     'Jawaban AI ditahan — tidak lolos pemeriksaan kualitas.',
