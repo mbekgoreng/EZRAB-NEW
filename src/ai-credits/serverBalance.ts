@@ -190,13 +190,18 @@ export async function fetchServerUsage(
   accessToken: string | null,
   fetcher: BalanceFetcher = fetch as unknown as BalanceFetcher,
   limit = 20,
+  workspaceId?: string,
 ): Promise<ServerUsageResult> {
   if (!accessToken) return { ok: false, error: 'NO_TOKEN' };
+  // Fix live 2026-12-15: sama seperti balance — tanpa x-workspace-id
+  // akun berkeanggotaan >1 ditolak WORKSPACE_AMBIGUOUS.
+  const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` };
+  if (workspaceId) headers['x-workspace-id'] = workspaceId;
   let resp: { ok: boolean; status: number; json: () => Promise<unknown> };
   try {
     resp = await fetcher(`/api/credits/usage?limit=${limit}`, {
       method: 'GET',
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers,
     });
   } catch {
     return { ok: false, error: 'NETWORK_ERROR' };

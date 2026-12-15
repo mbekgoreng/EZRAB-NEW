@@ -34,7 +34,7 @@ const UsageMeterSection: React.FC = () => {
     // pernah tampil walau backend aktif dan pengguna login.
     void (async () => {
       const token = auth.enabled && auth.user ? await auth.getAccessToken() : null;
-      const result = await fetchServerUsage(token);
+      const result = await fetchServerUsage(token, undefined, 20, auth.serverWorkspaceId ?? undefined);
       if (cancelled) return;
       if (result.ok && result.usage.length > 0) {
         setItems(result.usage as any[]);
@@ -48,7 +48,7 @@ const UsageMeterSection: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [auth.enabled, auth.user, auth.getAccessToken]);
+  }, [auth.enabled, auth.user, auth.getAccessToken, auth.serverWorkspaceId]);
 
   const statusLabel = (s: string) => {
     if (s === 'actual') return 'Aktual terverifikasi';

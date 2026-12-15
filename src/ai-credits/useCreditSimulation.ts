@@ -79,7 +79,13 @@ export function useCreditSimulation() {
     const seq = ++loadSeq.current;
     const token = await auth.getAccessToken();
     if (seq !== loadSeq.current) return; // sesi berubah di tengah jalan — buang hasil basi
-    const result = await fetchServerBalance(token);
+    // Fix live 2026-12-15: workspace hasil bootstrap WAJIB diteruskan.
+    // Tanpa x-workspace-id server menolak akun berkeanggotaan >1
+    // (400 WORKSPACE_AMBIGUOUS) dan halaman Kredit AI tampil
+    // "SALDO TIDAK TERSEDIA" walau saldo server ada. serverWorkspaceId
+    // ada di dependensi loadServer di bawah, jadi saldo dimuat ulang
+    // begitu bootstrap selesai (juga menutup NOT_A_MEMBER transien).
+    const result = await fetchServerBalance(token, undefined, auth.serverWorkspaceId ?? undefined);
     if (seq !== loadSeq.current) return;
     if (result.ok) {
       setServerBalance(result.balance);
@@ -88,7 +94,7 @@ export function useCreditSimulation() {
       setServerBalance(null);
       setSource('unavailable');
     }
-  }, [auth.enabled, auth.user, auth.getAccessToken]);
+  }, [auth.enabled, auth.user, auth.getAccessToken, auth.serverWorkspaceId]);
 
   useEffect(() => {
     void loadServer();

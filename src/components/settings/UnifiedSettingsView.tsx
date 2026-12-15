@@ -68,6 +68,7 @@ import { useI18n, LANG_OPTIONS, type Lang } from '../../i18n';
 import { dictionaries } from '../../i18n/dictionaries';
 import { useRole } from '../../auth/RoleContext';
 import { useAuth } from '../../auth/AuthContext';
+import { resolveDisplayIdentity } from '../../auth/sessionIdentity';
 import { logoutAll } from '../../auth/logoutAll';
 import { navigateTo } from '../../routing/routes';
 import { ONBOARDING_OPEN_EVENT } from '../onboarding/OnboardingTour';
@@ -189,7 +190,7 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
   const { currentProject, projects, allRabItems, setCurrentProjectId, updateProject, refreshProjectTotals } = useProject();
   const { t, lang, setLang } = useI18n();
   const { activeRole, logoutRole, hasCapability } = useRole();
-  const { session: supabaseSession, signOut: signOutAuth } = useAuth();
+  const { session: supabaseSession, signOut: signOutAuth, serverRole } = useAuth();
   // Tab Paket & Billing menampilkan keadaan SIMULASI kredit saat ini apa
   // adanya (billing nyata belum aktif — tidak ada langganan berbayar yang
   // terverifikasi). Nama/batas/jatah paket dibaca dari definisi kanonis
@@ -448,12 +449,20 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
   // -------------------------------------------------------------
   // FORM STATES: LEVEL 1 (ACCOUNT)
   // -------------------------------------------------------------
-  const [profileName, setProfileName] = useState(currentUser.name);
-  const [profileEmail, setProfileEmail] = useState(currentUser.email);
+  // Fix live 2026-12-15: profil awal dari sesi auth nyata bila ada —
+  // seed lokal (ahmad.yusuf@ezrab.id dkk.) tidak boleh tampil sebagai
+  // data pengguna yang sedang masuk. Tanpa sesi, perilaku demo lama.
+  const sessionIdentity = resolveDisplayIdentity({
+    sessionUser: supabaseSession?.user ?? null,
+    serverRole,
+    demoRoleName: null,
+  });
+  const [profileName, setProfileName] = useState(supabaseSession ? sessionIdentity.name : currentUser.name);
+  const [profileEmail, setProfileEmail] = useState(supabaseSession ? sessionIdentity.email : currentUser.email);
   // P2 UI-2: jangan tampilkan profil/contoh palsu seolah data pengguna.
-  const [profilePhone, setProfilePhone] = useState(currentUser.phone || '');
-  const [profileTitle, setProfileTitle] = useState(currentUser.title || '');
-  const [profileCompany, setProfileCompany] = useState(currentUser.company || '');
+  const [profilePhone, setProfilePhone] = useState(supabaseSession ? '' : currentUser.phone || '');
+  const [profileTitle, setProfileTitle] = useState(supabaseSession ? '' : currentUser.title || '');
+  const [profileCompany, setProfileCompany] = useState(supabaseSession ? '' : currentUser.company || '');
 
   const [dateFormat, setDateFormat] = useState('DD/MM/YYYY');
   // Mata uang TAMPIL (preferensi display-only, pola ThemeContext): nilai
@@ -1428,7 +1437,7 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
                 <div>
                   <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--ez-color-text-primary)' }}>{profileName}</div>
                   <div style={{ fontSize: '12px', color: 'var(--ez-color-text-muted)' }}>{profileTitle}</div>
-                  <div style={{ marginTop: '6px', fontFamily: 'inherit' }}>{renderRoleBadge(currentUser.role)}</div>
+                  <div style={{ marginTop: '6px', fontFamily: 'inherit' }}>{supabaseSession ? (sessionIdentity.role ? renderRoleBadge(sessionIdentity.role) : null) : renderRoleBadge(currentUser.role)}</div>
                 </div>
               </div>
 

@@ -49,6 +49,10 @@ export const CreditTopUpModal: React.FC<Props> = ({ onClose, workspaceId }) => {
   const [selectedItemId, setSelectedItemId] = useState<string>(TOPUP_OFFERS[0].itemId);
   const [selectedPlan, setSelectedPlan] = useState<PlanId>('professional');
   const onlineConfigured = isOnlinePaymentConfigured();
+  // Fix live 2026-12-15: titik render tidak meneruskan workspaceId;
+  // ambil workspace hasil bootstrap agar checkout akun berkeanggotaan
+  // >1 tidak ditolak WORKSPACE_AMBIGUOUS.
+  const effectiveWorkspaceId = workspaceId ?? auth.serverWorkspaceId ?? undefined;
   const selected = topUpOfferFor(selectedItemId) ?? TOPUP_OFFERS[0];
   const simulationMode = source === 'simulation';
 
@@ -72,7 +76,7 @@ export const CreditTopUpModal: React.FC<Props> = ({ onClose, workspaceId }) => {
       }
       const result = await startOnlineCheckout({
         accessToken: token,
-        workspaceId,
+        workspaceId: effectiveWorkspaceId,
         kind: 'TOP_UP',
         itemId: selected.itemId,
         callbacks: {
@@ -113,7 +117,7 @@ export const CreditTopUpModal: React.FC<Props> = ({ onClose, workspaceId }) => {
       }
       const result = await startOnlineCheckout({
         accessToken: token,
-        workspaceId,
+        workspaceId: effectiveWorkspaceId,
         kind: 'SUBSCRIPTION',
         itemId: selectedPlan,
         callbacks: {

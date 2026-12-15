@@ -28,7 +28,7 @@ import { SUPPORTED_CURRENCIES, CURRENCY_DEFINITIONS, type CurrencyCode } from '.
 import { NotificationBell } from '../../notifications/NotificationBell';
 import type { NotificationItem } from '../../notifications/NotificationContext';
 import { setBrowserNotifyNavigationHandler } from '../../notifications/browserNotify';
-import { ClientUserManagementService } from '../../services/userManagementService';
+import { resolveDisplayIdentity } from '../../auth/sessionIdentity';
 import { UserRole, type Project } from '../../types';
 import { useI18n, LANG_OPTIONS } from '../../i18n';
 import type { Lang } from '../../i18n';
@@ -148,7 +148,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenMobileDrawer,
   onNavigate,
   onLogout,
-  workspaceName = 'EZRAB Construction Workspace',
+  workspaceName,
   tryoutRole,
   tryoutEffective = false,
   onTryoutRoleChange,
@@ -157,17 +157,24 @@ export const TopBar: React.FC<TopBarProps> = ({
 const { t, lang, setLang } = useI18n();
   const { activeRole, logoutRole, hasCapability } = useRole();
   const { session: supabaseSession, signOut: signOutAuth, serverRole, bootstrapError, bootstrapDetail, bootstrapPending, retryBootstrap } = useAuth();
-  const [currentUser, setCurrentUser] = useState(() => ClientUserManagementService.getCurrentUser());
-  // D-83 (Batch G2; handoff G1 L4): tanpa sesi Supabase DAN tanpa peran
-  // aktif, sesi ini tidak punya identitas terverifikasi — biasanya hanya
-  // gerbang kode akses. Rekaman lokal getCurrentUser() (seed SUPER_ADMIN)
-  // BUKAN identitas user dan tidak boleh tampil sebagai nama/email/badge
-  // orang. Sesi tamu dilabeli jujur di semua titik render (tombol profil,
-  // header dropdown, badge peran).
+  // D-83 (Batch G2) + fix live 2026-12-15: identitas tampilan TIDAK
+  // PERNAH dari seed lokal — "Ahmad Yusuf, ST. /
+  // ahmad.yusuf@ezrab.id" tampil padahal owner masuk dengan akun
+  // gmail-nya). Sesi auth nyata menang: nama/email/avatar dari sesi,
+  // badge dari peran server bootstrap. Tanpa sesi: peran demo PIN
+  // dilabeli demo; tanpa keduanya Tamu gerbang kode akses
+  // (name: 'Tamu', email 'Sesi demo — gerbang kode akses').
   const isGuestSession = !supabaseSession && !activeRole;
-  const displayUser = isGuestSession
-    ? { name: 'Tamu', email: 'Sesi demo — gerbang kode akses', avatar: '' as string | undefined, role: null as typeof currentUser.role | null }
-    : currentUser;
+  const displayUser = resolveDisplayIdentity({
+    sessionUser: supabaseSession?.user ?? null,
+    serverRole,
+    demoRoleName: !supabaseSession && activeRole ? activeRole.name : null,
+  });
+  // Nama workspace: prop eksplisit menang; sesi nyata tanpa nama dari
+  // server dilabeli jujur (bukan nama demo 'EZRAB Construction
+  // Workspace' yang tampil di screenshot owner 2026-12-15).
+  const displayWorkspaceName =
+    workspaceName ?? (supabaseSession ? 'Workspace server' : 'EZRAB Construction Workspace');
   // Audit 2026-11-03: foto stok eksternal (Unsplash) tidak ditampilkan sebagai
   // avatar siapa pun — avatar kosong/stok dirender sebagai inisial nama.
   const avatarSrc =
@@ -1216,7 +1223,7 @@ onFocus={(e) => {
                           lagi senyap — label jujur + coba lagi
                           (live 2026-12-11: owner tampil Tamu tanpa
                           penjelasan). */}
-                      {supabaseSession && serverRole && (
+                      {supabaseSession && serverRole && !displayUser.role && (
                         <span
                           style={{
                             display: 'inline-flex', alignItems: 'center',
@@ -1261,7 +1268,7 @@ color: 'var(--ez-hue-violet-text)', background: 'var(--ez-hue-violet-bg)',
                 >
                   <Building2 size={13} color="var(--ez-color-text-muted)" />
                   <span style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {workspaceName}
+                    {displayWorkspaceName}
                   </span>
                 </div>
 
