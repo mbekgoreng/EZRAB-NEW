@@ -147,6 +147,9 @@ async function balanceHandler(req, res) {
   try {
     const authz = await resolveWorkspaceAccess(repo, auth, requestedWorkspaceId(req), 'billing:read');
     if (!authz.ok) {
+      // Log kode saja (tanpa identitas/secret) — kegagalan saldo live
+      // 2026-12-15 tidak terdiagnosis karena jalur ini diam total.
+      console.error('[balance] otorisasi ditolak', JSON.stringify({ status: authz.status, errorCode: authz.errorCode, workspaceHeader: Boolean(requestedWorkspaceId(req)) }));
       return res.status(authz.status).json({ success: false, error: authz.error, errorCode: authz.errorCode });
     }
     const account = await getOrCreateBillingAccount(repo, authz.workspaceId, userId);
@@ -163,7 +166,8 @@ async function balanceHandler(req, res) {
       freeOnceGranted: grant.granted === true,
       simulated: false,
     });
-  } catch {
+  } catch (err) {
+    console.error('[balance] backend gagal', JSON.stringify({ error: err && err.message ? String(err.message).slice(0, 120) : 'unknown' }));
     return res.status(503).json({ success: false, error: 'CREDITS_BACKEND_UNAVAILABLE' });
   }
 }

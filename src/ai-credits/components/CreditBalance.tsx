@@ -17,7 +17,7 @@ interface Props {
 }
 
 export const CreditBalance: React.FC<Props> = ({ compact, onOpenCreditPage, showTopUp = true }) => {
-  const { balance, source } = useCreditSimulation();
+  const { balance, source, loading, error } = useCreditSimulation();
   const [topUpOpen, setTopUpOpen] = useState(false);
 
   const unavailable = source === 'unavailable';
@@ -35,19 +35,23 @@ export const CreditBalance: React.FC<Props> = ({ compact, onOpenCreditPage, show
         disabled={!onOpenCreditPage}
         title={
           unavailable
-            ? 'Saldo kredit AI belum terhubung — server belum menjawab.'
+            ? loading
+              ? 'Menghubungkan saldo kredit AI ke server…'
+              : `Saldo kredit AI belum terhubung — server belum menjawab.${error ? ` (${error})` : ''}`
             : `Saldo kredit AI (${sourceLabel}): ${balance.total.toLocaleString('id-ID')} kredit.${onOpenCreditPage ? ' Klik untuk rincian.' : ''}`
         }
         aria-label={
           unavailable
-            ? 'Saldo kredit AI belum terhubung'
+            ? loading
+              ? 'Menghubungkan saldo kredit AI'
+              : 'Saldo kredit AI belum terhubung'
             : `Saldo kredit AI ${balance.total} kredit, paket ${balance.plan}`
         }
         style={!onOpenCreditPage ? { cursor: 'default' } : undefined}
       >
         <span className="aic-coin"><Coins size={12} /></span>
         <span className="aic-amount">{unavailable ? '—' : formatCreditsShort(balance.total)}</span>
-        {!compact && <span className="aic-plan">{unavailable ? 'belum terhubung' : balance.plan}</span>}
+        {!compact && <span className="aic-plan">{unavailable ? (loading ? 'menghubungkan…' : 'belum terhubung') : balance.plan}</span>}
         {showTopUp && (
           <span
             role="button"

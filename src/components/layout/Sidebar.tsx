@@ -37,6 +37,7 @@ import { Project } from '../../types';
 import { useI18n } from '../../i18n';
 import { RabTemplateService } from '../../services/rabTemplateService';
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
+import { sidebarBillingText } from '../../ai-credits/balanceLoadPolicy';
 import { EXPAND_SIDEBAR_SUBMENU_EVENT, type SidebarSubmenuId } from '../onboarding/sidebarSubmenuEvents';
 import { countProjectsByStatus, getProjectStatusKey } from '../projects/projectListMetrics';
 
@@ -99,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
    * yang sedang dipakai menurut simulasi kredit (satu-satunya sumber
    * paket di frontend saat ini; backend billing belum live, jadi
    * selalu dilabeli simulasi). Default mock = starter. */
-  const { balance } = useCreditSimulation();
+  const { balance, source: balanceSource, loading: balanceLoading } = useCreditSimulation();
   const billingPlan = balance.plan;
   // Grup submenu mulai TERTUTUP agar sidebar ringkas (perintah owner 2026-11-03:
   // detail disembunyikan dulu, tampil saat grup diklik). Grup yang memuat menu
@@ -1431,10 +1432,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   sub: { color: 'var(--ez-color-text-muted)' },
                   icon: <UserIcon size={16} />,
                 };
-            const planLabel = billingPlan === 'pro' ? 'Pro' : billingPlan === 'starter' ? 'Starter' : 'Gratis';
+            const billingText = sidebarBillingText(balanceSource, balance, balanceLoading);
             return (
             <div
-              title={`Billing saat ini: Paket ${planLabel} (simulasi — backend billing belum live)`}
+              title={billingText.title}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1469,7 +1470,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ...planStyle.title,
                   }}
                 >
-                  Billing: Paket {planLabel}
+                  {billingText.title}
                 </div>
                 <div
                   style={{
@@ -1480,7 +1481,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ...planStyle.sub,
                   }}
                 >
-                  {balance.total.toLocaleString('id-ID')} kredit (simulasi)
+                  {billingText.sub}
                 </div>
               </div>
             </div>

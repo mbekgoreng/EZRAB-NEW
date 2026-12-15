@@ -39,6 +39,7 @@ import {
   subscribeMock,
 } from './mockAdapter';
 import { fetchServerBalance, unavailableBalance } from './serverBalance';
+import { nextBalanceRetryDelay, shouldWaitForBootstrap } from './balanceLoadPolicy';
 import { planAllowsAiFeature } from './featureGate';
 import { useAuth } from '../auth/AuthContext';
 import type { AiFeature, BalanceSource, CreditBalance, LedgerEntry, TopUpStatus } from './types';
@@ -53,13 +54,98 @@ const FAILED_TOPUP: TopUpStatus = {
   simulated: false,
 };
 
+/**
+ * Store saldo server BERSAMA (perbaikan live 2026-12-15): chip header,
+ * sidebar, halaman Kredit AI, dan modal top-up adalah instans hook
+ * terpisah — sebelumnya tiap instans fetch sendiri dan bisa berbeda
+ * keadaan (chip 'unavailable', sidebar masih simulasi). Kini satu
+ * keadaan modul + satu fetch in-flight untuk semua permukaan.
+ */
+interface SharedBalanceState {
+  key: string;
+  source: BalanceSource;
+  serverBalance: CreditBalance | null;
+  error: string | null;
+  loading: boolean;
+  attempt: number;
+}
+
+const shared: SharedBalanceState = {
+  key: '',
+  source: 'simulation',
+  serverBalance: null,
+  error: null,
+  loading: false,
+  attempt: 0,
+};
+const sharedListeners = new Set<() => void>();
+let sharedInFlight: Promise<void> | null = null;
+let sharedRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let sharedTokenGetter: (() => Promise<string | null>) | null = null;
+let sharedWorkspaceId: string | undefined;
+
+function emitShared() {
+  sharedListeners.forEach((fn) => fn());
+}
+
+function clearSharedRetry() {
+  if (sharedRetryTimer) {
+    clearTimeout(sharedRetryTimer);
+    sharedRetryTimer = null;
+  }
+}
+
+async function loadSharedServer(): Promise<void> {
+  if (sharedInFlight) return sharedInFlight;
+  const key = shared.key;
+  shared.loading = true;
+  emitShared();
+  sharedInFlight = (async () => {
+    const token = sharedTokenGetter ? await sharedTokenGetter() : null;
+    if (key !== shared.key) return; // sesi/workspace berubah — buang hasil basi
+    // Workspace hasil bootstrap WAJIB diteruskan (x-workspace-id):
+    // tanpa itu akun berkeanggotaan >1 ditolak WORKSPACE_AMBIGUOUS.
+    const result = await fetchServerBalance(token, undefined, sharedWorkspaceId);
+    if (key !== shared.key) return;
+    shared.loading = false;
+    if (result.ok) {
+      shared.serverBalance = result.balance;
+      shared.source = 'server';
+      shared.error = null;
+      shared.attempt = 0;
+      clearSharedRetry();
+    } else {
+      shared.serverBalance = null;
+      shared.source = 'unavailable';
+      shared.error = result.error;
+      // Retry otomatis terbatas untuk kegagalan transien — keadaan
+      // 'unavailable' tidak boleh membeku sampai refresh manual.
+      const delay = nextBalanceRetryDelay(result.error, shared.attempt);
+      if (delay !== null) {
+        shared.attempt += 1;
+        clearSharedRetry();
+        sharedRetryTimer = setTimeout(() => {
+          sharedRetryTimer = null;
+          void loadSharedServer();
+        }, delay);
+      }
+    }
+    emitShared();
+  })();
+  try {
+    await sharedInFlight;
+  } finally {
+    sharedInFlight = null;
+  }
+}
+
 export function useCreditSimulation() {
   const auth = useAuth();
   const [simBalance, setSimBalance] = useState<CreditBalance>(() => mockGetBalance());
   const [simLedger, setSimLedger] = useState<LedgerEntry[]>(() => mockGetLedger());
-  const [serverBalance, setServerBalance] = useState<CreditBalance | null>(null);
-  const [source, setSource] = useState<BalanceSource>('simulation');
-  const loadSeq = useRef(0);
+  const [, setSharedTick] = useState(0);
+  const authRef = useRef(auth);
+  authRef.current = auth;
 
   useEffect(
     () =>
@@ -70,39 +156,87 @@ export function useCreditSimulation() {
     []
   );
 
-  const loadServer = useCallback(async () => {
-    if (!auth.enabled || !auth.user) {
-      setServerBalance(null);
-      setSource('simulation');
-      return;
-    }
-    const seq = ++loadSeq.current;
-    const token = await auth.getAccessToken();
-    if (seq !== loadSeq.current) return; // sesi berubah di tengah jalan — buang hasil basi
-    // Fix live 2026-12-15: workspace hasil bootstrap WAJIB diteruskan.
-    // Tanpa x-workspace-id server menolak akun berkeanggotaan >1
-    // (400 WORKSPACE_AMBIGUOUS) dan halaman Kredit AI tampil
-    // "SALDO TIDAK TERSEDIA" walau saldo server ada. serverWorkspaceId
-    // ada di dependensi loadServer di bawah, jadi saldo dimuat ulang
-    // begitu bootstrap selesai (juga menutup NOT_A_MEMBER transien).
-    const result = await fetchServerBalance(token, undefined, auth.serverWorkspaceId ?? undefined);
-    if (seq !== loadSeq.current) return;
-    if (result.ok) {
-      setServerBalance(result.balance);
-      setSource('server');
-    } else {
-      setServerBalance(null);
-      setSource('unavailable');
-    }
-  }, [auth.enabled, auth.user, auth.getAccessToken, auth.serverWorkspaceId]);
+  useEffect(() => {
+    const fn = () => setSharedTick((n) => n + 1);
+    sharedListeners.add(fn);
+    return () => {
+      sharedListeners.delete(fn);
+    };
+  }, []);
+
+  const userId = auth.enabled && auth.user ? auth.user.id : null;
+  const workspaceId = auth.serverWorkspaceId ?? undefined;
+  const waitBootstrap = shouldWaitForBootstrap({
+    hasSession: Boolean(userId),
+    workspaceId,
+    bootstrapPending: auth.bootstrapPending,
+  });
 
   useEffect(() => {
-    void loadServer();
-  }, [loadServer]);
+    sharedTokenGetter = () => authRef.current.getAccessToken();
+    if (!userId) {
+      clearSharedRetry();
+      if (shared.key !== '' || shared.source !== 'simulation') {
+        shared.key = '';
+        shared.source = 'simulation';
+        shared.serverBalance = null;
+        shared.error = null;
+        shared.loading = false;
+        shared.attempt = 0;
+        emitShared();
+      }
+      return;
+    }
+    sharedWorkspaceId = workspaceId;
+    const key = `${userId}:${workspaceId ?? ''}`;
+    if (key !== shared.key) {
+      // Sesi/workspace baru: mulai bersih, jangan tampilkan saldo lama.
+      clearSharedRetry();
+      shared.key = key;
+      shared.source = 'unavailable';
+      shared.serverBalance = null;
+      shared.error = null;
+      shared.attempt = 0;
+      shared.loading = true;
+      emitShared();
+    }
+    // Bootstrap belum selesai + workspace belum diketahui: TUNGGU.
+    // Fetch sekarang pasti ditolak untuk akun multi-workspace dan
+    // membekukan 'unavailable'; efek ini jalan lagi begitu
+    // serverWorkspaceId tiba (dependensi di bawah).
+    if (waitBootstrap) return;
+    if (shared.source !== 'server') void loadSharedServer();
+  }, [userId, workspaceId, waitBootstrap]);
+
+  // Kembali ke tab/jendela: coba lagi bila saldo belum terhubung —
+  // gerbang host baru yang baru dilewati tidak menunggu refresh manual.
+  useEffect(() => {
+    const onWake = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (shared.key && shared.source !== 'server' && !sharedInFlight) {
+        shared.attempt = 0;
+        void loadSharedServer();
+      }
+    };
+    window.addEventListener('focus', onWake);
+    document.addEventListener('visibilitychange', onWake);
+    return () => {
+      window.removeEventListener('focus', onWake);
+      document.removeEventListener('visibilitychange', onWake);
+    };
+  }, []);
+
+  const source: BalanceSource = userId ? shared.source : 'simulation';
+  const serverBalance = userId ? shared.serverBalance : null;
+  const loading = Boolean(userId) && (shared.loading || waitBootstrap);
+  const error = userId ? shared.error : null;
 
   const refresh = useCallback(() => {
-    void loadServer();
-  }, [loadServer]);
+    if (!shared.key) return;
+    clearSharedRetry();
+    shared.attempt = 0;
+    void loadSharedServer();
+  }, []);
 
   const balance: CreditBalance =
     source === 'server' && serverBalance
@@ -203,6 +337,10 @@ export function useCreditSimulation() {
     ledger,
     /** Sumber saldo yang sedang ditampilkan: 'server' | 'simulation' | 'unavailable'. */
     source,
+    /** True selama bootstrap/fetch saldo server berjalan (tampil "menghubungkan…", bukan gagal). */
+    loading,
+    /** Kode error saldo server terakhir (diagnosis jujur), null bila tidak ada. */
+    error,
     /** Catat pemakaian (simulasi) atau cek kecukupan (server). false = tidak ada yang terpotong. */
     consume,
     /** Potong pemakaian aktual sesudah AI bekerja; mengembalikan terpotong + kekurangan. */

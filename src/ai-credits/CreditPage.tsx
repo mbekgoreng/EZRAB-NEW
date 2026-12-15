@@ -32,6 +32,8 @@ const UsageMeterSection: React.FC = () => {
     // E-15 (audit full 2026-12-02): sertakan token sesi — tanpa header
     // Authorization endpoint usage selalu menolak sehingga meter tidak
     // pernah tampil walau backend aktif dan pengguna login.
+    // Tunggu bootstrap: tanpa workspace, akun multi-workspace ditolak.
+    if (auth.enabled && auth.user && !auth.serverWorkspaceId && auth.bootstrapPending) return;
     void (async () => {
       const token = auth.enabled && auth.user ? await auth.getAccessToken() : null;
       const result = await fetchServerUsage(token, undefined, 20, auth.serverWorkspaceId ?? undefined);
@@ -48,7 +50,7 @@ const UsageMeterSection: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [auth.enabled, auth.user, auth.getAccessToken, auth.serverWorkspaceId]);
+  }, [auth.enabled, auth.user, auth.getAccessToken, auth.serverWorkspaceId, auth.bootstrapPending]);
 
   const statusLabel = (s: string) => {
     if (s === 'actual') return 'Aktual terverifikasi';
@@ -119,7 +121,7 @@ interface Props {
 }
 
 export const CreditPage: React.FC<Props> = ({ onBack }) => {
-  const { balance, ledger, topUp, setPlan, reset, source } = useCreditSimulation();
+  const { balance, ledger, topUp, setPlan, reset, source, loading, error, refresh } = useCreditSimulation();
   const [topUpOpen, setTopUpOpen] = useState(false);
 
   const planLabel = balance.plan === 'free' ? 'Gratis' : balance.plan === 'starter' ? 'Starter' : balance.plan === 'business' ? 'Business' : 'Pro';
@@ -150,8 +152,10 @@ export const CreditPage: React.FC<Props> = ({ onBack }) => {
         )}
         {source === 'unavailable' && (
           <p>
-            <strong>Saldo server belum terhubung.</strong> Backend kredit belum dapat
-            dijangkau — tidak ada angka saldo yang ditampilkan sampai server menjawab.
+            <strong>{loading ? 'Menghubungkan saldo server…' : 'Saldo server belum terhubung.'}</strong>{' '}
+            {loading
+              ? 'Menunggu workspace dan jawaban server — saldo tampil otomatis begitu terhubung.'
+              : 'Backend kredit belum dapat dijangkau — tidak ada angka saldo yang ditampilkan sampai server menjawab.'}
           </p>
         )}
       </div>
@@ -161,11 +165,16 @@ export const CreditPage: React.FC<Props> = ({ onBack }) => {
           <div className="aic-card">
             <div className="aic-k">Saldo tidak tersedia</div>
             <div style={{ fontSize: 13, color: 'var(--ez-color-text-faint)', lineHeight: 1.6, marginTop: 8 }}>
-              Anda masuk dengan akun nyata, tetapi saldo server belum dapat dibaca
-              (backend kredit belum aktif atau jaringan gagal). Angka simulasi tidak
-              ditampilkan sebagai pengganti. Coba lagi nanti, atau hubungi pengelola
-              bila masalah berlanjut.
+              {loading
+                ? 'Saldo sedang dimuat dari server dan akan tampil otomatis begitu terhubung.'
+                : 'Anda masuk dengan akun nyata, tetapi saldo server belum dapat dibaca. Angka simulasi tidak ditampilkan sebagai pengganti. Sistem mencoba lagi otomatis; bila masalah berlanjut, hubungi pengelola.'}
+              {error && !loading ? ` Kode: ${error}.` : ''}
             </div>
+            {!loading && (
+              <button type="button" className="aic-btn-hero" style={{ marginTop: 12 }} onClick={refresh}>
+                Coba lagi sekarang
+              </button>
+            )}
           </div>
           <UsageMeterSection />
         </>
