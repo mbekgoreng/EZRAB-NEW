@@ -1649,7 +1649,12 @@ export async function handleAiRequest(req, res, opts = {}) {
   //    karena authenticateRequest (security.js) tidak meneruskan durasi
   //    internalnya — dan langkah auth ini praktis didominasi getUser().
   const authStarted = Date.now();
-  const auth = await authenticateRequest(req, { jwtVerifier: opts.jwtVerifier });
+  // strictBearer: Bearer yang dikirim tetapi tidak sah = 401, tidak
+  // jatuh ke degraded Preview. Ini pasangan pengecualian middleware
+  // /api/ai/* ber-Bearer tanpa cookie gerbang (2026-12-16) — tanpa
+  // ini Bearer palsu membuka AI gratis tanpa identitas di Preview.
+  // Tanpa Bearer, perilaku lama utuh (demo ber-cookie gerbang).
+  const auth = await authenticateRequest(req, { jwtVerifier: opts.jwtVerifier, strictBearer: true });
   const preChainAuthMs = Date.now() - authStarted;
   if (!auth.ok) {
     logAiUsage({

@@ -64,6 +64,18 @@ const JWT_CREDIT_API_PATHS = new Set([
   '/api/credits/monitor',
   '/api/credits/monitor-error',
 ]);
+// Endpoint eksekusi AI yang handler-nya (api/_lib/aiGateway.js,
+// handleAiRequest) memverifikasi JWT Supabase server-side dengan mode
+// strictBearer: Bearer yang dikirim tetapi tidak sah = 401
+// AUTH_REQUIRED, TIDAK jatuh ke degraded tanpa identitas. Middleware
+// hanya memeriksa KEHADIRAN Bearer di path persis ini; kesahihannya
+// diputuskan handler. Tanpa Bearer, path ini tetap tergerbang cookie
+// seperti semula (demo). Path persis saja — lookalike tetap tergerbang.
+const JWT_AI_API_PATHS = new Set([
+  '/api/ai/chat',
+  '/api/ai/tools/execute',
+  '/api/ai/multi-provider/execute',
+]);
 
 function base64UrlEncode(bytes: Uint8Array): string {
   let bin = '';
@@ -167,9 +179,31 @@ export default async function middleware(request: Request): Promise<Response | u
   // tanpa JWT tetap ditolak handler (401 AUTH_REQUIRED / 403
   // DEMO_RESTRICTED) — Status A tidak dilemahkan. monitor-error
   // memang dirancang publik di handler-nya (rate-limit + sanitasi).
-  // Pengecualian HANYA path persis di daftar ini; /api/ai/* dan
-  // /api/market/* tetap tergerbang cookie.
+  // Pengecualian HANYA path persis di daftar ini; /api/market/*
+  // tetap tergerbang cookie, dan /api/ai/* hanya bebas cookie bila
+  // membawa Bearer (blok berikutnya).
   if (JWT_CREDIT_API_PATHS.has(path)) return undefined;
+
+  // Chat AI / eksekusi AI ber-JWT (2026-12-16, perintah owner):
+  // pengguna login nyata di host Preview baru tidak punya cookie
+  // gerbang host itu (cookie terikat host), jadi Chat AI-nya ditolak
+  // 401 ACCESS_REQUIRED sebelum handler sempat memverifikasi JWT-nya
+  // — persis insiden saldo Push #63, kini di Chat AI (live Push #64:
+  // saldo 8.100 terbaca, Chat AI tetap ditolak gerbang). Berbeda dari
+  // API kredit, gateway AI di Preview punya mode degraded tanpa
+  // identitas, jadi path ini TIDAK dikecualikan begitu saja:
+  // pengecualian hanya bila permintaan membawa Authorization Bearer,
+  // dan handler wajib memverifikasinya (strictBearer di
+  // api/_lib/security.js — Bearer palsu/kedaluwarsa = 401
+  // AUTH_REQUIRED, tidak pernah dilayani degraded). Tanpa Bearer dan
+  // tanpa cookie gerbang sah, permintaan tetap ditolak di sini
+  // (ACCESS_REQUIRED); dengan cookie gerbang sah, demo berjalan
+  // seperti semula. Identitas, metering, dan entitlement tetap
+  // diputuskan handler dari JWT terverifikasi.
+  if (JWT_AI_API_PATHS.has(path)) {
+    const authHeader = request.headers.get('authorization') || '';
+    if (/^Bearer\s+\S+/i.test(authHeader.trim())) return undefined;
+  }
 
   const code = process.env.EZRAB_ACCESS_CODE || '';
   const secret = process.env.EZRAB_ACCESS_SESSION_SECRET || '';

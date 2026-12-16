@@ -426,6 +426,18 @@ import { isSupabaseConfigured, extractBearerToken, verifySupabaseJwt } from './s
  * configured, fail-closed) -> degraded (strict rate limit + origin check).
  */
 export async function authenticateRequest(req, opts = {}) {
+  // strictBearer (2026-12-16, pengecualian JWT-only Chat AI): pemanggil
+  // yang mengaktifkan ini (gateway AI) menolak Bearer yang dikirim
+  // tetapi tidak sah dengan 401 — TIDAK jatuh ke degraded tanpa
+  // identitas, bahkan di Preview. Tanpa ini, middleware yang
+  // meloloskan /api/ai/* ber-Bearer tanpa cookie gerbang akan membuka
+  // AI gratis bagi Bearer palsu (degraded Preview). Permintaan TANPA
+  // Bearer tidak berubah (degraded Preview tetap untuk demo ber-cookie
+  // gerbang; middleware yang menegakkan cookie-atau-Bearer). Token
+  // layanan yang persis cocok tetap diterima di non-produksi seperti
+  // jalur failsafe lama. Pemanggil lain (kredit/market/invitations)
+  // tidak mengaktifkan opsi ini — perilaku mereka tidak berubah.
+  const strictBearer = opts.strictBearer === true;
   if (isSupabaseConfigured()) {
     const token = extractBearerToken(req);
     // Fase pengembangan: login dimatikan (AUTH_ENABLED=false di frontend).
@@ -452,6 +464,17 @@ export async function authenticateRequest(req, opts = {}) {
     }
     const v = await verifySupabaseJwt(token, opts.jwtVerifier);
     if (v.ok) return { ok: true, method: 'jwt', user: v.user };
+    if (strictBearer && token) {
+      // Bearer dikirim tetapi tidak sah (palsu/kedaluwarsa/timeout
+      // verifikasi): fail-closed. Satu-satunya jalan lain yang sah
+      // adalah token layanan persis cocok di non-produksi (jalur
+      // service-to-service lama); produksi tidak berubah.
+      if (!isProd) {
+        const t = checkApiToken(req);
+        if (t.enforced && t.ok) return { ok: true, method: 'token', user: null };
+      }
+      return { ok: false, method: 'jwt', reason: v.reason };
+    }
     // FAILSAFE PREVIEW (audit gateway 2026-12-02): deployment Preview
     // (VERCEL_ENV=preview/development) dengan Supabase server
     // terkonfigurasi tetapi JWT klien hilang/tidak valid — persis
@@ -481,6 +504,13 @@ export async function authenticateRequest(req, opts = {}) {
   if (t.enforced) {
     if (!t.ok) return { ok: false, method: 'token', reason: t.reason };
     return { ok: true, method: 'token', user: null };
+  }
+  // strictBearer tanpa Supabase terkonfigurasi: Bearer yang dikirim
+  // tidak bisa diverifikasi sebagai JWT dan tidak cocok token layanan
+  // (di atas) — jangan layani degraded hanya karena ia membawa
+  // Bearer karangan. Tanpa Bearer, degraded lama tidak berubah.
+  if (strictBearer && extractBearerToken(req)) {
+    return { ok: false, method: 'jwt', reason: 'supabase_not_configured' };
   }
   return { ok: true, method: 'none', user: null, degraded: true };
 }
