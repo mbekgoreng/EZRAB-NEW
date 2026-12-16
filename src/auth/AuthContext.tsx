@@ -27,6 +27,7 @@ import {
   shouldTriggerBootstrap,
   type WorkspaceBootstrapResult,
 } from '../services/workspaceBootstrap';
+import { setAiGatewayWorkspaceId } from '../ai-tools/aiGatewayAuth';
 
 /** Hasil panggilan auth: pesan aman + kelas error untuk aksi pemulihan UI. */
 export interface AuthCallResult {
@@ -188,6 +189,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const retryBootstrap = useCallback(() => {
     setBootstrapRetryNonce((n) => n + 1);
   }, []);
+  // Daftarkan workspace bootstrap ke lapisan servis AI agar Chat AI
+  // mengirim x-workspace-id (target metering; server verifikasi
+  // keanggotaan dari JWT). Mengikuti serverWorkspaceId persis —
+  // signOut mengosongkannya sehingga header ikut hilang.
+  useEffect(() => {
+    setAiGatewayWorkspaceId(serverWorkspaceId);
+  }, [serverWorkspaceId]);
   useEffect(() => {
     if (!enabled) return;
     if (!shouldTriggerBootstrap(user, bootstrappedUserRef.current)) return;

@@ -8,7 +8,7 @@
 
 import { getModelTarget } from './aiModelRegistry';
 import { aiToolsError, AIToolsStructuredError, AIToolsErrorCode } from './types';
-import { aiGatewayAuthHeaders } from './aiGatewayAuth';
+import { aiGatewayAuthHeaders, aiGatewayWorkspaceHeaders } from './aiGatewayAuth';
 import {
   createSseParser,
   createLegStaging,
@@ -706,6 +706,10 @@ export class AiToolsProviderClient {
           'Content-Type': 'application/json',
           ...authHeaders,
           ...(request.idempotencyKey ? { 'Idempotency-Key': request.idempotencyKey } : {}),
+          // Metering Chat AI nyata: workspace bootstrap sebagai target
+          // x-workspace-id (server verifikasi keanggotaan dari JWT).
+          // Hanya EZRAB_AI — jalur DED/Document tidak berubah.
+          ...(request.productId === 'EZRAB_AI' ? aiGatewayWorkspaceHeaders() : {}),
         },
         body: JSON.stringify({
           productId: request.productId,
@@ -909,6 +913,10 @@ export class AiToolsProviderClient {
           'Content-Type': 'application/json',
           ...authHeaders,
           ...(request.idempotencyKey ? { 'Idempotency-Key': request.idempotencyKey } : {}),
+          // Metering Chat AI nyata: workspace bootstrap sebagai target
+          // x-workspace-id (server verifikasi keanggotaan dari JWT).
+          // Hanya EZRAB_AI — jalur DED/Document tidak berubah.
+          ...(request.productId === 'EZRAB_AI' ? aiGatewayWorkspaceHeaders() : {}),
         },
         body: JSON.stringify({
           productId: request.productId,

@@ -509,13 +509,19 @@ console.log('=== Level HTTP (handleAiRequest + fetch stub deterministik) ===');
     check(`HTTP gate "${v}": tetap 200 dengan content sama + provider/model termasking`,
       r.statusCode === 200 && r.body.content === 'HALO-DARI-CROWN' && r.body.provider === 'ezrab' && r.body.model === 'Ezrab-flash-v1');
   }
-  // --- Gerbang menyala tanpa konteks/boundary: fail-closed, provider tak jalan ---
+  // --- Gerbang menyala tanpa JWT (degraded/demo): perilaku lama utuh ---
+  // Kontrak 2026-12-16 (wiring metering nyata): fail-closed
+  // AUTH_CONTEXT_REQUIRED TIDAK lagi berlaku untuk request tanpa JWT —
+  // demo/anonim/tanpa JWT bypass tanpa ledger seperti sebelum gerbang
+  // dinyalakan; JWT sah mendapat konteks+boundary nyata dari gateway
+  // (dibuktikan chatMeteringWiring.test.ts). Fail-closed adapter tanpa
+  // konteks tetap dipin di level adapter suite ini + S8-E.
   process.env.AI_METERING_ENABLED = 'true';
   fetchCalls.length = 0;
   const resOnNoCtx: any = mockRes();
   await handleAiRequest(mockReq(chatBody) as any, resOnNoCtx, chatOpts);
-  check('HTTP gate ON tanpa konteks: 401 AUTH_CONTEXT_REQUIRED', resOnNoCtx.statusCode === 401 && resOnNoCtx.body.errorCode === 'AUTH_CONTEXT_REQUIRED' && resOnNoCtx.body.success === false);
-  check('HTTP gate ON tanpa konteks: provider TIDAK dipanggil', fetchCalls.length === 0);
+  check('HTTP gate ON tanpa JWT: 200 perilaku lama (bypass tanpa ledger)', resOnNoCtx.statusCode === 200 && resOnNoCtx.body.success === true && resOnNoCtx.body.content === 'HALO-DARI-CROWN');
+  check('HTTP gate ON tanpa JWT: provider dipanggil sekali seperti semula', fetchCalls.length === 1);
   // --- Gerbang menyala dengan konteks+boundary suntikan: SETTLED lewat HTTP ---
   usageStub = { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 };
   const http = freshOn('acct-http-1');

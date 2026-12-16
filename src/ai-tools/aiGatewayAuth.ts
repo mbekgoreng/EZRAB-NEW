@@ -14,6 +14,25 @@
 import { getSupabaseClient, isSupabaseAuthEnabled } from '../lib/supabase';
 import { getDemoAccessToken } from '../lib/demoSession';
 
+/**
+ * Workspace server aktif (hasil bootstrap AuthContext) untuk header
+ * x-workspace-id Chat AI (metering nyata 2026-12-16). Ini hanya TARGET
+ * yang diminta — server memverifikasi keanggotaan dari JWT, jadi nilai
+ * ini tidak pernah menjadi bukti akses. Null = header tidak dikirim;
+ * server lalu memakai keanggotaan aktif tunggal atau menolak ambigu
+ * secara jujur. AuthContext mendaftarkan/membersihkannya mengikuti
+ * serverWorkspaceId (termasuk signOut).
+ */
+let registeredWorkspaceId: string | null = null;
+
+export function setAiGatewayWorkspaceId(workspaceId: string | null): void {
+  registeredWorkspaceId = workspaceId && workspaceId.trim() ? workspaceId.trim() : null;
+}
+
+export function aiGatewayWorkspaceHeaders(): Record<string, string> {
+  return registeredWorkspaceId ? { 'x-workspace-id': registeredWorkspaceId } : {};
+}
+
 export async function aiGatewayAuthHeaders(): Promise<Record<string, string>> {
   try {
     if (!isSupabaseAuthEnabled()) return {};

@@ -25,9 +25,10 @@
  *    dilepas); gerbang MENYALA tanpa boundary/konteks → fail-closed dan
  *    provider TIDAK dipanggil; dengan boundary nyata, hasil gagal
  *    (termasuk CLIENT_DISCONNECTED) → reservasi dilepas PENUH (RELEASED).
- *  S8-F Pin sumber: mekanisme disconnect gateway ada di kode; TIDAK ADA
- *    handler yang menyuntikkan meteringBoundary (reservasi tidak dapat
- *    ada di jalur produksi hari ini); service memeriksa abort sebelum
+ *  S8-F Pin sumber: mekanisme disconnect gateway ada di kode; handler
+ *    tipis TIDAK menyuntikkan meteringBoundary sendiri — wiring nyata
+ *    hidup terpusat di gateway (chatMeteringWiring, 2026-12-16);
+ *    service memeriksa abort sebelum
  *    fetch + tiap tool call; executionRuntime tidak mengimpor store
  *    draft/percakapan (prune tidak dapat menghapus draft).
  *
@@ -584,12 +585,26 @@ describe('S8-F — pin sumber: mekanisme kanselasi + pagar metering + cek abort 
     expect(gw).toContain("event: 'client_disconnected'");
   });
 
-  it('TIDAK ADA handler yang menyuntikkan meteringBoundary/konteks → reservasi tidak dapat ada di jalur produksi', () => {
+  it('handler tipis tidak menyuntikkan metering sendiri; wiring nyata terpusat di gateway (kontrak 2026-12-16)', () => {
+    // Kontrak BARU menggantikan pin lama "tidak ada handler yang
+    // menyuntikkan → reservasi tidak dapat ada di jalur produksi".
+    // Pin lama itu mendokumentasikan akar matinya Chat AI saat
+    // AI_METERING_ENABLED dinyalakan (fail-closed AUTH_CONTEXT_REQUIRED
+    // untuk semua Chat FAST). Sejak wiring 2026-12-16 reservasi NYATA
+    // ada di jalur produksi, tetapi disuntikkan TERPUSAT oleh
+    // handleAiRequest (resolveChatMeteringContext, hanya gerbang
+    // menyala + Chat FAST + JWT sah) — bukan oleh handler tipis, yang
+    // tetap hanya memetakan productId→mode. Yang dipin sekarang adalah
+    // bentuk jujur itu: handler bersih dari metering, gateway memuat
+    // wiringnya. Perilaku runtime-nya dibuktikan chatMeteringWiring.test.ts.
     for (const f of ['api/ai/chat.js', 'api/ai/tools/execute.js', 'api/ai/multi-provider/execute.js']) {
       const src = read(f);
       expect(src).not.toContain('meteringBoundary');
       expect(src).not.toContain('meteringContext');
     }
+    const gw = read('api/_lib/aiGateway.js');
+    expect(gw).toContain('resolveChatMeteringContext');
+    expect(gw).toContain('chatMeteringWiring.js');
     expect(CHAT_FAST_FEATURE_KEY).toBe('chat-ai/fast');
   });
 

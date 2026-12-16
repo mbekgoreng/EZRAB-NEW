@@ -59,7 +59,12 @@ import {
   ipHash,
   sha256hex,
 } from './security.js';
-import { runChatFastWithMetering } from './chatFastMetering.js';
+import { runChatFastWithMetering, isChatFastOperation } from './chatFastMetering.js';
+import { isAiMeteringEnabled } from './aiMetering.js';
+// chatMeteringWiring.js diimpor DINAMIS hanya pada cabang metering
+// menyala + Chat FAST + JWT sah (di handleAiRequest) agar jalur lain
+// (gerbang mati, DED, Dokumen, demo) tidak memuat billing/Supabase
+// sama sekali — nol panggilan billing di luar cabang itu.
 import { EZRAB_PROVIDER_DISPLAY, modelAliasForMode } from './modelMasking.js';
 import { createSseWriter, STREAM_HEARTBEAT_MS } from './streamEvents.js';
 
@@ -1471,11 +1476,11 @@ function idempotencyStore(scopeKey, body) {
 /**
  * Full request pipeline for AI endpoints. opts:
  *  - productIdToMode(pid): map product id -> 'chat' | 'advanced' | 'ded' | 'docai' | 'fast' (for tools/execute compat)
- *  - meteringContext: konteks akun billing terautentikasi untuk adapter
- *    Chat FAST (objek, atau fungsi ({auth,input,mode,requestId}) -> objek);
- *    hanya dibaca saat gerbang AI_METERING_ENABLED menyala.
- *  - meteringBoundary: hasil createAiMeteringBoundary(...) untuk adapter
- *    Chat FAST; hanya dibaca saat gerbang menyala.
+ *  - meteringContext/meteringBoundary: injeksi eksplisit konteks/boundary
+ *    adapter Chat FAST (tes); mengalahkan wiring nyata. Tanpa injeksi,
+ *    gerbang menyala + Chat FAST + JWT sah memakai wiring nyata
+ *    chatMeteringWiring.js; demo/tanpa JWT bypass seperti perilaku lama.
+ *  - meteringRepo: repository billing injeksi tes untuk wiring nyata.
  */
 /**
  * SPRINT 5 (X1/X4) — Bukti usage client-safe untuk batas HTTP.
@@ -1837,21 +1842,78 @@ export async function handleAiRequest(req, res, opts = {}) {
   //     vision, DED, Dokumen, generik) lolos tanpa metering. Saat gerbang
   //     AI_METERING_ENABLED mati (default), adapter mem-bypass metering
   //     sepenuhnya — executeAI dipanggil persis seperti sebelumnya, nol
-  //     panggilan billing/ledger. Saat gerbang menyala, konteks akun
-  //     billing + boundary WAJIB disuntikkan server lewat
-  //     opts.meteringContext / opts.meteringBoundary; tanpa keduanya
-  //     adapter fail-closed dan provider tidak dijalankan (konteks tidak
-  //     pernah difabrikasi dari auth.user.id — lihat chatFastMetering.js).
-  const meteringContext =
+  //     panggilan billing/ledger.
+  // 6a-2. Wiring NYATA (2026-12-16): gerbang menyala + Chat FAST + JWT
+  //     terverifikasi non-anonim → konteks akun billing + boundary
+  //     persisten diturunkan server di sini (chatMeteringWiring.js:
+  //     workspace dari header x-workspace-id terverifikasi keanggotaan
+  //     atau keanggotaan aktif tunggal; ledger batch Supabase yang sama
+  //     dengan saldo; reservasi ter-flush sebelum provider, settle
+  //     ter-flush sesudahnya). Sebelum wiring ini tidak ada handler yang
+  //     menyuntikkan konteks/boundary sehingga Chat FAST fail-closed
+  //     AUTH_CONTEXT_REQUIRED sejak gerbang dinyalakan.
+  //     Demo/anonim/tanpa JWT (termasuk service-token/degraded):
+  //     perilaku lama utuh — adapter diberi env gerbang-mati sehingga
+  //     bypass total tanpa ledger (demo policy langkah 5b tetap pagar
+  //     demo; Bearer tidak sah sudah 401 di langkah 2).
+  //     opts.meteringContext/meteringBoundary eksplisit (tes/injeksi)
+  //     mempertahankan semantik lama apa adanya dan mengalahkan wiring.
+  const injectedMetering = Boolean(opts.meteringContext || opts.meteringBoundary);
+  const realMeteringApplies =
+    !injectedMetering
+    && isAiMeteringEnabled(process.env)
+    && isChatFastOperation({ mode, productId: input.productId })
+    && auth.method === 'jwt'
+    && Boolean(auth.user && auth.user.id)
+    && !isDemo;
+  let meteringContext =
     typeof opts.meteringContext === 'function'
       ? opts.meteringContext({ auth, input, mode, requestId })
       : opts.meteringContext || null;
+  let meteringBoundary = opts.meteringBoundary || null;
+  if (realMeteringApplies) {
+    const { resolveChatMeteringContext } = await import('./chatMeteringWiring.js');
+    const resolved = await resolveChatMeteringContext({
+      auth,
+      workspaceIdHeader: req.headers['x-workspace-id'] || req.headers['X-Workspace-Id'] || null,
+      env: process.env,
+      // Hanya untuk tes: repository in-memory yang disuntikkan handler.
+      repo: opts.meteringRepo || undefined,
+    });
+    if (!resolved.ok) {
+      // Penolakan resolusi SEBELUM provider & sebelum SSE dimulai:
+      // jawab JSON berkode jujur (WORKSPACE_AMBIGUOUS, NOT_A_MEMBER,
+      // BILLING_NOT_CONFIGURED, ...), jangan runtuhkan ke 502 dan
+      // jangan karang konteks.
+      logAiUsage({
+        requestId,
+        event: 'chat_fast_metering_rejected',
+        error: resolved.errorCode,
+        status: null,
+        ipHash: ipHash(req),
+        userId: auth.user ? auth.user.id : null,
+      });
+      detachDisconnectListener();
+      return res.status(resolved.status || 403).json({
+        success: false,
+        error: 'Penagihan AI belum dapat diproses untuk permintaan ini.',
+        errorCode: resolved.errorCode,
+        requestId,
+      });
+    }
+    meteringContext = resolved.context;
+    meteringBoundary = resolved.boundary;
+  }
   const chatFastOutcome = await runChatFastWithMetering({
     mode,
     productId: input.productId,
-    env: process.env,
+    // Gerbang menyala tetapi metering nyata tidak berlaku (demo/anonim/
+    // tanpa JWT/fitur lain): bypass adapter total seperti perilaku lama.
+    env: injectedMetering || realMeteringApplies
+      ? process.env
+      : { ...process.env, AI_METERING_ENABLED: 'false' },
     context: meteringContext,
-    boundary: opts.meteringBoundary || null,
+    boundary: meteringBoundary,
     idempotencyKey: clientIdemKey ? 'chatfast-' + clientIdemKey : 'chatfast-' + requestId,
     requestId,
     message: input.message,
@@ -1922,9 +1984,11 @@ export async function handleAiRequest(req, res, opts = {}) {
     }
     const status =
       meteringError === 'AUTH_CONTEXT_REQUIRED' ? 401
-      : meteringError === 'CLIENT_BILLING_FIELDS_FORBIDDEN' ? 400
+      : meteringError === 'CLIENT_BILLING_FIELDS_FORBIDDEN' || meteringError === 'WORKSPACE_AMBIGUOUS' ? 400
       : meteringError === 'INSUFFICIENT_BALANCE' || meteringError === 'ESTIMATE_EXCEEDS_APPROVED_MAX' ? 402
-      : chatFastOutcome.duplicate ? 409
+      : chatFastOutcome.duplicate || meteringError === 'OPERATION_IN_PROGRESS' ? 409
+      : meteringError === 'METERING_FLUSH_FAILED' || meteringError === 'BILLING_UNAVAILABLE'
+        || meteringError === 'BILLING_NOT_CONFIGURED' || meteringError === 'METERING_BOUNDARY_UNAVAILABLE' ? 503
       : 403;
     return res.status(status).json({
       success: false,

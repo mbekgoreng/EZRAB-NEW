@@ -46,9 +46,9 @@
  * memfabrikasi konteks. Saat gerbang menyala TANPA konteks tepercaya
  * atau TANPA boundary yang disuntikkan → FAIL-CLOSED
  * (AUTH_CONTEXT_REQUIRED / METERING_BOUNDARY_UNAVAILABLE) dan provider
- * TIDAK dijalankan. Inilah keadaan produksi hari ini (AUTH_ENABLED=false,
- * belum ada resolver akun billing workspace di jalur gateway) — aktivasi
- * gerbang adalah pekerjaan terpisah sesudah konteks itu ada.
+ * TIDAK dijalankan. Sejak 2026-12-16 gateway menyuntikkan konteks +
+ * boundary nyata untuk JWT sah (chatMeteringWiring.js); demo/tanpa JWT
+ * di-bypass gateway sebelum adapter (perilaku lama, tanpa ledger).
  *
  * FIELD BILLING KLIEN: payload klien (clientPayload) diperiksa terhadap
  * CLIENT_BILLING_FIELDS dari aiMetering.js saat gerbang menyala;

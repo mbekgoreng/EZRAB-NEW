@@ -846,6 +846,23 @@ export function createAiMeteringBoundary(deps) {
     return record ? publicRecord(record) : null;
   }
 
+  /**
+   * Perbaiki id operasi record sesudah flush persisten mengganti id
+   * domain sementara menjadi id DB (chatMeteringWiring.js, flush
+   * reservasi sebelum provider berjalan). Tanpa ini settle/release
+   * berikutnya menunjuk id lama yang tidak ada lagi di store terhidrasi.
+   * Hanya memindahkan penunjuk record yang sama — bukan operasi baru,
+   * bukan perubahan status/angka.
+   */
+  function remapOperationId(oldId, newId) {
+    const record = byOperationId.get(oldId);
+    if (!record || !newId || oldId === newId) return { ok: false, error: 'OPERATION_NOT_FOUND' };
+    byOperationId.delete(oldId);
+    record.operationId = newId;
+    byOperationId.set(newId, record);
+    return { ok: true, record: publicRecord(record) };
+  }
+
   return {
     enabled,
     classify,
@@ -861,6 +878,7 @@ export function createAiMeteringBoundary(deps) {
     runDeterministic,
     getOperationRecord,
     findByIdempotencyKey,
+    remapOperationId,
     // Diekspos untuk tes batas: jumlah record wrapper yang hidup.
     _recordCount: () => records.size,
   };
