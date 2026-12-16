@@ -13,8 +13,12 @@
  *   gate page (which reports the unconfigured state) and protected APIs
  *   answer 503. Nothing silently opens.
  * - Allowlist (minimal, proven needs): /api/ai/engine-status (health
- *   check), /access itself (the gate page; no redirect loop), and all
- *   paths outside the matcher (landing, blog, static assets).
+ *   check), /access itself (the gate page; no redirect loop), the
+ *   JWT-enforced /api/credits/* actions (their handlers verify a
+ *   Supabase JWT — stronger than this cookie; the cookie is per-host
+ *   and Preview hosts change every push), the Midtrans webhook
+ *   (signature-authenticated), and all paths outside the matcher
+ *   (landing, blog, static assets).
  *
  * Blog root (beranda blog, keputusan user 2026-10-29: URL tetap '/',
  * BUKAN '/blog/'): host blog.ezrab.site + path '/' di-rewrite ke
@@ -45,6 +49,21 @@ export const config = {
 
 const COOKIE_NAME = 'ezrab_access';
 const PUBLIC_API_PATHS = new Set(['/api/ai/engine-status']);
+// Aksi /api/credits/* yang handler-nya mewajibkan JWT Supabase
+// terverifikasi (atau, monitor-error, publik ber-rate-limit) — lihat
+// komentar pengecualian di middleware(). Path PERSIS saja.
+const JWT_CREDIT_API_PATHS = new Set([
+  '/api/credits/bootstrap',
+  '/api/credits/balance',
+  '/api/credits/usage',
+  '/api/credits/estimate',
+  '/api/credits/checkout',
+  '/api/credits/order',
+  '/api/credits/subscription',
+  '/api/credits/account-context',
+  '/api/credits/monitor',
+  '/api/credits/monitor-error',
+]);
 
 function base64UrlEncode(bytes: Uint8Array): string {
   let bin = '';
@@ -134,9 +153,23 @@ export default async function middleware(request: Request): Promise<Response | u
   // TIDAK bergantung pada cookie gerbang: handler mewajibkan JWT
   // Supabase terverifikasi + evaluateCreditAccess (lebih kuat dari
   // cookie gerbang) dan identitas/peran hanya dari JWT + allowlist
-  // server. Pengecualian HANYA path persis ini; semua /api/credits/*
-  // lain tetap tergerbang.
-  if (path === '/api/credits/bootstrap') return undefined;
+  // server.
+  //
+  // API kredit ber-JWT (2026-12-16): alasan yang sama persis berlaku
+  // untuk SEMUA aksi kredit yang handler-nya mewajibkan identitas JWT
+  // terverifikasi (evaluateCreditAccess / authorize SUPER_ADMIN /
+  // billingService resolveWorkspace): cookie gerbang terikat host,
+  // jadi di host Preview baru pengguna login nyata (termasuk
+  // SUPER_ADMIN) ditolak 401 ACCESS_REQUIRED sebelum handler sempat
+  // memverifikasi JWT-nya — saldo tidak pernah terbaca (live Push
+  // #63). Gerbang cookie adalah penghalang demo sementara, BUKAN
+  // autentikasi; JWT terverifikasi di handler lebih kuat. Tamu/demo
+  // tanpa JWT tetap ditolak handler (401 AUTH_REQUIRED / 403
+  // DEMO_RESTRICTED) — Status A tidak dilemahkan. monitor-error
+  // memang dirancang publik di handler-nya (rate-limit + sanitasi).
+  // Pengecualian HANYA path persis di daftar ini; /api/ai/* dan
+  // /api/market/* tetap tergerbang cookie.
+  if (JWT_CREDIT_API_PATHS.has(path)) return undefined;
 
   const code = process.env.EZRAB_ACCESS_CODE || '';
   const secret = process.env.EZRAB_ACCESS_SESSION_SECRET || '';

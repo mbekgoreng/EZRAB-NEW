@@ -1132,20 +1132,28 @@ onFocus={(e) => {
             )}
           </button>
 
-          {/* Profile Dropdown Menu */}
+          {/* Profile Dropdown Menu — wajib muat viewport / bisa
+              digulir internal (live 2026-12-16: isi menu ter-crop di
+              bawah layar, tidak bisa dilihat). maxHeight memakai
+              dvh agar aman di mobile (address bar), overflowY auto
+              menggulir isi menu, bukan halaman. */}
           {profileOpen && (
             <div
               style={{
                 position: 'absolute',
                 top: 'calc(100% + 8px)',
                 right: 0,
-                width: '290px',
+                width: 'min(290px, calc(100vw - 24px))',
+                maxHeight: 'calc(100dvh - 96px)',
                 background: 'var(--ez-color-surface)',
                 borderRadius: '14px',
                 border: '1px solid var(--ez-color-border-line)',
                 boxShadow: 'var(--ez-shadow-popover)',
                 zIndex: 100,
-                overflow: 'hidden',
+                overflowX: 'hidden',
+                overflowY: 'auto',
+                overscrollBehavior: 'contain',
+                WebkitOverflowScrolling: 'touch',
                 animation: 'ezrabFadeIn 0.18s ease-out',
               }}
             >

@@ -163,10 +163,10 @@ await check('middleware: /app/* tanpa sesi -> redirect ke /access?next=', async 
 });
 
 await check('middleware: API sensitif tanpa sesi -> 401; dengan sesi -> lolos', async () => {
-  const denied = await middleware(new Request('https://ezrab.site/api/credits/balance'));
+  const denied = await middleware(new Request('https://ezrab.site/api/ai/chat'));
   assert.ok(denied instanceof Response);
   assert.equal(denied.status, 401);
-  const allowed = await middleware(new Request('https://ezrab.site/api/credits/balance', { headers: { cookie: sessionCookie } }));
+  const allowed = await middleware(new Request('https://ezrab.site/api/ai/chat', { headers: { cookie: sessionCookie } }));
   assert.equal(allowed, undefined);
   const dash = await middleware(new Request('https://ezrab.site/app/dashboard', { headers: { cookie: sessionCookie } }));
   assert.equal(dash, undefined);
@@ -200,34 +200,60 @@ await check('middleware: endpoint gerbang sendiri tidak pernah digerbang (anti-l
   assert.equal(session, undefined);
 });
 
-await check('middleware: D17 — webhook Midtrans lolos tanpa sesi; jalur credits lain tetap tergerbang', async () => {
+await check('middleware: D17 — webhook Midtrans lolos tanpa sesi; lookalike tetap tergerbang', async () => {
   // Notifikasi Midtrans server-to-server: tanpa cookie sesi apa pun.
   const webhook = await middleware(new Request('https://ezrab.site/api/credits/webhook', { method: 'POST' }));
   assert.equal(webhook, undefined);
-  // Jalur credits selain webhook persis tetap ditolak tanpa sesi.
-  for (const p of ['/api/credits/balance', '/api/credits/checkout', '/api/credits/usage', '/api/credits/subscription', '/api/credits/order']) {
-    const denied = await middleware(new Request(`https://ezrab.site${p}`));
-    assert.ok(denied instanceof Response, p);
-    assert.equal(denied.status, 401, p);
-  }
   // Kemiripan awalan BUKAN pengecualian: hanya path persis yang bebas.
   const lookalike = await middleware(new Request('https://ezrab.site/api/credits/webhook-extra'));
   assert.ok(lookalike instanceof Response);
   assert.equal(lookalike.status, 401);
 });
 
-await check('middleware: bootstrap workspace lolos gerbang (auth JWT di handler); lookalike tetap tergerbang', async () => {
-  // Pengguna baru masuk memicu bootstrap dari /masuk sebelum cookie
-  // gerbang host ini terbentuk — handler mewajibkan JWT terverifikasi,
-  // jadi gerbang cookie tidak boleh memblokirnya (live 2026-12-11).
-  const bootstrap = await middleware(new Request('https://ezrab.site/api/credits/bootstrap', { method: 'POST' }));
-  assert.equal(bootstrap, undefined);
-  const lookalike = await middleware(new Request('https://ezrab.site/api/credits/bootstrap-extra', { method: 'POST' }));
-  assert.ok(lookalike instanceof Response);
-  assert.equal(lookalike.status, 401);
-  const balance = await middleware(new Request('https://ezrab.site/api/credits/balance'));
-  assert.ok(balance instanceof Response);
-  assert.equal(balance.status, 401);
+await check('middleware: API kredit ber-JWT lolos gerbang cookie (auth JWT di handler); tamu tetap ditolak handler', async () => {
+  // Live 2026-12-16 (Push #63): owner login nyata (SUPER_ADMIN) di host
+  // Preview baru — cookie gerbang terikat host lama — saldo ditolak
+  // 401 ACCESS_REQUIRED sebelum handler memverifikasi JWT-nya.
+  // Handler semua aksi ini mewajibkan JWT terverifikasi
+  // (evaluateCreditAccess: tanpa identitas 401 AUTH_REQUIRED, demo
+  // anonim 403 DEMO_RESTRICTED), jadi gerbang cookie tidak boleh
+  // memblokirnya. Bootstrap sudah lebih dulu dikecualikan dengan
+  // alasan persis ini (2026-12-11).
+  for (const p of [
+    '/api/credits/bootstrap',
+    '/api/credits/balance',
+    '/api/credits/usage',
+    '/api/credits/estimate',
+    '/api/credits/checkout',
+    '/api/credits/order',
+    '/api/credits/subscription',
+    '/api/credits/account-context',
+    '/api/credits/monitor',
+    '/api/credits/monitor-error',
+  ]) {
+    const out = await middleware(new Request(`https://ezrab.site${p}`, {
+      headers: { authorization: 'Bearer jwt-pengguna-nyata' },
+    }));
+    assert.equal(out, undefined, p);
+  }
+  // Lookalike BUKAN pengecualian.
+  for (const p of ['/api/credits/bootstrap-extra', '/api/credits/balance-extra', '/api/credits/monitor-error-extra']) {
+    const denied = await middleware(new Request(`https://ezrab.site${p}`));
+    assert.ok(denied instanceof Response, p);
+    assert.equal(denied.status, 401, p);
+  }
+  // Status A tidak dilemahkan: /app/*, /api/ai/*, /api/market/*
+  // tetap tergerbang cookie untuk tamu/demo.
+  const app = await middleware(new Request('https://ezrab.site/app/kredit-ai'));
+  assert.ok(app instanceof Response);
+  assert.equal(app.status, 307);
+  for (const p of ['/api/ai/chat', '/api/market/search']) {
+    const denied = await middleware(new Request(`https://ezrab.site${p}`));
+    assert.ok(denied instanceof Response, p);
+    assert.equal(denied.status, 401, p);
+    const body = await denied.json();
+    assert.equal(body.error, 'ACCESS_REQUIRED', p);
+  }
 });
 
 await check('client: sanitizeNextPath hanya menerima path /app', () => {

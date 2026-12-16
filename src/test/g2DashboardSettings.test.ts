@@ -246,5 +246,14 @@ test('D-83: TopBar menampilkan "Tamu" untuk sesi gerbang (bukan seed SUPER_ADMIN
   assert(src.includes('displayUser'), 'render sites must use displayUser');
 });
 
+test('dropdown profil muat viewport + bisa digulir internal (live 2026-12-16 ter-crop)', () => {
+  const src = readSrc('components/navigation/TopBar.tsx');
+  const menu = src.slice(src.indexOf('Profile Dropdown Menu'));
+  assert(menu.includes("maxHeight: 'calc(100dvh - 96px)'"), 'profile menu must cap height to viewport (dvh)');
+  assert(menu.includes("overflowY: 'auto'"), 'profile menu must scroll internally');
+  assert(menu.includes("overscrollBehavior: 'contain'"), 'profile menu scroll must not chain to page');
+  assert(menu.includes("width: 'min(290px, calc(100vw - 24px))'"), 'profile menu width must fit narrow screens');
+});
+
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
