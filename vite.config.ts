@@ -55,6 +55,11 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_TURNSTILE_SITE_KEY': JSON.stringify(turnstileSiteKey),
       'import.meta.env.VITE_GOOGLE_AUTH_ENABLED': JSON.stringify(googleAuthEnabled),
     },
+    build: {
+      // Browser modern mendukung modulepreload native; polyfill-nya
+      // hanya menambah byte entry tanpa manfaat.
+      modulePreload: { polyfill: false },
+    },
     server: {
       host: true,
       port: 3000,

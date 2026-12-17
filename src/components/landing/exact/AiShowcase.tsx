@@ -275,7 +275,7 @@ export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, 
       </div>
       </div>
       <div style={{position: 'relative'}}>
-      <img className="mascot-hero" src={mascotFullbody} alt={t('landing.alt_maskot')} />
+      <img className="mascot-hero" src={mascotFullbody} alt={t('landing.alt_maskot')} loading="lazy" decoding="async" />
       <div className="win">
       <div className="win-head"><span className="dot" style={{background: '#F87171'}}></span><span className="dot" style={{background: '#FBBF24'}}></span><span className="dot" style={{background: '#34D399'}}></span><span className="win-title">{t('landing.asst_win_title')}</span></div>
       <div className="sim" style={{borderRadius: '0 0 19px 19px', overflow: 'hidden'}}>
@@ -338,7 +338,7 @@ export const AiShowcase: React.FC<AiShowcaseProps> = ({ onOpenAuth, onOpenDemo, 
       <div className="center"><span className="eyebrow">{t('landing.faqsec_eyebrow')}</span><h2 style={{fontSize: '32px'}}>{t('landing.faqsec_title_a')} <span className="bl">{t('landing.faqsec_title_b')}</span></h2></div>
       <div style={{maxWidth: '860px', margin: '34px auto 0'}}><FaqAccordion items={featuredFaqs} idPrefix="home-faq" /></div>
       <div className="center" style={{marginTop: '26px'}}><button type="button" className="btn" onClick={() => onOpenFaq?.()}>{t('landing.faqsec_all')}</button></div>
-      <div className="cta-box" style={{marginTop: '132px'}}><img className="mascot-cta" src={mascotSitting} alt={t('landing.alt_maskot')} /><span className="eyebrow" style={{background: 'rgba(255,255,255,.14)', borderColor: 'rgba(255,255,255,.3)', color: '#DCEBFF'}}> {t('landing.cta_eyebrow')}</span>
+      <div className="cta-box" style={{marginTop: '132px'}}><img className="mascot-cta" src={mascotSitting} alt={t('landing.alt_maskot')} loading="lazy" decoding="async" /><span className="eyebrow" style={{background: 'rgba(255,255,255,.14)', borderColor: 'rgba(255,255,255,.3)', color: '#DCEBFF'}}> {t('landing.cta_eyebrow')}</span>
       <h2>{t('landing.cta_ai_title_a')}<br/>{t('landing.cta_ai_title_b')}</h2>
       <p className="sub" style={{margin: '0 auto 30px', color: '#C9DCF7'}}>{t('landing.cta_ai_sub')}</p>
       <div style={{display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap'}}><button className="btn" style={{background: '#fff', color: '#1E40AF'}} onClick={onOpenDemo}>{t('landing.cta_demo')}</button><button className="btn ghost" onClick={() => onOpenAuth('daftar')}>{t('landing.cta_daftar_gratis')}</button></div></div>

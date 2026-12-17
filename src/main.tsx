@@ -9,12 +9,11 @@ import { RoleProvider } from './auth/RoleContext';
 import { AuthProvider } from './auth/AuthContext';
 import './styles/global.css';
 import './styles/premium-themes.css';
-import './styles/magic-ai.css';
-import './styles/assistant-wizard.css';
 import './styles/landing-experience.css';
-import './styles/material-intelligence.css';
-import './styles/ded-rab-v3.css';
-import './blog/blog.css';
+// CSS khusus workspace (magic-ai, material-intelligence, ded-rab-v3,
+// blog) TIDAK diimpor di entry: rute publik tidak memakainya. Ia dimuat
+// bersama chunk WorkspaceShell (lihat WorkspaceShell.tsx);
+// assistant-wizard.css sudah diimpor komponen copilot sendiri.
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

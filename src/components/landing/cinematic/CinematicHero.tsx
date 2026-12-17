@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import {
   ArrowRight,
   Calculator,
@@ -11,8 +11,22 @@ import {
 } from 'lucide-react';
 import './cinematic-hero.css';
 import { ProductStage } from './ProductStage';
-import { ArchitecturalBackground } from '../architectural/ArchitecturalBackground';
 import { useI18n } from '../../../i18n';
+// Latar Three.js lazy (pola FeaturesHero): three.module ±648 KB tidak lagi
+// memblokir chunk awal landing — veil+grid tampil seketika, adegan 3D
+// menyusul. Fallback null persis FeaturesHero.
+const ArchitecturalBackground = React.lazy(() =>
+  import('../architectural/ArchitecturalBackground').then((m) => ({
+    default: m.ArchitecturalBackground,
+  })),
+);
+
+// Prefetch rute auth saat niat terlihat (hover/fokus CTA): chunk
+// /daftar mulai diunduh sebelum klik, tanpa biaya unduh bagi pengunjung
+// yang hanya membaca landing.
+const prefetchAuthRoute = () => {
+  void import('../../auth/AuthRoutePage');
+};
 
 interface CinematicHeroProps {
   onStartFree?: () => void;
@@ -56,7 +70,9 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({ onStartFree, onOpe
           wireframe tower merakit lantai per lantai, aliran cahaya, partikel.
           (Pengganti webp statis; otomatis fallback bila WebGL tak tersedia.) */}
       <div className="ch-hero-bg" aria-hidden="true">
-        <ArchitecturalBackground mode={0} />
+        <Suspense fallback={null}>
+          <ArchitecturalBackground mode={0} />
+        </Suspense>
         <div className="ch-hero-bg-veil" />
         <div className="ch-hero-grid" />
       </div>
@@ -73,7 +89,7 @@ export const CinematicHero: React.FC<CinematicHeroProps> = ({ onStartFree, onOpe
           </h1>
           <p className="ch-subheadline">{t('landing.cine_subheadline')}</p>
           <div className="ch-cta-row">
-            <button type="button" className="ch-cta-primary" onClick={onStartFree}>
+            <button type="button" className="ch-cta-primary" onClick={onStartFree} onMouseEnter={prefetchAuthRoute} onFocus={prefetchAuthRoute}>
               {t('landing.cine_cta')}
               <ArrowRight size={16} aria-hidden="true" />
             </button>

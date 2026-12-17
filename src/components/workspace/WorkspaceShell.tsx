@@ -4,6 +4,12 @@ import { WorkspaceView } from '../dashboard/WorkspaceView';
 import { PasscodeGate } from '../../auth/PasscodeGate';
 import type { AuthMode } from '../../auth/authMode';
 import type { WorkspaceRoute } from '../../routing/routes';
+// CSS khusus workspace dimuat bersama chunk ini (bukan entry publik):
+// landing/auth tidak lagi mengunduhnya; urutan relatif dipertahankan.
+import '../../styles/magic-ai.css';
+import '../../styles/material-intelligence.css';
+import '../../styles/ded-rab-v3.css';
+import '../../blog/blog.css';
 
 /**
  * Kerang akar workspace — titik batas code-splitting.
