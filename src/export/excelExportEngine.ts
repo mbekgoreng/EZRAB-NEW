@@ -23,6 +23,7 @@ import {
   EXPORT_PRESETS,
 } from './types';
 import { extractConversionTrail } from './conversionTrail';
+import { injectKurvaSChart, type KurvaSChartSpec } from './kurvaSChart';
 import {
   buildLadderFormulas,
   hspExemptAmount,
@@ -223,9 +224,21 @@ function pinZipEntryTimestamps(buffer: Uint8Array<ArrayBuffer>, date: Date | und
 async function finalizeWorkbook(
   wb: ExcelJS.Workbook,
   preset: ExportPresetId,
-  project: Project
+  project: Project,
+  kurvaSChart?: KurvaSChartSpec | null
 ): Promise<Blob> {
-  const rawBuffer = await wb.xlsx.writeBuffer();
+  let rawBuffer: Uint8Array = new Uint8Array(await wb.xlsx.writeBuffer());
+  // Grafik Kurva S native (2026-12-18): ExcelJS tak punya API chart,
+  // jadi lineChart OOXML disuntikkan ke paket. Fail-open: bila suntikan
+  // gagal, workbook tabel tetap terkirim (dicatat di konsol, tidak
+  // mengarang grafik).
+  if (kurvaSChart && kurvaSChart.categories.length > 0) {
+    try {
+      rawBuffer = await injectKurvaSChart(rawBuffer, kurvaSChart);
+    } catch (err) {
+      console.error('[Excel Export] Gagal menyematkan grafik Kurva S:', err);
+    }
+  }
   // P5 determinisme byte: pin stempel entri ZIP ke tanggal workbook
   // (lihat pinZipEntryTimestamps) — hanya metadata stempel yang berubah.
   // RV-FINDING-1: Buffer ExcelJS bukan Uint8Array dalam tiping proyek ini,
@@ -273,6 +286,9 @@ export async function exportRABToProfessionalExcel(
   const useLiveFormulas = options.useLiveFormulas !== false;
 
   const wb = new ExcelJS.Workbook();
+  // Spesifikasi grafik Kurva S diisi saat sheet 13 dibangun (data yang
+  // sama dengan tabelnya), disuntikkan di finalizeWorkbook.
+  let kurvaSChartSpec: KurvaSChartSpec | null = null;
   wb.creator = company.name ? `${company.name} (via EZRAB PRO)` : 'EZRAB PRO';
   wb.lastModifiedBy = company.leadEstimatorName || '';
   wb.created = new Date();
@@ -2371,6 +2387,31 @@ export async function exportRABToProfessionalExcel(
         r.getCell(c).border = { bottom: BORDER_THIN_LIGHT };
       }
     });
+
+    // Grafik garis Kurva S native di bawah tabel (seperti menu
+    // Manajemen): seri menunjuk kolom F/H tabel ini. Realisasi hanya
+    // digambar bila ada progres aktual tercatat — tanpa data, tidak
+    // ada garis realisasi karangan.
+    if (kurvaData.length > 0) {
+      let prevActual = 0;
+      const actualCumulative = kurvaData.map((dp: any) => {
+        const pct = dp.actualProgressPercent != null ? Number(dp.actualProgressPercent) : prevActual;
+        prevActual = pct;
+        return pct / 100;
+      });
+      kurvaSChartSpec = {
+        sheetName: '13_Kurva_S',
+        headerRow: 5,
+        firstDataRow: 6,
+        categories: kurvaData.map((dp: any) => `W${dp.weekIndex}`),
+        plannedCumulative: kurvaData.map(
+          (dp: any) => (Number(dp.cumulativePlannedPercent) || 0) / 100
+        ),
+        actualCumulative: actualCumulative.some((v) => v > 0) ? actualCumulative : null,
+        title: `Kurva S — ${project.name}`,
+        anchorRow: 6 + kurvaData.length + 1,
+      };
+    }
   }
 
   // =========================================================================
@@ -2510,7 +2551,7 @@ export async function exportRABToProfessionalExcel(
   // FILE DOWNLOAD TRIGGER (P5: dipindah ke finalizeWorkbook bersama —
   // perilaku jalur 16-sheet tidak berubah)
   // =========================================================================
-  return finalizeWorkbook(wb, preset, project);
+  return finalizeWorkbook(wb, preset, project, kurvaSChartSpec);
 }
 
 export const exportProjectToExcel = exportRABToProfessionalExcel;
