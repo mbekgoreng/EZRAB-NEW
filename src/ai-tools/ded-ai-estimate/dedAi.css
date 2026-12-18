@@ -1212,7 +1212,11 @@
    blok ini — dari ONE-SCREEN sampai EOF). */
 
 /* --- Kolom tunggal terpusat --- */
-.mk4-col { max-width: 880px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+/* padding-bottom: ruang bebas launcher asisten melayang di dalam
+   scroll internal (pengganti padding 132px pf-main yang memotong
+   shell — live 2026-12-18) agar tombol Mulai Analisis bisa digeser
+   keluar dari zona maskot kanan bawah. */
+.mk4-col { max-width: 880px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; padding-bottom: 96px; }
 .mk4-card { background: var(--ez-color-surface); border: 1px solid var(--dd-border); border-radius: 16px; box-shadow: var(--ez-shadow-card); padding: 22px 24px; }
 .mk4-card .dedai-mk-sec-h { margin-bottom: 18px; }
 /* --- Stepper ramping: garis tipis + 3 titik --- */

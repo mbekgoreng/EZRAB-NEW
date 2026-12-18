@@ -305,8 +305,14 @@ interface ChatEntry {
   ts: number;
   imageUrl?: string;
   imageName?: string;
-  /** Kredit simulasi yang dipakai untuk respons ini (hanya AI). */
+  /** Kredit yang dipakai untuk respons ini (hanya AI). */
   creditsUsed?: number;
+  /** Sumber saldo saat debit dicatat — label chip wajib jujur:
+   *  'server' = potongan nyata metering server (angka klien adalah
+   *  estimasi dari teks), 'simulation' = debit simulasi lokal.
+   *  Fix live 2026-12-18: chip selalu "(simulasi)" padahal saldo
+   *  server sudah terpotong nyata. */
+  creditsSource?: 'server' | 'simulation' | 'unavailable';
   /** Tombol aksi interaktif (Command Center P0) */
   actions?: ChatActionButton[];
   /** Plan operasi Asisten AI yang menunggu/sudah dikonfirmasi pada pesan ini. */
@@ -4573,7 +4579,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
       let charged = false;
       let chargedCredits = 0;
       debitChatCreditOnSuccess(res, () => {
-        const r = consumeActual('chat-ai', simUsed, `Chat AI (${mode === 'fast' ? 'Cepat' : 'Mendalam'}): ${msg.slice(0, 60)} · ±${metered.tokensIn.toLocaleString('id-ID')} token masuk, ±${metered.tokensOut.toLocaleString('id-ID')} token keluar (simulasi)`, {
+        const r = consumeActual('chat-ai', simUsed, `Chat AI (${mode === 'fast' ? 'Cepat' : 'Mendalam'}): ${msg.slice(0, 60)} · ±${metered.tokensIn.toLocaleString('id-ID')} token masuk, ±${metered.tokensOut.toLocaleString('id-ID')} token keluar${source === 'server' ? '' : ' (simulasi)'}`, {
           model: mode === 'fast' ? 'FAST' : 'ADVANCED',
           tokensIn: metered.tokensIn,
           tokensOut: metered.tokensOut,
@@ -4852,6 +4858,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
         model: (res as any).model,
         ts: Date.now(),
         creditsUsed: res.success && charged ? chargedCredits : undefined,
+        creditsSource: res.success && charged ? source : undefined,
         planId: newPlans[0]?.id,
         // Tombol Lanjut advisory (angka sama persis dengan jawaban —
         // param tombol mereproduksi total dari mesin).
@@ -8155,9 +8162,15 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
                           (service never sets it) but the render path is live. */}
                       {m.model && <span className="ezchat2-model"><Sparkles size={11} /> {maskAiModelName(m.model)}</span>}
                       {m.creditsUsed !== undefined && (
-                        <span className="ezchat2-model" title="Pemakaian simulasi frontend — bukan penagihan nyata">
-                          ⚡ {m.creditsUsed} kredit (simulasi)
-                        </span>
+                        m.creditsSource === 'server' ? (
+                          <span className="ezchat2-model" title="Estimasi pemakaian jawaban ini — potongan nyata dihitung server dari token provider dan tercatat di riwayat pemakaian">
+                            ⚡ ±{m.creditsUsed} kredit
+                          </span>
+                        ) : (
+                          <span className="ezchat2-model" title="Pemakaian simulasi frontend — bukan penagihan nyata">
+                            ⚡ {m.creditsUsed} kredit (simulasi)
+                          </span>
+                        )
                       )}
                       <button className="ezchat2-copy" onClick={() => copyMsg(i, m.content)} title="Salin jawaban (teks bersih)" aria-label="Salin jawaban sebagai teks bersih">
                         {copiedIdx === i ? <Check size={13} /> : <Copy size={13} />}

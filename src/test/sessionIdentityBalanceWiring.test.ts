@@ -9,7 +9,7 @@
  * Jalankan: npx --yes tsx src/test/sessionIdentityBalanceWiring.test.ts
  */
 import { readFileSync } from 'node:fs';
-import { resolveDisplayIdentity } from '../auth/sessionIdentity';
+import { resolveDisplayIdentity, resolveRoleLabel } from '../auth/sessionIdentity';
 import { fetchServerBalance, fetchServerUsage } from '../ai-credits/serverBalance';
 
 let pass = 0;
@@ -50,6 +50,16 @@ check('demo PIN: label peran + email demo jujur', demo.name === 'Estimator' && d
 
 const guest = resolveDisplayIdentity({ sessionUser: null, serverRole: null, demoRoleName: null });
 check('tamu gerbang: Tamu (D-83 utuh)', guest.name === 'Tamu' && guest.email === 'Sesi demo — gerbang kode akses');
+
+// --- Label peran sublabel (live 2026-12-18: SUPER_ADMIN tampil "Tamu") ----
+check('label peran: sesi SUPER_ADMIN bukan Tamu',
+  resolveRoleLabel({ sessionUser: { email: 'yusuffahrezzi.arch@gmail.com' }, serverRole: 'SUPER_ADMIN', demoRoleName: null }) === 'Super Admin');
+check('label peran: sesi tanpa peran dikenal jujur',
+  resolveRoleLabel({ sessionUser: { email: 'a@b.co' }, serverRole: null, demoRoleName: null }) === 'Pengguna terverifikasi');
+check('label peran: demo PIN tetap peran demo',
+  resolveRoleLabel({ sessionUser: null, serverRole: null, demoRoleName: 'Estimator' }) === 'Estimator');
+check('label peran: tanpa sesi/demo = Tamu (NEW-04 utuh)',
+  resolveRoleLabel({ sessionUser: null, serverRole: null, demoRoleName: null }) === 'Tamu');
 
 // --- Wiring workspace: header x-workspace-id diteruskan --------------------
 const seen: Array<{ url: string; headers: Record<string, string> }> = [];
@@ -93,6 +103,22 @@ const settings = readFileSync(new URL('../components/settings/UnifiedSettingsVie
 check('Pengaturan: profil awal dari sesi nyata', settings.includes('sessionIdentity'));
 const modal = readFileSync(new URL('../ai-credits/components/CreditTopUpModal.tsx', import.meta.url), 'utf8');
 check('modal checkout: workspace efektif dari bootstrap', modal.includes('effectiveWorkspaceId'));
+
+const mobile = readFileSync(new URL('../components/mobile/MobileV3.tsx', import.meta.url), 'utf8');
+check('TopBar+MobileV3: sublabel via resolveRoleLabel',
+  topBar.includes('resolveRoleLabel') && mobile.includes('resolveRoleLabel'));
+check('tidak ada lagi fallback peran demo-saja',
+  !topBar.includes("activeRole ? activeRole.name : 'Tamu'") && !mobile.includes("activeRole ? activeRole.name : 'Tamu'"));
+
+// --- Crop DED (live 2026-12-18) + label kredit jujur -----------------------
+const workspaceView = readFileSync(new URL('../components/dashboard/WorkspaceView.tsx', import.meta.url), 'utf8');
+check('pf-main: padding launcher tidak memotong shell DED/Dokumen',
+  workspaceView.includes("(activeMenu === 'ded-ai' || activeMenu === 'dokumen-ai') ? '0px' : '132px'"));
+const dedCss = readFileSync(new URL('../ai-tools/ded-ai-estimate/dedAi.css', import.meta.url), 'utf8');
+check('DED input: ruang launcher di dalam scroll internal', /\.mk4-col \{[^}]*padding-bottom: 96px/.test(dedCss));
+const chatView = readFileSync(new URL('../ai-tools/ezrab-ai/view.tsx', import.meta.url), 'utf8');
+check('Chat AI: chip kredit server tidak berlabel simulasi',
+  chatView.includes("creditsSource === 'server'") && chatView.includes('±{m.creditsUsed} kredit'));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -33,6 +33,38 @@ export interface SessionUserLike {
 
 const KNOWN_ROLES: readonly UserRole[] = ['SUPER_ADMIN', 'ESTIMATOR', 'DIREKSI', 'CLIENT', 'EDITOR'];
 
+export const SERVER_ROLE_LABELS: Record<UserRole, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  ESTIMATOR: 'Estimator',
+  DIREKSI: 'Direksi',
+  CLIENT: 'Client',
+  EDITOR: 'Editor',
+};
+
+/**
+ * Label peran di bawah nama (TopBar/mobile) — SESI NYATA MENANG.
+ * Cacat live 2026-12-18: owner login Gmail SUPER_ADMIN + STARTER
+ * tetapi sublabel tampil "Tamu" karena render hanya membaca peran
+ * demo PIN (activeRole) dan mengabaikan peran server bootstrap.
+ * Urutan: peran server sesi nyata → sesi nyata tanpa peran dikenal
+ * ("Pengguna terverifikasi", bukan Tamu) → peran demo PIN → Tamu
+ * gerbang kode akses (NEW-04, tidak berubah).
+ */
+export function resolveRoleLabel(input: {
+  sessionUser: SessionUserLike | null | undefined;
+  serverRole: string | null | undefined;
+  demoRoleName: string | null | undefined;
+}): string {
+  const { sessionUser, serverRole, demoRoleName } = input;
+  if (sessionUser) {
+    return typeof serverRole === 'string' && (KNOWN_ROLES as readonly string[]).includes(serverRole)
+      ? SERVER_ROLE_LABELS[serverRole as UserRole]
+      : 'Pengguna terverifikasi';
+  }
+  if (demoRoleName) return demoRoleName;
+  return 'Tamu';
+}
+
 function metaString(meta: Record<string, unknown> | null | undefined, keys: string[]): string {
   if (!meta) return '';
   for (const k of keys) {

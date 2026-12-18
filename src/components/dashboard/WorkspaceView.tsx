@@ -704,7 +704,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
           // inset 24px) — kontrol bawah halaman (Simpan/Lanjut/total)
           // selalu bisa digeser keluar dari zona maskot. Mobile sudah
           // punya ruang bebas bottom-nav 96px; desktop kini 132px.
-          paddingBottom: isNarrowMobile ? 'calc(96px + var(--ezrab-safe-bottom, 0px))' : '132px',
+          // KECUALI menu app-shell terkunci (DED/Dokumen AI): wilayah
+          // scroll-nya internal, jadi padding 132px di sini hanya
+          // memotong tinggi shell dan menyisakan strip kosong di
+          // bawah kartu (live 2026-12-18: "tampilan tercrop
+          // bawahnya"). Ruang launcher untuk kedua menu itu hidup
+          // di dalam scroll internalnya sendiri (dedAi.css .mk4-col).
+          paddingBottom: isNarrowMobile
+            ? 'calc(96px + var(--ezrab-safe-bottom, 0px))'
+            : (activeMenu === 'ded-ai' || activeMenu === 'dokumen-ai') ? '0px' : '132px',
         }}
       >
         {/* TOPBAR (CLEAN, MINIMAL — breadcrumb menyatu dalam satu header).

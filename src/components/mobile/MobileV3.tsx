@@ -63,6 +63,8 @@ import type { Project, RabItem } from '../../types';
 import { useI18n } from '../../i18n';
 import { useNotifications, type NotificationItem } from '../../notifications/NotificationContext';
 import { useRole } from '../../auth/RoleContext';
+import { useAuth } from '../../auth/AuthContext';
+import { resolveRoleLabel } from '../../auth/sessionIdentity';
 import { useCreditSimulation } from '../../ai-credits/useCreditSimulation';
 import { CREDIT_PLAN_LABELS } from '../../ai-credits/featureGate';
 import { openEzrabAI } from '../../ai-tools/aiNavigation';
@@ -350,11 +352,15 @@ export const MobileMenuSheet: React.FC<MobileMenuSheetProps> = ({
 }) => {
   const { t } = useI18n();
   const { activeRole } = useRole();
+  const { session: supabaseSession, serverRole } = useAuth();
   const { balance } = useCreditSimulation();
-  // NEW-04: tanpa peran aktif, sesi ini tidak punya identitas
-  // terverifikasi (biasanya hanya gerbang kode akses) — 'Tamu',
-  // bukan 'Super Admin'.
-  const roleName = activeRole ? activeRole.name : 'Tamu';
+  // NEW-04 + fix live 2026-12-18: peran server sesi nyata menang;
+  // 'Tamu' hanya tanpa sesi & tanpa peran demo PIN.
+  const roleName = resolveRoleLabel({
+    sessionUser: supabaseSession?.user ?? null,
+    serverRole,
+    demoRoleName: !supabaseSession && activeRole ? activeRole.name : null,
+  });
   const planLabel = CREDIT_PLAN_LABELS[balance.plan] || balance.plan;
 
   const isActive = (id: string): boolean => {
@@ -453,13 +459,17 @@ export const MobileHomeV3: React.FC<MobileHomeV3Props> = ({
 }) => {
   const { t } = useI18n();
   const { activeRole } = useRole();
+  const { session: supabaseSession, serverRole } = useAuth();
   const [aiQuery, setAiQuery] = useState('');
 
   const now = new Date();
-  // NEW-04: tanpa peran aktif, sesi ini tidak punya identitas
-  // terverifikasi (biasanya hanya gerbang kode akses) — 'Tamu',
-  // bukan 'Super Admin'.
-  const roleName = activeRole ? activeRole.name : 'Tamu';
+  // NEW-04 + fix live 2026-12-18: peran server sesi nyata menang;
+  // 'Tamu' hanya tanpa sesi & tanpa peran demo PIN.
+  const roleName = resolveRoleLabel({
+    sessionUser: supabaseSession?.user ?? null,
+    serverRole,
+    demoRoleName: !supabaseSession && activeRole ? activeRole.name : null,
+  });
   // Sapaan hero maksimal lebar 86%: kata sapaan (≤ "Selamat malam", 13
   // karakter) + ", " dijamin muat satu baris; hanya NAMA yang terpotong
   // ellipsis — nama peran kustom yang panjang tidak lagi membungkus dan

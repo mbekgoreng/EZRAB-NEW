@@ -28,7 +28,7 @@ import { SUPPORTED_CURRENCIES, CURRENCY_DEFINITIONS, type CurrencyCode } from '.
 import { NotificationBell } from '../../notifications/NotificationBell';
 import type { NotificationItem } from '../../notifications/NotificationContext';
 import { setBrowserNotifyNavigationHandler } from '../../notifications/browserNotify';
-import { resolveDisplayIdentity } from '../../auth/sessionIdentity';
+import { resolveDisplayIdentity, resolveRoleLabel } from '../../auth/sessionIdentity';
 import { UserRole, type Project } from '../../types';
 import { useI18n, LANG_OPTIONS } from '../../i18n';
 import type { Lang } from '../../i18n';
@@ -1122,11 +1122,16 @@ onFocus={(e) => {
                   {displayUser.name.split(',')[0]}
                 </div>
 <div style={{ fontSize: '11px', color: 'var(--ez-color-text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  {/* NEW-04: tanpa peran aktif, sesi ini tidak punya
-                      identitas terverifikasi (biasanya hanya gerbang
-                      kode akses) — jangan dilabeli 'Super Admin'.
-                      'Tamu' adalah label jujurnya. */}
-                  <span>{activeRole ? activeRole.name : 'Tamu'}</span>
+                  {/* NEW-04 + fix live 2026-12-18: label peran dari
+                      sesi nyata (peran server bootstrap) menang;
+                      'Tamu' hanya tanpa sesi & tanpa peran demo PIN
+                      — sebelumnya owner SUPER_ADMIN tampil "Tamu"
+                      karena hanya peran demo yang dibaca. */}
+                  <span>{resolveRoleLabel({
+                    sessionUser: supabaseSession?.user ?? null,
+                    serverRole,
+                    demoRoleName: !supabaseSession && activeRole ? activeRole.name : null,
+                  })}</span>
                 </div>
               </div>
             )}

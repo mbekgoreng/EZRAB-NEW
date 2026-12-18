@@ -83,10 +83,19 @@ test('tombol keluar memang memanggil logoutAll (komentar jujur)', () => {
 });
 
 console.log('\n[3] NEW-04 — Sesi tanpa identitas dilabeli Tamu:');
-test('TopBar: fallback peran = "Tamu"', () => {
+// Kontrak diperbarui 2026-12-18: sublabel kini resolveRoleLabel —
+// peran server sesi nyata menang (owner SUPER_ADMIN sempat tampil
+// "Tamu" karena hanya peran demo PIN yang dibaca); 'Tamu' tetap
+// fallback tanpa sesi & tanpa demo (diuji unit di
+// sessionIdentityBalanceWiring).
+test('TopBar: sublabel peran via resolveRoleLabel', () => {
   ok(
-    topBarSrc.includes("activeRole ? activeRole.name : 'Tamu'"),
-    'fallback TopBar bukan Tamu'
+    topBarSrc.includes('resolveRoleLabel'),
+    'TopBar tidak memakai resolveRoleLabel'
+  );
+  ok(
+    !topBarSrc.includes("activeRole ? activeRole.name : 'Tamu'"),
+    'fallback peran demo-saja masih ada di TopBar'
   );
 });
 test('TopBar: tidak ada lagi fallback "Super Admin" pada peran aktif', () => {
@@ -102,9 +111,10 @@ test('TopBar: satu-satunya "Super Admin" tersisa = label badge peran', () => {
   eq(count, 1, `"Super Admin" muncul ${count}× di TopBar (harus 1: badge map)`);
   ok(topBarSrc.includes("label: 'Super Admin'"), 'sisa kemunculan bukan label badge');
 });
-test('MobileV3: kedua fallback peran = "Tamu"', () => {
-  const count = (mobileSrc.match(/activeRole \? activeRole\.name : 'Tamu'/g) ?? []).length;
-  eq(count, 2, `fallback Tamu muncul ${count}× di MobileV3 (harus 2)`);
+test('MobileV3: kedua sublabel peran via resolveRoleLabel', () => {
+  const count = (mobileSrc.match(/resolveRoleLabel\(\{/g) ?? []).length;
+  eq(count, 2, `resolveRoleLabel muncul ${count}× di MobileV3 (harus 2)`);
+  ok(!mobileSrc.includes("activeRole ? activeRole.name : 'Tamu'"), 'fallback peran demo-saja masih ada di MobileV3');
   ok(!mobileSrc.includes(": 'Super Admin'"), 'fallback Super Admin masih ada di MobileV3');
   ok(!mobileSrc.includes('Super Admin'), '"Super Admin" masih ada di MobileV3');
 });
