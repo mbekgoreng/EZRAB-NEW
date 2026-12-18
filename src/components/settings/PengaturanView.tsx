@@ -5,6 +5,7 @@ interface PengaturanViewProps {
   initialTab?: 'perusahaan' | 'estimasi' | 'ai' | 'keamanan' | SettingsTabId | string;
   initialScope?: 'GLOBAL' | 'PROJECT';
   onNavigateTab?: (tab: string) => void;
+  onTabChange?: (tab: string) => void;
   /** Diteruskan ke UnifiedSettingsView (tombol Keluar). */
   onLogout?: () => void;
 }
@@ -13,6 +14,7 @@ export const PengaturanView: React.FC<PengaturanViewProps> = ({
   initialTab = 'profile',
   initialScope,
   onNavigateTab,
+  onTabChange,
   onLogout,
 }) => {
   return (
@@ -38,6 +40,7 @@ export const PengaturanView: React.FC<PengaturanViewProps> = ({
         initialTab={initialTab}
         initialScope={initialScope}
         onNavigateTab={onNavigateTab}
+        onTabChange={onTabChange}
         onLogout={onLogout}
       />
     </div>

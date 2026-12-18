@@ -70,6 +70,9 @@ interface LaporanViewProps {
   rabItems?: RabItem[];
   onOpenMagicAi?: () => void;
   onNavigateToTab?: (tab: string) => void;
+  /** Tab awal dari URL (?tab= / reports/boq) + klik tab = routing. */
+  initialTab?: 'rekapitulasi' | 'boq' | 'ahsp' | 'kurva-s' | 'jadwal';
+  onTabChange?: (tab: string) => void;
 }
 
 // Smooth path (Catmull-Rom → cubic bezier) shared by the S-curve chart
@@ -101,6 +104,8 @@ export const formatPriceCell = (v: number | null | undefined): string =>
 export const LaporanView: React.FC<LaporanViewProps> = ({
   onOpenMagicAi,
   onNavigateToTab,
+  initialTab,
+  onTabChange,
 }) => {
   const {
     currentProject,
@@ -131,7 +136,13 @@ export const LaporanView: React.FC<LaporanViewProps> = ({
 
   // Active Tab: Rekapitulasi, BOQ, Analisa Harga Satuan, Kurva S, Jadwal Waktu
   const isNarrowMobile = useNarrowMobile();
-  const [activeTab, setActiveTab] = useState<'rekapitulasi' | 'boq' | 'ahsp' | 'kurva-s' | 'jadwal'>('rekapitulasi');
+  const [activeTab, setActiveTab] = useState<'rekapitulasi' | 'boq' | 'ahsp' | 'kurva-s' | 'jadwal'>(initialTab || 'rekapitulasi');
+  React.useEffect(() => { if (initialTab) setActiveTab(initialTab); }, [initialTab]);
+  const tabChangeReadyRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!tabChangeReadyRef.current) { tabChangeReadyRef.current = true; return; }
+    onTabChange?.(activeTab);
+  }, [activeTab]);
 
   // Selected Project selector
   const selectedProjectId = currentProjectId || activeProject.id;

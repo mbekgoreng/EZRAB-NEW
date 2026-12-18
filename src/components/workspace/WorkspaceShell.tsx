@@ -28,7 +28,7 @@ export interface WorkspaceShellProps {
   authMode: AuthMode;
   route: WorkspaceRoute;
   onBackToLanding: () => void;
-  onNavigateMenu: (menu: string, projectId?: string | null) => void;
+  onNavigateMenu: (menu: string, projectId?: string | null, sub?: string) => void;
   /**
    * Dilaporkan true hanya saat workspace sungguh tampil (chunk ini termuat
    * DAN gerbang kode akses lolos); false saat shell unmount. Dipakai App

@@ -161,7 +161,7 @@ import { MaterialDatabaseView } from '../materials/MaterialDatabaseView';
 interface WorkspaceViewProps {
   onBackToLanding?: () => void;
   route: WorkspaceRoute;
-  onNavigateMenu: (menu: string, projectId?: string | null) => void;
+  onNavigateMenu: (menu: string, projectId?: string | null, sub?: string) => void;
 }
 
 
@@ -224,6 +224,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
 
   // Project status filter ('Semua Proyek', 'Draft', 'Sedang Dikerjakan', 'Selesai', 'Arsip')
   const [projectFilter, setProjectFilter] = useState<string>('Semua Proyek');
+  // Filter status proyek hidup di URL (?status=) agar klik sidebar/tab
+  // filter routing + refresh/back memulihkan (owner 2026-12-18).
+  const FILTER_TO_SLUG: Record<string, string> = { 'Semua Proyek': 'semua', Draft: 'draft', 'Sedang Dikerjakan': 'aktif', Selesai: 'selesai', Arsip: 'arsip' };
+  const SLUG_TO_FILTER: Record<string, string> = { semua: 'Semua Proyek', draft: 'Draft', aktif: 'Sedang Dikerjakan', selesai: 'Selesai', arsip: 'Arsip' };
 
   // Sidebar Layout State (collapsible to 72px)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -331,7 +335,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
 
   // Browser URL is authoritative for module and project context. The menu remains a
   // presentation state only; every user navigation is mirrored into browser history.
-  const setActiveMenu = useCallback((menu: string, projectId: string | null = currentProjectId) => {
+  const setActiveMenu = useCallback((menu: string, projectId: string | null = currentProjectId, sub?: string) => {
     // Gerbang menu try-out 5 peran (mockup): menu 'lock' menolak saat
     // diklik — navigasi tidak terjadi, penolakan dijawab lewat toast.
     // Semua jalur pindah menu (sidebar, breadcrumb, topbar, bottom nav,
@@ -358,7 +362,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     setActiveMenuState(menu);
     setMobileDrawerOpen(false);
     resetMainScroll();
-    onNavigateMenu(menu, projectId);
+    onNavigateMenu(menu, projectId, sub);
   }, [currentProjectId, onNavigateMenu, resetMainScroll, setCurrentProjectId, tryoutRole, showTryoutToast]);
 
   // Model role 2026-12-08: sesudah login demo, arahkan sekali ke menu
@@ -403,7 +407,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
     if (route.scope === 'project' && routeProject && route.projectId !== currentProjectId) {
       setCurrentProjectId(routeProject.id);
     }
-  }, [currentProjectId, route.menu, route.projectId, route.scope, routeProject, setCurrentProjectId, resetMainScroll, tryoutRole, onNavigateMenu]);
+    // Sub-posisi dari URL (deep link/refresh/back): tab pengaturan,
+    // filter proyek, kalkulator QTO mengikuti URL.
+    if (route.menu === 'pengaturan' && route.sub) setPengaturanActiveTab(route.sub);
+    if (route.menu === 'proyek' && route.sub && SLUG_TO_FILTER[route.sub]) setProjectFilter(SLUG_TO_FILTER[route.sub]);
+    if ((route.menu === 'qto-vc' || route.menu === 'volume-calculation') && route.sub) setActiveCalcId(route.sub);
+  }, [currentProjectId, route.menu, route.projectId, route.scope, route.sub, routeProject, setCurrentProjectId, resetMainScroll, tryoutRole, onNavigateMenu]);
 
   // User activity log
   const [activities, setActivities] = useState<Array<{ text: string; time: string; type: string }>>(() => {
@@ -448,7 +457,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
       const tab = detail?.tab;
       if (typeof tab === 'string' && tab) {
         setPengaturanActiveTab(tab);
-        setActiveMenu('pengaturan');
+        setActiveMenu('pengaturan', currentProjectId, tab);
       }
     };
     window.addEventListener('ezrab:open-settings-tab', handler);
@@ -672,14 +681,14 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
         mobileDrawerOpen={mobileDrawerOpen}
         onCloseMobileDrawer={() => setMobileDrawerOpen(false)}
         projectFilter={projectFilter}
-        onSelectProjectFilter={(filter) => setProjectFilter(filter)}
+        onSelectProjectFilter={(filter) => { setProjectFilter(filter); setActiveMenu('proyek', null, FILTER_TO_SLUG[filter]); }}
         projects={projects}
         currentProject={currentProject}
         onBackToLanding={onBackToLanding}
         onExitWorkspace={handleExitWorkspace}
         onOpenSettingsTab={(tab) => {
           setPengaturanActiveTab(tab);
-          setActiveMenu('pengaturan');
+          setActiveMenu('pengaturan', currentProjectId, tab);
         }}
         onCreateProject={() => setCreateModalOpen(true)}
       />
@@ -783,7 +792,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
             if (menu === 'landing') {
               if (onBackToLanding) onBackToLanding();
             } else {
-              setActiveMenu(menu);
+              setActiveMenu(menu, currentProjectId, tab);
             }
           }}
           onLogout={handleWorkspaceLogout}
@@ -870,7 +879,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
               <MobileProjectsV3
                 projects={projects}
                 initialFilter={projectFilter}
-                onFilterChange={(f) => setProjectFilter(f)}
+                onFilterChange={(f) => { setProjectFilter(f); setActiveMenu('proyek', null, FILTER_TO_SLUG[f]); }}
                 onCreateProject={() => setCreateModalOpen(true)}
                 onOpenProject={(projectId) => {
                   setCurrentProjectId(projectId);
@@ -882,7 +891,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
               projects={projects}
               activities={derivedActivities}
               initialFilter={projectFilter}
-              onFilterChange={(f) => setProjectFilter(f)}
+              onFilterChange={(f) => { setProjectFilter(f); setActiveMenu('proyek', null, FILTER_TO_SLUG[f]); }}
               onCreateProject={() => setCreateModalOpen(true)}
               onOpenMagicAi={() => openEzrabAI({ mode: 'chat', projectId: currentProjectId, projectName: currentProject?.name, source: 'other' })}
               onNavigateToTab={(tab) => setActiveMenu(tab)}
@@ -899,7 +908,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
               onNavigateToCalculator={(calcId, qtoId) => {
                 setActiveCalcId(calcId || 'BOWPLANK');
                 setActiveCalcQtoId(qtoId || null);
-                setActiveMenu('qto-vc');
+                setActiveMenu('qto-vc', currentProjectId, calcId || 'BOWPLANK');
               }}
               onNavigateToTab={(tab) => setActiveMenu(tab)}
             />
@@ -1036,7 +1045,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
                 onNavigateToCalculator={(calcId, qtoId) => {
                   setActiveCalcId(calcId || 'BOWPLANK');
                   setActiveCalcQtoId(qtoId || null);
-                  setActiveMenu('qto-vc');
+                  setActiveMenu('qto-vc', currentProjectId, calcId || 'BOWPLANK');
                 }}
                 onNavigateToTab={(tab) => setActiveMenu(tab)}
               />
@@ -1045,7 +1054,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
                 onNavigateToCalculator={(calcId, qtoId) => {
                   setActiveCalcId(calcId || 'BOWPLANK');
                   setActiveCalcQtoId(qtoId || null);
-                  setActiveMenu('qto-vc');
+                  setActiveMenu('qto-vc', currentProjectId, calcId || 'BOWPLANK');
                 }}
               />
             )}
@@ -1053,8 +1062,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
         ) : (activeMenu === 'qto-vc' || activeMenu === 'volume-calculation') ? (
           <main style={{ padding: '20px 24px', background: 'var(--ez-color-background)', minHeight: 'calc(100vh - 64px)' }}>
             <QtoCalculatorView
-              initialCalcId={activeCalcId}
+              initialCalcId={route.sub || activeCalcId}
               initialQtoId={activeCalcQtoId || undefined}
+              onCalcChange={(calcId) => { if (route.sub !== calcId) { setActiveCalcId(calcId); setActiveMenu('qto-vc', currentProjectId, calcId); } }}
               onNavigateToTab={(tab) => setActiveMenu(tab)}
               onCreateProject={() => setCreateModalOpen(true)}
             />
@@ -1231,8 +1241,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
               currentProject={currentProject}
               projects={projects}
               rabItems={projectRabItems}
-              initialTab={
-                activeMenu === 'termin'
+              initialTab={(route.sub as any) ||
+                (activeMenu === 'termin'
                   ? 'terms'
                   : activeMenu === 'invoice'
                   ? 'invoices'
@@ -1242,14 +1252,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
                   ? 'expenses'
                   : activeMenu === 'cash-flow'
                   ? 'cashflow'
-                  : 'overview'
+                  : 'overview')
               }
+              onTabChange={(tab) => { if (route.sub !== tab) setActiveMenu('keuangan-proyek', currentProjectId, tab); }}
               onNavigateToTab={(tab, projId) => setActiveMenu(tab, projId)}
             />
           </main>
         ) : (activeMenu === 'laporan' || activeMenu === 'boq' || activeMenu === 'rekapitulasi') ? (
           <main style={{ padding: '20px 24px', background: 'var(--ez-color-background)', minHeight: 'calc(100vh - 64px)' }}>
-            <LaporanView projects={projects} rabItems={projectRabItems} onNavigateToTab={(tab) => setActiveMenu(tab)} />
+            <LaporanView projects={projects} rabItems={projectRabItems} initialTab={(route.sub as any) || ((activeMenu as string) === 'boq' ? 'boq' : 'rekapitulasi')} onTabChange={(tab) => { if (route.sub !== tab) setActiveMenu('laporan', currentProjectId, tab); }} onNavigateToTab={(tab) => setActiveMenu(tab)} />
           </main>
         ) : (activeMenu === 'material' || activeMenu === 'database-material' || activeMenu === 'material-harga' || activeMenu === 'harga') ? (
           <main style={{ padding: 0, minHeight: 'calc(100vh - 64px)' }}>
@@ -1283,7 +1294,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
           </main>
         ) : activeMenu === 'export' ? (
           <main style={{ padding: '20px 24px', background: 'var(--ez-color-background)', minHeight: 'calc(100vh - 64px)' }}>
-            <LaporanView projects={projects} rabItems={projectRabItems} onNavigateToTab={(tab) => setActiveMenu(tab)} />
+            <LaporanView projects={projects} rabItems={projectRabItems} initialTab={(route.sub as any) || ((activeMenu as string) === 'boq' ? 'boq' : 'rekapitulasi')} onTabChange={(tab) => { if (route.sub !== tab) setActiveMenu('laporan', currentProjectId, tab); }} onNavigateToTab={(tab) => setActiveMenu(tab)} />
           </main>
         ) : activeMenu === 'pengaturan' ? (
           <main style={{ padding: '20px 24px', background: 'var(--ez-color-background)', minHeight: 'calc(100vh - 64px)' }}>
@@ -1291,6 +1302,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({ onBackToLanding, r
               initialTab={pengaturanActiveTab}
               initialScope={route.scope === 'project' ? 'PROJECT' : 'GLOBAL'}
               onNavigateTab={(tab) => setActiveMenu(tab)}
+              onTabChange={(tab) => { if (route.sub !== tab) { setPengaturanActiveTab(tab); setActiveMenu('pengaturan', currentProjectId, tab); } }}
               onLogout={handleWorkspaceLogout}
             />
           </main>

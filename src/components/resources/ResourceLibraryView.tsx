@@ -679,7 +679,7 @@ export const ResourceLibraryView: React.FC<ResourceLibraryViewProps> = ({
       >
         <div style={{ display: 'flex', gap: '20px', overflowX: 'auto', maxWidth: '100%' }}>
           <button
-            onClick={() => setActiveTab('MATERIAL')}
+            onClick={() => { setActiveTab('MATERIAL'); onNavigateToTab?.('database-material'); }}
             style={{
               padding: '12px 6px',
               fontSize: '13px',
@@ -704,7 +704,7 @@ export const ResourceLibraryView: React.FC<ResourceLibraryViewProps> = ({
           </button>
 
           <button
-            onClick={() => setActiveTab('LABOR')}
+            onClick={() => { setActiveTab('LABOR'); onNavigateToTab?.('database-upah'); }}
             style={{
               padding: '12px 6px',
               fontSize: '13px',
@@ -729,7 +729,7 @@ export const ResourceLibraryView: React.FC<ResourceLibraryViewProps> = ({
           </button>
 
           <button
-            onClick={() => setActiveTab('EQUIPMENT')}
+            onClick={() => { setActiveTab('EQUIPMENT'); onNavigateToTab?.('database-alat'); }}
             style={{
               padding: '12px 6px',
               fontSize: '13px',
@@ -754,7 +754,7 @@ export const ResourceLibraryView: React.FC<ResourceLibraryViewProps> = ({
           </button>
 
           <button
-            onClick={() => setActiveTab('SUPPLIERS')}
+            onClick={() => { setActiveTab('SUPPLIERS'); onNavigateToTab?.('suppliers'); }}
             style={{
               padding: '12px 6px',
               fontSize: '13px',

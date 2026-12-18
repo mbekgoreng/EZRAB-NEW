@@ -168,6 +168,8 @@ interface UnifiedSettingsViewProps {
   initialTab?: SettingsTabId | string;
   initialScope?: 'GLOBAL' | 'PROJECT';
   onNavigateTab?: (tab: string) => void;
+  /** Klik tab pengaturan = routing (/app/settings/<tab>); dipanggil tiap tab berubah. */
+  onTabChange?: (tab: string) => void;
   /** Keluar workspace (dari WorkspaceView: reset co-assistant + landing). */
   onLogout?: () => void;
 }
@@ -185,6 +187,7 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
   initialTab = 'profile',
   initialScope,
   onNavigateTab,
+  onTabChange,
   onLogout,
 }) => {
   const { currentProject, projects, allRabItems, setCurrentProjectId, updateProject, refreshProjectTotals } = useProject();
@@ -238,6 +241,13 @@ export const UnifiedSettingsView: React.FC<UnifiedSettingsViewProps> = ({
   };
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() => resolveTab(initialTab));
+  // Setiap klik tab mengubah URL (routing); mount awal tidak, dan tab
+  // yang datang dari URL tidak memicu navigasi ulang (penjaga di induk).
+  const tabChangeReadyRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!tabChangeReadyRef.current) { tabChangeReadyRef.current = true; return; }
+    onTabChange?.(activeTab);
+  }, [activeTab]);
   const [savedToast, setSavedToast] = useState(false);
   const [toastMessage, setToastMessage] = useState(t('settings.toast_disimpan'));
   const [addUserModalOpen, setAddUserModalOpen] = useState(false);

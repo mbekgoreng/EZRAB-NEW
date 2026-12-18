@@ -466,7 +466,7 @@ export const App: React.FC = () => {
             authMode={AUTH_MODE}
             route={workspaceRoute}
             onBackToLanding={handleReturnToLanding}
-            onNavigateMenu={(menu, projectId) => navigateTo(routeForMenu(menu, projectId))}
+            onNavigateMenu={(menu, projectId, sub) => navigateTo(routeForMenu(menu, projectId, undefined, sub))}
             onReadyChange={handleWorkspaceReadyChange}
           />
         </Suspense>

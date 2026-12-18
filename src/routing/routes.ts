@@ -17,6 +17,11 @@ export interface WorkspaceRoute {
   mode?: 'chat' | 'ded-rab' | 'dokumen-ai';
   /** Hadir hanya bila /app/ahsp dibuka dengan ≥1 parameter — tanpanya hasil parse tak berubah (kompatibilitas tes round-trip). */
   ahsp?: AhspRouteParams;
+  /** Sub-posisi halaman di URL (tab pengaturan/keuangan/laporan, filter
+   * status proyek, kalkulator QTO) — klik tab mengubah URL, refresh &
+   * back/forward memulihkan posisi (owner 2026-12-18: setiap klik routing).
+   * Hadir hanya bila URL memuatnya, demi kompatibilitas tes round-trip. */
+  sub?: string;
   status: 'ok' | 'not-found';
 }
 
@@ -57,7 +62,7 @@ export const paths = {
   desainRab: () => `${APP_PREFIX}/desain-rab`,
   dokumenAi: () => `${APP_PREFIX}/dokumen-ai`,
   kreditAi: () => `${APP_PREFIX}/kredit-ai`,
-  volumeCalculation: () => `${APP_PREFIX}/volume-calculation`,
+  volumeCalculation: (calc?: string) => `${APP_PREFIX}/volume-calculation${calc ? `?calc=${encodeURIComponent(calc)}` : ''}`,
   templates: () => `${APP_PREFIX}/template-rab`,
   ahsp: (params?: AhspRouteParams) => {
     const qs = new URLSearchParams();
@@ -84,8 +89,8 @@ export const paths = {
     dashboard: (projectId: string) => projectRoot(projectId),
     estimate: (projectId: string, view?: 'work-items', tab?: string) =>
       `${projectRoot(projectId)}/estimate${view ? `?view=${view}` : tab ? `?tab=${encodeURIComponent(tab)}` : ''}`,
-    qto: (projectId: string, view?: 'calculator') =>
-      `${projectRoot(projectId)}/qto${view ? `?view=${view}` : ''}`,
+    qto: (projectId: string, view?: 'calculator', calc?: string) =>
+      `${projectRoot(projectId)}/qto${view ? `?view=${view}${calc ? `&calc=${encodeURIComponent(calc)}` : ''}` : ''}`,
     ahsp: (projectId: string) => `${projectRoot(projectId)}/ahsp`,
     resources: (projectId: string, type: 'material' | 'labor' | 'equipment' | 'suppliers' | 'project-price' | 'master-pricing' = 'material') =>
       `${projectRoot(projectId)}/resources?type=${type}`,
@@ -95,7 +100,7 @@ export const paths = {
       `${projectRoot(projectId)}/reports/${view}`,
     finance: (projectId: string, tab?: string) =>
       `${projectRoot(projectId)}/finance${tab ? `?tab=${tab}` : ''}`,
-    settings: (projectId: string) => `${projectRoot(projectId)}/settings`,
+    settings: (projectId: string, tab?: string) => `${projectRoot(projectId)}/settings${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`,
     ai: (projectId: string, mode?: 'chat' | 'ded-rab' | 'dokumen-ai') => `${projectRoot(projectId)}/ai${mode ? `?mode=${mode}` : ''}`,
     ezrabAi: (projectId: string) => `${projectRoot(projectId)}/ezrab-ai`,
     dedAiEstimate: (projectId: string) => `${projectRoot(projectId)}/ded-ai`,
@@ -115,12 +120,21 @@ export const navigateTo = (to: string, options: { replace?: boolean } = {}) => {
   window.dispatchEvent(new Event('ezrab:navigate'));
 };
 
-export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mode?: 'chat' | 'ded-rab' | 'dokumen-ai'): string => {
+/** Tab keuangan bawaan untuk alias menu keuangan (termin/invoice/dst). */
+const financeTabForMenu = (menu: string): string | undefined =>
+  menu === 'termin' ? 'terms'
+  : menu === 'invoice' ? 'invoices'
+  : menu === 'pemasukan' ? 'payments'
+  : menu === 'pengeluaran' ? 'expenses'
+  : menu === 'cash-flow' ? 'cashflow'
+  : undefined;
+
+export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mode?: 'chat' | 'ded-rab' | 'dokumen-ai', sub?: string): string => {
   const project = projectId || null;
   if (!project) {
     switch (menu) {
       case 'dashboard': return paths.dashboard();
-      case 'proyek': return paths.projects();
+      case 'proyek': return paths.projects(sub);
       case 'rab-estimasi': return paths.estimate();
       case 'rab-informasi-proyek': return paths.estimate('informasi-proyek');
       case 'rab-spreadsheet': return paths.estimate('spreadsheet');
@@ -145,7 +159,7 @@ export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mod
       case 'magic-ai':
       case 'ai-assistant': return paths.magicAi(mode);
       case 'volume-calculation':
-      case 'qto-vc': return paths.volumeCalculation();
+      case 'qto-vc': return paths.volumeCalculation(sub);
       case 'template-rab': return paths.templates();
       case 'ahsp-2026':
       case 'ahsp':
@@ -172,11 +186,11 @@ export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mod
       // menjadi dashboard via sinkronisasi route (audit routing 2026-10-23).
       case 'jadwal': return paths.schedule();
       case 'kurva-s': return paths.curveS();
-      case 'laporan': return paths.reports();
+      case 'laporan': return `${paths.reports()}${sub ? `?tab=${encodeURIComponent(sub)}` : ''}`;
       case 'boq': return paths.reports('boq');
       case 'rekapitulasi': return paths.reports('recap');
       // 'export' merender LaporanView yang sama dengan 'laporan'.
-      case 'export': return paths.reports();
+      case 'export': return `${paths.reports()}${sub ? `?tab=${encodeURIComponent(sub)}` : ''}`;
       // Blog CMS global (tanpa sidebar) — sama seperti kredit-ai.
       case 'blog-admin': return paths.blogAdmin();
       case 'dokumen-tender': return paths.tenderDocuments();
@@ -186,10 +200,10 @@ export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mod
       case 'invoice':
       case 'pemasukan':
       case 'pengeluaran':
-      case 'cash-flow': return paths.finance();
+      case 'cash-flow': return paths.finance(sub ?? financeTabForMenu(menu));
       case 'subscription': return paths.subscription();
       case 'enterprise': return paths.enterprise();
-      case 'pengaturan': return paths.settings();
+      case 'pengaturan': return paths.settings(sub);
       default: return paths.dashboard();
     }
   }
@@ -204,7 +218,7 @@ export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mod
     case 'invoice':
     case 'pemasukan':
     case 'pengeluaran':
-    case 'cash-flow': return paths.project.finance(project);
+    case 'cash-flow': return paths.project.finance(project, sub ?? financeTabForMenu(menu));
     case 'proyek': return paths.projects();
     case 'manajemen-proyek': return paths.project.dashboard(project);
     // Kredit AI selalu halaman global (bukan per-proyek).
@@ -221,7 +235,7 @@ export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mod
     case 'pekerjaan':
     case 'qto-daftar': return paths.project.estimate(project, 'work-items');
     case 'volume-calculation':
-    case 'qto-vc': return paths.project.qto(project, 'calculator');
+    case 'qto-vc': return paths.project.qto(project, 'calculator', sub);
     case 'qto':
     case 'qto-rekap': return paths.project.qto(project);
     case 'template-rab': return paths.templates();
@@ -244,9 +258,9 @@ export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mod
     case 'kurva-s': return paths.project.curveS(project);
     // 'harga' = alias lama grup material di WorkspaceView.
     case 'harga': return paths.project.resources(project, 'material');
-    case 'laporan': return paths.project.reports(project, 'rab');
+    case 'laporan': return `${paths.project.reports(project, 'rab')}${sub ? `?tab=${encodeURIComponent(sub)}` : ''}`;
     // 'export' merender LaporanView yang sama dengan 'laporan'.
-    case 'export': return paths.project.reports(project, 'rab');
+    case 'export': return `${paths.project.reports(project, 'rab')}${sub ? `?tab=${encodeURIComponent(sub)}` : ''}`;
     // Blog CMS selalu halaman global (bukan per-proyek).
     case 'blog-admin': return paths.blogAdmin();
     case 'boq': return paths.project.reports(project, 'boq');
@@ -259,7 +273,7 @@ export const routeForMenu = (menu: WorkspaceMenu, projectId?: string | null, mod
     case 'ded-ai': return paths.project.dedAiEstimate(project);
     case 'dokumen-ai': return paths.project.dokumenAi(project);
     case 'subscription': return paths.subscription();
-    case 'pengaturan': return paths.project.settings(project);
+    case 'pengaturan': return paths.project.settings(project, sub);
     default: return paths.project.dashboard(project);
   }
 };
@@ -293,6 +307,20 @@ const parseAhspParams = (query: URLSearchParams): AhspRouteParams | undefined =>
   return { ...(q ? { q } : {}), ...(domain ? { domain } : {}), ...(kategori ? { kategori } : {}), ...(page ? { page } : {}) };
 };
 
+/** Validasi sub-posisi URL per halaman; nilai tak dikenal dibuang (bukan 404). */
+const SUB_ALLOW: Record<string, string[]> = {
+  proyek: ['semua', 'draft', 'aktif', 'selesai', 'arsip'],
+  keuangan: ['overview', 'terms', 'invoices', 'payments', 'expenses', 'cashflow', 'budget', 'transactions', 'reports'],
+  laporan: ['rekapitulasi', 'boq', 'ahsp', 'kurva-s', 'jadwal'],
+};
+const subParam = (query: URLSearchParams, key: string, allow?: string[]): string | undefined => {
+  const v = query.get(key)?.trim();
+  if (!v) return undefined;
+  if (allow && !allow.includes(v)) return undefined;
+  return /^[A-Za-z0-9_-]+$/.test(v) ? v : undefined;
+};
+const withSub = <T extends object>(route: T, sub?: string): T => (sub ? { ...route, sub } : route);
+
 export const parseWorkspaceRoute = (pathname: string, search: string = ''): WorkspaceRoute => {
   let cleanPath = pathname;
   let cleanSearch = search;
@@ -308,7 +336,7 @@ export const parseWorkspaceRoute = (pathname: string, search: string = ''): Work
 
   // Global routes
   if (path === APP_PREFIX || path === `${APP_PREFIX}/dashboard`) return { scope: 'global', menu: 'dashboard', status: 'ok' };
-  if (path === `${APP_PREFIX}/projects`) return { scope: 'global', menu: 'proyek', status: 'ok' };
+  if (path === `${APP_PREFIX}/projects`) return withSub({ scope: 'global' as const, menu: 'proyek', status: 'ok' as const }, subParam(query, 'status', SUB_ALLOW.proyek));
   if (path === `${APP_PREFIX}/estimate`) return { scope: 'global', menu: estimateTabToMenu(query.get('tab')), status: 'ok' };
   if (path === `${APP_PREFIX}/magic-ai` || path === `${APP_PREFIX}/ai`) return { scope: 'global', menu: 'magic-ai', mode, status: 'ok' };
   if (path === `${APP_PREFIX}/ezrab-ai`) return { scope: 'global', menu: 'ezrab-ai', status: 'ok' };
@@ -317,7 +345,7 @@ export const parseWorkspaceRoute = (pathname: string, search: string = ''): Work
   if (path === `${APP_PREFIX}/dokumen-ai`) return { scope: 'global', menu: 'dokumen-ai', status: 'ok' };
   // /app/kredit-ai: halaman Kredit AI (Phase 1 frontend — simulasi, tanpa sidebar).
   if (path === `${APP_PREFIX}/kredit-ai`) return { scope: 'global', menu: 'kredit-ai', status: 'ok' };
-  if (path === `${APP_PREFIX}/volume-calculation` || path === `${APP_PREFIX}/qto-vc`) return { scope: 'global', menu: 'qto-vc', status: 'ok' };
+  if (path === `${APP_PREFIX}/volume-calculation` || path === `${APP_PREFIX}/qto-vc`) return withSub({ scope: 'global' as const, menu: 'qto-vc', status: 'ok' as const }, subParam(query, 'calc'));
   // /app/pekerjaan: alias publik untuk Daftar Pekerjaan (temuan audit 2026-10-13:
   // route ini 404). Di-render oleh DaftarPekerjaanView via menu 'daftar-pekerjaan'.
   if (path === `${APP_PREFIX}/pekerjaan`) return { scope: 'global', menu: 'daftar-pekerjaan', status: 'ok' };
@@ -330,14 +358,14 @@ export const parseWorkspaceRoute = (pathname: string, search: string = ''): Work
   if (path === `${APP_PREFIX}/management`) return { scope: 'global', menu: 'manajemen-proyek', status: 'ok' };
   if (path === `${APP_PREFIX}/schedule`) return { scope: 'global', menu: 'jadwal', status: 'ok' };
   if (path === `${APP_PREFIX}/curve-s`) return { scope: 'global', menu: 'kurva-s', status: 'ok' };
-  if (path === `${APP_PREFIX}/reports`) return { scope: 'global', menu: 'laporan', status: 'ok' };
+  if (path === `${APP_PREFIX}/reports`) return withSub({ scope: 'global' as const, menu: 'laporan', status: 'ok' as const }, subParam(query, 'tab', SUB_ALLOW.laporan));
   // Sub-path laporan global — cermin perilaku proyek (reports/ahsp tetap
   // membuka Laporan, bukan explorer AHSP; lihat catatan F6 di scope proyek).
-  if (path === `${APP_PREFIX}/reports/boq`) return { scope: 'global', menu: 'boq', status: 'ok' };
-  if (path === `${APP_PREFIX}/reports/recap`) return { scope: 'global', menu: 'rekapitulasi', status: 'ok' };
-  if (path === `${APP_PREFIX}/reports/rab` || path === `${APP_PREFIX}/reports/ahsp`) return { scope: 'global', menu: 'laporan', status: 'ok' };
+  if (path === `${APP_PREFIX}/reports/boq`) return { scope: 'global', menu: 'boq', sub: 'boq', status: 'ok' };
+  if (path === `${APP_PREFIX}/reports/recap`) return { scope: 'global', menu: 'rekapitulasi', sub: 'rekapitulasi', status: 'ok' };
+  if (path === `${APP_PREFIX}/reports/rab` || path === `${APP_PREFIX}/reports/ahsp`) return withSub({ scope: 'global' as const, menu: 'laporan', status: 'ok' as const }, subParam(query, 'tab', SUB_ALLOW.laporan) ?? (path.endsWith('/ahsp') ? 'ahsp' : undefined));
   if (path === `${APP_PREFIX}/tender-documents`) return { scope: 'global', menu: 'dokumen-tender', status: 'ok' };
-  if (path === `${APP_PREFIX}/finance` || path === `${APP_PREFIX}/keuangan` || path === `${APP_PREFIX}/keuangan-proyek`) return { scope: 'global', menu: 'keuangan-proyek', status: 'ok' };
+  if (path === `${APP_PREFIX}/finance` || path === `${APP_PREFIX}/keuangan` || path === `${APP_PREFIX}/keuangan-proyek`) return withSub({ scope: 'global' as const, menu: 'keuangan-proyek', status: 'ok' as const }, subParam(query, 'tab', SUB_ALLOW.keuangan));
   // /app/enterprise: TIDAK diaktifkan (2026-10-17). Komponen
   // `EnterpriseEntryPage` ada di src/components/enterprise/ tetapi tidak
   // pernah di-mount di WorkspaceView (area tim UI). Sebelum wiring itu ada,
@@ -367,7 +395,9 @@ export const parseWorkspaceRoute = (pathname: string, search: string = ''): Work
     };
   }
   if (path === `${APP_PREFIX}/settings` || path.startsWith(`${APP_PREFIX}/settings/`) || path === `${APP_PREFIX}/account/preferences`) {
-    return { scope: 'account', menu: 'pengaturan', status: 'ok' };
+    const section = path.startsWith(`${APP_PREFIX}/settings/`) ? path.slice(`${APP_PREFIX}/settings/`.length) : undefined;
+    return withSub({ scope: 'account' as const, menu: 'pengaturan', status: 'ok' as const },
+      section && /^[a-z0-9-]+$/.test(section) ? section : subParam(query, 'tab'));
   }
 
   // Project-scoped routes: /app/projects/:projectId/...
@@ -382,7 +412,7 @@ export const parseWorkspaceRoute = (pathname: string, search: string = ''): Work
     if (query.get('view') === 'work-items') return { ...base, menu: 'daftar-pekerjaan' };
     return { ...base, menu: estimateTabToMenu(query.get('tab')) };
   }
-  if (module === 'qto') return { ...base, menu: query.get('view') === 'calculator' ? 'qto-vc' : 'qto' };
+  if (module === 'qto') return withSub({ ...base, menu: query.get('view') === 'calculator' ? 'qto-vc' : 'qto' }, query.get('view') === 'calculator' ? subParam(query, 'calc') : undefined);
   if (module === 'ahsp') return { ...base, menu: 'ahsp-2026' };
   if (module === 'resources') {
     const type = query.get('type');
@@ -410,15 +440,15 @@ export const parseWorkspaceRoute = (pathname: string, search: string = ''): Work
   if (module === 'desain-rab') return { ...base, menu: 'desain-rab' };
   if (module === 'ded-ai') return { ...base, menu: 'ded-ai' };
   if (module === 'dokumen-ai') return { ...base, menu: 'dokumen-ai' };
-  if (module === 'reports/rab' || module === 'reports') return { ...base, menu: 'laporan' };
-  if (module === 'reports/boq') return { ...base, menu: 'boq' };
-  if (module === 'reports/recap') return { ...base, menu: 'rekapitulasi' };
+  if (module === 'reports/rab' || module === 'reports') return withSub({ ...base, menu: 'laporan' }, subParam(query, 'tab', SUB_ALLOW.laporan));
+  if (module === 'reports/boq') return { ...base, menu: 'boq', sub: 'boq' };
+  if (module === 'reports/recap') return { ...base, menu: 'rekapitulasi', sub: 'rekapitulasi' };
   // reports/ahsp = "Laporan AHSP" → buka Laporan (LaporanView), BUKAN
   // AhspExplorerView — label laporan tidak boleh membuka explorer (F6).
   // Menu 'analisa-ahsp' tetap dipakai route /ahsp (explorer) itu sendiri.
-  if (module === 'reports/ahsp') return { ...base, menu: 'laporan' };
-  if (module === 'finance' || module === 'keuangan' || module === 'keuangan-proyek') return { ...base, menu: 'keuangan-proyek' };
-  if (module === 'settings') return { ...base, menu: 'pengaturan' };
+  if (module === 'reports/ahsp') return withSub({ ...base, menu: 'laporan' }, subParam(query, 'tab', SUB_ALLOW.laporan) ?? 'ahsp');
+  if (module === 'finance' || module === 'keuangan' || module === 'keuangan-proyek') return withSub({ ...base, menu: 'keuangan-proyek' }, subParam(query, 'tab', SUB_ALLOW.keuangan));
+  if (module === 'settings') return withSub({ ...base, menu: 'pengaturan' }, subParam(query, 'tab'));
 
   return { scope: 'project', projectId, menu: 'manajemen-proyek', status: 'not-found' };
 };

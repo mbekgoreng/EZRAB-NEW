@@ -793,8 +793,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   data-tour={sub.filter === 'Semua Proyek' ? 'menu-proyek' : undefined}
                   onClick={() => {
+                    // Satu navigasi: filter proyek = sub-route ?status=
+                    // (WorkspaceView yang mengubah URL); panggilan kedua
+                    // onSelectMenu akan menimpa URL tanpa status.
                     onSelectProjectFilter(sub.filter);
-                    onSelectMenu('proyek', null);
                   }}
                   onMouseEnter={(e) => handleMouseEnterItem(e, sub.label, `proyek-${sub.filter}`)}
                   onMouseLeave={handleMouseLeaveItem}

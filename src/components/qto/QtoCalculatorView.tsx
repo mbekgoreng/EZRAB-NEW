@@ -136,6 +136,8 @@ interface QtoCalculatorViewProps {
   initialCalcId?: string;
   initialQtoId?: string;
   onNavigateToTab?: (tab: string) => void;
+  /** Klik kalkulator = routing (?calc=); dipanggil tiap pilihan berubah. */
+  onCalcChange?: (calcId: string) => void;
   /** Buka modal buat proyek langsung (m-17: label "Buat Proyek" benar-benar membuat). */
   onCreateProject?: () => void;
 }
@@ -556,6 +558,7 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
   initialCalcId,
   initialQtoId,
   onNavigateToTab,
+  onCalcChange,
   onCreateProject,
 }) => {
   const {
@@ -591,6 +594,11 @@ export const QtoCalculatorView: React.FC<QtoCalculatorViewProps> = ({
 
   // Active Calculator & Domain Selector (Default: BOWPLANK in BUILDING)
   const [selectedCalcId, setSelectedCalcId] = useState<string>(initialCalcId || 'BOWPLANK');
+  const calcChangeReadyRef = React.useRef(false);
+  useEffect(() => {
+    if (!calcChangeReadyRef.current) { calcChangeReadyRef.current = true; return; }
+    if (selectedCalcId !== initialCalcId) onCalcChange?.(selectedCalcId);
+  }, [selectedCalcId]);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Navigasi Cepat Kalkulator Volume (ACC owner 2026-11-30 — menggantikan

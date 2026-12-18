@@ -45,6 +45,8 @@ export interface ProjectFinanceViewProps {
   company?: Company;
   initialTab?: FinanceSubTab;
   onNavigateToTab?: (tab: string, projectId?: string | null) => void;
+  /** Klik tab keuangan = routing (?tab=); dipanggil tiap tab berubah. */
+  onTabChange?: (tab: string) => void;
 }
 
 export const ProjectFinanceView: React.FC<ProjectFinanceViewProps> = ({
@@ -54,8 +56,14 @@ export const ProjectFinanceView: React.FC<ProjectFinanceViewProps> = ({
   company,
   initialTab = 'overview',
   onNavigateToTab,
+  onTabChange,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<FinanceSubTab>(initialTab);
+  const tabChangeReadyRef = React.useRef(false);
+  useEffect(() => {
+    if (!tabChangeReadyRef.current) { tabChangeReadyRef.current = true; return; }
+    onTabChange?.(activeSubTab);
+  }, [activeSubTab]);
   const isNarrowMobile = useNarrowMobile();
   const [targetInvoiceForPayment, setTargetInvoiceForPayment] = useState<Invoice | null>(null);
 
