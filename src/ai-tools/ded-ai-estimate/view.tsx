@@ -165,7 +165,12 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   const { session: supabaseSession } = useAuth();
   // Saldo kredit simulasi (store bersama mockAdapter — angka yang sama
   // dengan yang dilihat InputView) untuk chip Kredit AI di bar atas shell.
-  const { balance: creditBalance, consumeActual: consumeDedActual } = useCreditSimulation();
+  const {
+    balance: creditBalance,
+    consumeActual: consumeDedActual,
+    source: creditSource,
+    refresh: refreshCreditBalance,
+  } = useCreditSimulation();
   // Kredit DED (owner 2026-12-08): potong pemakaian aktual SESUDAH
   // analisis selesai (hasil ada) — tanpa estimasi/potongan di muka.
   // jobReference per runId menjaga satu lari tidak terpotong dua kali;
@@ -173,6 +178,18 @@ export const DedAiEstimateView: React.FC<Props> = ({ onNavigateToTab }) => {
   // Jumlah terpotong ditulis balik ke sesi agar kartu hasil
   // menampilkan potongan aktual, bukan target tarif.
   const chargeDedOnSuccess = (sess: DedAiSession) => {
+    // Saldo server (akun nyata): potongan NYATA sudah dilakukan
+    // metering gateway per panggilan provider DED (reserve→settle
+    // usage aktual, 2026-12-18) — debit klien di sini akan menghitung
+    // ganda dan consumeActual sumber server memang no-op tampilan
+    // (akar laporan owner "kredit tidak terpotong": tidak ada yang
+    // me-refresh saldo sesudah run). Tugas klien tinggal membaca
+    // ulang saldo server agar penurunan terlihat; angka estimasi
+    // sesi tidak ditimpa seolah-olah potongan aktual.
+    if (creditSource === 'server') {
+      refreshCreditBalance();
+      return;
+    }
     const target = sess.creditEstimate?.credits;
     if (!target || target <= 0) return;
     const runId = activeRunIdRef.current;

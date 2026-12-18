@@ -60,11 +60,13 @@ import {
   sha256hex,
 } from './security.js';
 import { runChatFastWithMetering, isChatFastOperation } from './chatFastMetering.js';
+import { runDedWithMetering, isDedOperation } from './dedMetering.js';
 import { isAiMeteringEnabled } from './aiMetering.js';
 // chatMeteringWiring.js diimpor DINAMIS hanya pada cabang metering
-// menyala + Chat FAST + JWT sah (di handleAiRequest) agar jalur lain
-// (gerbang mati, DED, Dokumen, demo) tidak memuat billing/Supabase
-// sama sekali — nol panggilan billing di luar cabang itu.
+// menyala + (Chat FAST | DED) + JWT sah (di handleAiRequest) agar
+// jalur lain (gerbang mati, Dokumen, demo) tidak memuat
+// billing/Supabase sama sekali — nol panggilan billing di luar
+// cabang itu.
 import { EZRAB_PROVIDER_DISPLAY, modelAliasForMode } from './modelMasking.js';
 import { createSseWriter, STREAM_HEARTBEAT_MS } from './streamEvents.js';
 
@@ -1859,10 +1861,18 @@ export async function handleAiRequest(req, res, opts = {}) {
   //     opts.meteringContext/meteringBoundary eksplisit (tes/injeksi)
   //     mempertahankan semantik lama apa adanya dan mengalahkan wiring.
   const injectedMetering = Boolean(opts.meteringContext || opts.meteringBoundary);
+  // 6a-3. Metering DED nyata (2026-12-18): laporan owner kredit tidak
+  //     terpotong sesudah generate DED — jalur DED memang belum pernah
+  //     di-metering (wiring Push #66 hanya Chat FAST; debit klien pada
+  //     saldo server no-op). Kini operasi DED (productId DED_AI_FAST /
+  //     DED_AI_DETAIL) melewati boundary persisten yang sama lewat
+  //     dedMetering.js: reservasi flat per panggilan provider,
+  //     settle usage token aktual, gagal tanpa usage = release penuh.
+  const dedMeteringApplies = isDedOperation({ productId: input.productId });
   const realMeteringApplies =
     !injectedMetering
     && isAiMeteringEnabled(process.env)
-    && isChatFastOperation({ mode, productId: input.productId })
+    && (isChatFastOperation({ mode, productId: input.productId }) || dedMeteringApplies)
     && auth.method === 'jwt'
     && Boolean(auth.user && auth.user.id)
     && !isDemo;
@@ -1887,7 +1897,7 @@ export async function handleAiRequest(req, res, opts = {}) {
       // jangan karang konteks.
       logAiUsage({
         requestId,
-        event: 'chat_fast_metering_rejected',
+        event: dedMeteringApplies ? 'ded_metering_rejected' : 'chat_fast_metering_rejected',
         error: resolved.errorCode,
         status: null,
         ipHash: ipHash(req),
@@ -1904,7 +1914,10 @@ export async function handleAiRequest(req, res, opts = {}) {
     meteringContext = resolved.context;
     meteringBoundary = resolved.boundary;
   }
-  const chatFastOutcome = await runChatFastWithMetering({
+  const meteringAdapter = dedMeteringApplies && !isChatFastOperation({ mode, productId: input.productId })
+    ? runDedWithMetering
+    : runChatFastWithMetering;
+  const chatFastOutcome = await meteringAdapter({
     mode,
     productId: input.productId,
     // Gerbang menyala tetapi metering nyata tidak berlaku (demo/anonim/
@@ -1914,7 +1927,9 @@ export async function handleAiRequest(req, res, opts = {}) {
       : { ...process.env, AI_METERING_ENABLED: 'false' },
     context: meteringContext,
     boundary: meteringBoundary,
-    idempotencyKey: clientIdemKey ? 'chatfast-' + clientIdemKey : 'chatfast-' + requestId,
+    idempotencyKey: clientIdemKey
+      ? (dedMeteringApplies ? 'ded-' : 'chatfast-') + clientIdemKey
+      : (dedMeteringApplies ? 'ded-' : 'chatfast-') + requestId,
     requestId,
     message: input.message,
     systemPrompt: input.systemPrompt,
@@ -1958,7 +1973,7 @@ export async function handleAiRequest(req, res, opts = {}) {
     const meteringError = chatFastOutcome.error || chatFastOutcome.status || 'AI_METERING_ERROR';
     logAiUsage({
       requestId,
-      event: 'chat_fast_metering_rejected',
+      event: dedMeteringApplies ? 'ded_metering_rejected' : 'chat_fast_metering_rejected',
       error: meteringError,
       status: chatFastOutcome.status || null,
       ipHash: ipHash(req),

@@ -11,7 +11,7 @@
  * - EZRAB Core (Internal orchestration & deterministic math)
  */
 
-import { aiGatewayAuthHeaders } from '../../ai-tools/aiGatewayAuth';
+import { aiGatewayAuthHeaders, aiGatewayWorkspaceHeaders } from '../../ai-tools/aiGatewayAuth';
 
 export type DedAiMode = 'quick' | 'advanced' | 'vision' | 'internal';
 
@@ -347,7 +347,14 @@ export class AiProviderClient {
           try {
             resp = await fetch('/api/ai/multi-provider/execute', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', ...(await aiGatewayAuthHeaders()) },
+              // x-workspace-id untuk metering DED nyata (2026-12-18);
+              // vision tanpa productId tidak di-metering, header tak
+              // berpengaruh di sana.
+              headers: {
+                'Content-Type': 'application/json',
+                ...(await aiGatewayAuthHeaders()),
+                ...(payload.productId ? aiGatewayWorkspaceHeaders() : {}),
+              },
               body: JSON.stringify(payload),
               signal: controller.signal,
             });

@@ -706,10 +706,12 @@ export class AiToolsProviderClient {
           'Content-Type': 'application/json',
           ...authHeaders,
           ...(request.idempotencyKey ? { 'Idempotency-Key': request.idempotencyKey } : {}),
-          // Metering Chat AI nyata: workspace bootstrap sebagai target
-          // x-workspace-id (server verifikasi keanggotaan dari JWT).
-          // Hanya EZRAB_AI — jalur DED/Document tidak berubah.
-          ...(request.productId === 'EZRAB_AI' ? aiGatewayWorkspaceHeaders() : {}),
+          // Metering nyata Chat AI + DED (2026-12-18): workspace
+          // bootstrap sebagai target x-workspace-id (server verifikasi
+          // keanggotaan dari JWT). Document AI belum di-metering.
+          ...(request.productId === 'EZRAB_AI' || request.productId === 'DED_AI_FAST' || request.productId === 'DED_AI_DETAIL'
+            ? aiGatewayWorkspaceHeaders()
+            : {}),
         },
         body: JSON.stringify({
           productId: request.productId,
@@ -913,10 +915,12 @@ export class AiToolsProviderClient {
           'Content-Type': 'application/json',
           ...authHeaders,
           ...(request.idempotencyKey ? { 'Idempotency-Key': request.idempotencyKey } : {}),
-          // Metering Chat AI nyata: workspace bootstrap sebagai target
-          // x-workspace-id (server verifikasi keanggotaan dari JWT).
-          // Hanya EZRAB_AI — jalur DED/Document tidak berubah.
-          ...(request.productId === 'EZRAB_AI' ? aiGatewayWorkspaceHeaders() : {}),
+          // Metering nyata Chat AI + DED (2026-12-18): workspace
+          // bootstrap sebagai target x-workspace-id (server verifikasi
+          // keanggotaan dari JWT). Document AI belum di-metering.
+          ...(request.productId === 'EZRAB_AI' || request.productId === 'DED_AI_FAST' || request.productId === 'DED_AI_DETAIL'
+            ? aiGatewayWorkspaceHeaders()
+            : {}),
         },
         body: JSON.stringify({
           productId: request.productId,
