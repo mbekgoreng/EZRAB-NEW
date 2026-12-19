@@ -229,7 +229,7 @@ export const DocCreator: React.FC<{
   // dengan mode AI, sehingga pengguna Starter bisa generate draf AI
   // lewat mode form. Gerbang kini berlaku di kedua mode (runGenerate),
   // begitu pula terjemahan, Poles/Revisi, dan Sempurnakan Teks.
-  const { balance: creditBalance, consume, source: creditSource } = useCreditSimulation();
+  const { balance: creditBalance, consume, source: creditSource, refresh: refreshCreditBalance } = useCreditSimulation();
   /* Gerbang efektif (keputusan koordinator 2026-12-03): simulasi
      menghormati paket simulasi aktif — default demo 'pro' membuka
      AI Document untuk tes; paket simulasi Free/Starter mengunci
@@ -804,6 +804,7 @@ export const DocCreator: React.FC<{
       // analisis di DocAnalyzer memotong). Kategori complex — generate
       // dokumen utuh, pola yang sama dengan DocAnalyzer. ---
       consume('ai-document', tariffFor('ai-document/complex').max, `AI Document (generate): ${docName.slice(0, 50)}`);
+      if (creditSource === 'server') refreshCreditBalance(); // metering gateway nyata; consume = simulasi
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : t('ai.doc.err_unexpected');
       if (genRunId != null) failDocAiGenerate(genRunId, msg);
@@ -941,6 +942,7 @@ export const DocCreator: React.FC<{
       // --- AI Credits: catat pemakaian SIMULASI (complex — generate
       // dokumen utuh; sebelumnya tidak memotong kredit sama sekali). ---
       consume('ai-document', tariffFor('ai-document/complex').max, `AI Document (funnel): ${docName.slice(0, 50)}`);
+      if (creditSource === 'server') refreshCreditBalance(); // metering gateway nyata; consume = simulasi
       return { ok: true, draft: rec, html: newHtml };
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : t('ai.doc.err_unexpected');
@@ -1031,6 +1033,7 @@ export const DocCreator: React.FC<{
       // --- AI Credits: catat pemakaian SIMULASI (complex — terjemahan
       // dokumen utuh; sebelumnya tidak memotong kredit sama sekali). ---
       consume('ai-document', tariffFor('ai-document/complex').max, `AI Document (translate): ${source.title.slice(0, 50)}`);
+      if (creditSource === 'server') refreshCreditBalance(); // metering gateway nyata; consume = simulasi
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : t('ai.doc.err_unexpected');
       failDocAiGenerate(translateRunId, msg);

@@ -64,7 +64,7 @@ export const DocEnhance: React.FC<{
   /** Pemberitahuan mode demo (A1): AI aktif via kredit simulasi. */
   docAiDemoNotice?: string | null;
 }> = ({ draft, getEditor, onApplyEnhance, docAiAllowed = true, docAiLockedMsg = '', docAiDemoNotice = null }) => {
-  const { consume } = useCreditSimulation();
+  const { consume, source: creditSource, refresh: refreshCreditBalance } = useCreditSimulation();
   const [captured, setCaptured] = useState<CapturedSelection | null>(null);
   const [captureNote, setCaptureNote] = useState<string | null>(null);
   const [instruction, setInstruction] = useState('');
@@ -154,6 +154,7 @@ export const DocEnhance: React.FC<{
       // enhance sebelumnya tidak memotong kredit). Kategori simple —
       // suntingan satu rentang terpilih. ---
       consume('ai-document', tariffFor('ai-document/simple').max, `AI Document (enhance): ${draft.title.slice(0, 50)}`);
+      if (creditSource === 'server') refreshCreditBalance(); // metering gateway nyata; consume = simulasi
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Penyempurnaan teks gagal.');
     } finally {

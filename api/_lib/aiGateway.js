@@ -61,10 +61,11 @@ import {
 } from './security.js';
 import { runChatFastWithMetering, isChatFastOperation } from './chatFastMetering.js';
 import { runDedWithMetering, isDedOperation } from './dedMetering.js';
+import { runDocumentWithMetering, isDocumentOperation } from './documentMetering.js';
 import { isAiMeteringEnabled } from './aiMetering.js';
 // chatMeteringWiring.js diimpor DINAMIS hanya pada cabang metering
-// menyala + (Chat FAST | DED) + JWT sah (di handleAiRequest) agar
-// jalur lain (gerbang mati, Dokumen, demo) tidak memuat
+// menyala + (Chat FAST | DED | Document AI) + JWT sah (di
+// handleAiRequest) agar jalur lain (gerbang mati, demo) tidak memuat
 // billing/Supabase sama sekali — nol panggilan billing di luar
 // cabang itu.
 import { EZRAB_PROVIDER_DISPLAY, modelAliasForMode } from './modelMasking.js';
@@ -1840,8 +1841,9 @@ export async function handleAiRequest(req, res, opts = {}) {
   //     terautentikasi (auth), mode hasil pemetaan server, productId
   //     tervalidasi, dan kunci idempotensi klien hanya tersedia di sini;
   //     executeAI sendiri tidak berubah. Adapter menurunkan identitas
-  //     'chat-ai/fast' secara server-side; operasi lain (advanced,
-  //     vision, DED, Dokumen, generik) lolos tanpa metering. Saat gerbang
+  //     'chat-ai/fast' secara server-side; DED (6a-3) dan Document AI
+  //     (6a-4) kini adapter-nya sendiri di titik sisip yang sama.
+  //     Saat gerbang
   //     AI_METERING_ENABLED mati (default), adapter mem-bypass metering
   //     sepenuhnya — executeAI dipanggil persis seperti sebelumnya, nol
   //     panggilan billing/ledger.
@@ -1869,10 +1871,21 @@ export async function handleAiRequest(req, res, opts = {}) {
   //     dedMetering.js: reservasi flat per panggilan provider,
   //     settle usage token aktual, gagal tanpa usage = release penuh.
   const dedMeteringApplies = isDedOperation({ productId: input.productId });
+  // 6a-4. Metering Document AI nyata (2026-12-19): permukaan AI
+  //     terakhir yang masih gratis pada saldo server — DOKUMEN_AI
+  //     sebelumnya lolos ke provider tanpa reservasi/settle dan debit
+  //     klien 'ai-document' pada saldo server no-op tampilan. Kini
+  //     operasi Document AI (semua mode service + orchestrator +
+  //     ringkasan headless Chat + OCR nota, semuanya productId
+  //     DOKUMEN_AI) melewati boundary persisten yang sama lewat
+  //     documentMetering.js: reservasi flat plafon complex 250 per
+  //     panggilan provider, settle usage token aktual, gagal tanpa
+  //     usage = release penuh.
+  const documentMeteringApplies = isDocumentOperation({ productId: input.productId });
   const realMeteringApplies =
     !injectedMetering
     && isAiMeteringEnabled(process.env)
-    && (isChatFastOperation({ mode, productId: input.productId }) || dedMeteringApplies)
+    && (isChatFastOperation({ mode, productId: input.productId }) || dedMeteringApplies || documentMeteringApplies)
     && auth.method === 'jwt'
     && Boolean(auth.user && auth.user.id)
     && !isDemo;
@@ -1897,7 +1910,7 @@ export async function handleAiRequest(req, res, opts = {}) {
       // jangan karang konteks.
       logAiUsage({
         requestId,
-        event: dedMeteringApplies ? 'ded_metering_rejected' : 'chat_fast_metering_rejected',
+        event: dedMeteringApplies ? 'ded_metering_rejected' : documentMeteringApplies ? 'document_metering_rejected' : 'chat_fast_metering_rejected',
         error: resolved.errorCode,
         status: null,
         ipHash: ipHash(req),
@@ -1914,9 +1927,12 @@ export async function handleAiRequest(req, res, opts = {}) {
     meteringContext = resolved.context;
     meteringBoundary = resolved.boundary;
   }
-  const meteringAdapter = dedMeteringApplies && !isChatFastOperation({ mode, productId: input.productId })
-    ? runDedWithMetering
-    : runChatFastWithMetering;
+  const meteringAdapter = documentMeteringApplies
+    ? runDocumentWithMetering
+    : dedMeteringApplies && !isChatFastOperation({ mode, productId: input.productId })
+      ? runDedWithMetering
+      : runChatFastWithMetering;
+  const meteringIdemPrefix = documentMeteringApplies ? 'doc-' : dedMeteringApplies ? 'ded-' : 'chatfast-';
   const chatFastOutcome = await meteringAdapter({
     mode,
     productId: input.productId,
@@ -1928,8 +1944,8 @@ export async function handleAiRequest(req, res, opts = {}) {
     context: meteringContext,
     boundary: meteringBoundary,
     idempotencyKey: clientIdemKey
-      ? (dedMeteringApplies ? 'ded-' : 'chatfast-') + clientIdemKey
-      : (dedMeteringApplies ? 'ded-' : 'chatfast-') + requestId,
+      ? meteringIdemPrefix + clientIdemKey
+      : meteringIdemPrefix + requestId,
     requestId,
     message: input.message,
     systemPrompt: input.systemPrompt,
@@ -1973,7 +1989,7 @@ export async function handleAiRequest(req, res, opts = {}) {
     const meteringError = chatFastOutcome.error || chatFastOutcome.status || 'AI_METERING_ERROR';
     logAiUsage({
       requestId,
-      event: dedMeteringApplies ? 'ded_metering_rejected' : 'chat_fast_metering_rejected',
+      event: dedMeteringApplies ? 'ded_metering_rejected' : documentMeteringApplies ? 'document_metering_rejected' : 'chat_fast_metering_rejected',
       error: meteringError,
       status: chatFastOutcome.status || null,
       ipHash: ipHash(req),
@@ -2045,7 +2061,7 @@ export async function handleAiRequest(req, res, opts = {}) {
   const featureForMeter = (() => {
     const pid = input.productId || '';
     if (pid === 'DED_AI_FAST' || pid === 'DED_AI_DETAIL') return 'ded-ai';
-    if (pid === 'DOKUMEN_AI') return 'ai-document';
+    if (pid === 'DOKUMEN_AI') return 'ai-document/analysis';
     return mode === 'advanced' ? 'chat-ai/advanced' : 'chat-ai/fast';
   })();
   try {

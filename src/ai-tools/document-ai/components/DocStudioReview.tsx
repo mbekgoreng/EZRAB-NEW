@@ -92,7 +92,7 @@ export const DocStudioReview: React.FC<{
   /** Pemberitahuan mode demo (A1): AI aktif via kredit simulasi. */
   docAiDemoNotice?: string | null;
 }> = ({ draft, html, templateMeta, contextFields, getEditor, onApplyCandidate, onRestoreVersion, onFindingStatusesChange, docAiAllowed = true, docAiLockedMsg = '', docAiDemoNotice = null }) => {
-  const { consume } = useCreditSimulation();
+  const { consume, source: creditSource, refresh: refreshCreditBalance } = useCreditSimulation();
   const [findings, setFindings] = useState<ReviewFinding[] | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -209,6 +209,7 @@ export const DocStudioReview: React.FC<{
     // revisi sebelumnya tidak memotong kredit). Kategori complex —
     // revisi dokumen utuh. ---
     consume('ai-document', tariffFor('ai-document/complex').max, `AI Document (revise): ${draft.title.slice(0, 50)}`);
+    if (creditSource === 'server') refreshCreditBalance(); // metering gateway nyata; consume = simulasi
   };
 
   const fixFinding = async (f: ReviewFinding) => {

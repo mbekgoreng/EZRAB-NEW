@@ -597,7 +597,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
   const [attached, setAttached] = useState<TextAttachment | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   // --- AI Credits (simulasi frontend) ---
-  const { balance, source, consumeActual, topUp, setPlan } = useCreditSimulation();
+  const { balance, source, consumeActual, topUp, setPlan, refresh: refreshCreditBalance } = useCreditSimulation();
   const [creditTopUpOpen, setCreditTopUpOpen] = useState(false);
   // Kredit (keputusan owner 2026-12-08): TIDAK ada estimasi pra-kirim
   // dan TIDAK ada gerbang saldo sebelum kirim — kirim selalu berjalan,
@@ -4153,6 +4153,7 @@ export const EzrabAiView: React.FC<EzrabAiViewProps> = ({
                 const res = await dokumenAiService.chat({ documentText: doc.text, fileName: doc.fileName, mode: 'SUMMARY' });
                 if (!res.success) { post(`Ringkasan "${fileName}" gagal (${res.errorCode ?? 'ERROR'}): ${res.message ?? 'coba lagi lewat AI Document.'}`); return; }
                 consumeActual('ai-document', tariffFor('ai-document/simple').max, `AI Document (summary): ${fileName.slice(0, 50)}`);
+                if (source === 'server') refreshCreditBalance(); // metering gateway nyata; consumeActual = simulasi
                 let out = `Ringkasan "${fileName}":\n\n${res.reply ?? ''}`;
                 if (res.partial) out += '\n\n(Catatan: ringkasan ini hanya mencakup SEBAGIAN dokumen.)';
                 if (res.truncated) out += '\n\n(Catatan: sebagian teks dokumen dipotong karena batas.)';

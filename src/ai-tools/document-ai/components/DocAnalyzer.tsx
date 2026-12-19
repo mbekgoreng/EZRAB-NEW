@@ -197,7 +197,7 @@ export const DocAnalyzer: React.FC<{
   );
   const chatEndRef = useRef<HTMLDivElement>(null);
   // --- AI Credits (simulasi frontend) ---
-  const { consumeActual, balance, source: creditSource } = useCreditSimulation();
+  const { consumeActual, balance, source: creditSource, refresh: refreshCreditBalance } = useCreditSimulation();
   // Gerbang efektif (A1, 2026-12-03): mode demo showcase (saldo
   // simulasi) mengaktifkan analisis AI Document dengan kredit simulasi;
   // akun nyata tetap tertutup untuk Free & Starter (entitlement
@@ -259,6 +259,11 @@ export const DocAnalyzer: React.FC<{
     // tarif kategori mode yang benar-benar dijalankan.
     const tariff = tariffFor(`ai-document/${TAB_CREDIT_CATEGORY[anaTab]}`);
     consumeActual('ai-document', tariff.max, `AI Document (${anaTab}): ${doc.fileName.slice(0, 50)}`);
+    // Saldo server: potongan nyata dilakukan metering gateway per
+    // panggilan provider DOKUMEN_AI (reserve→settle, 2026-12-19);
+    // consumeActual di atas hanya debit simulasi/no-op server —
+    // baca ulang saldo agar penurunan terlihat (pola DED).
+    if (creditSource === 'server') refreshCreditBalance();
   };
 
   /** Hapus hasil tersimpan satu mode (dipakai saat run-nya gagal agar
