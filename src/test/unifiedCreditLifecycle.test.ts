@@ -1,7 +1,8 @@
 // Suite: Lifecycle Unified Credits ujung-ke-ujung lintas modul —
 // featureBillingMatrix (keputusan tagih) -> pricingPolicy (metering v1.1)
 // -> creditLedger (grant/reserve/settle/release dengan urutan alokasi
-// Phase 5.1). Semua di atas ledger in-memory nyata.
+// spek owner 2026-12-19: Bonus → Rollover → Subscription → Top-up,
+// menggantikan urutan Phase 5.1). Ledger in-memory nyata.
 // Jalankan dari root repo: npx --yes tsx src/test/unifiedCreditLifecycle.test.ts
 import { chargeDecision } from '../../api/_lib/featureBillingMatrix.js';
 import { creditsForTokenUsage } from '../../api/_lib/pricingPolicy.js';
@@ -28,7 +29,7 @@ check('metering ok', metered.ok === true);
 check('credits = 25', metered.ok === true && metered.credits === 25);
 const ESTIMATE = metered.ok === true ? metered.credits : 0;
 
-console.log('=== Akun 1: grant + reserve dari SUBSCRIPTION lebih dulu ===');
+console.log('=== Akun 1: grant + reserve dari FREE_ONCE/Bonus lebih dulu ===');
 const store = createMemoryLedgerStore();
 const ledger = createCreditLedger(store);
 const ACCT = 'acct-life-1';
@@ -47,15 +48,15 @@ check('createOperation(25) ok', op1.ok === true);
 const reserve1: any = ledger.reserve(op1.operation.id, { accountId: ACCT, idempotencyKey: 'life-res-1', now: T0 });
 check('reserve 25 ok', reserve1.ok === true);
 check(
-  'alokasi berasal dari batch SUBSCRIPTION (urutan Phase 5.1)',
-  Array.isArray(reserve1.allocations) && reserve1.allocations.length === 1 && reserve1.allocations[0].batchId === subBatchId && reserve1.allocations[0].amount === 25,
+  'alokasi berasal dari batch FREE_ONCE (Bonus dulu, spek owner 2026-12-19)',
+  Array.isArray(reserve1.allocations) && reserve1.allocations.length === 1 && reserve1.allocations[0].batchId === freeBatchId && reserve1.allocations[0].amount === 25,
 );
 let batches = ledger.listBatches(ACCT);
 const subNow = () => ledger.listBatches(ACCT).find((b: any) => b.id === subBatchId);
 const freeNow = () => ledger.listBatches(ACCT).find((b: any) => b.id === freeBatchId);
-check('reserved subscription = 25', subNow()?.reservedAmount === 25);
-check('reserved free-once = 0 (belum disentuh)', freeNow()?.reservedAmount === 0);
-check('remaining subscription = 4975 saat ter-reserve', subNow()?.remainingAmount === 4975);
+check('reserved free-once = 25', freeNow()?.reservedAmount === 25);
+check('reserved subscription = 0 (belum disentuh)', subNow()?.reservedAmount === 0);
+check('remaining free-once = 75 saat ter-reserve', freeNow()?.remainingAmount === 75);
 
 console.log('=== Settle aktual 20: konsumsi 20, lepas 5 ===');
 const settle1: any = ledger.settle(op1.operation.id, {
@@ -63,9 +64,9 @@ const settle1: any = ledger.settle(op1.operation.id, {
   tariffVersion: '2026-11-02.1', idempotencyKey: 'life-settle-1', now: T0,
 });
 check('settle ok', settle1.ok === true && settle1.settledCredits === 20 && settle1.releasedCredits === 5);
-check('subscription consumed = 20', subNow()?.consumedAmount === 20);
-check('subscription remaining kembali +5 -> 4980', subNow()?.remainingAmount === 4980);
-check('subscription reserved = 0 setelah settle', subNow()?.reservedAmount === 0);
+check('free-once consumed = 20', freeNow()?.consumedAmount === 20);
+check('free-once remaining kembali +5 -> 80', freeNow()?.remainingAmount === 80);
+check('free-once reserved = 0 setelah settle', freeNow()?.reservedAmount === 0);
 
 console.log('=== Settle ulang kunci sama: tanpa efek ganda ===');
 const beforeDup = JSON.stringify(ledger.listBatches(ACCT));

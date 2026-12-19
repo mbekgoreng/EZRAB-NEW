@@ -157,3 +157,62 @@ export function entitlementPlanId(state, at) {
   const status = effectiveStatus(state, at);
   return ENTITLED_STATUSES.has(status) ? state.planId : 'free';
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Prorata upgrade di tengah periode (spek owner 2026-12-19; sebelumnya
+ * hanya copy "harga prorata" tanpa implementasi).
+ *
+ * - Sisa periode dihitung per hari utuh yang belum terpakai:
+ *   remainingDays = ceil((periodEnd - at) / hari), dibatasi
+ *   [0, totalDays]; totalDays = round((periodEnd-periodStart)/hari).
+ * - Tagihan prorata = selisih harga bulanan × remainingDays/totalDays,
+ *   dibulatkan ke rupiah terdekat (integer). Downgrade/sama = 0
+ *   (tidak ada refund otomatis — keputusan hukum terpisah).
+ * - Kredit prorata = jatah kredit paket baru × remainingDays/totalDays,
+ *   dibulatkan ke bawah (tidak pernah memberi lebih dari proporsi).
+ * - Di luar periode berjalan (belum mulai/sudah lewat) prorata tidak
+ *   berlaku: remainingDays 0 dan pemanggil memakai jalur periode baru.
+ * Fungsi murni; harga/jatah diteruskan pemanggil dari katalog kanonis.
+ */
+export function computeUpgradeProration(state, { at, currentPriceIdr, newPriceIdr, newCredits }) {
+  const zero = { remainingDays: 0, totalDays: 0, chargeIdr: 0, proratedCredits: 0, isUpgrade: false };
+  if (!state || state.periodStart == null || state.periodEnd == null) return zero;
+  if (![currentPriceIdr, newPriceIdr, newCredits].every((n) => Number.isFinite(n) && n >= 0)) return zero;
+  const totalDays = Math.round((state.periodEnd - state.periodStart) / DAY_MS);
+  if (totalDays <= 0 || at < state.periodStart || at >= state.periodEnd) return { ...zero, totalDays: Math.max(totalDays, 0) };
+  const remainingDays = Math.min(totalDays, Math.ceil((state.periodEnd - at) / DAY_MS));
+  const isUpgrade = newPriceIdr > currentPriceIdr;
+  const chargeIdr = isUpgrade
+    ? Math.round(((newPriceIdr - currentPriceIdr) * remainingDays) / totalDays)
+    : 0;
+  const proratedCredits = isUpgrade
+    ? Math.floor((newCredits * remainingDays) / totalDays)
+    : 0;
+  return { remainingDays, totalDays, chargeIdr, proratedCredits, isUpgrade };
+}
+
+/**
+ * Terapkan upgrade yang sudah dibayar prorata: planId berganti seketika,
+ * periodStart/periodEnd TIDAK berubah (sisa periode yang sama), status
+ * ACTIVE. Kembalikan { state, proration } — pemanggil memberi grant
+ * kredit sebesar proration.proratedCredits dengan periodRef yang sama.
+ */
+export function applyUpgrade(state, { newPlanId, at, currentPriceIdr, newPriceIdr, newCredits, orderId = null }) {
+  const proration = computeUpgradeProration(state, { at, currentPriceIdr, newPriceIdr, newCredits });
+  if (!state) return { state, proration };
+  return {
+    state: baseState({
+      planId: newPlanId,
+      status: 'ACTIVE',
+      periodStart: state.periodStart,
+      periodEnd: state.periodEnd,
+      trialEnd: null,
+      graceEndsAt: null,
+      lastOrderId: orderId ?? state.lastOrderId ?? null,
+      updatedAt: at,
+    }),
+    proration,
+  };
+}

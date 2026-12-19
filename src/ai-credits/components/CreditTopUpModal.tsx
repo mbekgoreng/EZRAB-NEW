@@ -210,7 +210,13 @@ export const CreditTopUpModal: React.FC<Props> = ({ onClose, workspaceId }) => {
 
             <ul className="aic-topup-benefits">
               <li><Check size={15} color="#fbbf24" /> Top-up kredit kapan saja, tidak kedaluwarsa</li>
-              <li><Check size={15} color="#fbbf24" /> DED AI &amp; Document AI terbuka penuh</li>
+              {/* Copy selaras entitlement nyata (plans.ts): Starter = DED AI
+                  saja; Document AI mulai Professional. */}
+              {planDef.entitlements.aiDocuments === 'locked' ? (
+                <li><Check size={15} color="#fbbf24" /> DED AI terbuka penuh · Document AI mulai Professional</li>
+              ) : (
+                <li><Check size={15} color="#fbbf24" /> DED AI &amp; Document AI terbuka penuh</li>
+              )}
               <li><Check size={15} color="#fbbf24" /> Chat AI tanpa batas jatah awal</li>
             </ul>
 

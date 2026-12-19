@@ -75,7 +75,8 @@ describe('creditAllocation', () => {
   });
 
   it('4. status kebijakan alokasi eksplisit & urutan deterministik', () => {
-    expect(ALLOCATION_POLICY_STATUS).toBe('CONFIRMED_OWNER_PHASE_5_1');
+    // Spek owner 2026-12-19 menggantikan Phase 5.1: Bonus → Rollover → Subscription → Top-up.
+    expect(ALLOCATION_POLICY_STATUS).toBe('CONFIRMED_OWNER_2026_12_19');
     const input = [
       batchLike({ id: 'x2', type: 'TOP_UP', grantedAt: T0 + 1 }),
       batchLike({ id: 'x1', type: 'TOP_UP', grantedAt: T0 + 1 }),

@@ -182,7 +182,7 @@ describe('phase53 A — FREE_ONCE', () => {
     expect(noop.alreadyNonExpiring).toBe(true);
   });
 
-  it('A7. urutan alokasi final: subscription → bonus finite → FREE_ONCE non-expiring → top-up; seri FIFO lalu id', () => {
+  it('A7. urutan alokasi spek owner 2026-12-19: bonus finite → FREE_ONCE → subscription → top-up; seri FIFO lalu id', () => {
     const mk = (partial: Record<string, unknown>) => ({
       id: 'b?', type: 'SUBSCRIPTION', remainingAmount: 100, reservedAmount: 0,
       expiresAt: null, grantedAt: T0, status: 'ACTIVE', ...partial,
@@ -195,7 +195,7 @@ describe('phase53 A — FREE_ONCE', () => {
       mk({ id: 'b-sub', type: 'SUBSCRIPTION', expiresAt: T0 + 60 * DAY, grantedAt: T0 }),
     ], T0).map((b) => b.id);
     // Dalam grup BONUS/FREE_ONCE: finite dulu; di antara non-expiring, FIFO grantedAt.
-    expect(order).toEqual(['b-sub', 'b-bonus-fin', 'b-free', 'b-bonus-null', 'b-top']);
+    expect(order).toEqual(['b-bonus-fin', 'b-free', 'b-bonus-null', 'b-sub', 'b-top']);
     // Seri penuh (grup + expiry + grantedAt sama) → id menentukan, deterministik.
     const tie = resolveAllocationOrder([
       mk({ id: 'z9', type: 'BONUS', expiresAt: T0 + DAY, grantedAt: T0 }),
